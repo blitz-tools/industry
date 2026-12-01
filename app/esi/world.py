@@ -544,13 +544,16 @@ async def sync_market_history(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
                         params={"type_id": type_id},
                     )
                 except ESIStatusError as exc:
-                    if exc.status_code != 404:
+                    if exc.status_code not in (400, 404):
                         raise
                     # No history for this type in this region — an
-                    # answer, not an outage (live 2026-12-01: unpublished
-                    # types, the "Expired … Booster" items, carry live
-                    # orders but no market history). Insert nothing,
-                    # mark the type, and keep the batch moving.
+                    # answer, not an outage, in two live flavors
+                    # (2026-12-01): unpublished types ("Expired …
+                    # Booster" items) 404, and published-but-excluded
+                    # types (Alliance Tournament backgrounds, which
+                    # carry lingering orders yet 400 "Type not
+                    # tradable on market!"). Insert nothing, mark the
+                    # type, and keep the batch moving.
                     rows = []
                 values = [
                     {
