@@ -70,20 +70,17 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M7+ | Not started (M7 folded into M5; M8–M14, M16+ per the order of operations) |
-| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL — remaining families: LP store offers |
+| M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M15 — the last sync family** (the public-contracts,
-orders & history, and player-structure-markets families all landed
-2026-12-01 — completion-plan items 1, 2, and all of item 3 are done).
-The LP store offers family remains: the fuzzwork dataset (lpOffers +
-lpOfferRequirements, outside the ESI rate budget) into
-`lp_offers`/`lp_offer_requirements`, and the plans-side consumption
-swaps M6's curated `LP_OFFERS` pin for the synced table (completion-
-plan item 4 — a store change stops being a code edit); exact fuzzwork
-URLs not yet recorded in-repo — probe at pickup (TFI-CHAIN.md:434–465
-carries the investigation; runs per LP BPC stay pinned at 1; the
-plans templates' "curated pin" meta lines update; tests/test_plans_lp.py
-switches its monkeypatch to DB seeding). M9 follows the band,
+**Pick up at**: **the M15 band is complete** (all six families landed
+2026-12-01 — contracts with the M6 fallbacks, orders & history,
+structure markets, and LP offers with the pin swap; every
+completion-plan item closed). The band soaks on the dev deployment
+with The Forge alone enabled — hub expansion is the owner's toggle
+call against Admin > Observability's headroom panel. **M9 follows the
+band, with M8 paralleling** (the waves model and the invention
+overlay — M9's BPC selection bias and M10's analysis read the soaked
+data).
 with M8 paralleling; the asset_names companion (container custom
 names, ESIClient.post) is TODO'd as M6's one loose end — note
 ESIClient now has a POST path (post_public, the region catalog's bulk
@@ -1097,7 +1094,7 @@ setting a new default demotes the previous one. ✅ (covered as tests —
 
 ---
 
-## M15 — World-state data syncs (public industry & market data) — 🚧 IN PROGRESS (framework + light families soaking since 2026-11-23; completion directed 2026-11-25)
+## M15 — World-state data syncs (public industry & market data) — ✅ COMPLETE (2026-12-01: all six families landed and soaking on the dev deployment)
 
 *Numbered out of sequence on purpose: M-numbers are stable references
 across the docs, mockups, and merged history, so this late number sits
@@ -1329,7 +1326,17 @@ directed ahead of M9/M10)**:
 4. **The LP store offers family is in this band** (the fuzzwork
    dataset, outside the ESI rate budget): the plans-side consumption
    swaps from M6's curated `LP_OFFERS` pin to the synced table, so a
-   store change stops being a code edit.
+   store change stops being a code edit. **Landed 2026-12-01**: the
+   lpOffers + lpOfferRequirements CSVs (live-verified — the TFI
+   variants match the recorded pin exactly; akCost mirrored verbatim,
+   semantics unrecorded) snapshot-replace weekly into lp_offers /
+   lp_offer_requirements through the shared ETag-cached client at
+   absolute URLs (an empty dump never replaces the tables); the
+   plans side reads the synced tables (lp_offer_types /
+   lp_offers_for / lp_acquisition), the offer label derives from the
+   dataset's quantity ("Single" / "N-pack"), and requirement names
+   resolve through the SDE-authoritative type_names read. Runs per
+   LP BPC stays pinned at 1 (the dataset lacks run counts).
 5. **Player-structure markets scope registered now** (owner direction):
    `esi-markets.structure_markets.v1` joins the portal + `.env`
    scope set ahead of the family's slice, so its landing has no

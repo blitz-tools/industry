@@ -65,6 +65,7 @@ from ..plans import (
     contract_backfill,
     lp_acquisition,
     lp_gate_text,
+    lp_offer_types,
     parse_material_sources,
     planner_state,
     raw_label,
@@ -194,11 +195,12 @@ def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
     return lines
 
 
-def _phase_views(chain: ChainResult) -> list[dict]:
+def _phase_views(chain: ChainResult, lp_types: set[int]) -> list[dict]:
     """The phase tree's view models: one entry per phase that holds
     buildable nodes (the all-raw level is the acquisition table's
     story), each node carrying its computed stage state and gating
-    text. Phases count up in build order."""
+    text. Phases count up in build order. `lp_types` is the render's
+    precomputed synced-offer type set (the LP-front flavor)."""
     views = []
     for phase in chain.phases:
         buildables = [node for node in phase.nodes if node.buildable]
@@ -211,9 +213,9 @@ def _phase_views(chain: ChainResult) -> list[dict]:
             if reason == "waiting-upstream":
                 gating = REASON_TEXT[reason].format(phase=node.phase - 1)
             elif reason == "blueprint-missing" and lp_gate_text(
-                node.blueprint_type_id
+                node.blueprint_type_id, lp_types
             ):
-                gating = lp_gate_text(node.blueprint_type_id)
+                gating = lp_gate_text(node.blueprint_type_id, lp_types)
             elif reason:
                 gating = REASON_TEXT.get(reason, reason)
             nodes.append(
@@ -438,9 +440,14 @@ async def planner_page(
     labeled_sources = await _labeled_sources(db, plan)
     # The Tier-1 peek: per missing blueprint, the synced contract
     # market's exact-contents matches (an unscanned market renders the
-    # plain dead-end text instead).
+    # plain dead-end text instead). lp_types carries the synced offer
+    # catalog's types for the LP-front gating flavor.
     backfill = {"synced": False, "peeks": {}, "matched": 0}
+    lp_types: set[int] = set()
     if plan is not None:
+        lp_types = await lp_offer_types(
+            db, [node.blueprint_type_id for node in plan.chain.buildable_nodes]
+        )
         backfill = await contract_backfill(
             db, _missing_blueprint_types(plan.chain)
         )
@@ -465,7 +472,9 @@ async def planner_page(
             "te_override": te,
             "plan": plan,
             "chain": plan.chain if plan else None,
-            "phase_views": _phase_views(plan.chain) if plan else [],
+            "phase_views": (
+                _phase_views(plan.chain, lp_types) if plan else []
+            ),
             "raw_groups": _raw_groups(plan.chain) if plan else [],
             "blueprints": _blueprint_views(plan.chain) if plan else None,
             "multiplies": _multiplies_lines(plan, chosen) if plan else [],
@@ -592,7 +601,11 @@ async def planner_plan_page(
         )
     # The plan-time contract-availability window (the M6-deferred
     # fallback): per missing blueprint, the synced contract market's
-    # exact-contents matches.
+    # exact-contents matches. lp_types carries the synced offer
+    # catalog's types for the LP-front gating flavor.
+    lp_types = await lp_offer_types(
+        db, [node.blueprint_type_id for node in plan.chain.buildable_nodes]
+    )
     backfill = await contract_backfill(
         db, _missing_blueprint_types(plan.chain)
     )
@@ -604,7 +617,7 @@ async def planner_plan_page(
             "active": "planner",
             "plan": plan,
             "chain": plan.chain,
-            "phase_views": _phase_views(plan.chain),
+            "phase_views": _phase_views(plan.chain, lp_types),
             "raw_groups": raw_groups,
             "covered_count": covered_count,
             "blueprints": _blueprint_views(plan.chain),

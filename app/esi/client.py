@@ -128,6 +128,21 @@ class ESIClient:
         )
         return body
 
+    async def get_public_text(self, path: str) -> str:
+        """GET an unauthenticated endpoint as raw text — the CSV form
+        (the fuzzwork lpstore dataset). Same ETag cache and back-off;
+        an absolute URL rides the same machinery (the one non-ESI
+        source). The emptiness guard is the caller's: a full-dump
+        snapshot replace must never run on an empty body."""
+        body, _ = await self._get_core(
+            path,
+            None,
+            owner_id=PUBLIC_OWNER_ID,
+            character=None,
+            raw=True,
+        )
+        return body
+
     async def post_public(self, path: str, *, json_body: Any) -> Any:
         """POST an unauthenticated ESI endpoint (universe name resolution).
         Single attempt, no ETag cache (POSTs aren't cacheable), but the
@@ -241,17 +256,30 @@ class ESIClient:
         *,
         owner_id: int,
         character: Character | None,
+        raw: bool = False,
     ) -> tuple[Any, dict[str, str]]:
         """Shared GET machinery: ETag cache, token when authenticated,
-        retry/back-off. Returns (parsed body, persisted headers)."""
-        url = f"{self._settings.esi_base_url}{path}"
+        retry/back-off. Returns (parsed body, persisted headers). A path
+        starting with http(s):// is fetched at its absolute URL (the
+        band's one non-ESI source, fuzzwork's lpstore) and keys the
+        cache under that full URL; `raw` returns the body as text
+        (CSV) instead of parsed JSON — unparseable-body validation
+        only applies to the JSON form."""
+        url = (
+            path
+            if path.startswith(("http://", "https://"))
+            else f"{self._settings.esi_base_url}{path}"
+        )
         key = make_key(owner_id, path, params)
 
         cached = await self._cache.get(key)
         if cached is not None and self._cache.is_fresh(cached):
             # Fresh window: the server's Expires header says newer data is
             # not available. Re-requesting would circumvent ESI's caching.
-            return json.loads(cached.body), stored_headers(cached)
+            return (
+                cached.body if raw else json.loads(cached.body),
+                stored_headers(cached),
+            )
 
         token = await self.ensure_access_token(character) if character else None
         etag = cached.etag if cached is not None else None
@@ -297,16 +325,21 @@ class ESIClient:
                 # sent zero-length 200s on two contract-items requests,
                 # 2026-12-01) must never poison the cache — a stored
                 # empty body re-raises on every fresh-window hit. Treat
-                # it as transient and retry with backoff.
-                try:
-                    body = response.json()
-                except ValueError as exc:
-                    if attempt == MAX_ATTEMPTS - 1:
-                        raise ESIError(
-                            f"ESI returned an unparseable body for {path}"
-                        ) from exc
-                    await self._clock.sleep(self._backoff_delay(attempt))
-                    continue
+                # it as transient and retry with backoff. Raw (CSV)
+                # fetches skip the validation — their emptiness guard
+                # is the caller's (the LP sync refuses an empty dump).
+                if raw:
+                    body = response.text
+                else:
+                    try:
+                        body = response.json()
+                    except ValueError as exc:
+                        if attempt == MAX_ATTEMPTS - 1:
+                            raise ESIError(
+                                f"ESI returned an unparseable body for {path}"
+                            ) from exc
+                        await self._clock.sleep(self._backoff_delay(attempt))
+                        continue
                 headers = filter_persisted(response.headers)
                 await self._cache.store(
                     key,

@@ -1,18 +1,23 @@
-"""LP acquisition + roster eligibility surfaces (M6 PR 9): the curated
-LP_OFFERS pin read through character_loyalty — the "BPCs — LP front"
-gating flavor on an LP-sourced, unowned target blueprint, the LP
-acquisition table (offer-store rows sufficient / short, wrong-currency
-rows visible but unusable) on the fresh planner page and the plan
-detail, and the roster's assignment-eligibility line. The loyalty sync
-itself is tests/test_loyalty_sync.py; these are the read surfaces it
-feeds."""
+"""LP acquisition + roster eligibility surfaces (M6 PR 9, on M15's
+synced offer catalog): the lp_offers tables read through
+character_loyalty — the "BPCs — LP front" gating flavor on an
+LP-sourced, unowned target blueprint, the LP acquisition table
+(offer-store rows sufficient / short, wrong-currency rows visible but
+unusable) on the fresh planner page and the plan detail, and the
+roster's assignment-eligibility line. The loyalty sync itself is
+tests/test_loyalty_sync.py; the offer sync is tests/test_lp_offers_sync.py."""
 
 from urllib.parse import parse_qs, urlparse
 
 import respx
 
-from app.models import CharacterLoyalty, UniverseCorporation
-from app.plans import LPOffer
+from app.models import (
+    CharacterLoyalty,
+    LpOffer,
+    LpOfferRequirement,
+    UniverseCorporation,
+    UniverseType,
+)
 from tests.conftest import mock_roster_metadata, token_response
 from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import (  # noqa: F401  (fixture)
@@ -37,21 +42,36 @@ WRONG_STORE = 8000
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 
 
-def _pin_test_offers(monkeypatch):
-    """Point the curated pin at the fixture's unowned blueprint with the
-    TFI store's variant shape: a 10-pack and a single."""
-    monkeypatch.setattr(
-        "app.plans.LP_OFFERS",
-        (
-            LPOffer(
-                STORE, ASSEMBLY_BP, "10-pack", 200_000, 200_000_000,
-                ((12345, "Test Package", 8),), 10,
+async def _seed_test_offers(db):
+    """Seed the synced offer catalog with the fixture's unowned
+    blueprint in the TFI store's variant shape — a 10-pack with an
+    item requirement and a single (the curated pin's DB-seeded
+    replacement; the requirement's name rides the universe cache)."""
+    db.add_all(
+        [
+            LpOffer(
+                offer_id=1,
+                corporation_id=STORE,
+                type_id=ASSEMBLY_BP,
+                quantity=10,
+                lp_cost=200_000,
+                ak_cost=0,
+                isk_cost=200_000_000,
             ),
-            LPOffer(
-                STORE, ASSEMBLY_BP, "Single", 100_000, 20_000_000, (), 1,
+            LpOffer(
+                offer_id=2,
+                corporation_id=STORE,
+                type_id=ASSEMBLY_BP,
+                quantity=1,
+                lp_cost=100_000,
+                ak_cost=0,
+                isk_cost=20_000_000,
             ),
-        ),
+            LpOfferRequirement(offer_id=1, type_id=12345, quantity=8),
+            UniverseType(type_id=12345, name="Test Package"),
+        ]
     )
+    await db.commit()
 
 
 async def _seed_loyalty(db, *rows: tuple[int, int, int]):
@@ -110,7 +130,7 @@ def _mock_roster_esi():
 
 
 @respx.mock
-async def test_fresh_plan_lp_gating_and_table(client, chain_db, monkeypatch):  # noqa: F811
+async def test_fresh_plan_lp_gating_and_table(client, chain_db):  # noqa: F811
     """An LP-sourced target with nothing owned gates with the currency
     flavor, and the acquisition table tells the LP story: the pooled
     balance at the offer store with its per-character breakdown, the
@@ -119,7 +139,7 @@ async def test_fresh_plan_lp_gating_and_table(client, chain_db, monkeypatch):  #
     offer is not an actionable path (the owner review call; they
     return when there is a balance story worth showing)."""
     await _login(client)
-    _pin_test_offers(monkeypatch)
+    await _seed_test_offers(chain_db)
     await _seed_loyalty(
         chain_db,
         (MAIN, STORE, 150_000),
@@ -163,12 +183,12 @@ async def test_fresh_plan_without_offers_keeps_plain_gating(client, chain_db):  
 
 
 @respx.mock
-async def test_plan_detail_lp_table_tracks_shortfall(client, chain_db, monkeypatch):  # noqa: F811
+async def test_plan_detail_lp_table_tracks_shortfall(client, chain_db):  # noqa: F811
     """The detail page's table renders from live loyalty for the PINNED
     participants: the pooled balance short against the best variant's
     cost reads as 'short N LP'."""
     await _login(client)
-    _pin_test_offers(monkeypatch)
+    await _seed_test_offers(chain_db)
     await _seed_loyalty(chain_db, (MAIN, STORE, 150_000))
 
     plan_id = await _export(client, ASSEMBLY)

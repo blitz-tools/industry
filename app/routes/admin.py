@@ -56,6 +56,7 @@ from ..esi.telemetry import (
 from ..esi.world import (
     KIND_COST_INDICES,
     KIND_HISTORY,
+    KIND_LP_OFFERS,
     KIND_MARKET_PRICES,
     KIND_ORDERS,
     KIND_PUBLIC_CONTRACTS,
@@ -77,6 +78,7 @@ from ..models import (
     Contract,
     CostIndex,
     DataSync,
+    LpOffer,
     MarketHistory,
     MarketOrder,
     MarketPrice,
@@ -212,6 +214,10 @@ _SYNC_FAMILIES = {
         "label": "History",
         "source": "/markets/{region_id}/history/ · per type, append-only daily",
     },
+    KIND_LP_OFFERS: {
+        "label": "LP store offers",
+        "source": "fuzzwork lpstore · not ESI, no rate-limit budget",
+    },
 }
 
 # The live families' row-count tables (the status page's count column).
@@ -221,6 +227,7 @@ _SYNC_TABLES = {
     KIND_PUBLIC_CONTRACTS: Contract,
     KIND_ORDERS: MarketOrder,
     KIND_HISTORY: MarketHistory,
+    KIND_LP_OFFERS: LpOffer,
 }
 
 # The band's unlanded public families (M15): listed as pending rows so
@@ -228,13 +235,7 @@ _SYNC_TABLES = {
 # Each kind moves to app/esi/world.py when its family lands. Owner
 # direction 2026-11-30: observability is admin-level — the pending rows
 # and the hub-expansion gate render here, not on the Markets page.
-_PENDING_FAMILIES = (
-    (
-        "lp-offers",
-        "LP store offers",
-        "fuzzwork lpstore dataset · not ESI, no rate-limit budget",
-    ),
-)
+_PENDING_FAMILIES = ()
 
 # Character and corporation kinds (the sync_runs dataset's other
 # sections): label + source for the per-owner rows.

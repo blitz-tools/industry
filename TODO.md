@@ -102,6 +102,60 @@ now carries the platform track and smaller items only.
 
 ## Platform / administration
 
+### Deployment upgrade procedure — the schema-migration gate + runbook
+
+(researched 2026-12-01, after the dev deployment hit the code-vs-schema
+race four times in one session; deferred by owner direction — capture
+now, build when this item is picked up)
+
+**The problem**: the app must never serve code that's ahead of the
+database schema. In dev, the bind-mount auto-reloads working-tree code
+(including unmerged branches) while `industry.db` migrates only on the
+manual `podman exec industry_dev_1 alembic upgrade head` — so branch
+checkouts with migrations produce a window of Internal Server Errors
+and per-family tick errors until the migration runs. In a hosted
+deployment the same class is a botched release ordering. Until this
+item lands, the operational awareness stands: **run the migration
+promptly after code with a migration lands on the dev deployment, and
+expect transient 500s/tick errors in the gap** (self-healing once
+migrated — a container restart converges the startup tick).
+
+**The researched design** (two layers):
+
+1. **Startup schema gate** (code): at lifespan startup, compare the
+   DB's `alembic_version` against the code's migration head (alembic's
+   `ScriptDirectory` API). Dev (`DEV_AUTO_RELOAD`): set a pending flag;
+   a middleware renders an explicit 503 naming the exact fix command;
+   all sync loops (world/assets/plans) refuse to tick while pending;
+   every reload re-checks. Production: **exit non-zero** at startup
+   with a clear log line — deploy tooling sees a failed step, not a
+   sick app. Recommendation recorded: the dev gate is a **banner, not
+   auto-migration** — auto-apply would execute mid-edit, unreviewed
+   migration files from the working tree.
+2. **Release upgrade runbook** (docs): **stop → backup
+   (`sqlite3 industry.db ".backup …"`) → migrate against the stopped
+   app (no serving traffic, no concurrent ticks — the SQLite
+   "database is locked" class is exactly this overlap) → start (the
+   gate verifies schema == head, fail-loud) → verify (health check +
+   canary page), with rollback = previous image + restored backup,
+   tested once deliberately.** Standing migration discipline for
+   release safety (expand-contract): a release's migrations only ADD
+   schema (new tables, nullable-ize, new indexes); drops/renames wait
+   a release after the code stops using them — keeps the previous
+   release's code runnable against the new schema during the rollback
+   window (migrations 0015–0019 already follow this shape). CI's
+   "Lint, test & migrations" job is the pre-merge pre-flight and
+   stays. Known limitation to record: SQLite single-writer means a
+   release is a controlled seconds-long outage; the procedure shape
+   carries to Postgres if hosted scale-out ever demands it.
+
+**Deliverables when picked up**: the gate PR (lifespan check +
+middleware + loop gating + tests), `docs/development/upgrades.md`
+(the runbook), and an operational-rules section covering this
+session's lessons (never run ad-hoc sync/migration processes
+concurrent with the app; ticks are resumable by design; container
+restart = startup-tick convergence).
+
 ### Observability — central page, storage, tracing
 
 (direction 2026-11-22, from the M15 sync-panel design)

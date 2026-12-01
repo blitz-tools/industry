@@ -27,12 +27,22 @@ from collections.abc import Callable
 from datetime import datetime
 
 # Fixed slot order (validated on var(--panel) #232526 with the
-# dataviz six-checks script, 2026-12-01: all checks pass; the worst
-# adjacent pair's tritan separation sits in the legal-with-secondary-
-# encoding band, covered by the legend + tooltip + table view). The
-# brand's cyan/yellow/pink/green/purple stepped into the dark-mode
+# dataviz six-checks script, 2026-12-01: all checks pass in the
+# default adjacent-pairs mode; the worst adjacent pair's tritan
+# separation sits in the legal-with-secondary-encoding band, covered
+# by the legend + tooltip + table view — the same coverage carries
+# the known non-adjacent weaknesses, green↔gold and the sixth slot's
+# teal↔cyan). The brand's cyan/yellow/pink/green/purple plus a teal
+# sixth (no sixth brand hue exists) stepped into the dark-mode
 # lightness band — the raw tokens sit above the band and glow as marks.
-SERIES_HUES = ("#1f99b0", "#a8942a", "#cf5d8a", "#55821c", "#8268ca")
+SERIES_HUES = (
+    "#1f99b0",
+    "#a8942a",
+    "#cf5d8a",
+    "#55821c",
+    "#8268ca",
+    "#23967e",
+)
 # The --muted token: sparklines are trend, not identity (de-emphasis).
 DE_EMPHASIS = "#7e8e91"
 # The --cyan token: sparkline end dots (a small saturated accent).

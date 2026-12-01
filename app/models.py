@@ -806,6 +806,42 @@ class BuildPlanJob(Base, TimestampMixin):
     job_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class LpOffer(Base, TimestampMixin):
+    """One loyalty-store offer, verbatim from the fuzzwork lpstore
+    dataset's lpOffers.csv (M15's LP family — outside the ESI rate
+    budget). Keyed by the dataset's offerID, which joins the
+    requirements; `quantity` is BPCs (or units) per offer — runs per
+    LP BPC stay pinned at 1 in the consuming surfaces (the dataset
+    lacks run counts). Snapshot-replaced wholesale on every sync."""
+
+    __tablename__ = "lp_offers"
+    __table_args__ = (Index("ix_lp_offers_type", "type_id"),)
+
+    offer_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    corporation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # The offered item (a blueprint type for the BPC offers the
+    # planner consumes).
+    type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quantity: Mapped[int] = mapped_column(nullable=False)
+    lp_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # The dataset's third cost column, verbatim — nonzero on some
+    # rows, semantics unrecorded (interpretation is query-layer).
+    ak_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    isk_cost: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class LpOfferRequirement(Base, TimestampMixin):
+    """One loyalty-store offer's item requirement, verbatim from the
+    fuzzwork lpstore dataset's lpOfferRequirements.csv. No FK to
+    lp_offers — both are one dump's mirror, replaced together."""
+
+    __tablename__ = "lp_offer_requirements"
+
+    offer_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    quantity: Mapped[int] = mapped_column(nullable=False)
+
+
 class AssetName(Base, TimestampMixin):
     """A custom item name from ESI's assets/names endpoint (M6's
     container bucketing): the in-game label on a station container or
