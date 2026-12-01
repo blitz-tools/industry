@@ -98,8 +98,8 @@
     <h2>Market hubs</h2>
     <p class="card-sub">The synced market sources (the market manager's
     registry) — the input set the market-data families consume. The
-    contracts, orders, and history families' per-hub rows and last
-    run; structure markets join when their family lands.</p>
+    contracts, orders, and history families' per-hub rows and last run,
+    plus the scoped structure-markets rows.</p>
 
     <table class="asset-table">
       <thead>
@@ -123,7 +123,7 @@
               {% elif hub.enabled %}<span class="badge owned">enabled</span>
               {% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
           <td class="muted">{% if hub.kind != 'region' %}—{% elif hub.enabled %}{{ '{:,}'.format(hub_contract_counts.get(hub.region_id, 0)) }} contract{{ 's' if hub_contract_counts.get(hub.region_id, 0) != 1 }} · {{ format_age(hub_contracts_last) if hub_contracts_last else 'never run' }}{% else %}not scanned{% endif %}</td>
-          <td class="muted">{% if hub.kind != 'region' %}—{% elif hub.enabled %}{{ '{:,}'.format(hub_order_counts.get(hub.region_id, 0)) }} order{{ 's' if hub_order_counts.get(hub.region_id, 0) != 1 }} · {{ '{:,}'.format(hub_history_types.get(hub.region_id, 0)) }} type{{ 's' if hub_history_types.get(hub.region_id, 0) != 1 }} history · {{ format_age(hub_market_data_last) if hub_market_data_last else 'never run' }}{% else %}not scanned{% endif %}</td>
+          <td class="muted">{% if hub.kind == 'structure' %}{% if hub.enabled %}{{ '{:,}'.format(hub_structure_counts.get(hub.location_id, 0)) }} order{{ 's' if hub_structure_counts.get(hub.location_id, 0) != 1 }} · {{ format_age(hub_structure_last.get(hub.location_id)) if hub_structure_last.get(hub.location_id) else 'never run' }}{% else %}not scanned{% endif %}{% elif hub.enabled %}{{ '{:,}'.format(hub_order_counts.get(hub.region_id, 0)) }} order{{ 's' if hub_order_counts.get(hub.region_id, 0) != 1 }} · {{ '{:,}'.format(hub_history_types.get(hub.region_id, 0)) }} type{{ 's' if hub_history_types.get(hub.region_id, 0) != 1 }} history · {{ format_age(hub_market_data_last) if hub_market_data_last else 'never run' }}{% else %}not scanned{% endif %}</td>
         </tr>
         {% else %}
         <tr><td colspan="6" class="muted">No market hubs registered.</td></tr>
@@ -260,6 +260,54 @@
               <td class="muted">{{ format_age(row.last_attempt) }}</td>
               <td>{% if row.fresh %}<span class="badge owned">fresh</span>
                 {% else %}<span class="badge missing">stale</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% if structure_groups %}
+<div class="card">
+  <div class="card-body">
+    <h2>Structure markets</h2>
+    <p class="card-sub">The world-state band's one character-scoped source
+    (M15), recorded per structure hub — the scope-holding character is the
+    fetcher, and a structure nobody can access parks with a slow retry.</p>
+
+    {% for group in structure_groups %}
+    <details class="corp-row obs-owner" data-owner="{{ group.owner_ref }}" open>
+      <summary>
+        <span class="corp-name">{{ group.owner }}</span>
+        <span class="corp-count">{{ group.count }} kind{{ 's' if group.count != 1 }}</span>
+        <span class="job-status {{ group.chip[0] }}">{{ group.chip[1] }}</span>
+        <span class="muted">last attempt {{ format_age(group.last_attempt) }}</span>
+      </summary>
+      <div class="roster-rows">
+        <table class="asset-table">
+          <thead>
+            <tr>
+              <th>Kind</th>
+              <th>Status</th>
+              <th class="num">Duration</th>
+              <th>Last attempt</th>
+              <th>Freshness</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in group.rows %}
+            <tr>
+              <td class="type-name">{{ row.label }} <span class="muted">· {{ row.source }}</span></td>
+              <td><span class="job-status {{ row.chip[0] }}">{{ row.chip[1] }}</span>
+              {% if row.detail %}<div class="muted">{{ row.detail }}</div>{% endif %}</td>
+              <td class="num muted">{{ format_duration(row.duration_ms / 1000) if row.duration_ms is not none else '—' }}</td>
+              <td class="muted">{{ format_age(row.last_attempt) }}</td>
+              <td>{% if row.fresh %}<span class="badge owned">fresh</span>
+              {% else %}<span class="badge missing">stale</span>{% endif %}</td>
             </tr>
             {% endfor %}
           </tbody>

@@ -554,19 +554,25 @@ class ContractItem(Base, TimestampMixin):
 
 class MarketOrder(Base, TimestampMixin):
     """One live market order, verbatim from ESI's
-    /markets/{region_id}/orders/ payload (M15's orders family).
-    Snapshot-replaced per region on every sync. No `expires` column —
-    ESI sends `duration` (days) and `issued`, and expiry is their sum:
-    derived in query layers, never stored (the mirror philosophy)."""
+    /markets/{region_id}/orders/ payload (M15's orders family) or its
+    character-scoped /markets/structures/{structure_id}/ twin (the
+    structure-markets family — those rows carry region_id NULL and the
+    structure's location_id; ESI order ids are game-global, so one
+    table holds both sources and the sell-side selector reads the
+    enabled set regardless of source). Snapshot-replaced per region /
+    per structure on every sync. No `expires` column — ESI sends
+    `duration` (days) and `issued`, and expiry is their sum: derived
+    in query layers, never stored (the mirror philosophy)."""
 
     __tablename__ = "market_orders"
     __table_args__ = (
         Index("ix_market_orders_region", "region_id"),
         Index("ix_market_orders_type", "type_id"),
+        Index("ix_market_orders_location", "location_id"),
     )
 
     order_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    region_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    region_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     system_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     location_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
