@@ -1,10 +1,11 @@
 """ORM models."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    Date,
     DateTime,
     Float,
     ForeignKey,
@@ -549,6 +550,77 @@ class ContractItem(Base, TimestampMixin):
     runs: Mapped[int | None] = mapped_column(nullable=True)
     material_efficiency: Mapped[int | None] = mapped_column(nullable=True)
     time_efficiency: Mapped[int | None] = mapped_column(nullable=True)
+
+
+class MarketOrder(Base, TimestampMixin):
+    """One live market order, verbatim from ESI's
+    /markets/{region_id}/orders/ payload (M15's orders family).
+    Snapshot-replaced per region on every sync. No `expires` column —
+    ESI sends `duration` (days) and `issued`, and expiry is their sum:
+    derived in query layers, never stored (the mirror philosophy)."""
+
+    __tablename__ = "market_orders"
+    __table_args__ = (
+        Index("ix_market_orders_region", "region_id"),
+        Index("ix_market_orders_type", "type_id"),
+    )
+
+    order_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    region_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    system_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    location_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    is_buy_order: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    volume_remain: Mapped[int] = mapped_column(nullable=False)
+    volume_total: Mapped[int] = mapped_column(nullable=False)
+    min_volume: Mapped[int] = mapped_column(nullable=False)
+    # ESI's own range enum ("region", "station", "solarsystem", "1".."40").
+    range: Mapped[str] = mapped_column(String(16), nullable=False)
+    issued: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    # Days; expires = issued + duration (query-layer derivation).
+    duration: Mapped[int] = mapped_column(nullable=False)
+
+
+class MarketHistory(Base, TimestampMixin):
+    """One region × type × day candle, verbatim from ESI's
+    /markets/{region_id}/history/ payload (M15's history family).
+    Append-only: rows insert-if-absent on the (region, type, date)
+    key and are never rewritten or pruned by sync — windowing is a
+    query-layer concern, never a sync-shape decision."""
+
+    __tablename__ = "market_history"
+    __table_args__ = (
+        Index("ix_market_history_region_type", "region_id", "type_id"),
+    )
+
+    region_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    date: Mapped[date] = mapped_column(Date(), primary_key=True)
+    average: Mapped[float] = mapped_column(Float, nullable=False)
+    highest: Mapped[float] = mapped_column(Float, nullable=False)
+    lowest: Mapped[float] = mapped_column(Float, nullable=False)
+    order_count: Mapped[int] = mapped_column(nullable=False)
+    # Daily traded volume: exceeds int32 on high-volume types
+    # (live 2026-12-01: The Forge Tritanium at 6.4B/day).
+    volume: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class MarketHistorySync(Base, TimestampMixin):
+    """One region × type's history-fetch marker (the history family's
+    batch scheduler state): synced_at advances on every fetch so the
+    daily batch walks the whole traded set without stopped types
+    crowding out active ones (a data-derived newest-date schedule
+    would degenerate that way — stopped types never clear their need).
+    Sync machinery like sync_runs, not consumer data."""
+
+    __tablename__ = "market_history_syncs"
+
+    region_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(), nullable=False, default=utc_now
+    )
 
 
 class BuildPlan(Base, TimestampMixin):

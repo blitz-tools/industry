@@ -70,25 +70,19 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M7+ | Not started (M7 folded into M5; M8–M14, M16+ per the order of operations) |
-| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section — remaining families: regional orders/history, player-structure markets, LP store offers |
+| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section — remaining families: player-structure markets, LP store offers |
 
 **Pick up at**: **M15 — the remaining sync families** (the
-public-contracts family landed 2026-12-01 on branch
-m15-public-contracts with the M6-deferred fallbacks riding along —
-completion-plan items 1, 2, and the first family of 3 are done). The
-families follow in an order the accumulating headroom data supports —
-regional orders/history needs NEW world.py scaffolding beyond what
-contracts brought (per-family cadence tuned conservatively against
-the rate-limit panel, snapshot-replace orders, append-only history),
-and it reads the enabled hub set through
-app.markets.enabled_regions (the reader-side seed ensure means no
-family remembers to seed). Completion-plan items 3–5 stand: consuming
-surfaces land with their owning milestones (the contract-match
-fallbacks were the one recorded exception, landed with contracts);
-the LP store offers family swaps M6's curated `LP_OFFERS` pin for the
-synced table; `esi-markets.structure_markets.v1` is already in
-`.env.example` (the player-market rows render the scope-needed state
-until a rostered character re-auths holding it). M9 follows the band,
+public-contracts family landed 2026-12-01 with the M6-deferred
+fallbacks riding along; the orders & history family landed the same
+day — completion-plan items 1, 2, and two of item 3's three families
+are done). The remaining families: player-structure markets (the
+band's one character-scoped source — rides the esi/assets.py
+per-kind scope-gating/park pattern under a character owner, gated by
+`structure_scope_held` in app/markets.py; all 8 roster characters
+hold the scope; may fold small) and the LP store offers family (the
+fuzzwork dataset, outside the ESI rate budget — swaps M6's curated
+`LP_OFFERS` pin for the synced table). M9 follows the band,
 with M8 paralleling; the asset_names companion (container custom
 names, ESIClient.post) is TODO'd as M6's one loose end — note
 ESIClient now has a POST path (post_public, the region catalog's bulk
@@ -1191,15 +1185,30 @@ framework.*
   (global adjusted/average) into `market_prices`.
 - **Regional market orders & history** (folded in 2026-11-19 when the
   market-data region policy resolved the parked region choice — the
-  band's heaviest slice): sync `/markets/{region_id}/orders/` and
-  `/markets/{region_id}/history/` for the synced hub set, full daily
-  history retained append-only. The regional order book is the
-  heaviest family in the app — large payloads, continuous churn,
-  frequent full 200s even under ETag revalidation — so this slice
-  lands last, at a deliberately conservative cadence tuned against
-  the rate-limit panel, and **the rollout is staged: The Forge alone
-  first** — one region may already brush the limits, and measured
-  headroom gates each expansion.
+  band's heaviest slice; **landed 2026-12-01**): sync
+  `/markets/{region_id}/orders/` and `/markets/{region_id}/history/`
+  for the synced hub set, full daily history retained append-only.
+  The regional order book is the heaviest family in the app — large
+  payloads, continuous churn, frequent full 200s even under ETag
+  revalidation — so it runs at a deliberately conservative cadence
+  tuned against the rate-limit panel, and **the rollout is staged:
+  The Forge alone first** — measured headroom gates each expansion.
+  **Landed shape (live-verified 2026-12-01)**: The Forge's book is
+  ~418 pages × 1,000 rows on the `market-order` rate group at
+  12000/15m (a full sweep ≈ 7% of one window — the conservative
+  cadence, 6h to start, is a churn/storage throttle, not a rate
+  safety valve); pages stream and convert to insert tuples as they
+  land; orders carry no `expires` field (ESI sends duration + issued;
+  expiry is derived in query layers) so the schema sketch's `expires`
+  column became `duration`; history is per region × type (up to ~14
+  months of daily candles, daily volume exceeding int32 on
+  high-volume types), append-only on the (region, type, date) key,
+  fetched in bounded batches (750 due types per pass, oldest marker
+  first) scheduled by the `market_history_syncs` marker rows — a
+  data-derived newest-date schedule would let stopped types crowd out
+  active ones. Per-family cadence is the tick's schedule check
+  against each kind's `data_syncs.synced_at`; the admin Sync-now
+  button forces all families.
 - **Player-structure markets** (the band's one character-scoped
   source): sync `/markets/structures/{structure_id}/` for structures
   on the hub list that the roster can access — the motivating case

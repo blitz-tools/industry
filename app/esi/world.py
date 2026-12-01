@@ -17,10 +17,9 @@ snapshots M4's install-cost math consumes:
   average missing on ~2,000) — consumers degrade, never crash. Not
   paginated.
 
-The remaining heavier families (regional orders/history, LP store
-offers, player-structure markets) land with the rest of the band; they
-bring cadence semantics these full-snapshot families don't need. The
-contracts family has landed (live-verified endpoints, 2026-12-01):
+The remaining heavier families (LP store offers, player-structure
+markets) land with the rest of the band. Landed so far
+(live-verified endpoints, 2026-12-01):
 
 - public contracts: /contracts/public/{region_id}/ → contracts over the
   enabled hub set (app.markets.enabled_regions), then
@@ -32,6 +31,26 @@ contracts family has landed (live-verified endpoints, 2026-12-01):
   per-row idempotent (not snapshot-replace): a mid-pass failure leaves
   a consistent partial refresh, and the items-once marker
   (contracts.items_fetched) only flips after the items rows land.
+- orders & history — the band's heaviest family (The Forge's order
+  book is ~418 pages × 1,000 rows on the 12000/15m market-order rate
+  group, so a full sweep is ~7% of one window):
+  - orders: /markets/{region_id}/orders/ → market_orders,
+    snapshot-replaced per region. Pages stream through
+    iter_public_paginated and convert to insert tuples as they land —
+    the full book is never held as JSON. No `expires` column: ESI
+    sends duration + issued, expiry is their sum (query-layer).
+  - history: /markets/{region_id}/history/?type_id= → market_history,
+    append-only (insert-if-absent on region × type × date, NEVER
+    pruned by sync — windowing is a query-layer concern). Fetched in
+    bounded batches over the region's traded types (the orders
+    snapshot's set), scheduled by the market_history_syncs markers so
+    stopped types can't crowd out active ones.
+
+Per-family cadence: the tick consults FAMILY_CADENCE_MINUTES against
+each kind's data_syncs.synced_at and skips families not yet due —
+orders runs deliberately conservative (its cost is payload and the
+row rewrite, not rate limits); history rides every tick with its
+batches doing the pacing.
 
 Both fetches go through the ETag-cached public client, and the snapshot
 replace (delete + insert) is deliberately the LAST write —
@@ -45,15 +64,26 @@ fail any other way.
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, insert, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings
 from ..db import utc_now
 from ..markets import enabled_regions
-from ..models import Contract, ContractItem, CostIndex, DataSync, MarketPrice
+from ..models import (
+    Contract,
+    ContractItem,
+    CostIndex,
+    DataSync,
+    MarketHistory,
+    MarketHistorySync,
+    MarketOrder,
+    MarketPrice,
+)
 from .assets import SyncOutcome, _parse_esi_datetime
 from .client import ESIClient, ESIStatusError
 from .telemetry import (
@@ -69,6 +99,8 @@ logger = logging.getLogger(__name__)
 KIND_COST_INDICES = "cost-indices"
 KIND_MARKET_PRICES = "market-prices"
 KIND_PUBLIC_CONTRACTS = "public-contracts"
+KIND_ORDERS = "orders"
+KIND_HISTORY = "history"
 
 # The candidate pre-filter before any items call: contract type
 # item_exchange plus a tight volume band. A BPC contract is ≈ 0.1 m³
@@ -77,6 +109,45 @@ KIND_PUBLIC_CONTRACTS = "public-contracts"
 # module-bundle contracts while covering every BPC pack shape. No price
 # filtering — below-market BPCs are finds, not noise.
 CONTRACT_CANDIDATE_MAX_VOLUME = 1.0
+
+# Per-family cadence (minutes between runs), checked by the tick
+# against each kind's data_syncs.synced_at. None = every tick. The
+# light families and contracts revalidate on ETags (near-free passes);
+# orders is deliberately conservative — the heaviest payload and row
+# rewrite in the app, tuned against the rate-limit panel (live
+# 2026-12-01: a full The Forge sweep is ~7% of one 12000/15m window,
+# so this is a churn/storage throttle, not a rate safety valve).
+ORDERS_CADENCE_MINUTES = 360
+
+# The history family's batch shape: every pass fetches at most this
+# many due types per region (oldest marker first, never-synced ahead
+# of everything), and a type is due again after this long — so the
+# full traded set (~17k types in The Forge) cycles roughly daily at
+# the hourly tick.
+HISTORY_BATCH_TYPES = 750
+HISTORY_TYPE_DUE = timedelta(hours=20)
+
+FAMILY_CADENCE_MINUTES: dict[str, int | None] = {
+    KIND_COST_INDICES: None,
+    KIND_MARKET_PRICES: None,
+    KIND_PUBLIC_CONTRACTS: None,
+    KIND_ORDERS: ORDERS_CADENCE_MINUTES,
+    # History rides every tick: the batch bound is its pacing.
+    KIND_HISTORY: None,
+}
+
+
+async def _family_due(db: AsyncSession, kind: str) -> bool:
+    """Whether a family's cadence has elapsed since its last recorded
+    run (never-run families are due). The admin Sync-now button
+    bypasses this via the tick's force flag."""
+    cadence = FAMILY_CADENCE_MINUTES.get(kind)
+    if not cadence:
+        return True
+    sync = await db.get(DataSync, (kind, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID))
+    if sync is None:
+        return True
+    return utc_now() - sync.synced_at >= timedelta(minutes=cadence)
 
 PUBLIC_OWNER_TYPE = "public"
 PUBLIC_OWNER_ID = 0
@@ -364,24 +435,190 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
     return await _sync_public_kind(db, kind=KIND_PUBLIC_CONTRACTS, fetch=fetch)
 
 
+def _order_row(region_id: int, row: dict[str, Any]) -> dict[str, Any]:
+    """One order as a market_orders insert, verbatim — no `expires`:
+    ESI sends duration + issued and expiry is their sum (query-layer
+    derivation, the mirror philosophy)."""
+    return {
+        "order_id": row["order_id"],
+        "region_id": region_id,
+        "type_id": row["type_id"],
+        "system_id": row["system_id"],
+        "location_id": row["location_id"],
+        "is_buy_order": row["is_buy_order"],
+        "price": float(row["price"]),
+        "volume_remain": row["volume_remain"],
+        "volume_total": row["volume_total"],
+        "min_volume": row["min_volume"],
+        "range": row["range"],
+        "issued": _parse_esi_datetime(row["issued"]),
+        "duration": row["duration"],
+    }
+
+
+async def sync_market_orders(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
+    """The orders family: the regional order book, snapshot-replaced
+    per enabled region. Pages stream and convert to insert tuples as
+    they land (the ~418k-row book is never held as JSON); the replace
+    — delete the region, insert the new set — stays strictly after the
+    region's fetch, so a failed pass leaves the previous book intact
+    per the light-family ordering rule."""
+
+    async def fetch() -> int:
+        regions = sorted(await enabled_regions(db))
+        total = 0
+        for region_id in regions:
+            values: list[dict[str, Any]] = []
+            async for page in esi.iter_public_paginated(
+                f"/markets/{region_id}/orders/"
+            ):
+                values.extend(_order_row(region_id, row) for row in page)
+            await db.execute(
+                delete(MarketOrder).where(MarketOrder.region_id == region_id)
+            )
+            for start in range(0, len(values), 1000):
+                await db.execute(
+                    insert(MarketOrder), values[start : start + 1000]
+                )
+            total += len(values)
+        # Regions that left the enabled set drop entirely.
+        if regions:
+            await db.execute(
+                delete(MarketOrder).where(
+                    MarketOrder.region_id.not_in(regions)
+                )
+            )
+        else:
+            await db.execute(delete(MarketOrder))
+        return total
+
+    return await _sync_public_kind(db, kind=KIND_ORDERS, fetch=fetch)
+
+
+async def sync_market_history(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
+    """The history family: append-only daily candles, fetched in
+    bounded batches over each region's traded types (the orders
+    snapshot's set — run after orders in the tick). Rows
+    insert-if-absent on (region, type, date) and are never rewritten;
+    the marker rows advance on every fetch so a stopped type can't
+    crowd out active ones from the batch. A region with no orders
+    snapshot yet contributes nothing (ok, zero)."""
+
+    async def fetch() -> int:
+        now = utc_now()
+        appended = 0
+        for region_id in sorted(await enabled_regions(db)):
+            traded = set(
+                (
+                    await db.execute(
+                        select(MarketOrder.type_id)
+                        .where(MarketOrder.region_id == region_id)
+                        .distinct()
+                    )
+                ).scalars()
+            )
+            if not traded:
+                continue
+            markers = dict(
+                (
+                    await db.execute(
+                        select(
+                            MarketHistorySync.type_id,
+                            MarketHistorySync.synced_at,
+                        ).where(MarketHistorySync.region_id == region_id)
+                    )
+                ).all()
+            )
+            due = [
+                type_id
+                for type_id in traded
+                if type_id not in markers
+                or now - markers[type_id] >= HISTORY_TYPE_DUE
+            ]
+            # Never-synced types first, then oldest marker.
+            due.sort(key=lambda type_id: markers.get(type_id, datetime.min))
+            for type_id in due[:HISTORY_BATCH_TYPES]:
+                try:
+                    rows = await esi.get_public(
+                        f"/markets/{region_id}/history/",
+                        params={"type_id": type_id},
+                    )
+                except ESIStatusError as exc:
+                    if exc.status_code != 404:
+                        raise
+                    # No history for this type in this region — an
+                    # answer, not an outage (live 2026-12-01: unpublished
+                    # types, the "Expired … Booster" items, carry live
+                    # orders but no market history). Insert nothing,
+                    # mark the type, and keep the batch moving.
+                    rows = []
+                values = [
+                    {
+                        "region_id": region_id,
+                        "type_id": type_id,
+                        "date": date.fromisoformat(row["date"]),
+                        "average": row["average"],
+                        "highest": row["highest"],
+                        "lowest": row["lowest"],
+                        "order_count": row["order_count"],
+                        "volume": row["volume"],
+                    }
+                    for row in rows
+                ]
+                if values:
+                    result = await db.execute(
+                        sqlite_insert(MarketHistory)
+                        .on_conflict_do_nothing()
+                        .values(values)
+                    )
+                    appended += result.rowcount or 0
+                marker = await db.get(MarketHistorySync, (region_id, type_id))
+                if marker is None:
+                    db.add(
+                        MarketHistorySync(
+                            region_id=region_id, type_id=type_id, synced_at=now
+                        )
+                    )
+                else:
+                    marker.synced_at = now
+        return appended
+
+    return await _sync_public_kind(db, kind=KIND_HISTORY, fetch=fetch)
+
+
+# The tick's family walk, in order: history reads the orders snapshot's
+# traded set, so it runs after orders.
+_TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = (
+    (KIND_COST_INDICES, sync_cost_indices),
+    (KIND_MARKET_PRICES, sync_market_prices),
+    (KIND_PUBLIC_CONTRACTS, sync_public_contracts),
+    (KIND_ORDERS, sync_market_orders),
+    (KIND_HISTORY, sync_market_history),
+)
+
+
 async def world_sync_tick(
     session_factory: async_sessionmaker[AsyncSession],
     http: Any,
     settings: Settings,
+    *,
+    force: bool = False,
 ) -> None:
     """One public-sync pass with its own session. Never raises: the loop
     must survive ESI outages. Deliberately NOT part of sync_tick (the
     character-sync pass) — that tick early-returns on an empty roster,
-    and public data must sync regardless."""
+    and public data must sync regardless. Families whose cadence hasn't
+    elapsed are skipped, except under `force` (the admin Sync-now
+    button — ETags make an early revalidation cheap)."""
     try:
         async with session_factory() as db:
             esi = ESIClient(http, settings, db)
             async with _sync_lock:
-                outcomes = [
-                    await sync_cost_indices(db, esi),
-                    await sync_market_prices(db, esi),
-                    await sync_public_contracts(db, esi),
-                ]
+                outcomes = []
+                for kind, sync in _TICK_FAMILIES:
+                    if not force and not await _family_due(db, kind):
+                        continue
+                    outcomes.append(await sync(db, esi))
             for outcome in outcomes:
                 if outcome.status == "error":
                     logger.warning(
