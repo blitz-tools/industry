@@ -39,6 +39,10 @@
   </div>
 </div>
 
+{% if market_label %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">Sell-side market: <b>{{ market_label }}</b> — the estimated sell price and the profit readout against it land with the market panel (M10).</p>
+{% endif %}
+
 <!-- Reverse chain -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Reverse chain</h2>
 <p class="meta-line" style="margin: 0 0 0.75rem;">The full chain from raw terminators to the target, resolved at the selected facilities and blueprints — runs and quantities are computed per node (ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target). Purchase⇄Build marking and the active-plan states land with M6.</p>

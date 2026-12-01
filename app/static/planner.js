@@ -230,6 +230,9 @@ window.initPlannerPage = () => {
   // default drops the URL param (absence-means-default keeps links
   // honest); anything else serializes the override. Selection applies
   // immediately — one option per activity, no multi-step to batch.
+  // The Sell-side market selector rides the same binding: a
+  // .facility-drop with data-activity="mkt" and hub options — one
+  // option, absence-means-default, identical mechanics.
   document.querySelectorAll(".facility-drop").forEach((drop) => {
     const trigger = drop.querySelector(".drop-chip");
     const panel = drop.querySelector(".drop-panel");

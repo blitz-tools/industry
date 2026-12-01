@@ -231,6 +231,51 @@ async def structure_scope_held(db: AsyncSession) -> bool:
     return any(MARKETS_SCOPE in scopes.split() for scopes in characters)
 
 
+# The liquidity-reference default (SEED_HUBS[0]): price lookups default
+# to The Forge per the recorded market-data region policy.
+FORGE_REGION_ID = 10000002
+
+
+def hub_label(row: HubRow) -> str:
+    """One hub's selector label: "The Forge — Jita" for seeded trade
+    hubs (region name + hub system), the bare name for custom regions
+    (no hub system), name + system for player markets."""
+    if row.kind == KIND_REGION:
+        if row.hub_system:
+            return f"{row.name} — {row.hub_system}"
+        return row.name
+    if row.system_name:
+        return f"{row.name} · {row.system_name}"
+    return row.name
+
+
+async def market_state(
+    db: AsyncSession, params
+) -> tuple[list[HubRow], HubRow | None, HubRow | None]:
+    """The planner's sell-side market selector state: every ENABLED hub
+    (the manager's enabled set — the registry→selector pattern,
+    facilities' twin), the chosen hub, and the default for serializing
+    only real overrides. `mkt` semantics match the facility selectors:
+    absent = the default, and an id that isn't an enabled hub falls
+    back to the default rather than erroring. The default is The Forge
+    when enabled (the liquidity reference), else the first enabled hub
+    in registry order; nothing enabled means no selector and no
+    market context (a disabled-everything registry is a real state —
+    the staged rollout's owner toggle). The estimated sell price and
+    profit readout that consume the choice are M10's panel."""
+    rows = [row for row in await hub_rows(db) if row.enabled]
+    default = next(
+        (row for row in rows if row.region_id == FORGE_REGION_ID),
+        rows[0] if rows else None,
+    )
+    chosen = default
+    raw = str(params.get("mkt", "") or "").strip()
+    if raw.isdigit():
+        wanted = int(raw)
+        chosen = next((row for row in rows if row.id == wanted), default)
+    return rows, chosen, default
+
+
 # --- Suggestions (the add form's type-aheads) -----------------------------------
 
 

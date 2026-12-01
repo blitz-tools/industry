@@ -15,6 +15,7 @@ from sqlalchemy import delete
 from ..db import utc_now
 from ..deps import DbDep, is_authenticated
 from ..industry import owned_blueprints_for_types
+from ..markets import market_state
 from ..models import BuildPlan, BuildPlanJob
 from ..planner import chain_plan
 from ..plans import (
@@ -241,6 +242,7 @@ async def plans_export(request: Request, db: DbDep):
 
     participants, _registrations, chosen, defaults = await planner_state(db, form)
     material_sources = parse_material_sources(form)
+    _market_hubs, market_chosen, market_default = await market_state(db, form)
 
     resolved = await chain_plan(
         db,
@@ -266,6 +268,7 @@ async def plans_export(request: Request, db: DbDep):
         source_query=state_qs(
             target, qty, participants, chosen, defaults, me, te,
             material_sources=material_sources,
+            market=market_chosen, market_default=market_default,
         ),
         sources=material_sources,
         me_override=me,

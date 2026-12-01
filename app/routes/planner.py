@@ -23,6 +23,12 @@ serializes this same state. Param semantics, chosen once:
 - `manufacturing` / `copying` / `invention` / `reactions` — facility
   registration ids; absent means the registry default (with copying
   falling back to invention's), so a registry edit re-resolves too.
+- `mkt` — the sell-side market hub id (the Sell-side market selector);
+  absent means the default (The Forge when enabled, else the first
+  enabled hub). The estimated sell price and profit readout that
+  consume it are M10's market panel — the selector is the input half
+  (the recorded registry→selector pattern; the manager's enabled set
+  is what lists).
 - `all` (plan page) — the acquisition table's show-all toggle; absent
   means the gaps-only default.
 - `from_plan` (plan page) — the Re-run fork context: the plan id a
@@ -50,6 +56,7 @@ from ..industry import (
     search_catalog,
     type_names,
 )
+from ..markets import hub_label, market_state
 from ..models import Character, UniverseCorporation, UniverseLocation
 from ..planner import (
     ChainPlan,
@@ -378,10 +385,9 @@ async def planner_page(
     from_plan: str = "",
 ):
     """The planner entry: search + target + participants + facilities +
-    the full-chain requirement tiers (blueprints, intermediates by
-    phase, raw terminators by category) + the owned-copies overlay.
-    The sell-side market selector is omitted until M15's market manager
-    exists (settled scope). `from_plan` is the Re-run fork context —
+    the sell-side market selector + the full-chain requirement tiers
+    (blueprints, intermediates by phase, raw terminators by category) +
+    the owned-copies overlay. `from_plan` is the Re-run fork context —
     carried into Calculate so a save from the visit supersedes that
     plan."""
     if not is_authenticated(request):
@@ -414,6 +420,9 @@ async def planner_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
+    market_hubs, market_chosen, market_default = await market_state(
+        db, request.query_params
+    )
 
     # The target: an invalid id bounces to the bare planner (search
     # only offers catalog products, so this is a stale or hand-built
@@ -435,7 +444,7 @@ async def planner_page(
 
     state_query = state_qs(
         target, qty, participants, chosen, defaults, me, te, owned,
-        material_sources,
+        material_sources, market=market_chosen, market_default=market_default,
     )
     labeled_sources = await _labeled_sources(db, plan)
     # The Tier-1 peek: per missing blueprint, the synced contract
@@ -489,6 +498,15 @@ async def planner_page(
             "registrations": registrations,
             "chosen": chosen,
             "defaults": defaults,
+            "market_hubs": [
+                {"id": hub.id, "label": hub_label(hub)} for hub in market_hubs
+            ],
+            "market_chosen": (
+                {"id": market_chosen.id, "label": hub_label(market_chosen)}
+                if market_chosen
+                else None
+            ),
+            "market_default_id": market_default.id if market_default else "",
             "activities": ACTIVITIES,
             "activity_labels": ACTIVITY_LABELS,
             "structure_types": STRUCTURE_TYPES,
@@ -554,6 +572,9 @@ async def planner_plan_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
+    _market_hubs, market_chosen, market_default = await market_state(
+        db, request.query_params
+    )
 
     plan = await chain_plan(
         db,
@@ -571,6 +592,7 @@ async def planner_plan_page(
     state_query = state_qs(
         target, qty, participants, chosen, defaults, me, te,
         material_sources=material_sources,
+        market=market_chosen, market_default=market_default,
     )
     # The fork context rides every link (the acquisition toggle, the
     # back-to-planner link, Calculate's round trips) so a save from a
@@ -625,6 +647,7 @@ async def planner_plan_page(
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,
             "qty": qty,
+            "market_label": hub_label(market_chosen) if market_chosen else None,
             "material_sources": material_sources,
             "source_groups": _source_groups(labeled_sources),
             "stock_lines": _stock_lines(plan, labeled_sources),
@@ -635,6 +658,7 @@ async def planner_plan_page(
             "export_pairs": state_pairs(
                 target, qty, participants, chosen, defaults, me, te,
                 material_sources=material_sources,
+                market=market_chosen, market_default=market_default,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,
