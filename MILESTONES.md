@@ -1233,8 +1233,13 @@ framework.*
   error-limit budget); rows land in `market_orders` with region_id
   NULL (ESI order ids are game-global, so one table holds both the
   regional and structure sources — migration 0017 made region_id
-  nullable); a hub that disables or leaves the registry drops
-  entirely, the region prune's twin.
+  nullable; the structures route also omits system_id — live-verified
+  from the first Keepstar sync's ETag-cached pages, 2026-12-01 — so
+  structure rows carry NULL there too, migration 0018, and the
+  structure's system is derivable via universe_locations; a
+  payload-shape bug in the row conversion records as that structure's
+  error, never a dead tick); a hub that disables or leaves the
+  registry drops entirely, the region prune's twin.
 - **Observability** (pulled forward from the platform later-track,
   lands with the band): the admin sync-status view plus ESI
   rate-limit and error-budget monitoring — per-group window usage

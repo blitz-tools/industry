@@ -29,12 +29,13 @@ CONTRACTS_URL = "https://esi.test/latest/contracts/public/10000002/"
 STRUCTURE = 1_000_000_000_001
 STRUCTURE_URL = f"https://esi.test/latest/markets/structures/{STRUCTURE}/"
 
-# The structures route returns the regional order shape (no region).
+# The structures route returns the regional order shape minus region
+# and system_id (live-verified from the ETag-cached Keepstar pages,
+# 2026-12-01).
 STRUCTURE_ORDERS = [
     {
         "order_id": 101,
         "type_id": 34,
-        "system_id": 30002510,
         "location_id": STRUCTURE,
         "is_buy_order": False,
         "price": 3.5,
@@ -48,7 +49,6 @@ STRUCTURE_ORDERS = [
     {
         "order_id": 102,
         "type_id": 35,
-        "system_id": 30002510,
         "location_id": STRUCTURE,
         "is_buy_order": True,
         "price": 3.0,
@@ -119,10 +119,13 @@ async def test_cold_pull_lands_structure_orders(app, db_session):
         for row in (await db_session.execute(select(MarketOrder))).scalars()
     }
     assert set(rows) == {101, 102}
-    # Structure rows: region NULL, keyed on the structure's location.
+    # Structure rows: region and system NULL (the structures route
+    # carries neither), keyed on the structure's location.
     assert rows[101].region_id is None
+    assert rows[101].system_id is None
     assert rows[101].location_id == STRUCTURE
     assert rows[101].range == "station"
+    assert rows[101].duration == 30
     sync = await _sync_row(db_session)
     assert sync is not None and sync.status == "ok"
 
@@ -218,6 +221,24 @@ async def test_404_records_error(app, db_session):
     outcomes = await sync_structure_markets(db_session, _make_esi(app, db_session))
     assert outcomes[0].status == "error"
     assert "404" in (outcomes[0].detail or "")
+
+
+@respx.mock
+async def test_payload_shape_bug_records_structures_error(app, db_session):
+    """A row-conversion failure (live 2026-12-01: the structures route
+    omits system_id, KeyError) records as this structure's error —
+    never a dead tick."""
+    await _structure_hub(db_session)
+    db_session.add(_holder(1234, name="Test Pilot", main=True))
+    await db_session.commit()
+    _structure_route(json=[{"order_id": 101}])  # no location_id
+
+    outcomes = await sync_structure_markets(db_session, _make_esi(app, db_session))
+
+    assert outcomes[0].status == "error"
+    assert "KeyError" in (outcomes[0].detail or "")
+    sync = await _sync_row(db_session)
+    assert sync is not None and sync.status == "error"
 
 
 @respx.mock
