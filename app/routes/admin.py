@@ -59,16 +59,24 @@ from ..esi.world import (
     KIND_MARKET_PRICES,
     KIND_ORDERS,
     KIND_PUBLIC_CONTRACTS,
+    KIND_STRUCTURE_MARKETS,
+    OWNER_STRUCTURE,
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
     public_sync_rows,
     world_sync_tick,
 )
-from ..markets import MARKETS_SCOPE, hub_rows, structure_scope_held
+from ..markets import (
+    KIND_STRUCTURE,
+    MARKETS_SCOPE,
+    hub_rows,
+    structure_scope_held,
+)
 from ..models import (
     Character,
     Contract,
     CostIndex,
+    DataSync,
     MarketHistory,
     MarketOrder,
     MarketPrice,
@@ -239,6 +247,7 @@ _KIND_META = {
     KIND_CORP_ASSETS: ("Assets", "/corporations/{id}/assets/"),
     KIND_CORP_BLUEPRINTS: ("Blueprints", "/corporations/{id}/blueprints/"),
     KIND_CORP_JOBS: ("Jobs", "/corporations/{id}/industry/jobs/"),
+    KIND_STRUCTURE_MARKETS: ("Orders", "/markets/structures/{id}/"),
 }
 
 # Stored statuses → display chip (class, label). Storage stays verbatim
@@ -374,9 +383,20 @@ async def admin_sync_page(request: Request, db: DbDep):
         status = run.status
         if run.owner_type == OWNER_CHARACTER:
             owner = names.get(run.owner_id, f"character {run.owner_id}")
+        elif run.owner_type == OWNER_STRUCTURE:
+            owner = structure_names.get(
+                run.owner_id, f"structure {run.owner_id}"
+            )
         else:
             owner = f"corporation {run.owner_id}"
         label, source = _KIND_META.get(run.kind, (run.kind, ""))
+        # Structure rows are world-band (hourly cadence), not roster
+        # syncs — their freshness window is the world one.
+        fresh_after = (
+            world_fresh_after
+            if run.owner_type == OWNER_STRUCTURE
+            else assets_fresh_after
+        )
         return {
             "kind": run.kind,
             "label": label,
@@ -388,8 +408,7 @@ async def admin_sync_page(request: Request, db: DbDep):
             "duration_ms": run.duration_ms,
             "last_attempt": run.started_at,
             "fresh": (
-                status in _FRESH_STATUSES
-                and run.started_at >= now - assets_fresh_after
+                status in _FRESH_STATUSES and run.started_at >= now - fresh_after
             ),
         }
 
@@ -423,8 +442,15 @@ async def admin_sync_page(request: Request, db: DbDep):
             )
         return groups
 
+    # Structure-market rows name their hub (the registry's copy).
+    structure_names = {
+        hub.location_id: hub.name
+        for hub in await hub_rows(db)
+        if hub.kind == KIND_STRUCTURE and hub.location_id
+    }
     character_groups = _owner_groups(OWNER_CHARACTER)
     corp_groups = _owner_groups(OWNER_CORPORATION)
+    structure_groups = _owner_groups(OWNER_STRUCTURE)
 
     # Rate-limit headroom: the server's Remaining against the parsed max
     # (the gate number), plus the app's own trailing-window sum as a
@@ -513,6 +539,7 @@ async def admin_sync_page(request: Request, db: DbDep):
             "families": families,
             "character_groups": character_groups,
             "corp_groups": corp_groups,
+            "structure_groups": structure_groups,
             "headroom": headroom,
             # The sync band's input set, sync-side view: every market
             # hub with its enabled/scope state, plus the contracts
@@ -553,6 +580,27 @@ async def admin_sync_page(request: Request, db: DbDep):
                             MarketHistory.region_id,
                             func.count(func.distinct(MarketHistory.type_id)),
                         ).group_by(MarketHistory.region_id)
+                    )
+                ).all()
+            ),
+            # The scoped structure-markets rows (region NULL, keyed on
+            # the structure's location), with each hub's last attempt.
+            "hub_structure_counts": dict(
+                (
+                    await db.execute(
+                        select(MarketOrder.location_id, func.count()).where(
+                            MarketOrder.region_id.is_(None)
+                        ).group_by(MarketOrder.location_id)
+                    )
+                ).all()
+            ),
+            "hub_structure_last": dict(
+                (
+                    await db.execute(
+                        select(DataSync.owner_id, DataSync.synced_at).where(
+                            DataSync.kind == KIND_STRUCTURE_MARKETS,
+                            DataSync.owner_type == OWNER_STRUCTURE,
+                        )
                     )
                 ).all()
             ),

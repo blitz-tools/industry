@@ -197,6 +197,29 @@ async def enabled_regions(db: AsyncSession) -> set[int]:
     )
 
 
+async def enabled_structures(db: AsyncSession) -> list[tuple[int, str]]:
+    """The enabled structure hubs as (location_id, name) — the scoped
+    structure-markets family's input set (enabled_regions' twin). The
+    seeds are irrelevant here but ensured anyway for one shared read
+    path."""
+    await ensure_seed_hubs(db)
+    return [
+        (hub.location_id, hub.name)
+        for hub in (
+            (
+                await db.execute(
+                    select(SyncHub)
+                    .where(SyncHub.kind == KIND_STRUCTURE, SyncHub.enabled)
+                    .order_by(SyncHub.name)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if hub.location_id is not None
+    ]
+
+
 async def structure_scope_held(db: AsyncSession) -> bool:
     """Whether any tracked character holds the structure-markets scope
     (the universe-resolver's inline gating pattern — a scopeless 403

@@ -282,34 +282,40 @@ async def test_history_without_orders_is_noop(app, db_session):
 
 @respx.mock
 async def test_history_tolerates_unpublished_types(app, db_session):
-    """A traded type with no market history (live 2026-12-01:
-    unpublished "Expired … Booster" items carry live orders but 404 on
-    the history endpoint) is an answer, not an outage — no rows, the
-    marker advances, and the batch keeps moving."""
+    """A traded type with no market history (live 2026-12-01: unpublished
+    "Expired … Booster" items 404; published-but-excluded Alliance
+    Tournament backgrounds 400 "Type not tradable on market!") is an
+    answer, not an outage — no rows, the marker advances, and the batch
+    keeps moving."""
     _orders_routes(
         [
             [
                 dict(ORDERS_PAGE_ONE[0], order_id=1, type_id=34),
                 dict(ORDERS_PAGE_ONE[0], order_id=2, type_id=96547),
+                dict(ORDERS_PAGE_ONE[0], order_id=3, type_id=98522),
             ]
         ]
     )
     history_34 = _history_route(34, HISTORY_34)
     history_404 = _history_route(96547, [])
     history_404.respond(json={"error": "Type not found!"}, status_code=404)
+    history_400 = _history_route(98522, [])
+    history_400.respond(
+        json={"error": "Type not tradable on market!"}, status_code=400
+    )
     await sync_market_orders(db_session, _make_esi(app, db_session))
 
     outcome = await sync_market_history(db_session, _make_esi(app, db_session))
 
     assert outcome.status == "synced" and outcome.item_count == 2
-    assert history_34.called and history_404.called
+    assert history_34.called and history_404.called and history_400.called
     markers = {
         marker.type_id
         for marker in (
             (await db_session.execute(select(MarketHistorySync))).scalars()
         )
     }
-    assert markers == {34, 96547}  # the 404 type is marked, not stuck
+    assert markers == {34, 96547, 98522}  # both answers marked, not stuck
     rows = (
         await db_session.execute(
             select(func.count()).select_from(MarketHistory)

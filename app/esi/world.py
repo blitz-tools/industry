@@ -17,9 +17,8 @@ snapshots M4's install-cost math consumes:
   average missing on ~2,000) — consumers degrade, never crash. Not
   paginated.
 
-The remaining heavier families (LP store offers, player-structure
-markets) land with the rest of the band. Landed so far
-(live-verified endpoints, 2026-12-01):
+The remaining family (LP store offers) lands with the rest of the
+band. Landed so far (live-verified endpoints, 2026-12-01):
 
 - public contracts: /contracts/public/{region_id}/ → contracts over the
   enabled hub set (app.markets.enabled_regions), then
@@ -45,6 +44,15 @@ markets) land with the rest of the band. Landed so far
     bounded batches over the region's traded types (the orders
     snapshot's set), scheduled by the market_history_syncs markers so
     stopped types can't crowd out active ones.
+- structure markets — the band's one character-scoped source:
+  /markets/structures/{structure_id}/ per enabled structure hub,
+  under a per-structure owner (owner_type "structure", owner_id the
+  hub's location_id). Rows land in market_orders with region_id NULL
+  (ESI order ids are game-global). Only scope-holding characters are
+  tried (main first), each 403 passing to the next holder; a
+  structure nobody can access parks as an error and retries at the
+  slow STRUCTURE_PARK_RETRY_MINUTES cadence (403s burn the
+  error-limit budget, the scope-gate discipline).
 
 Per-family cadence: the tick consults FAMILY_CADENCE_MINUTES against
 each kind's data_syncs.synced_at and skips families not yet due —
@@ -73,8 +81,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings
 from ..db import utc_now
-from ..markets import enabled_regions
+from ..markets import MARKETS_SCOPE, enabled_regions, enabled_structures
 from ..models import (
+    Character,
     Contract,
     ContractItem,
     CostIndex,
@@ -85,7 +94,7 @@ from ..models import (
     MarketPrice,
 )
 from .assets import SyncOutcome, _parse_esi_datetime
-from .client import ESIClient, ESIStatusError
+from .client import ESIClient, ESIStatusError, ReauthorizationRequired
 from .telemetry import (
     elapsed_ms,
     monotonic_start,
@@ -101,6 +110,13 @@ KIND_MARKET_PRICES = "market-prices"
 KIND_PUBLIC_CONTRACTS = "public-contracts"
 KIND_ORDERS = "orders"
 KIND_HISTORY = "history"
+
+# The band's one character-scoped source (M15's structure-markets
+# family): per-structure data_syncs rows under this owner_type with
+# the hub's location_id as the owner — the per-hub last-run/rows shape
+# the Market hubs panel reads.
+KIND_STRUCTURE_MARKETS = "structure-markets"
+OWNER_STRUCTURE = "structure"
 
 # The candidate pre-filter before any items call: contract type
 # item_exchange plus a tight volume band. A BPC contract is ≈ 0.1 m³
@@ -126,6 +142,12 @@ ORDERS_CADENCE_MINUTES = 360
 # the hourly tick.
 HISTORY_BATCH_TYPES = 750
 HISTORY_TYPE_DUE = timedelta(hours=20)
+
+# A structure nobody on the roster can access (or that no longer
+# exists) parks as an error and retries at this cadence, not hourly —
+# 403/404 responses burn ESI's error-limit budget (the scope-gate
+# discipline; 5 tokens per refusal).
+STRUCTURE_PARK_RETRY_MINUTES = 360
 
 FAMILY_CADENCE_MINUTES: dict[str, int | None] = {
     KIND_COST_INDICES: None,
@@ -435,10 +457,12 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
     return await _sync_public_kind(db, kind=KIND_PUBLIC_CONTRACTS, fetch=fetch)
 
 
-def _order_row(region_id: int, row: dict[str, Any]) -> dict[str, Any]:
-    """One order as a market_orders insert, verbatim — no `expires`:
-    ESI sends duration + issued and expiry is their sum (query-layer
-    derivation, the mirror philosophy)."""
+def _order_row(region_id: int | None, row: dict[str, Any]) -> dict[str, Any]:
+    """One order as a market_orders insert, verbatim — region_id None
+    marks a structure-market row (the scoped family's rows key on the
+    structure's location_id instead); no `expires`: ESI sends duration
+    + issued and expiry is their sum (query-layer derivation, the
+    mirror philosophy)."""
     return {
         "order_id": row["order_id"],
         "region_id": region_id,
@@ -544,13 +568,16 @@ async def sync_market_history(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
                         params={"type_id": type_id},
                     )
                 except ESIStatusError as exc:
-                    if exc.status_code != 404:
+                    if exc.status_code not in (400, 404):
                         raise
                     # No history for this type in this region — an
-                    # answer, not an outage (live 2026-12-01: unpublished
-                    # types, the "Expired … Booster" items, carry live
-                    # orders but no market history). Insert nothing,
-                    # mark the type, and keep the batch moving.
+                    # answer, not an outage, in two live flavors
+                    # (2026-12-01): unpublished types ("Expired …
+                    # Booster" items) 404, and published-but-excluded
+                    # types (Alliance Tournament backgrounds, which
+                    # carry lingering orders yet 400 "Type not
+                    # tradable on market!"). Insert nothing, mark the
+                    # type, and keep the batch moving.
                     rows = []
                 values = [
                     {
@@ -586,6 +613,158 @@ async def sync_market_history(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
     return await _sync_public_kind(db, kind=KIND_HISTORY, fetch=fetch)
 
 
+async def _record_structure_sync(
+    db: AsyncSession,
+    location_id: int,
+    status: str,
+    detail: str | None = None,
+    *,
+    duration_ms: int | None = None,
+    item_count: int | None = None,
+) -> None:
+    """Upsert one structure's data_syncs row (owner_type "structure",
+    owner_id the hub's location_id) and append the sync_runs history —
+    the per-structure twin of _record_data_sync."""
+    sync = await db.get(DataSync, (KIND_STRUCTURE_MARKETS, OWNER_STRUCTURE, location_id))
+    if sync is None:
+        sync = DataSync(
+            kind=KIND_STRUCTURE_MARKETS,
+            owner_type=OWNER_STRUCTURE,
+            owner_id=location_id,
+        )
+        db.add(sync)
+    sync.status = status
+    sync.detail = detail
+    sync.synced_at = utc_now()
+    await db.commit()
+    await record_sync_run(
+        db,
+        kind=KIND_STRUCTURE_MARKETS,
+        owner_type=OWNER_STRUCTURE,
+        owner_id=location_id,
+        status=status,
+        duration_ms=duration_ms,
+        item_count=item_count,
+        detail=detail,
+    )
+
+
+async def sync_structure_markets(
+    db: AsyncSession, esi: ESIClient, *, force: bool = False
+) -> list[SyncOutcome]:
+    """The band's one character-scoped source: each enabled structure
+    hub's order book via /markets/structures/{id}/, recorded under a
+    per-structure owner. Only scope-holding characters are tried (main
+    first), each 403 passing to the next holder — a structure nobody
+    can access parks as an error and retries at the slow cadence, not
+    hourly (403s burn the error-limit budget, the scope-gate
+    discipline). Rows land in market_orders with region_id NULL; a
+    structure hub that disables or leaves the registry drops entirely
+    (the region prune's twin)."""
+    hubs = await enabled_structures(db)
+    if not hubs:
+        # No enabled structure hubs: whatever rows remain drop entirely
+        # (the region prune's twin — the delete matches nothing on a
+        # Forge-only deployment, and the region index carries it).
+        await db.execute(
+            delete(MarketOrder).where(MarketOrder.region_id.is_(None))
+        )
+        return []
+    # Scope-holding characters, the main first (its grant is the one
+    # the app manages most actively), then name order.
+    characters = (
+        (
+            await db.execute(
+                select(Character).order_by(Character.is_main.desc(), Character.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    holders = [c for c in characters if MARKETS_SCOPE in c.scopes.split()]
+    outcomes: list[SyncOutcome] = []
+    now = utc_now()
+
+    for location_id, name in hubs:
+        sync = await db.get(
+            DataSync, (KIND_STRUCTURE_MARKETS, OWNER_STRUCTURE, location_id)
+        )
+        if (
+            not force
+            and sync is not None
+            and sync.status == "error"
+            and now - sync.synced_at
+            < timedelta(minutes=STRUCTURE_PARK_RETRY_MINUTES)
+        ):
+            continue  # parked (403/404): retry slowly, not hourly
+
+        if not holders:
+            detail = f"Grant lacks {MARKETS_SCOPE}"
+            await _record_structure_sync(db, location_id, "no-scope", detail)
+            outcomes.append(SyncOutcome(location_id, name, "no-scope", detail=detail))
+            continue
+
+        start = monotonic_start()
+        orders: list[Any] | None = None
+        detail: str | None = None
+        for holder in holders:
+            try:
+                orders = await esi.get_paginated(
+                    holder, f"/markets/structures/{location_id}/"
+                )
+                break
+            except ReauthorizationRequired:
+                continue  # dead refresh token — the next holder
+            except ESIStatusError as exc:
+                if exc.status_code == 403:
+                    continue  # no access via this holder — the next
+                detail = str(exc)
+                break
+        if orders is None:
+            if detail is None:
+                detail = (
+                    f"No scope-holding character can access structure "
+                    f"{location_id}"
+                )
+            await _record_structure_sync(
+                db, location_id, "error", detail, duration_ms=elapsed_ms(start)
+            )
+            outcomes.append(SyncOutcome(location_id, name, "error", detail=detail))
+            continue
+
+        # Snapshot-replace the structure's rows, strictly after the
+        # fetch (the light-family ordering rule).
+        values = [_order_row(None, row) for row in orders]
+        await db.execute(
+            delete(MarketOrder).where(
+                MarketOrder.region_id.is_(None),
+                MarketOrder.location_id == location_id,
+            )
+        )
+        for start_at in range(0, len(values), 1000):
+            await db.execute(
+                insert(MarketOrder), values[start_at : start_at + 1000]
+            )
+        await _record_structure_sync(
+            db,
+            location_id,
+            "ok",
+            duration_ms=elapsed_ms(start),
+            item_count=len(values),
+        )
+        outcomes.append(SyncOutcome(location_id, name, "synced", item_count=len(values)))
+
+    # Structure hubs that disabled or left the registry drop entirely.
+    location_ids = [location_id for location_id, _name in hubs]
+    await db.execute(
+        delete(MarketOrder).where(
+            MarketOrder.region_id.is_(None),
+            MarketOrder.location_id.not_in(location_ids),
+        )
+    )
+    return outcomes
+
+
 # The tick's family walk, in order: history reads the orders snapshot's
 # traded set, so it runs after orders.
 _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = (
@@ -619,6 +798,10 @@ async def world_sync_tick(
                     if not force and not await _family_due(db, kind):
                         continue
                     outcomes.append(await sync(db, esi))
+                # The band's one character-scoped source rides the same
+                # tick under its own per-structure owners (the parked
+                # retry cadence inside honors force the same way).
+                outcomes.extend(await sync_structure_markets(db, esi, force=force))
             for outcome in outcomes:
                 if outcome.status == "error":
                     logger.warning(
