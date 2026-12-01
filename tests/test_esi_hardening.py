@@ -153,6 +153,49 @@ def test_parse_http_date():
 
 
 @respx.mock
+async def test_unparseable_200_retries_and_never_poisons_cache(
+    app, db_session, fake_clock
+):
+    """A 200 whose body doesn't parse (live: ESI sent zero-length 200s
+    on two contract-items requests, 2026-12-01) is transient — retried
+    with backoff, and never cached (a stored empty body would re-raise
+    on every fresh-window hit)."""
+    prices = respx.get("https://esi.test/latest/markets/prices/").mock(
+        side_effect=[
+            httpx.Response(200, content=b""),
+            httpx.Response(200, json=[{"type_id": 34, "adjusted_price": 2.7}]),
+        ]
+    )
+    esi = _make_client(app, db_session)
+
+    body = await esi.get_public("/markets/prices/")
+
+    assert body == [{"type_id": 34, "adjusted_price": 2.7}]
+    assert prices.call_count == 2  # the empty 200 was retried, not returned
+    assert fake_clock.sleeps  # backoff ran between the attempts
+    cached = (
+        await db_session.execute(select(EsiCache))
+    ).scalars().all()
+    assert len(cached) == 1
+    assert cached[0].body != ""  # only the parseable body was stored
+
+
+@respx.mock
+async def test_unparseable_200_gives_up_after_max_attempts(app, db_session):
+    respx.get("https://esi.test/latest/markets/prices/").mock(
+        return_value=httpx.Response(200, content=b"")
+    )
+    esi = _make_client(app, db_session)
+
+    with pytest.raises(ESIError, match="unparseable body"):
+        await esi.get_public("/markets/prices/")
+    cached = (
+        await db_session.execute(select(EsiCache))
+    ).scalars().all()
+    assert cached == []  # nothing poisoned the cache
+
+
+@respx.mock
 async def test_error_limit_pause_before_next_request(client, fake_clock):
     await _login(client)
     respx.get(WALLET_URL).mock(

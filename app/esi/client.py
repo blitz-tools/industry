@@ -189,17 +189,17 @@ class ESIClient:
             page += 1
         return items
 
-    async def get_public_paginated(
+    async def iter_public_paginated(
         self,
         path: str,
         *,
         params: dict[str, Any] | None = None,
-    ) -> list[Any]:
-        """GET every page of an unauthenticated paginated endpoint,
-        merged in page order — the public twin of get_paginated (X-Pages
-        walked through the cache, so fresh-window repeats iterate with
-        zero HTTP)."""
-        items: list[Any] = []
+    ):
+        """Yield each page of an unauthenticated paginated endpoint in
+        page order (X-Pages walked through the cache, so fresh-window
+        repeats iterate with zero HTTP). The streaming form for
+        endpoints whose full set is too large to hold as one merged
+        list — the orders family's ~418-page regional order book."""
         page = 1
         total_pages = 1
         while page <= total_pages:
@@ -209,13 +209,25 @@ class ESIClient:
                 owner_id=PUBLIC_OWNER_ID,
                 character=None,
             )
-            items.extend(body)
+            yield body
             if page == 1:
                 try:
                     total_pages = max(1, int(headers.get("x-pages", "1")))
                 except (TypeError, ValueError):
                     total_pages = 1
             page += 1
+
+    async def get_public_paginated(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> list[Any]:
+        """GET every page of an unauthenticated paginated endpoint,
+        merged in page order — the public twin of get_paginated."""
+        items: list[Any] = []
+        async for page in self.iter_public_paginated(path, params=params):
+            items.extend(page)
         return items
 
     async def get_wallet_balance(self, character: Character) -> float:
@@ -281,6 +293,20 @@ class ESIClient:
                 )
                 return json.loads(cached.body), headers
             if response.status_code == 200:
+                # Parse BEFORE caching: an unparseable body (live: ESI
+                # sent zero-length 200s on two contract-items requests,
+                # 2026-12-01) must never poison the cache — a stored
+                # empty body re-raises on every fresh-window hit. Treat
+                # it as transient and retry with backoff.
+                try:
+                    body = response.json()
+                except ValueError as exc:
+                    if attempt == MAX_ATTEMPTS - 1:
+                        raise ESIError(
+                            f"ESI returned an unparseable body for {path}"
+                        ) from exc
+                    await self._clock.sleep(self._backoff_delay(attempt))
+                    continue
                 headers = filter_persisted(response.headers)
                 await self._cache.store(
                     key,
@@ -293,7 +319,7 @@ class ESIClient:
                     last_modified=parse_http_date(response.headers.get("Last-Modified")),
                     headers=headers,
                 )
-                return response.json(), headers
+                return body, headers
             if (
                 response.status_code == 401
                 and character is not None

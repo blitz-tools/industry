@@ -98,8 +98,8 @@
     <h2>Market hubs</h2>
     <p class="card-sub">The synced market sources (the market manager's
     registry) — the input set the market-data families consume. The
-    contracts family's per-hub rows and last run; the orders and
-    history columns join here when those families land.</p>
+    contracts, orders, and history families' per-hub rows and last
+    run; structure markets join when their family lands.</p>
 
     <table class="asset-table">
       <thead>
@@ -109,6 +109,7 @@
           <th>Location</th>
           <th>Status</th>
           <th>Contracts</th>
+          <th>Market data</th>
         </tr>
       </thead>
       <tbody>
@@ -122,9 +123,10 @@
               {% elif hub.enabled %}<span class="badge owned">enabled</span>
               {% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
           <td class="muted">{% if hub.kind != 'region' %}—{% elif hub.enabled %}{{ '{:,}'.format(hub_contract_counts.get(hub.region_id, 0)) }} contract{{ 's' if hub_contract_counts.get(hub.region_id, 0) != 1 }} · {{ format_age(hub_contracts_last) if hub_contracts_last else 'never run' }}{% else %}not scanned{% endif %}</td>
+          <td class="muted">{% if hub.kind != 'region' %}—{% elif hub.enabled %}{{ '{:,}'.format(hub_order_counts.get(hub.region_id, 0)) }} order{{ 's' if hub_order_counts.get(hub.region_id, 0) != 1 }} · {{ '{:,}'.format(hub_history_types.get(hub.region_id, 0)) }} type{{ 's' if hub_history_types.get(hub.region_id, 0) != 1 }} history · {{ format_age(hub_market_data_last) if hub_market_data_last else 'never run' }}{% else %}not scanned{% endif %}</td>
         </tr>
         {% else %}
-        <tr><td colspan="5" class="muted">No market hubs registered.</td></tr>
+        <tr><td colspan="6" class="muted">No market hubs registered.</td></tr>
         {% endfor %}
       </tbody>
     </table>

@@ -55,7 +55,9 @@ from ..esi.telemetry import (
 )
 from ..esi.world import (
     KIND_COST_INDICES,
+    KIND_HISTORY,
     KIND_MARKET_PRICES,
+    KIND_ORDERS,
     KIND_PUBLIC_CONTRACTS,
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
@@ -63,7 +65,14 @@ from ..esi.world import (
     world_sync_tick,
 )
 from ..markets import MARKETS_SCOPE, hub_rows, structure_scope_held
-from ..models import Character, Contract, CostIndex, MarketPrice
+from ..models import (
+    Character,
+    Contract,
+    CostIndex,
+    MarketHistory,
+    MarketOrder,
+    MarketPrice,
+)
 from ..sde import (
     check_and_import,
     ensure_sde_meta,
@@ -187,6 +196,14 @@ _SYNC_FAMILIES = {
         "label": "Public contracts",
         "source": "/contracts/public/{region_id}/ · per enabled hub, items once",
     },
+    KIND_ORDERS: {
+        "label": "Orders",
+        "source": "/markets/{region_id}/orders/ · per enabled hub, snapshot-replace",
+    },
+    KIND_HISTORY: {
+        "label": "History",
+        "source": "/markets/{region_id}/history/ · per type, append-only daily",
+    },
 }
 
 # The live families' row-count tables (the status page's count column).
@@ -194,6 +211,8 @@ _SYNC_TABLES = {
     KIND_COST_INDICES: CostIndex,
     KIND_MARKET_PRICES: MarketPrice,
     KIND_PUBLIC_CONTRACTS: Contract,
+    KIND_ORDERS: MarketOrder,
+    KIND_HISTORY: MarketHistory,
 }
 
 # The band's unlanded public families (M15): listed as pending rows so
@@ -202,8 +221,6 @@ _SYNC_TABLES = {
 # direction 2026-11-30: observability is admin-level — the pending rows
 # and the hub-expansion gate render here, not on the Markets page.
 _PENDING_FAMILIES = (
-    ("orders", "Orders", "per enabled hub"),
-    ("history", "History", "per enabled hub, append-only daily"),
     (
         "lp-offers",
         "LP store offers",
@@ -519,6 +536,34 @@ async def admin_sync_page(request: Request, db: DbDep):
                 ),
                 None,
             ),
+            # The orders/history per-hub counts (the market-data column;
+            # history counts TYPES covered, one row per type per day).
+            "hub_order_counts": dict(
+                (
+                    await db.execute(
+                        select(MarketOrder.region_id, func.count())
+                        .group_by(MarketOrder.region_id)
+                    )
+                ).all()
+            ),
+            "hub_history_types": dict(
+                (
+                    await db.execute(
+                        select(
+                            MarketHistory.region_id,
+                            func.count(func.distinct(MarketHistory.type_id)),
+                        ).group_by(MarketHistory.region_id)
+                    )
+                ).all()
+            ),
+            "hub_market_data_last": next(
+                (
+                    row["last_attempt"]
+                    for row in families
+                    if row["kind"] in (KIND_ORDERS, KIND_HISTORY)
+                ),
+                None,
+            ),
             "market_scope_held": await structure_scope_held(db),
             "markets_scope": MARKETS_SCOPE,
             "error_limit": error_limit,
@@ -540,15 +585,19 @@ async def admin_sync_page(request: Request, db: DbDep):
 
 @router.post("/admin/sync/run")
 async def admin_sync_run(request: Request):
-    """Sync now: one public-sync pass in the background (both families,
-    same engine as the loop — ETags make an early revalidation cheap)."""
+    """Sync now: one public-sync pass in the background (every family,
+    same engine as the loop, cadence checks bypassed — ETags make an
+    early revalidation cheap)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     app = request.app
 
     async def run() -> None:
         await world_sync_tick(
-            app.state.session_factory, app.state.http, app.state.settings
+            app.state.session_factory,
+            app.state.http,
+            app.state.settings,
+            force=True,
         )
 
     app.state.world_sync_task = asyncio.create_task(run())
