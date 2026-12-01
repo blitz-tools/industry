@@ -80,15 +80,6 @@ Groundwork that already exists and applies broadly:
   states that **all required skills are already held** — the
   eligibility check the planner's skill gate already computes, surfaced
   per blueprint.
-- **Ancient Relics acquisition sources** (owner note, M5 review
-  2026-11-24): the acquisition table's "Acquire via" column pins each
-  terminator category to its in-game mechanic; the relic category
-  (and the salvage families) currently read "Market" via the fallback.
-  Investigate their real sourcing (wormhole site drops, sleeper
-  relic sites, contract markets) against M15's synced data and
-  community documentation, then extend `_RAW_ACQUIRE` in
-  `app/routes/planner.py` — relics enter the planner through M8's
-  invention overlay, so the pin can land with that milestone.
 
 *(Documentation site landed 2026-11-17: mkdocs-material under `docs/`,
 deployed to GitHub Pages by the `Docs` workflow; README links to the

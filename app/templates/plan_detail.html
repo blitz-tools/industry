@@ -188,7 +188,7 @@
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Required blueprints</h2>
 {% set owned = nodes | selectattr('has_original') | list | length %}
 {% set with_blueprints = nodes | rejectattr('has_original') | selectattr('bpc_pool_runs') | list | length %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">{% if owned + with_blueprints == nodes | length %}<span style="color: var(--green);">✓ {{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract (the contract scan is M15).{% endif %}</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">{% if owned + with_blueprints == nodes | length %}<span style="color: var(--green);">✓ {{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
 {% set exceptions = nodes | rejectattr('has_original') | list %}
 {% if exceptions %}
@@ -200,10 +200,11 @@
       <th>Status</th>
       <th>Best owned</th>
       <th>Location</th>
+      <th>Contracts</th>
     </tr>
   </thead>
   <tbody>
-    <tr class="group-row"><td colspan="5">Exceptions — no original in the pool</td></tr>
+    <tr class="group-row"><td colspan="6">Exceptions — no original in the pool</td></tr>
     {% for node in exceptions %}
     <tr>
       <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
@@ -211,6 +212,7 @@
       <td>{% if node.bpc_pool_runs %}<span class="badge owned">Owned · BPC only</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
       <td class="muted">{% if node.bpc_pool_runs %}{{ '{:,}'.format(node.bpc_pool_runs) }} BPC runs{% if node.bpc_pool_runs < node.runs %} — short of the {{ '{:,}'.format(node.runs) }}-run need by {{ '{:,}'.format(node.runs - node.bpc_pool_runs) }}{% endif %}{% else %}—{% endif %}</td>
       <td class="muted">{{ node.blueprint_location_name or '—' }}</td>
+      <td class="muted">{% if node.bpc_pool_runs %}—{% else %}{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>

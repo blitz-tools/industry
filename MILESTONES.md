@@ -70,19 +70,22 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M7+ | Not started (M7 folded into M5; M8–M14, M16+ per the order of operations) |
-| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped) — remaining families: public contracts, regional orders/history, player-structure markets, LP store offers |
+| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section — remaining families: regional orders/history, player-structure markets, LP store offers |
 
-**Pick up at**: **M15 — the remaining sync families** (sync_hubs +
-the market manager landed 2026-11-30 on branch m15-sync-hubs, pending
-review — completion-plan items 1 and 2 are done). The families follow
-in an order the accumulating headroom data supports — the heavier ones
-(public contracts, regional orders/history) need NEW world.py
-scaffolding (pruning, items-once, append-only history), not the
-full-snapshot kind the two light families use, and they read the
-enabled hub set through app.markets.enabled_regions (the reader-side
-seed ensure means no family remembers to seed). Completion-plan items
-3–5 stand: consuming surfaces land with their owning milestones; the
-LP store offers family swaps M6's curated `LP_OFFERS` pin for the
+**Pick up at**: **M15 — the remaining sync families** (the
+public-contracts family landed 2026-12-01 on branch
+m15-public-contracts with the M6-deferred fallbacks riding along —
+completion-plan items 1, 2, and the first family of 3 are done). The
+families follow in an order the accumulating headroom data supports —
+regional orders/history needs NEW world.py scaffolding beyond what
+contracts brought (per-family cadence tuned conservatively against
+the rate-limit panel, snapshot-replace orders, append-only history),
+and it reads the enabled hub set through
+app.markets.enabled_regions (the reader-side seed ensure means no
+family remembers to seed). Completion-plan items 3–5 stand: consuming
+surfaces land with their owning milestones (the contract-match
+fallbacks were the one recorded exception, landed with contracts);
+the LP store offers family swaps M6's curated `LP_OFFERS` pin for the
 synced table; `esi-markets.structure_markets.v1` is already in
 `.env.example` (the player-market rows render the scope-needed state
 until a rostered character re-auths holding it). M9 follows the band,
@@ -1145,8 +1148,9 @@ framework.*
   the other sync kinds.
 - **Cost indices** (moved from M3): sync public `/industry/systems/`
   into `cost_indices` — the M4 install-cost input.
-- **Public contracts** (the original M15 scope). The plan-time
-  contract-availability window cannot hit ESI live — the
+- **Public contracts** (the original M15 scope; **landed 2026-12-01**,
+  with the M6-deferred contract-match fallbacks riding along). The
+  plan-time contract-availability window cannot hit ESI live — the
   public-contracts endpoint is per-region by construction with no
   item-level search (the listing carries no contents — verified live
   2026-11-18), so a live scan is a cold sweep of every listing plus
@@ -1157,17 +1161,27 @@ framework.*
     staged rollout starts with The Forge alone, the five-hub set as
     the expansion target; an all-region sweep remains possible but is
     not the default. Region stays display metadata on planner
-    results, never a filter.
+    results, never a filter. **Live-verified at landing (2026-12-01)**:
+    the listing is paginated (X-Pages; The Forge ≈ 35 pages × 1,000
+    rows) and carries **no status field** — it returns a region's open
+    contracts only, so the schema sketch's `status` column became
+    presence-based semantics: presence is the outstanding signal,
+    listing absence prunes (the "update contract status"
+    revalidation), and `date_expired` is query-layer metadata.
   - Candidate pre-filter before any items call: contract type
     `item_exchange` plus the tight volume band (a BPC contract is
-    ≈ 0.1 m³). No price filtering — below-market BPCs are finds, not
-    noise.
+    ≈ 0.1 m³; live-measured: a single BPC is 0.01 m³, so the landed
+    band is ≤ 1.0 m³, covering every BPC pack shape while skipping
+    hauling and module bundles). No price filtering — below-market
+    BPCs are finds, not noise.
   - Items fetch once per candidate: item-exchange contents are
     immutable once issued, so `/contracts/public/items/{contract_id}/`
     runs a single time per contract into `contract_items` — carrying
     `is_blueprint_copy`, `runs`, `material_efficiency`,
-    `time_efficiency`, the fields the BPC selection bias consumes.
-    Later listing revalidations only update contract status.
+    `time_efficiency`, the fields the BPC selection bias consumes
+    (live-verified: lines key on `record_id`, so same-type multiples
+    stay separate rows, and carry `is_included` — a line requested in
+    exchange is part of the contents and breaks an exact match).
     Expired/finished contracts prune so the tables describe the live
     market.
 - **Global market prices** (moved from M10): cached `/markets/prices/`
@@ -1742,8 +1756,11 @@ reality over time.*
 - **Folded scope (2026-11-22 triage — the five accumulated items,
   resolved)**: station-container plan bucketing (**v1** — feasible,
   zero data-layer change, core to concurrent plans);
-  contract-match fallbacks in acquisition (**v1** — M15's contracts
-  soak by then); per-character assignment eligibility, Roster-side
+  contract-match fallbacks in acquisition (**landed 2026-12-01 with
+  M15's contracts family** — the Tier-1 peek, the plan-time
+  availability windows on the calculated plan and the draft detail,
+  and the exact-contents matching rules against the synced tables);
+  per-character assignment eligibility, Roster-side
   flag (**v1** — participants depend on it); the multibuy export
   (**v1** — small, self-contained, M16's upstream); the LP
   acquisition node (**split** — currency balances + offer variants

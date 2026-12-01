@@ -17,9 +17,21 @@ snapshots M4's install-cost math consumes:
   average missing on ~2,000) — consumers degrade, never crash. Not
   paginated.
 
-The heavier families (public contracts, regional orders/history, LP
-store offers, player-structure markets) land with M15 proper; they bring
-pruning semantics these full-snapshot families don't need.
+The remaining heavier families (regional orders/history, LP store
+offers, player-structure markets) land with the rest of the band; they
+bring cadence semantics these full-snapshot families don't need. The
+contracts family has landed (live-verified endpoints, 2026-12-01):
+
+- public contracts: /contracts/public/{region_id}/ → contracts over the
+  enabled hub set (app.markets.enabled_regions), then
+  /contracts/public/items/{contract_id}/ → contract_items ONCE per
+  candidate (contents are immutable once issued). The listing is
+  paginated (X-Pages; The Forge is ~35 pages × 1,000 rows) and carries
+  NO status field — it returns a region's open contracts only, so
+  presence is the outstanding signal and absence prunes. Upserts are
+  per-row idempotent (not snapshot-replace): a mid-pass failure leaves
+  a consistent partial refresh, and the items-once marker
+  (contracts.items_fetched) only flips after the items rows land.
 
 Both fetches go through the ETag-cached public client, and the snapshot
 replace (delete + insert) is deliberately the LAST write —
@@ -35,14 +47,15 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings
 from ..db import utc_now
-from ..models import CostIndex, DataSync, MarketPrice
-from .assets import SyncOutcome
-from .client import ESIClient, ESIError
+from ..markets import enabled_regions
+from ..models import Contract, ContractItem, CostIndex, DataSync, MarketPrice
+from .assets import SyncOutcome, _parse_esi_datetime
+from .client import ESIClient, ESIError, ESIStatusError
 from .telemetry import (
     elapsed_ms,
     monotonic_start,
@@ -55,6 +68,15 @@ logger = logging.getLogger(__name__)
 # data_syncs kinds for the public families (owner_type "public", owner 0).
 KIND_COST_INDICES = "cost-indices"
 KIND_MARKET_PRICES = "market-prices"
+KIND_PUBLIC_CONTRACTS = "public-contracts"
+
+# The candidate pre-filter before any items call: contract type
+# item_exchange plus a tight volume band. A BPC contract is ≈ 0.1 m³
+# (live-measured 2026-12-01: a single BPC is 0.01 m³, the recorded
+# ten-pack Charon contract 0.1 m³), so the band skips hauling and
+# module-bundle contracts while covering every BPC pack shape. No price
+# filtering — below-market BPCs are finds, not noise.
+CONTRACT_CANDIDATE_MAX_VOLUME = 1.0
 
 PUBLIC_OWNER_TYPE = "public"
 PUBLIC_OWNER_ID = 0
@@ -177,6 +199,166 @@ async def sync_market_prices(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
     return await _sync_public_kind(db, kind=KIND_MARKET_PRICES, fetch=fetch)
 
 
+def _contract_row(region_id: int, row: dict[str, Any]) -> dict[str, Any]:
+    """One listing row as a contracts insert, verbatim (the mirror
+    philosophy: interpretation is the query layer's job)."""
+    return {
+        "contract_id": row["contract_id"],
+        "region_id": region_id,
+        "type": row["type"],
+        "volume": float(row["volume"]),
+        "price": float(row["price"]),
+        "issuer_id": row["issuer_id"],
+        "date_issued": _parse_esi_datetime(row["date_issued"]),
+        "date_expired": _parse_esi_datetime(row["date_expired"]),
+    }
+
+
+def _item_row(contract_id: int, line: dict[str, Any]) -> ContractItem:
+    """One contents line as a contract_items row, verbatim — the BPC
+    facts (runs/ME/TE) arrive only on blueprint-copy lines and stay
+    null otherwise."""
+    return ContractItem(
+        record_id=line["record_id"],
+        contract_id=contract_id,
+        type_id=line["type_id"],
+        quantity=line["quantity"],
+        is_blueprint_copy=line["is_blueprint_copy"],
+        is_included=line["is_included"],
+        runs=line.get("runs"),
+        material_efficiency=line.get("material_efficiency"),
+        time_efficiency=line.get("time_efficiency"),
+    )
+
+
+async def _upsert_region_contracts(
+    db: AsyncSession, region_id: int, listings: list[dict[str, Any]]
+) -> None:
+    """One region's listing pass: upsert every row (only the mutable
+    cells — an issuer can reprice an outstanding contract), then drop
+    the region's contracts that left the listing (finished/expired —
+    presence is the outstanding signal; the listing carries no status
+    field). Deletes are chunked: a listing sweep is ~35k ids."""
+    existing = {
+        contract.contract_id: contract
+        for contract in (
+            await db.execute(
+                select(Contract).where(Contract.region_id == region_id)
+            )
+        ).scalars()
+    }
+    seen: set[int] = set()
+    pending: list[dict[str, Any]] = []
+    for row in listings:
+        contract_id = row["contract_id"]
+        seen.add(contract_id)
+        contract = existing.get(contract_id)
+        if contract is not None:
+            # Mutable cells only, and only when they moved — unchanged
+            # rows stay clean so the steady-state pass writes nothing.
+            new_price = float(row["price"])
+            new_expired = _parse_esi_datetime(row["date_expired"])
+            if (
+                contract.price != new_price
+                or contract.date_expired != new_expired
+            ):
+                contract.price = new_price
+                contract.date_expired = new_expired
+            continue
+        pending.append(_contract_row(region_id, row))
+    for start in range(0, len(pending), 1000):
+        await db.execute(insert(Contract), pending[start : start + 1000])
+    vanished = sorted(set(existing) - seen)
+    for start in range(0, len(vanished), 500):
+        await db.execute(
+            delete(Contract).where(
+                Contract.contract_id.in_(vanished[start : start + 500])
+            )
+        )
+
+
+async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
+    """The contracts family: per-region listing sync over the enabled
+    hub set, items fetched ONCE per candidate into contract_items, and
+    absence-based pruning so the tables describe the live market. Cold
+    sweeps pay the items calls once (ETag-cached thereafter); later
+    passes revalidate the listing and only fetch new candidates."""
+
+    async def fetch() -> int:
+        regions = sorted(await enabled_regions(db))
+        for region_id in regions:
+            listings = await esi.get_public_paginated(
+                f"/contracts/public/{region_id}/"
+            )
+            await _upsert_region_contracts(db, region_id, listings)
+
+        # Regions that left the enabled set drop entirely (their data
+        # would never revalidate); with no enabled hub the table empties.
+        # The enabled set is a handful of regions — one statement.
+        if regions:
+            await db.execute(
+                delete(Contract).where(Contract.region_id.not_in(regions))
+            )
+        else:
+            await db.execute(delete(Contract))
+
+        # Items-once: candidates are item_exchange contracts inside the
+        # volume band that have never been fetched. Contents are
+        # immutable once issued, so this list only ever holds new
+        # contracts and stragglers from a failed pass. A 404 means the
+        # contract vanished mid-sweep — flag it fetched and let the next
+        # listing pass prune it, rather than failing the family.
+        candidates = (
+            (
+                await db.execute(
+                    select(Contract).where(
+                        Contract.type == "item_exchange",
+                        Contract.volume <= CONTRACT_CANDIDATE_MAX_VOLUME,
+                        Contract.items_fetched.is_(False),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for contract in candidates:
+            try:
+                lines = await esi.get_public(
+                    f"/contracts/public/items/{contract.contract_id}/"
+                )
+            except ESIStatusError as exc:
+                if exc.status_code == 404:
+                    contract.items_fetched = True
+                    continue
+                raise
+            # Delete-then-insert keeps a refetch idempotent (a prior
+            # pass may have landed rows without flipping the marker).
+            await db.execute(
+                delete(ContractItem).where(
+                    ContractItem.contract_id == contract.contract_id
+                )
+            )
+            db.add_all(
+                _item_row(contract.contract_id, line) for line in lines
+            )
+            contract.items_fetched = True
+
+        # Orphaned contents rows (contract pruned above) drop with
+        # their contract — the tables describe the live market.
+        await db.execute(
+            delete(ContractItem).where(
+                ContractItem.contract_id.not_in(
+                    select(Contract.contract_id)
+                )
+            )
+        )
+        return (
+            await db.execute(select(func.count()).select_from(Contract))
+        ).scalar_one()
+
+    return await _sync_public_kind(db, kind=KIND_PUBLIC_CONTRACTS, fetch=fetch)
+
+
 async def world_sync_tick(
     session_factory: async_sessionmaker[AsyncSession],
     http: Any,
@@ -193,6 +375,7 @@ async def world_sync_tick(
                 outcomes = [
                     await sync_cost_indices(db, esi),
                     await sync_market_prices(db, esi),
+                    await sync_public_contracts(db, esi),
                 ]
             for outcome in outcomes:
                 if outcome.status == "error":
