@@ -22,6 +22,7 @@ from .routes import (
     auth,
     character,
     corp,
+    markets,
     planner,
     plans,
     structures,
@@ -99,6 +100,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(corp.router)
     app.include_router(admin.router)
     app.include_router(structures.router)
+    app.include_router(markets.router)
     app.include_router(planner.router)
     app.include_router(plans.router)
     if settings.dev_auto_reload:

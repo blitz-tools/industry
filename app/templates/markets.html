@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}soliton — markets{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Markets</h1>
+  <div class="actions">
+    {% if not show_form %}<a class="button primary" href="/markets?form=add#market-form">Add market</a>{% endif %}
+  </div>
+</div>
+<p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
+  The synced market list and its world-state band — the planner's
+  sell-side market selector reads the enabled set, the same way the
+  facilities section reads the Structures registry. Division of record:
+  <b>industry facilities in the structure manager, markets here</b>.
+</p>
+
+{% if form_errors %}
+<div class="notify">
+  {% for error in form_errors %}
+  <p class="error">{{ error }}</p>
+  {% endfor %}
+</div>
+{% endif %}
+
+<!-- Market sources -->
+<div class="card" style="margin-top: 1.25rem;">
+  <div class="card-body">
+    <h2>Market sources</h2>
+    <p class="card-sub">The five trade hubs are included by default and each is disableable without deletion — a disabled hub stays listed and drops from the planner's market selector. Custom and player-structure markets carry full edit/delete.</p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Source</th>
+          <th>Type</th>
+          <th>Location</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr class="group-row"><td colspan="5">Trade hubs</td></tr>
+        {% for hub in region_hubs %}
+        <tr>
+          <td class="type-name"><b>{{ hub.name }}</b></td>
+          <td class="muted">trade hub</td>
+          <td class="muted">{% if hub.hub_system %}{{ hub.hub_system }} · {% endif %}region {{ hub.region_id }}</td>
+          <td>{% if hub.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
+          <td style="text-align: right; white-space: nowrap;">
+            <form method="post" action="/markets/{{ hub.id }}/toggle" class="inline-form">
+              <button class="chip-button mini" type="submit">{{ 'disable' if hub.enabled else 'enable' }}</button>
+            </form>
+            {% if not hub.is_seed %}
+            <a class="icon-button" href="/markets?hub={{ hub.id }}#market-form" aria-label="Edit" title="Edit">✎</a>
+            <form method="post" action="/markets/{{ hub.id }}/delete" class="inline-form delete-form"
+                  data-hub-name="{{ hub.name }}">
+              <button class="icon-button danger" type="submit" aria-label="Delete" title="Delete">✕</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="muted">No region hubs listed.</td></tr>
+        {% endfor %}
+        <tr class="group-row"><td colspan="5">Player markets — full edit/delete; the band's one character-scoped source</td></tr>
+        {% for hub in structure_hubs %}
+        <tr>
+          <td class="type-name"><b>{{ hub.name }}</b></td>
+          <td class="muted">player market</td>
+          <td class="muted">{% if hub.system_name %}{{ hub.system_name }} · {% endif %}structure market</td>
+          <td>{% if not structure_scope_held %}<span class="badge missing">scope needed</span>
+            <div class="muted">{{ markets_scope }} · <a href="/characters">re-auth on the Roster</a></div>
+            {% elif hub.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
+          <td style="text-align: right; white-space: nowrap;">
+            <form method="post" action="/markets/{{ hub.id }}/toggle" class="inline-form">
+              <button class="chip-button mini" type="submit">{{ 'disable' if hub.enabled else 'enable' }}</button>
+            </form>
+            <a class="icon-button" href="/markets?hub={{ hub.id }}#market-form" aria-label="Edit" title="Edit">✎</a>
+            <form method="post" action="/markets/{{ hub.id }}/delete" class="inline-form delete-form"
+                  data-hub-name="{{ hub.name }}">
+              <button class="icon-button danger" type="submit" aria-label="Delete" title="Delete">✕</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="muted">No player-structure markets — add one from the asset sync's structure sightings.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    {% set enabled_hubs = region_hubs | selectattr('enabled') | list %}
+    <p class="sync-source" style="margin-top: 0.75rem;">
+      {{ enabled_hubs | length }} of 5 trade hubs enabled ·
+      {{ structure_hubs | length }} player market{{ 's' if structure_hubs | length != 1 }}
+    </p>
+  </div>
+</div>
+
+<!-- Add / edit form: hidden until the Add market button or a custom
+     row's Edit link asks for it. -->
+<div class="card overflow-visible" id="market-form"{% if not show_form %} hidden{% endif %}>
+  <div class="card-body">
+    <h2>{{ ('Edit — ' + form_hub.name) if form_hub else 'Add market' }}</h2>
+    <p class="card-sub">{% if form_hub %}
+      Renaming a custom market; its region or structure is immutable —
+      changing what a hub points at is delete and re-add.
+      {% else %}
+      A trade-hub region or a player-structure market. Regions resolve
+      through the ESI universe type-ahead; player structures resolve from
+      the asset sync's structure sightings — the same source as the
+      structures page's import card.
+      {% endif %}</p>
+
+    {% set form_kind = form_values.kind if form_values else (form_hub.kind if form_hub else 'region') %}
+    <form method="post" action="/markets" class="market-form">
+      {% if form_hub %}<input type="hidden" name="hub_id" value="{{ form_hub.id }}">{% endif %}
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="field-label" for="market-kind">Type</label>
+          {% if form_hub %}
+          <input type="hidden" name="kind" id="market-kind" value="{{ form_hub.kind }}">
+          <p class="form-input" style="margin: 0;">{{ kind_labels[form_hub.kind] }}</p>
+          {% else %}
+          <select class="form-select" id="market-kind" name="kind">
+            <option value="region" {{ 'selected' if form_kind == 'region' }}>Trade hub (region)</option>
+            <option value="structure" {{ 'selected' if form_kind == 'structure' }}>Player-structure market</option>
+          </select>
+          {% endif %}
+          <span class="field-hint">player markets need {{ markets_scope }} held by a rostered character — <a href="/characters">re-auth on the Roster</a> grants it</span>
+        </div>
+
+        <div class="field" id="field-region"{% if form_kind != 'region' %} hidden{% endif %}>
+          <span class="field-label">Region</span>
+          <div class="search-wrap">
+            <input class="form-input search-input" id="region-query" type="text" autocomplete="off"
+                   aria-label="Search regions" placeholder="type to search regions">
+            <div class="autocomplete" id="region-autocomplete" hidden></div>
+          </div>
+          <input type="hidden" name="region_id" id="region-id"
+                 value="{{ form_values.region_id if form_values and form_values.region_id is not none else '' }}">
+          <span class="field-hint">regions via ESI /universe, cached like other universe data — hub orders, history, and public contracts sync when enabled</span>
+        </div>
+
+        <div class="field" id="field-structure"{% if form_kind != 'structure' %} hidden{% endif %}>
+          <span class="field-label">Player structure</span>
+          <div class="search-wrap">
+            <input class="form-input search-input" id="structure-query" type="text" autocomplete="off"
+                   aria-label="Search player structures" placeholder="search synced structure sightings">
+            <div class="autocomplete" id="structure-autocomplete" hidden></div>
+          </div>
+          <input type="hidden" name="location_id" id="structure-id"
+                 value="{{ form_values.location_id if form_values and form_values.location_id is not none else '' }}">
+          <span class="field-hint">universe_locations sightings; a Keepstar market hub is a market here and never an industry facility</span>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="market-name">Display name</label>
+          <input class="form-input" id="market-name" type="text" name="name"
+                 value="{{ form_values.name if form_values else (form_hub.name if form_hub else '') }}"
+                 placeholder="empty = the region or structure name">
+          <span class="field-hint">free text, display only</span>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button class="primary" type="submit">{{ 'Save changes' if form_hub else 'Add market' }}</button>
+        <a class="button-link" href="/markets">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Delete confirmation (an in-app dialog, not the browser popup) -->
+<dialog id="delete-dialog" aria-labelledby="delete-dialog-title">
+  <h3 id="delete-dialog-title">Remove market</h3>
+  <p>Remove <b data-role="hub"></b> from the market list?</p>
+  <p class="field-hint">Seed hubs never delete — they toggle; this removes a custom market only.</p>
+  <div class="form-actions">
+    <button type="button" id="delete-cancel">Cancel</button>
+    <button type="button" class="danger" id="delete-confirm">Remove</button>
+  </div>
+</dialog>
+
+{% endblock %}
+{% block page_scripts %}
+<script src="/static/markets.js?v={{ static_version }}"></script>
+{% endblock %}

@@ -48,6 +48,7 @@ from ..esi.telemetry import (
     error_limit_pct_used,
     latest_error_limit,
     latest_sync_runs,
+    meter_class,
     rate_group_headroom,
     rate_group_history,
     sync_duration_history,
@@ -60,6 +61,7 @@ from ..esi.world import (
     public_sync_rows,
     world_sync_tick,
 )
+from ..markets import MARKETS_SCOPE, hub_rows, structure_scope_held
 from ..models import Character, CostIndex, MarketPrice
 from ..sde import (
     check_and_import,
@@ -182,6 +184,22 @@ _SYNC_FAMILIES = {
     },
 }
 
+# The band's unlanded public families (M15): listed as pending rows so
+# the central view shows the whole band, never just what exists today.
+# Each kind moves to app/esi/world.py when its family lands. Owner
+# direction 2026-11-30: observability is admin-level — the pending rows
+# and the hub-expansion gate render here, not on the Markets page.
+_PENDING_FAMILIES = (
+    ("public-contracts", "Public contracts", "per enabled hub region"),
+    ("orders", "Orders", "per enabled hub"),
+    ("history", "History", "per enabled hub, append-only daily"),
+    (
+        "lp-offers",
+        "LP store offers",
+        "fuzzwork lpstore dataset · not ESI, no rate-limit budget",
+    ),
+)
+
 # Character and corporation kinds (the sync_runs dataset's other
 # sections): label + source for the per-owner rows.
 _KIND_META = {
@@ -208,25 +226,14 @@ _STATUS_CHIP = {
     "never": ("warn", "never"),
 }
 
-# Meter thresholds (the markets mockup's headroom-gate classes).
-_METER_WARN_PCT = 60
-_METER_LOW_PCT = 85
+# Meter thresholds live in app.esi.telemetry now (meter_class) — shared
+# with the page-filtered subset views so the classes can't drift.
 
 _FRESH_STATUSES = ("ok", "synced")
 
 # Worst-status-first for an owner panel's summary chip (an owner is as
 # bad as its worst kind; unknown statuses rank with the gates).
 _STATUS_SEVERITY = {"error": 0, "reauth": 1, "no-roles": 2, "no-scope": 3, "ok": 4}
-
-
-def _meter_class(pct: float | None) -> str:
-    if pct is None:
-        return ""
-    if pct >= _METER_LOW_PCT:
-        return "low"
-    if pct >= _METER_WARN_PCT:
-        return "warn"
-    return ""
 
 
 def _chip(status: str) -> tuple[str, str]:
@@ -302,6 +309,23 @@ async def admin_sync_page(request: Request, db: DbDep):
                     and last_attempt is not None
                     and last_attempt >= now - world_fresh_after
                 ),
+            }
+        )
+    # The unlanded families ride the same table as pending rows — their
+    # cadences are design intent, not facts, so they render "—".
+    for kind, label, source in _PENDING_FAMILIES:
+        families.append(
+            {
+                "kind": kind,
+                "label": label,
+                "source": source,
+                "status": "pending",
+                "chip": ("warn", "pending"),
+                "detail": None,
+                "count": None,
+                "duration_ms": None,
+                "last_attempt": None,
+                "fresh": False,
             }
         )
 
@@ -390,7 +414,7 @@ async def admin_sync_page(request: Request, db: DbDep):
                 "pct_used": group.pct_used,
                 "window_label": _window_label(group.window),
                 "window_used": group.window_used,
-                "meter_class": _meter_class(group.pct_used),
+                "meter_class": meter_class(group.pct_used),
                 "observed_at": group.observed_at,
                 "spark": Markup(
                     sparkline(group_history.get(group.group, []), unit="%")
@@ -456,10 +480,16 @@ async def admin_sync_page(request: Request, db: DbDep):
             "character_groups": character_groups,
             "corp_groups": corp_groups,
             "headroom": headroom,
+            # The sync band's input set, sync-side view: every market
+            # hub with its enabled/scope state. Durable shape — per-hub
+            # sync columns join when the hub-riding families land.
+            "market_hubs": await hub_rows(db),
+            "market_scope_held": await structure_scope_held(db),
+            "markets_scope": MARKETS_SCOPE,
             "error_limit": error_limit,
             "error_limit_pct": error_limit_pct,
             "error_limit_budget": ERROR_LIMIT_BUDGET,
-            "error_meter_class": _meter_class(error_limit_pct),
+            "error_meter_class": meter_class(error_limit_pct),
             "error_spark": error_spark,
             "duration_chart": duration_chart,
             "duration_chart_json": duration_chart_json,

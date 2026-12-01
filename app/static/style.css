@@ -1668,6 +1668,14 @@ button.primary:hover,
   min-width: 0;
 }
 
+/* The flex display above out-specifies the UA's [hidden] rule (the
+   .nav-group-items[hidden] lesson): a hidden .field must actually
+   hide — the markets form's kind-gated fields and the structures
+   form's activity-gated rig fields both toggle it. */
+.field[hidden] {
+  display: none;
+}
+
 .field-label {
   color: var(--muted);
   font-size: 0.75rem;

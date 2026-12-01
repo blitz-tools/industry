@@ -44,7 +44,7 @@
           <td class="muted">{{ family.source }}</td>
           <td><span class="job-status {{ family.chip[0] }}">{{ family.chip[1] }}</span>
             {% if family.detail %}<div class="muted">{{ family.detail }}</div>{% endif %}</td>
-          <td class="num">{{ '{:,}'.format(family.count) }}</td>
+          <td class="num">{{ '{:,}'.format(family.count) if family.count is not none else '—' }}</td>
           <td class="num muted">{{ format_duration(family.duration_ms / 1000) if family.duration_ms is not none else '—' }}</td>
           <td class="muted">{{ format_age(family.last_attempt) }}</td>
           <td>{% if family.fresh %}<span class="badge owned">fresh</span>
@@ -90,6 +90,41 @@
       </details>
     </div>
     {% endif %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <h2>Market hubs</h2>
+    <p class="card-sub">The synced market sources (the market manager's
+    registry) — the input set the market-data families consume. The
+    per-hub sync columns join here when those families land.</p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Hub</th>
+          <th>Type</th>
+          <th>Location</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for hub in market_hubs %}
+        <tr>
+          <td class="type-name">{{ hub.name }}</td>
+          <td class="muted">{{ 'trade hub' if hub.is_seed else ('player market' if hub.kind == 'structure' else 'region hub') }}</td>
+          <td class="muted">{% if hub.kind == 'structure' %}{{ hub.system_name + ' · ' if hub.system_name }}structure market{% else %}{{ hub.hub_system + ' · ' if hub.hub_system }}region {{ hub.region_id }}{% endif %}</td>
+          <td>{% if hub.kind == 'structure' and not market_scope_held %}<span class="badge missing">scope needed</span>
+              <div class="muted">{{ markets_scope }} · <a href="/characters">re-auth on the Roster</a></div>
+              {% elif hub.enabled %}<span class="badge owned">enabled</span>
+              {% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="4" class="muted">No market hubs registered.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
   </div>
 </div>
 

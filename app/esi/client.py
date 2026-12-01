@@ -127,6 +127,34 @@ class ESIClient:
         )
         return body
 
+    async def post_public(self, path: str, *, json_body: Any) -> Any:
+        """POST an unauthenticated ESI endpoint (universe name resolution).
+        Single attempt, no ETag cache (POSTs aren't cacheable), but the
+        limiter and the rate-limit telemetry still ride along — the
+        never-ride-limits standing requirement applies to every request
+        shape. Non-2xx raises ESIError; callers degrade."""
+        url = f"{self._settings.esi_base_url}{path}"
+        await self._limiter.wait_if_paused(self._route_groups.get(path))
+        try:
+            response = await self._http.post(
+                url,
+                json=json_body,
+                headers={"User-Agent": self._settings.esi_user_agent},
+            )
+        except httpx.HTTPError as exc:
+            raise ESIError(f"ESI unreachable for {path}: {exc}") from exc
+        self._limiter.observe(response)
+        group = response.headers.get("X-Ratelimit-Group")
+        if group is not None:
+            self._route_groups[path] = group
+        await record_rate_limit(self._db, response, path=path, owner_id=PUBLIC_OWNER_ID)
+        if response.status_code >= 400:
+            raise ESIStatusError(
+                response.status_code,
+                f"ESI {response.status_code} for {path}: {response.text[:200]}",
+            )
+        return response.json()
+
     async def get_paginated(
         self,
         character: Character,

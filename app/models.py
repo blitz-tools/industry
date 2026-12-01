@@ -423,6 +423,48 @@ class StructureRegistration(Base, TimestampMixin):
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
+class SyncHub(Base, TimestampMixin):
+    """One synced market source (M15's sync_hubs, the band's one piece of
+    user state): an NPC trade-hub region or a player-structure market.
+    The five seed hubs arrive via ensure_seed_hubs (app/markets.py) —
+    code-seeded, not migration-seeded, because tests build schema with
+    create_all. Seeded hubs toggle enable/disable only; custom rows carry
+    full CRUD. The planner's sell-side market selector reads the enabled
+    set (the registry→selector pattern, structures' twin). `name` is a
+    denormalized copy taken at add time (region/structure name); seed
+    rows' hub-system labels are a constants-map lookup keyed by
+    region_id. No FK on location_id — universe_locations is a sync
+    mirror (the Structure.location_id pattern)."""
+
+    __tablename__ = "sync_hubs"
+    __table_args__ = (
+        # One row per region / per structure, customs and seeds alike.
+        Index(
+            "uq_sync_hubs_region",
+            "region_id",
+            unique=True,
+            sqlite_where=text("region_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_sync_hubs_location",
+            "location_id",
+            unique=True,
+            sqlite_where=text("location_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # "region" | "structure" (keys into app.markets kinds).
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    region_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The asset-sync structure sighting this row points at (structures).
+    location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Seed rows: the five trade hubs, toggle-only (never deleted).
+    is_seed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
 class CostIndex(Base, TimestampMixin):
     """One system's industry cost index for one activity, verbatim from
     ESI's /industry/systems/ payload (M15's public sync band; M4's
