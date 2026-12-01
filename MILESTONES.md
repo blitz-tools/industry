@@ -2119,20 +2119,20 @@ designed.
 
 *Full-chain ambition: any buildable thing resolvable end-to-end.*
 
-**Pickup note (2026-12-01)**: M8 is next. Build test-first against the
-four chain references (M5's pattern). Two owner decisions settle at
-pickup because they shape the golden tests: the invented-BPC base
-ME/TE (live evidence points **2/4**, not the assumed −4/−4 — it shifts
-every EV material quantity) and the sibling roll semantics
-(by-product-or-miss — it changes the EV math structurally). The
-fixed-decryptor-per-plan vs EV-comparison UX: fixed-per-plan is the
-recommended v1 (the recorded ≈1%/ME-point argument); T3 grade-set
-ME/TE and skills-modify-probability ride as data-table entries. A
-small pre-slice lands first or alongside: the planner's **sell-side
-market selector** reading the market manager's enabled set (M10's
-slice 1, pulled forward — the one milestone-promised consumer surface
-the M15 completion left unconsumed; the `routes/planner.py` "omitted
-until M15" docstring is stale as of the band's completion).
+**Pickup note (2026-12-01, decisions settled at pickup)**: Build
+test-first against the four chain references (M5's pattern). The
+pickup decisions are pinned: invented-BPC base ME/TE is **2/4** (the
+Rage live-BPC reconciliation; −4/−4 community docs are stale);
+sibling-product invention is **by-product with mutually exclusive
+outcomes** — one attempt lands at most one product, the target's
+success probability is its own SDE row unaffected by siblings, and a
+sibling landing on a target-failure attempt is usable/sellable output
+that surfaces as expected by-product, never a silent miss; the
+decryptor UX is **fixed per plan** for v1 (the recorded ≈1%/ME-point
+argument; EV comparison is later polish). T3 grade-set ME/TE and
+skills-modify-probability ride as data-table entries. The pulled-forward
+pre-slice — the planner's **sell-side market selector** reading the
+market manager's enabled set (M10's slice 1) — landed with PR #123.
 
 **Scope**
 
@@ -2638,17 +2638,21 @@ tagged expense; a recorded sale shows the realized return.
   campaigns would duplicate thousands of runs. — M5/M9.
 - Invention pins (surfaced by `reference/chains/PANTHER-CHAIN.md`,
   2026-11-19; extended by `TRIMARK-CHAIN.md` / `RAGE-CHAIN.md`,
-  2026-11-20): the invented-BPC base ME/TE (−4/−4 assumed from
-  community docs — not in SDE/ESI; live evidence from the Rage chain
-  points to **2/4**: base + Attainment reproduces the owned ammo
-  BPCs' 14 runs / ME 1 / TE 8 exactly, while the owned rig BPCs at
-  2 runs / ME 0 / TE 0 match no decryptor row from any candidate
-  base), BPC runs per success (SDE activity-8 product quantity —
-  1 ships/rigs, 10 T2 ammo — with the rig counterexample above),
-  whether skill levels modify invention probability (assumed not,
-  post-Crius), and **alternative-product semantics** (T2 ammo
-  recipes carry sibling BPCs at their own probability rows — by
-  product or miss, and whether both land on one attempt).
+  2026-11-20; **settled at M8 pickup, 2026-12-01**): the invented-BPC
+  base ME/TE is pinned **2/4** (owner decision, from the Rage
+  live-BPC reconciliation: base + Attainment reproduces the owned
+  ammo BPCs' 14 runs / ME 1 / TE 8 exactly, while the owned rig BPCs
+  at 2 runs / ME 0 / TE 0 match no decryptor row from any candidate
+  base; the −4/−4 community-doc value is stale). BPC runs per success
+  come from the SDE activity-8 product quantity (1 ships/rigs, 10 T2
+  ammo — with the rig counterexample above). **Alternative-product
+  semantics pinned**: sibling successes are by-products (usable,
+  sellable — the roster's 8,595 Javelin missiles are the live
+  precedent), outcomes are mutually exclusive (at most one product
+  per attempt; the target's probability is its own row), so siblings
+  ride on target-failure attempts in the EV math. Still open as
+  data-table entries: whether skill levels modify invention
+  probability (assumed not, post-Crius) and the T3 grade-set ME/TE.
   Decryptor modifiers themselves ARE pinned (live ESI dogma,
   2026-11-19, carried in `reference/chain_expand.py`'s `DECRYPTORS`).
   — M8.
