@@ -17,8 +17,8 @@ snapshots M4's install-cost math consumes:
   average missing on ~2,000) — consumers degrade, never crash. Not
   paginated.
 
-The remaining family (LP store offers) lands with the rest of the
-band. Landed so far (live-verified endpoints, 2026-12-01):
+All the band's families have landed (live-verified endpoints,
+2026-11-18 → 2026-12-01):
 
 - public contracts: /contracts/public/{region_id}/ → contracts over the
   enabled hub set (app.markets.enabled_regions), then
@@ -53,6 +53,12 @@ band. Landed so far (live-verified endpoints, 2026-12-01):
   structure nobody can access parks as an error and retries at the
   slow STRUCTURE_PARK_RETRY_MINUTES cadence (403s burn the
   error-limit budget, the scope-gate discipline).
+- LP store offers — the band's one non-ESI source: fuzzwork's
+  lpstore dataset (lpOffers + lpOfferRequirements CSVs) into
+  lp_offers / lp_offer_requirements, snapshot-replaced weekly
+  through the shared ETag-cached client at absolute URLs (an empty
+  dump never replaces the tables). The plans side reads the synced
+  tables where M6's curated LP_OFFERS pin stood.
 
 Per-family cadence: the tick consults FAMILY_CADENCE_MINUTES against
 each kind's data_syncs.synced_at and skips families not yet due —
@@ -70,6 +76,7 @@ fail any other way.
 """
 
 import asyncio
+import csv
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
@@ -88,13 +95,15 @@ from ..models import (
     ContractItem,
     CostIndex,
     DataSync,
+    LpOffer,
+    LpOfferRequirement,
     MarketHistory,
     MarketHistorySync,
     MarketOrder,
     MarketPrice,
 )
 from .assets import SyncOutcome, _parse_esi_datetime
-from .client import ESIClient, ESIStatusError, ReauthorizationRequired
+from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
 from .telemetry import (
     elapsed_ms,
     monotonic_start,
@@ -117,6 +126,17 @@ KIND_HISTORY = "history"
 # the Market hubs panel reads.
 KIND_STRUCTURE_MARKETS = "structure-markets"
 OWNER_STRUCTURE = "structure"
+
+# The band's one non-ESI source (M15's LP family): fuzzwork's lpstore
+# dataset — lpOffers + lpOfferRequirements CSVs (31,952 offers across
+# 181 store corporations as of 2026-12-01, keyed by corporation_id,
+# the same key character_loyalty carries). Outside the ESI rate
+# budget; ETag/Last-Modified revalidated through the shared client.
+KIND_LP_OFFERS = "lp-offers"
+LPSTORE_OFFERS_URL = "https://www.fuzzwork.co.uk/lpstore/data/lpOffers.csv"
+LPSTORE_REQUIREMENTS_URL = (
+    "https://www.fuzzwork.co.uk/lpstore/data/lpOfferRequirements.csv"
+)
 
 # The candidate pre-filter before any items call: contract type
 # item_exchange plus a tight volume band. A BPC contract is ≈ 0.1 m³
@@ -149,6 +169,12 @@ HISTORY_TYPE_DUE = timedelta(hours=20)
 # discipline; 5 tokens per refusal).
 STRUCTURE_PARK_RETRY_MINUTES = 360
 
+# A FAILED family run retries at this cadence, never the family's full
+# interval — an error parked for a week (the LP family's first live
+# mistake, 2026-12-01: a pre-migration failure left the weekly cadence
+# gating its retry) starves the family behind one transient error.
+FAMILY_ERROR_RETRY_MINUTES = 60
+
 FAMILY_CADENCE_MINUTES: dict[str, int | None] = {
     KIND_COST_INDICES: None,
     KIND_MARKET_PRICES: None,
@@ -156,19 +182,26 @@ FAMILY_CADENCE_MINUTES: dict[str, int | None] = {
     KIND_ORDERS: ORDERS_CADENCE_MINUTES,
     # History rides every tick: the batch bound is its pacing.
     KIND_HISTORY: None,
+    # The LP store catalog changes slowly; the dataset carries ETags,
+    # so a weekly revalidation is near-free.
+    KIND_LP_OFFERS: 10_080,
 }
 
 
 async def _family_due(db: AsyncSession, kind: str) -> bool:
     """Whether a family's cadence has elapsed since its last recorded
-    run (never-run families are due). The admin Sync-now button
-    bypasses this via the tick's force flag."""
+    run (never-run families are due). A FAILED run retries at the short
+    FAMILY_ERROR_RETRY_MINUTES cadence instead — errors are usually
+    transient and must not park a family for its full interval. The
+    admin Sync-now button bypasses this via the tick's force flag."""
     cadence = FAMILY_CADENCE_MINUTES.get(kind)
     if not cadence:
         return True
     sync = await db.get(DataSync, (kind, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID))
     if sync is None:
         return True
+    if sync.status == "error":
+        cadence = FAMILY_ERROR_RETRY_MINUTES
     return utc_now() - sync.synced_at >= timedelta(minutes=cadence)
 
 PUBLIC_OWNER_TYPE = "public"
@@ -780,6 +813,60 @@ async def sync_structure_markets(
     return outcomes
 
 
+async def sync_lp_offers(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
+    """The LP family: fuzzwork's lpstore dataset (the band's one
+    non-ESI source) — both CSVs fetched through the shared ETag-cached
+    client at their absolute URLs, parsed, and snapshot-replaced
+    wholesale. An empty offers dump never replaces the tables (a
+    truncated fetch is a transient failure, not an empty store)."""
+
+    async def fetch() -> int:
+        offers_csv = await esi.get_public_text(LPSTORE_OFFERS_URL)
+        requirements_csv = await esi.get_public_text(LPSTORE_REQUIREMENTS_URL)
+        offers = list(csv.DictReader(offers_csv.splitlines()))
+        requirements = list(csv.DictReader(requirements_csv.splitlines()))
+        if not offers:
+            raise ESIError(
+                "fuzzwork lpstore offers dataset came back empty — "
+                "refusing to replace the tables"
+            )
+        offer_values = [
+            {
+                "offer_id": int(row["offerID"]),
+                "corporation_id": int(row["corporationID"]),
+                "type_id": int(row["typeID"]),
+                "quantity": int(row["quantity"]),
+                "lp_cost": int(row["lpCost"]),
+                "ak_cost": int(row["akCost"]),
+                "isk_cost": int(row["iskCost"]),
+            }
+            for row in offers
+        ]
+        requirement_values = [
+            {
+                "offer_id": int(row["offerID"]),
+                "type_id": int(row["typeID"]),
+                "quantity": int(row["quantity"]),
+            }
+            for row in requirements
+        ]
+        # Snapshot replace, both tables, strictly after the fetches.
+        await db.execute(delete(LpOfferRequirement))
+        await db.execute(delete(LpOffer))
+        for start in range(0, len(offer_values), 1000):
+            await db.execute(
+                insert(LpOffer), offer_values[start : start + 1000]
+            )
+        for start in range(0, len(requirement_values), 1000):
+            await db.execute(
+                insert(LpOfferRequirement),
+                requirement_values[start : start + 1000],
+            )
+        return len(offer_values)
+
+    return await _sync_public_kind(db, kind=KIND_LP_OFFERS, fetch=fetch)
+
+
 # The tick's family walk, in order: history reads the orders snapshot's
 # traded set, so it runs after orders.
 _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = (
@@ -788,6 +875,7 @@ _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = 
     (KIND_PUBLIC_CONTRACTS, sync_public_contracts),
     (KIND_ORDERS, sync_market_orders),
     (KIND_HISTORY, sync_market_history),
+    (KIND_LP_OFFERS, sync_lp_offers),
 )
 
 

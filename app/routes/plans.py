@@ -23,6 +23,7 @@ from ..plans import (
     contract_backfill,
     gating_text,
     lp_acquisition,
+    lp_offer_types,
     material_groups,
     multibuy_body,
     necessary_nodes,
@@ -154,7 +155,11 @@ async def plan_detail_page(
         )
     # The plan-time contract-availability window (the M6-deferred
     # fallback, draft section): per missing blueprint, the synced
-    # contract market's exact-contents matches.
+    # contract market's exact-contents matches. lp_types carries the
+    # synced offer catalog's types for the LP-front gating flavor.
+    lp_types = await lp_offer_types(
+        db, list({node.blueprint_type_id for node in nodes})
+    )
     backfill = await contract_backfill(
         db,
         [
@@ -183,6 +188,7 @@ async def plan_detail_page(
             "pool_badge": pool_badge(plan),
             "status_badge": status_badge(plan),
             "gating_text": gating_text,
+            "lp_types": lp_types,
             "stage_text": stage_text,
             "job_views": job_views,
             "locked_nodes": locked_nodes,

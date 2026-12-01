@@ -159,8 +159,8 @@
         <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
         {% if job_views.get(node.id) %}
         <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}</span>
-        {% elif gating_text(node) %}
-        <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node) }}</span>
+        {% elif gating_text(node, lp_types) %}
+        <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node, lp_types) }}</span>
         {% endif %}
         {% endif %}
         {% if plan.status in ('draft', 'active') %}
@@ -306,7 +306,7 @@
 {% if lp_view %}
 <!-- LP acquisition (the target's blueprint is LP-store only and the pool holds none) -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">LP acquisition — {{ target_node.blueprint_name }}</h2>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Pinned participants' live loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table is a curated pin until the loyalty-store dataset syncs (M15).</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Pinned participants' live loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
 
 <table class="asset-table">
   <thead>

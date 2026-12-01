@@ -3,8 +3,8 @@ M15's synced contracts): the exact-contents matching rules, the
 LP-front interplay, and the three planner/plans surfaces rendering the
 peek — the planner entry's Tier-1 line, the calculated plan's blueprint
 window, and the plan detail's. Seeded against the planner_db fixture's
-missing CPG blueprint (20411), with the LP-pinned TFI blueprint (32312)
-carrying the interplay."""
+missing CPG blueprint (20411), with a seeded LP offer on the TFI
+blueprint (32312) carrying the interplay."""
 
 from urllib.parse import parse_qs, urlparse
 
@@ -18,7 +18,13 @@ from app.esi.world import (
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
 )
-from app.models import Contract, ContractItem, DataSync, UniverseRegion
+from app.models import (
+    Contract,
+    ContractItem,
+    DataSync,
+    LpOffer,
+    UniverseRegion,
+)
 from app.plans import contract_backfill
 from tests.conftest import token_response
 from tests.test_planner_plan import planner_db  # noqa: F401  (fixture)
@@ -133,6 +139,18 @@ async def test_contract_backfill_matching_rules(contracts_db):
 async def test_contract_backfill_excludes_lp_front(contracts_db):
     """LP-sourced blueprints stay out — the LP front is their recorded
     acquisition path, and the contract fallback must not override it."""
+    contracts_db.add(
+        LpOffer(
+            offer_id=1,
+            corporation_id=1000182,
+            type_id=TFI_BLUEPRINT,
+            quantity=1,
+            lp_cost=100_000,
+            ak_cost=0,
+            isk_cost=0,
+        )
+    )
+    await contracts_db.commit()
     backfill = await contract_backfill(contracts_db, [TFI_BLUEPRINT])
     assert backfill["consulted"] == 0
     assert backfill["peeks"] == {}

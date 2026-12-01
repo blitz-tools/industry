@@ -509,10 +509,11 @@ async def test_structure_search_filters(app, client, db_session):
 
 @respx.mock
 async def test_admin_page_families_live_and_pending(app, client, db_session):
-    """Admin > Observability holds the families table: landed families
-    read the one stored dataset (latest run + live count), and the
-    band's unlanded families ride the same table as pending rows —
-    their illustrative cadences never shipped as facts."""
+    """Admin > Observability holds the families table: every family
+    reads the one stored dataset (latest run + live count). A family
+    that has never run renders the pending chip — the band completed
+    2026-12-01, so no placeholder rows remain (the live-but-never-run
+    chips stand until their first sync)."""
     db_session.add(
         DataSync(
             kind="cost-indices",
@@ -544,7 +545,8 @@ async def test_admin_page_families_live_and_pending(app, client, db_session):
     assert '<span class="badge owned">fresh</span>' in text
     for label in ("Public contracts", "Orders", "History", "LP store offers"):
         assert label in text
-    assert '<span class="job-status warn">pending</span>' in text
+    # The band's placeholder rows are gone; never-run live families
+    # still carry the pending chip until their first sync.
     assert '<span class="badge missing">pending</span>' in text
 
 
