@@ -174,7 +174,20 @@ def expected_sibling_successes(
     return attempts * (1.0 - target_probability) * sibling_probability
 
 
-# --- Mirror reads (the SDE invention shapes; DB below this line) -----------------
+# --- The plan shape (pure — consumes the read results, no DB) --------------------
+
+
+@dataclass(frozen=True)
+class InventionSibling:
+    """One other product of an invention recipe: the sibling BPC's own
+    probability row and runs per success — by-product output under the
+    pinned semantics (T2 alternative products like the Javelin on the
+    Rage recipe; the shared recipe's other racial outputs for T3,
+    which a job does not roll — it targets one output)."""
+
+    product_type_id: int
+    probability: float
+    runs_per_success: int
 
 
 @dataclass(frozen=True)
@@ -183,13 +196,12 @@ class InventionSource:
     BPC for T2 invention, the relic item itself for T3 reverse
     engineering — there is no source blueprint), its probability for
     the product, the BPC runs a success yields, and the recipe's other
-    products (sibling BPCs at their own probability rows for T2; the
-    shared recipe's other racial outputs for T3)."""
+    products."""
 
     source_type_id: int
     probability: float
     runs_per_success: int
-    sibling_product_ids: tuple[int, ...]
+    siblings: tuple[InventionSibling, ...]
 
 
 @dataclass(frozen=True)
@@ -214,6 +226,121 @@ class InventionFacts:
     materials: tuple[ChainMaterial, ...]
     skills: tuple[RecipeSkill, ...]
     duration_seconds: int | None
+
+
+def choose_source(recipe: InventionRecipe) -> InventionSource:
+    """The source a plan runs against: the only one for T2 invention;
+    for relic grades the best grade — highest probability, ties broken
+    by runs per success (the Jackdaw chain's deterministic pre-pricing
+    rule: every per-ship expectation falls as the grade rises, so the
+    grade choice is price-only — M10's question)."""
+    if len(recipe.sources) == 1:
+        return recipe.sources[0]
+    return max(recipe.sources, key=lambda s: (s.probability, s.runs_per_success))
+
+
+@dataclass(frozen=True)
+class InventionPlan:
+    """The invention overlay for one blueprint type the chain builds
+    from: the run-pool arithmetic (need minus owned copies — the Rage
+    chain's 98-of-100 shape), the successes that cover the shortfall,
+    attempts bought to the confidence target, and what those attempts
+    consume and yield. `invented` is the projected T2 BPC's stats
+    (None for relic grades — the T3 grade-set ME/TE is the open
+    data-table entry, so T3 projections carry runs only while owned
+    BPCs render their synced values)."""
+
+    blueprint_type_id: int
+    recipe: InventionRecipe
+    source: InventionSource
+    decryptor: Decryptor | None
+    invented: InventedBlueprint | None
+    runs_per_success: int
+    runs_needed: int  # manufacturing runs across the chain's nodes
+    owned_pool_runs: int
+    shortfall_runs: int
+    successes_needed: int
+    probability: float  # effective, decryptor applied
+    expected_attempts: float
+    attempts: int  # bought to the confidence target
+    confidence: float
+    expected_surplus_runs: float  # E[delivered runs] − shortfall
+    expected_materials: tuple[tuple[int, int], ...]  # type id → quantity
+    expected_siblings: tuple[tuple[int, float], ...]  # type id → expected runs
+    facts: InventionFacts | None = None
+
+
+def plan_invention(
+    recipe: InventionRecipe,
+    *,
+    runs_needed: int,
+    owned_pool_runs: int = 0,
+    decryptor: Decryptor | None = None,
+    confidence: float = 0.80,
+    facts: InventionFacts | None = None,
+) -> InventionPlan:
+    """Compute one blueprint type's invention overlay. The residue
+    rule rides along: expected surplus runs are banked for future
+    plans (the Trimark rule — never inflating this target), and
+    sibling by-product runs surface for T2 only, because a T3 attempt
+    targets one output rather than rolling the recipe's other
+    products."""
+    if len(recipe.sources) > 1 and decryptor is not None:
+        raise ValueError("decryptors do not apply to relic grades")
+    source = choose_source(recipe)
+    if len(recipe.sources) == 1:
+        invented = invented_blueprint(source.runs_per_success, decryptor)
+        runs_per_success = invented.runs
+    else:
+        invented = None
+        runs_per_success = source.runs_per_success
+    probability = effective_probability(source.probability, decryptor)
+    shortfall = max(0, runs_needed - max(0, owned_pool_runs))
+    successes = successes_for_runs(shortfall, runs_per_success)
+    attempts = attempts_for_confidence(successes, probability, confidence)
+    return InventionPlan(
+        blueprint_type_id=recipe.product_type_id,
+        recipe=recipe,
+        source=source,
+        decryptor=decryptor,
+        invented=invented,
+        runs_per_success=runs_per_success,
+        runs_needed=runs_needed,
+        owned_pool_runs=owned_pool_runs,
+        shortfall_runs=shortfall,
+        successes_needed=successes,
+        probability=probability,
+        expected_attempts=expected_attempts(successes, probability),
+        attempts=attempts,
+        confidence=confidence,
+        expected_surplus_runs=attempts * probability * runs_per_success - shortfall,
+        expected_materials=(
+            tuple(
+                (material.type_id, attempts * material.quantity_per_run)
+                for material in facts.materials
+            )
+            if facts is not None
+            else ()
+        ),
+        expected_siblings=(
+            tuple(
+                (
+                    sibling.product_type_id,
+                    attempts
+                    * (1.0 - probability)
+                    * sibling.probability
+                    * sibling.runs_per_success,
+                )
+                for sibling in source.siblings
+            )
+            if len(recipe.sources) == 1
+            else ()
+        ),
+        facts=facts,
+    )
+
+
+# --- Mirror reads (the SDE invention shapes; DB below this line) -----------------
 
 
 async def invention_recipes(
@@ -269,27 +396,68 @@ async def invention_recipes(
         runs_by_pair[(source_type_id, product_type_id)] = quantity
         products_by_source.setdefault(source_type_id, set()).add(product_type_id)
     requested = set(product_type_ids)
-    return {
-        product_type_id: InventionRecipe(
-            product_type_id=product_type_id,
-            sources=tuple(
+    sibling_ids = sorted(
+        {
+            product
+            for products in products_by_source.values()
+            for product in products
+            if product not in requested
+        }
+    )
+    sibling_probability: dict[tuple[int, int], float] = {}
+    if sibling_ids:
+        for source_type_id, product_type_id, probability in (
+            await db.execute(
+                text(
+                    "SELECT typeID, productTypeID, probability"
+                    " FROM sde_industryActivityProbabilities"
+                    " WHERE typeID IN :source_ids"
+                    " AND productTypeID IN :sibling_ids"
+                ).bindparams(
+                    bindparam("source_ids", expanding=True),
+                    bindparam("sibling_ids", expanding=True),
+                ),
+                {"source_ids": source_ids, "sibling_ids": sibling_ids},
+            )
+        ).all():
+            sibling_probability[(source_type_id, product_type_id)] = probability
+    recipes: dict[int, InventionRecipe] = {}
+    for product_type_id, pairs in sources_by_product.items():
+        sources = []
+        for source_type_id, probability in pairs:
+            siblings = []
+            for sibling_id in sorted(
+                products_by_source.get(source_type_id, set()) - requested
+            ):
+                # A sibling without a probability row is not an
+                # alternative product — skip it rather than guess.
+                if (source_type_id, sibling_id) not in sibling_probability:
+                    continue
+                siblings.append(
+                    InventionSibling(
+                        product_type_id=sibling_id,
+                        probability=sibling_probability[
+                            (source_type_id, sibling_id)
+                        ],
+                        runs_per_success=runs_by_pair.get(
+                            (source_type_id, sibling_id), 1
+                        ),
+                    )
+                )
+            sources.append(
                 InventionSource(
                     source_type_id=source_type_id,
                     probability=probability,
                     runs_per_success=runs_by_pair.get(
                         (source_type_id, product_type_id), 1
                     ),
-                    sibling_product_ids=tuple(
-                        sorted(
-                            products_by_source.get(source_type_id, set()) - requested
-                        )
-                    ),
+                    siblings=tuple(siblings),
                 )
-                for source_type_id, probability in pairs
-            ),
+            )
+        recipes[product_type_id] = InventionRecipe(
+            product_type_id=product_type_id, sources=tuple(sources)
         )
-        for product_type_id, pairs in sources_by_product.items()
-    }
+    return recipes
 
 
 async def invention_facts(

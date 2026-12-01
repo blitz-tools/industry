@@ -63,6 +63,17 @@ from .industry import (
     recipe_headers,
     type_names,
 )
+from .invention import (
+    DECRYPTORS,
+    InventionFacts,
+    InventionPlan,
+    InventionRecipe,
+    choose_source,
+    invented_blueprint,
+    invention_facts,
+    invention_recipes,
+    plan_invention,
+)
 from .models import BuildPlanNode, Character
 
 # --- Skill→time multipliers (the M4 data table) -------------------------------
@@ -894,6 +905,9 @@ class ChainPlan:
     copy_total_seconds: int | None
     source_stock: list[MaterialSource] = field(default_factory=list)
     material_source_refs: list[str] | None = None
+    # M8: per invention-sourced blueprint type (keyed by blueprint type
+    # id), the run-pool arithmetic and attempts-to-buy overlay.
+    invention_overlays: dict[int, InventionPlan] = field(default_factory=dict)
 
 
 async def build_chain_catalog(
@@ -967,6 +981,8 @@ async def chain_plan(
     me_override: int | None = None,
     te_override: int | None = None,
     material_sources: list[str] | None = None,
+    decryptor: str | None = None,
+    invention_confidence: float = 0.80,
 ) -> ChainPlan | None:
     """Resolve and calculate the full chain for one commodity: the pure
     walk over the bulk-read catalog, then per-node enrichment (selection
@@ -984,7 +1000,17 @@ async def chain_plan(
     job-allocation positions rather than material sources, so a
     personal hangar opts in per location through the selector). Refs
     the read doesn't know are ignored — an unselected location is
-    simply absent."""
+    simply absent. `decryptor` names the plan's fixed decryptor choice
+    (the v1 UX pin — one decryptor per plan, unknown names raise), and
+    `invention_confidence` is the target the invention overlays buy
+    attempts to. A T2/T3 blueprint with no owned original gains an
+    invention overlay: the projected T2 BPC's ME/TE (base 2/4 plus the
+    decryptor) pins into the walk — material determinism with a fixed
+    choice — while an owned blueprint's synced ME/TE wins whenever one
+    is selected (inventory is read, projections are computed; a mixed
+    pool computes the whole bill at the owned values, a v1
+    simplification). T3 grade ME/TE stays the open data-table entry:
+    T3 overlays carry runs only."""
     catalog = await build_chain_catalog(db, [target_type_id])
     if catalog is None or target_type_id not in catalog.headers:
         return None
@@ -1038,6 +1064,30 @@ async def chain_plan(
         type_id: selected.time_efficiency if selected is not None else 0
         for type_id, selected in selected_by_type.items()
     }
+
+    # Invention overlays (M8): a blueprint type with no owned original
+    # is acquired by invention. The fixed decryptor choice (a plan
+    # parameter, the v1 UX pin) pins the projected T2 BPC's ME/TE into
+    # the walk; T3 grade ME/TE is the open data-table entry, so relic
+    # grades leave the walk's ME/TE at the owned-or-zero default.
+    chosen_decryptor = DECRYPTORS.get(decryptor) if decryptor else None
+    if decryptor is not None and chosen_decryptor is None:
+        raise ValueError(f"unknown decryptor: {decryptor}")
+    invention_map = await invention_recipes(
+        db, sorted({header.blueprint_type_id for header in catalog.headers.values()})
+    )
+    for type_id, header in catalog.headers.items():
+        if selected_by_type[type_id] is not None:
+            continue  # an owned blueprint's synced ME/TE wins
+        recipe = invention_map.get(header.blueprint_type_id)
+        if recipe is None or len(recipe.sources) != 1:
+            continue
+        invented = invented_blueprint(
+            recipe.sources[0].runs_per_success, chosen_decryptor
+        )
+        me_percent[type_id] = invented.me
+        te_percent[type_id] = invented.te
+
     if me_override is not None:
         me_percent[target_type_id] = me_override
     if te_override is not None:
@@ -1229,6 +1279,52 @@ async def chain_plan(
             inputs_ready=inputs_ready,
         )
 
+    # The invention overlays: per invention-sourced blueprint type the
+    # chain builds from, the run-pool arithmetic and the attempts-to-
+    # buy plan. Runs sum across the chain's nodes of that type (the
+    # node unit is (type, phase) — a recurring type's need is one pool
+    # comparison). An owned original (unlimited runs) or a covering
+    # copy pool zeroes the overlay: stock is the live shortcut, the
+    # from-zero shape is the projection.
+    runs_by_bp: dict[int, int] = {}
+    for node in result.buildable_nodes:
+        header = catalog.headers[node.type_id]
+        runs_by_bp[header.blueprint_type_id] = (
+            runs_by_bp.get(header.blueprint_type_id, 0) + (node.runs or 0)
+        )
+    overlay_inputs: list[tuple[int, InventionRecipe, int, int]] = []
+    for bp_type_id, recipe in sorted(invention_map.items()):
+        runs_needed = runs_by_bp.get(bp_type_id)
+        if runs_needed is None:
+            continue  # the chain never builds from this blueprint
+        owned = owned_map.get(bp_type_id, [])
+        if any(row.is_original for row in owned):
+            continue
+        pool = bpc_pool_runs(owned)
+        if pool >= runs_needed:
+            continue
+        overlay_inputs.append((bp_type_id, recipe, runs_needed, pool))
+    facts_by_source: dict[int, InventionFacts] = {}
+    if overlay_inputs:
+        facts_by_source = await invention_facts(
+            db,
+            sorted(
+                {choose_source(recipe).source_type_id
+                 for _bp, recipe, _runs, _pool in overlay_inputs}
+            ),
+        )
+    invention_overlays: dict[int, InventionPlan] = {}
+    for bp_type_id, recipe, runs_needed, pool in overlay_inputs:
+        source = choose_source(recipe)
+        invention_overlays[bp_type_id] = plan_invention(
+            recipe,
+            runs_needed=runs_needed,
+            owned_pool_runs=pool,
+            decryptor=chosen_decryptor,
+            confidence=invention_confidence,
+            facts=facts_by_source.get(source.source_type_id),
+        )
+
     # Per-participant chain readouts: multipliers, gate coverage, and
     # the solo serial time over the nodes their skills allow.
     participant_rows: list[ChainParticipantTime] = []
@@ -1333,4 +1429,5 @@ async def chain_plan(
         copy_total_seconds=copy_total_seconds,
         source_stock=source_stock,
         material_source_refs=material_sources,
+        invention_overlays=invention_overlays,
     )

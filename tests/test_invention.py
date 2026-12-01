@@ -14,9 +14,14 @@ import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
+from app.industry import ChainMaterial
 from app.invention import (
     DECRYPTORS,
     InventedBlueprint,
+    InventionFacts,
+    InventionRecipe,
+    InventionSibling,
+    InventionSource,
     attempts_for_confidence,
     effective_probability,
     expected_attempts,
@@ -24,6 +29,7 @@ from app.invention import (
     invented_blueprint,
     invention_facts,
     invention_recipes,
+    plan_invention,
     probability_at_least,
     successes_for_runs,
 )
@@ -45,6 +51,48 @@ JACKDAW_BP = 34829
 CONFESSOR_BP = 34318
 SVIPUL_BP = 34563
 HECATE_BP = 35684
+
+# The four chains' recipe shapes for the pure overlay tests (mirroring
+# the seeded rows — real probabilities, runs, and siblings).
+PANTHER_RECIPE = InventionRecipe(
+    product_type_id=PANTHER_BP,
+    sources=(
+        InventionSource(TYPHOON_BP, 0.22, 1, ()),
+    ),
+)
+TRIMARK_RECIPE = InventionRecipe(
+    product_type_id=TRIMARK_T2_BP,
+    sources=(
+        InventionSource(TRIMARK_T1_BP, 0.34, 1, ()),
+    ),
+)
+RAGE_RECIPE = InventionRecipe(
+    product_type_id=RAGE_BP,
+    sources=(
+        InventionSource(
+            SCOURGE_HAM_BP, 0.34, 10, (InventionSibling(JAVELIN_BP, 0.34, 10),)
+        ),
+    ),
+)
+JACKDAW_RECIPE = InventionRecipe(
+    product_type_id=JACKDAW_BP,
+    sources=(
+        InventionSource(INTACT_RELIC, 0.26, 20, ()),
+        InventionSource(MALFUNCTIONING_RELIC, 0.21, 10, ()),
+        InventionSource(WRECKED_RELIC, 0.14, 3, ()),
+    ),
+)
+
+
+def _facts(materials, duration):
+    return InventionFacts(
+        materials=tuple(
+            ChainMaterial(type_id=type_id, quantity_per_run=quantity)
+            for type_id, quantity in materials
+        ),
+        skills=(),
+        duration_seconds=duration,
+    )
 
 
 # --- Decryptor application (the pinned base + modifiers) -----------------------
@@ -180,6 +228,113 @@ def test_expected_sibling_successes_rides_the_failure_space():
     assert expected_sibling_successes(4, 0.34, 0.34) == pytest.approx(0.8976)
 
 
+# --- The plan overlay (run pools, attempts, by-products) ------------------------
+
+
+def test_plan_invention_panther_from_zero():
+    """The Panther's from-zero shape (PANTHER-CHAIN.md): one success at
+    22%, E[attempts] 4.55, an 80% plan buys 7 (P(≥1) = 82%), 224 of
+    each datacore at 32 per attempt — and the projected BPC is the
+    pinned base, 1 run / ME 2 / TE 4."""
+    plan = plan_invention(
+        PANTHER_RECIPE, runs_needed=1, facts=_facts(((20172, 32), (20416, 32)), 192000)
+    )
+    assert plan.invented == InventedBlueprint(runs=1, me=2, te=4)
+    assert plan.runs_per_success == 1
+    assert plan.probability == pytest.approx(0.22)
+    assert plan.expected_attempts == pytest.approx(4.55, abs=0.01)
+    assert plan.attempts == 7
+    assert plan.expected_surplus_runs == pytest.approx(0.54, abs=0.01)
+    assert plan.expected_materials == ((20172, 224), (20416, 224))
+    assert plan.expected_siblings == ()
+    assert plan.facts.duration_seconds == 192000
+
+
+def test_plan_invention_trimark_multi_success():
+    """The Trimark's ten-successes shape (TRIMARK-CHAIN.md): E[attempts]
+    29.4 succeeds 55% of the time — the mean under-supplies — an 80%
+    plan buys 35, and the residue rides along: E[successes] 11.9 banks
+    ≈ 1.9 surplus 1-run BPCs for future plans without inflating this
+    target."""
+    plan = plan_invention(TRIMARK_RECIPE, runs_needed=10)
+    assert plan.successes_needed == 10
+    assert plan.expected_attempts == pytest.approx(29.4, abs=0.05)
+    assert plan.attempts == 35
+    assert plan.expected_surplus_runs == pytest.approx(1.9, abs=0.01)
+
+
+def test_plan_invention_trimark_with_attainment():
+    """The decryptor compounds across successes: Attainment lifts p to
+    0.612 and runs per BPC to 5, so ten 1-run rigs become two 5-run
+    BPCs — E[attempts] 3.27, the attempts-vs-cost trade with no
+    ship-style runs payoff at maxProductionLimit 1."""
+    plan = plan_invention(
+        TRIMARK_RECIPE, runs_needed=10, decryptor=DECRYPTORS["Attainment"]
+    )
+    assert plan.invented == InventedBlueprint(runs=5, me=1, te=8)
+    assert plan.probability == pytest.approx(0.612)
+    assert plan.runs_per_success == 5
+    assert plan.successes_needed == 2
+    assert plan.expected_attempts == pytest.approx(3.27, abs=0.01)
+    assert probability_at_least(2, 0.612, plan.attempts) >= 0.80
+    assert probability_at_least(2, 0.612, plan.attempts - 1) < 0.80
+
+
+def test_plan_invention_rage_run_pool_top_up():
+    """The Rage top-up (RAGE-CHAIN.md): 98 owned runs against a
+    100-run need — the shortfall is 2 runs, one 10-run success covers
+    it, 4 attempts buy 80% (P(≥1) = 81%). The Javelin by-product rides
+    the failure space: ≈ 0.90 expected successes × 10 runs."""
+    plan = plan_invention(
+        RAGE_RECIPE,
+        runs_needed=100,
+        owned_pool_runs=98,
+        facts=_facts(((20418, 1), (20420, 1)), 45600),
+    )
+    assert plan.shortfall_runs == 2
+    assert plan.successes_needed == 1
+    assert plan.attempts == 4
+    assert plan.expected_attempts == pytest.approx(2.94, abs=0.01)
+    assert plan.expected_surplus_runs == pytest.approx(11.6, abs=0.01)
+    assert plan.expected_materials == ((20418, 4), (20420, 4))
+    ((sibling_id, sibling_runs),) = plan.expected_siblings
+    assert sibling_id == JAVELIN_BP
+    assert sibling_runs == pytest.approx(8.976, abs=0.001)
+
+
+def test_plan_invention_pool_covers_the_need():
+    # The availability overlay: owned copies covering the need zero
+    # the invention layer entirely — stock is the live shortcut.
+    plan = plan_invention(RAGE_RECIPE, runs_needed=98, owned_pool_runs=98)
+    assert plan.shortfall_runs == 0
+    assert plan.successes_needed == 0
+    assert plan.attempts == 0
+
+
+def test_plan_invention_jackdaw_grade_choice():
+    """The T3 grade dispatch (JACKDAW-CHAIN.md): the best grade (Intact
+    — highest probability) is chosen, one success over-delivers (20
+    runs against a 1-run need, the surplus reading as inventory), and
+    no decryptor applies — the projected BPC is None, the grade-set
+    ME/TE pin still open."""
+    plan = plan_invention(JACKDAW_RECIPE, runs_needed=1)
+    assert plan.source.source_type_id == INTACT_RELIC
+    assert plan.invented is None
+    assert plan.runs_per_success == 20
+    assert plan.probability == pytest.approx(0.26)
+    assert plan.expected_attempts == pytest.approx(3.85, abs=0.01)
+    assert plan.attempts == 6
+    assert plan.expected_surplus_runs == pytest.approx(30.2, abs=0.01)
+    assert plan.expected_siblings == ()
+
+
+def test_plan_invention_rejects_decryptor_on_relic_grades():
+    with pytest.raises(ValueError):
+        plan_invention(
+            JACKDAW_RECIPE, runs_needed=1, decryptor=DECRYPTORS["Attainment"]
+        )
+
+
 # --- Mirror reads --------------------------------------------------------------
 
 
@@ -210,7 +365,7 @@ async def test_invention_recipes_t2_single_source(invention_db):
     assert source.source_type_id == TYPHOON_BP
     assert source.probability == pytest.approx(0.22)
     assert source.runs_per_success == 1
-    assert source.sibling_product_ids == ()
+    assert source.siblings == ()
 
 
 async def test_invention_recipes_reports_siblings(invention_db):
@@ -222,7 +377,10 @@ async def test_invention_recipes_reports_siblings(invention_db):
     assert source.source_type_id == SCOURGE_HAM_BP
     assert source.probability == pytest.approx(0.34)
     assert source.runs_per_success == 10
-    assert source.sibling_product_ids == (JAVELIN_BP,)
+    (sibling,) = source.siblings
+    assert sibling.product_type_id == JAVELIN_BP
+    assert sibling.probability == pytest.approx(0.34)
+    assert sibling.runs_per_success == 10
 
 
 async def test_invention_recipes_sibling_becomes_a_target(invention_db):
@@ -230,8 +388,8 @@ async def test_invention_recipes_sibling_becomes_a_target(invention_db):
     # the by-product pin is a planner decision over targets, and the
     # read reports recipe membership relative to what was asked.
     recipes = await invention_recipes(invention_db, [RAGE_BP, JAVELIN_BP])
-    assert recipes[RAGE_BP].sources[0].sibling_product_ids == ()
-    assert recipes[JAVELIN_BP].sources[0].sibling_product_ids == ()
+    assert recipes[RAGE_BP].sources[0].siblings == ()
+    assert recipes[JAVELIN_BP].sources[0].siblings == ()
 
 
 async def test_invention_recipes_t3_grade_dispatch(invention_db):
@@ -252,7 +410,21 @@ async def test_invention_recipes_t3_grade_dispatch(invention_db):
         (pytest.approx(0.14), 3),
     ]
     for source in sources:
-        assert source.sibling_product_ids == (CONFESSOR_BP, SVIPUL_BP, HECATE_BP)
+        # The shared recipe's probability row is the grade's, applied
+        # to every product of that relic.
+        grade = {
+            INTACT_RELIC: (0.26, 20),
+            MALFUNCTIONING_RELIC: (0.21, 10),
+            WRECKED_RELIC: (0.14, 3),
+        }[source.source_type_id]
+        assert [
+            (sibling.product_type_id, sibling.probability, sibling.runs_per_success)
+            for sibling in source.siblings
+        ] == [
+            (CONFESSOR_BP, pytest.approx(grade[0]), grade[1]),
+            (SVIPUL_BP, pytest.approx(grade[0]), grade[1]),
+            (HECATE_BP, pytest.approx(grade[0]), grade[1]),
+        ]
 
 
 async def test_invention_recipes_absence_means_not_invention_sourced(invention_db):
