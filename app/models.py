@@ -494,6 +494,63 @@ class MarketPrice(Base, TimestampMixin):
     average_price: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
+class Contract(Base, TimestampMixin):
+    """One public-contract listing row, verbatim from ESI's
+    /contracts/public/{region_id}/ payload (M15's contracts family).
+    Live-verified 2026-12-01: the listing carries NO status field — it
+    returns a region's open contracts only, so presence in this table
+    is the outstanding signal and absence on the next listing pass is
+    the prune (the sync never stores a status it cannot read).
+    `items_fetched` is the items-once marker: item-exchange contents
+    are immutable once issued, so /contracts/public/items/{id}/ runs a
+    single time per candidate contract."""
+
+    __tablename__ = "contracts"
+    __table_args__ = (
+        Index("ix_contracts_region", "region_id"),
+        Index("ix_contracts_expired", "date_expired"),
+    )
+
+    contract_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    region_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # ESI's own contract-type enum ("item_exchange", "courier", ...).
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    volume: Mapped[float] = mapped_column(Float, nullable=False)
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    issuer_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    date_issued: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    date_expired: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    items_fetched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class ContractItem(Base, TimestampMixin):
+    """One contract-contents line, verbatim from ESI's
+    /contracts/public/items/{contract_id}/ payload (M15's contracts
+    family): the per-line BPC facts — is_blueprint_copy, runs, ME, TE —
+    are what the BPC selection bias consumes. record_id is ESI's
+    per-line key, so same-type multiples stay separate lines. No FK to
+    contracts — both are sync mirrors pruned in one pass (the band's
+    no-FK pattern)."""
+
+    __tablename__ = "contract_items"
+    __table_args__ = (
+        Index("ix_contract_items_contract", "contract_id"),
+        Index("ix_contract_items_type", "type_id"),
+    )
+
+    record_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    contract_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    quantity: Mapped[int] = mapped_column(nullable=False)
+    is_blueprint_copy: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # False = a line the buyer must supply in exchange; a contract
+    # whose wanted-type line is is_included=false never matches.
+    is_included: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    runs: Mapped[int | None] = mapped_column(nullable=True)
+    material_efficiency: Mapped[int | None] = mapped_column(nullable=True)
+    time_efficiency: Mapped[int | None] = mapped_column(nullable=True)
+
+
 class BuildPlan(Base, TimestampMixin):
     """One exported build plan (M6): a resolved chain snapshotted as the
     plan of record. Re-running the planner makes a NEW plan — snapshot

@@ -20,6 +20,7 @@ from ..planner import chain_plan
 from ..plans import (
     apply_sourcing_math,
     assets_synced_at,
+    contract_backfill,
     gating_text,
     lp_acquisition,
     material_groups,
@@ -151,6 +152,17 @@ async def plan_detail_page(
             [row["character_id"] for row in participants],
             target_node.runs,
         )
+    # The plan-time contract-availability window (the M6-deferred
+    # fallback, draft section): per missing blueprint, the synced
+    # contract market's exact-contents matches.
+    backfill = await contract_backfill(
+        db,
+        [
+            node.blueprint_type_id
+            for node in nodes
+            if not node.has_original and not node.bpc_pool_runs
+        ],
+    )
     return templates.TemplateResponse(
         request,
         "plan_detail.html",
@@ -195,6 +207,7 @@ async def plan_detail_page(
             },
             "participants": participants,
             "lp_view": lp_view,
+            "backfill": backfill,
             "facilities_line": facilities_line,
             "cycles": json.loads(plan.cycles_json),
             "copy_facility": copy_facility,

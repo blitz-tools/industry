@@ -62,6 +62,7 @@ from ..planner import (
 from ..plans import (
     RAW_ACQUIRE,
     REASON_TEXT,
+    contract_backfill,
     lp_acquisition,
     lp_gate_text,
     parse_material_sources,
@@ -319,6 +320,16 @@ def _blueprint_views(chain: ChainResult) -> dict:
     }
 
 
+def _missing_blueprint_types(chain) -> list[int]:
+    """The chain's buildable nodes with no blueprint in the pool — the
+    types the contract-backfill peek looks up."""
+    return [
+        node.blueprint_type_id
+        for node in chain.buildable_nodes
+        if node.calc is not None and node.calc.selected is None
+    ]
+
+
 def _multiplies_lines(
     plan: ChainPlan, chosen: dict[str, object | None]
 ) -> list[dict]:
@@ -425,6 +436,14 @@ async def planner_page(
         material_sources,
     )
     labeled_sources = await _labeled_sources(db, plan)
+    # The Tier-1 peek: per missing blueprint, the synced contract
+    # market's exact-contents matches (an unscanned market renders the
+    # plain dead-end text instead).
+    backfill = {"synced": False, "peeks": {}, "matched": 0}
+    if plan is not None:
+        backfill = await contract_backfill(
+            db, _missing_blueprint_types(plan.chain)
+        )
     # Calculate carries the fork context so a save from a Re-run visit
     # supersedes the source plan.
     calculate_href = "/planner/plan" + state_query
@@ -450,6 +469,7 @@ async def planner_page(
             "raw_groups": _raw_groups(plan.chain) if plan else [],
             "blueprints": _blueprint_views(plan.chain) if plan else None,
             "multiplies": _multiplies_lines(plan, chosen) if plan else [],
+            "backfill": backfill,
             "calculate_href": calculate_href,
             "main": main,
             "corp_id": corp_id,
@@ -570,6 +590,12 @@ async def planner_plan_page(
             [row.character_id for row in plan.participants],
             target_node.runs or 0,
         )
+    # The plan-time contract-availability window (the M6-deferred
+    # fallback): per missing blueprint, the synced contract market's
+    # exact-contents matches.
+    backfill = await contract_backfill(
+        db, _missing_blueprint_types(plan.chain)
+    )
     return templates.TemplateResponse(
         request,
         "plan.html",
@@ -600,5 +626,6 @@ async def planner_plan_page(
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,
             "lp_view": lp_view,
+            "backfill": backfill,
         },
     )

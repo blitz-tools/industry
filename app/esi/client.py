@@ -10,7 +10,8 @@ the limiter pauses before requests when ESI says we should slow down.
 `get_public` fetches unauthenticated (universe) routes with the same
 caching, keyed under a shared public owner; `get_paginated` walks every
 page of a list endpoint via the X-Pages header (persisted through the
-cache, so fresh-window hits can still iterate).
+cache, so fresh-window hits can still iterate), and
+`get_public_paginated` is its unauthenticated twin.
 """
 
 import asyncio
@@ -178,6 +179,35 @@ class ESIClient:
                 {**(params or {}), "page": page},
                 owner_id=character.character_id,
                 character=character,
+            )
+            items.extend(body)
+            if page == 1:
+                try:
+                    total_pages = max(1, int(headers.get("x-pages", "1")))
+                except (TypeError, ValueError):
+                    total_pages = 1
+            page += 1
+        return items
+
+    async def get_public_paginated(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> list[Any]:
+        """GET every page of an unauthenticated paginated endpoint,
+        merged in page order — the public twin of get_paginated (X-Pages
+        walked through the cache, so fresh-window repeats iterate with
+        zero HTTP)."""
+        items: list[Any] = []
+        page = 1
+        total_pages = 1
+        while page <= total_pages:
+            body, headers = await self._get_core(
+                path,
+                {**(params or {}), "page": page},
+                owner_id=PUBLIC_OWNER_ID,
+                character=None,
             )
             items.extend(body)
             if page == 1:

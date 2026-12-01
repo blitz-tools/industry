@@ -29,6 +29,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .db import utc_now
+from .esi.world import (
+    KIND_PUBLIC_CONTRACTS,
+    PUBLIC_OWNER_ID,
+    PUBLIC_OWNER_TYPE,
+)
 from .facilities import (
     ACTIVITIES,
     RegistrationRow,
@@ -49,9 +54,13 @@ from .models import (
     BuildPlanNode,
     Character,
     CharacterLoyalty,
+    Contract,
+    ContractItem,
+    DataSync,
     IndustryJob,
     Structure,
     UniverseCorporation,
+    UniverseRegion,
 )
 from .planner import SDE_ACTIVITY_KEYS, ChainPlan, active_node_state, fresh_node_state
 
@@ -73,13 +82,19 @@ RAW_NAME_FALLBACK = {"Morphite": "Moon materials"}
 
 # The acquisition-path text per raw label (a curated pin table — the
 # milestone's "via which in-game mechanic"). Price figures stay out
-# until M15's market data.
+# until M15's market data. The relic/salvage families pin their real
+# sourcing (TODO.md's item, riding with M15's synced contract data):
+# ancient relics and ancient salvage are wormhole-site loot, T2-rig
+# salvage comes off wreck salvaging.
 RAW_ACQUIRE: dict[str, str] = {
     "Minerals": "Mining / reprocessing / market",
     "Moon materials": "Moon mining / market",
     "Ice products": "Ice mining / market",
     "Gas (harvestable clouds)": "Gas site harvesting",
     "PI commodities": "Planetary industry / market",
+    "Ancient relics": "Wormhole site loot / contract market",
+    "Ancient Salvage": "Wormhole site loot / contract market",
+    "Salvaged Materials": "Wreck salvaging / market",
 }
 
 # Stage-state reason → the static gating text (fixed template, computed
@@ -121,6 +136,8 @@ def raw_label(category: str | None, group: str | None, name: str) -> str:
         return RAW_LABELS[(category, group)]
     if category == "Planetary Commodities":
         return "PI commodities"
+    if category == "Ancient Relics":
+        return "Ancient relics"
     return group or category or "Other"
 
 
@@ -1059,6 +1076,167 @@ async def roster_eligibility(
             )
             view["total"] += len(reqs)
     return views
+
+
+# --- Contract backfill (the M6-deferred fallback, on M15's synced data) ----------
+
+
+@dataclass(frozen=True)
+class ContractPeek:
+    """One missing blueprint type's contract-market availability: the
+    exact-contents matches — every line the wanted type; a contract
+    that merely bundles the blueprint among other items never matches —
+    split BPC/BPO, the lowest BPC-match price, and the regions the
+    matches list in (display metadata, never a filter). Same-type
+    multiples in one contract DO match (the implementation-time call):
+    a pack of identical BPCs is still exactly the wanted item."""
+
+    type_id: int
+    bpc_contracts: int
+    bpo_contracts: int
+    lowest_price: float | None
+    regions: tuple[str, ...]
+
+
+async def contract_backfill(
+    db: AsyncSession, blueprint_type_ids: list[int]
+) -> dict:
+    """The contract-backfill view for a set of missing blueprint types
+    (the M6-deferred acquisition fallback, now reading M15's synced
+    contracts): per type the exact-contents matches with their lowest
+    BPC price and listing regions, plus whether the contracts family
+    has ever synced — an unscanned market makes no availability claim.
+    LP-sourced types stay out: the LP front is their recorded
+    acquisition path, and the contract fallback must not override that
+    flavor. DB-pure: contracts, contract_items, universe region names."""
+    wanted = sorted(
+        {
+            type_id
+            for type_id in blueprint_type_ids
+            if not lp_offers_for(type_id)
+        }
+    )
+    wanted_set = set(wanted)
+    synced = (
+        await db.get(
+            DataSync, (KIND_PUBLIC_CONTRACTS, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID)
+        )
+        is not None
+    )
+    peeks: dict[int, ContractPeek] = {}
+    if wanted and synced:
+        # Every consulted type keys an entry (zero when unmatched), so
+        # templates distinguish "no matches" from "not scanned".
+        peeks = {
+            type_id: ContractPeek(type_id, 0, 0, None, ())
+            for type_id in wanted
+        }
+        # Candidates: any included line of a wanted type...
+        candidate_ids = set(
+            (
+                await db.execute(
+                    select(ContractItem.contract_id).where(
+                        ContractItem.type_id.in_(wanted),
+                        ContractItem.is_included,
+                    )
+                )
+            ).scalars()
+        )
+        if candidate_ids:
+            # ...exact only when EVERY line is one wanted included type
+            # (a pack mixing two types is a bundle, not a match).
+            lines = (
+                await db.execute(
+                    select(
+                        ContractItem.contract_id,
+                        ContractItem.type_id,
+                        ContractItem.is_blueprint_copy,
+                        ContractItem.is_included,
+                    ).where(ContractItem.contract_id.in_(candidate_ids))
+                )
+            ).all()
+            uniform: dict[int, int] = {}
+            all_bpc: dict[int, bool] = {}
+            for contract_id, type_id, is_bpc, is_included in lines:
+                current = uniform.get(contract_id, -1)
+                if current == 0:
+                    continue  # already a bundle
+                if not is_included or type_id not in wanted_set:
+                    uniform[contract_id] = 0  # bundle or exchange line
+                    continue
+                if current != -1 and current != type_id:
+                    uniform[contract_id] = 0  # mixed pack of two types
+                    continue
+                uniform[contract_id] = type_id
+                all_bpc[contract_id] = all_bpc.get(contract_id, True) and is_bpc
+            exact_ids = {
+                contract_id
+                for contract_id, type_id in uniform.items()
+                if type_id != 0
+            }
+            if exact_ids:
+                contracts = (
+                    await db.execute(
+                        select(
+                            Contract.contract_id,
+                            Contract.price,
+                            Contract.region_id,
+                        ).where(Contract.contract_id.in_(exact_ids))
+                    )
+                ).all()
+                region_names = dict(
+                    (
+                        await db.execute(
+                            select(
+                                UniverseRegion.region_id,
+                                UniverseRegion.name,
+                            ).where(
+                                UniverseRegion.region_id.in_(
+                                    {row.region_id for row in contracts}
+                                )
+                            )
+                        )
+                    ).all()
+                )
+                by_type: dict[int, list] = {}
+                for row in contracts:
+                    by_type.setdefault(uniform[row.contract_id], []).append(row)
+                for type_id, rows in by_type.items():
+                    bpc_rows = [
+                        row for row in rows if all_bpc[row.contract_id]
+                    ]
+                    peeks[type_id] = ContractPeek(
+                        type_id=type_id,
+                        bpc_contracts=len(bpc_rows),
+                        bpo_contracts=len(rows) - len(bpc_rows),
+                        lowest_price=(
+                            min(row.price for row in bpc_rows)
+                            if bpc_rows
+                            else None
+                        ),
+                        regions=tuple(
+                            sorted(
+                                {
+                                    region_names.get(
+                                        row.region_id, f"region {row.region_id}"
+                                    )
+                                    for row in rows
+                                }
+                            )
+                        ),
+                    )
+    matched = sum(
+        1 for peek in peeks.values() if peek.bpc_contracts or peek.bpo_contracts
+    )
+    return {
+        "synced": synced,
+        "peeks": peeks,
+        # The types actually consulted (missing, non-LP, and against a
+        # scanned market — peeks keys exactly those): the "M of N with
+        # matches" denominator. An unscanned market consults nothing.
+        "consulted": len(peeks),
+        "matched": matched,
+    }
 
 
 # --- Job correlation (M6 PR 6: the pure matcher + build_plan_jobs writes) --------

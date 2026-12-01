@@ -98,7 +98,8 @@
     <h2>Market hubs</h2>
     <p class="card-sub">The synced market sources (the market manager's
     registry) — the input set the market-data families consume. The
-    per-hub sync columns join here when those families land.</p>
+    contracts family's per-hub rows and last run; the orders and
+    history columns join here when those families land.</p>
 
     <table class="asset-table">
       <thead>
@@ -107,6 +108,7 @@
           <th>Type</th>
           <th>Location</th>
           <th>Status</th>
+          <th>Contracts</th>
         </tr>
       </thead>
       <tbody>
@@ -119,9 +121,10 @@
               <div class="muted">{{ markets_scope }} · <a href="/characters">re-auth on the Roster</a></div>
               {% elif hub.enabled %}<span class="badge owned">enabled</span>
               {% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
+          <td class="muted">{% if hub.kind != 'region' %}—{% elif hub.enabled %}{{ '{:,}'.format(hub_contract_counts.get(hub.region_id, 0)) }} contract{{ 's' if hub_contract_counts.get(hub.region_id, 0) != 1 }} · {{ format_age(hub_contracts_last) if hub_contracts_last else 'never run' }}{% else %}not scanned{% endif %}</td>
         </tr>
         {% else %}
-        <tr><td colspan="4" class="muted">No market hubs registered.</td></tr>
+        <tr><td colspan="5" class="muted">No market hubs registered.</td></tr>
         {% endfor %}
       </tbody>
     </table>

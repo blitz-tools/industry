@@ -26,8 +26,10 @@ import math
 from collections.abc import Callable
 from datetime import datetime
 
-# Fixed slot order (validated pair on var(--panel) #232526).
-SERIES_HUES = ("#1f99b0", "#a8942a")
+# Fixed slot order (validated on var(--panel) #232526; the pink slot —
+# the brand token stepped into the band like its pair — joined with
+# the contracts family's durations line, 2026-12-01).
+SERIES_HUES = ("#1f99b0", "#a8942a", "#cf5d8a")
 # The --muted token: sparklines are trend, not identity (de-emphasis).
 DE_EMPHASIS = "#7e8e91"
 # The --cyan token: sparkline end dots (a small saturated accent).

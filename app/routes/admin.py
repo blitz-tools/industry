@@ -56,13 +56,14 @@ from ..esi.telemetry import (
 from ..esi.world import (
     KIND_COST_INDICES,
     KIND_MARKET_PRICES,
+    KIND_PUBLIC_CONTRACTS,
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
     public_sync_rows,
     world_sync_tick,
 )
 from ..markets import MARKETS_SCOPE, hub_rows, structure_scope_held
-from ..models import Character, CostIndex, MarketPrice
+from ..models import Character, Contract, CostIndex, MarketPrice
 from ..sde import (
     check_and_import,
     ensure_sde_meta,
@@ -182,6 +183,17 @@ _SYNC_FAMILIES = {
         "label": "Market prices",
         "source": "/markets/prices/ · global adjusted/average per type",
     },
+    KIND_PUBLIC_CONTRACTS: {
+        "label": "Public contracts",
+        "source": "/contracts/public/{region_id}/ · per enabled hub, items once",
+    },
+}
+
+# The live families' row-count tables (the status page's count column).
+_SYNC_TABLES = {
+    KIND_COST_INDICES: CostIndex,
+    KIND_MARKET_PRICES: MarketPrice,
+    KIND_PUBLIC_CONTRACTS: Contract,
 }
 
 # The band's unlanded public families (M15): listed as pending rows so
@@ -190,7 +202,6 @@ _SYNC_FAMILIES = {
 # direction 2026-11-30: observability is admin-level — the pending rows
 # and the hub-expansion gate render here, not on the Markets page.
 _PENDING_FAMILIES = (
-    ("public-contracts", "Public contracts", "per enabled hub region"),
     ("orders", "Orders", "per enabled hub"),
     ("history", "History", "per enabled hub, append-only daily"),
     (
@@ -286,14 +297,11 @@ async def admin_sync_page(request: Request, db: DbDep):
     for kind, meta in _SYNC_FAMILIES.items():
         sync = by_kind.get(kind)
         run = run_by_key.get((kind, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID))
-        if kind == KIND_COST_INDICES:
-            count = (
-                await db.execute(select(func.count()).select_from(CostIndex))
-            ).scalar_one()
-        else:
-            count = (
-                await db.execute(select(func.count()).select_from(MarketPrice))
-            ).scalar_one()
+        count = (
+            await db.execute(
+                select(func.count()).select_from(_SYNC_TABLES[kind])
+            )
+        ).scalar_one()
         status = sync.status if sync else "never"
         last_attempt = (run.started_at if run else None) or (
             sync.synced_at if sync else None
@@ -490,9 +498,27 @@ async def admin_sync_page(request: Request, db: DbDep):
             "corp_groups": corp_groups,
             "headroom": headroom,
             # The sync band's input set, sync-side view: every market
-            # hub with its enabled/scope state. Durable shape — per-hub
-            # sync columns join when the hub-riding families land.
+            # hub with its enabled/scope state, plus the contracts
+            # family's per-hub rows (one pass covers every enabled hub,
+            # so the last run is shared; structure hubs carry none —
+            # contracts arrive via the region scan).
             "market_hubs": await hub_rows(db),
+            "hub_contract_counts": dict(
+                (
+                    await db.execute(
+                        select(Contract.region_id, func.count())
+                        .group_by(Contract.region_id)
+                    )
+                ).all()
+            ),
+            "hub_contracts_last": next(
+                (
+                    row["last_attempt"]
+                    for row in families
+                    if row["kind"] == KIND_PUBLIC_CONTRACTS
+                ),
+                None,
+            ),
             "market_scope_held": await structure_scope_held(db),
             "markets_scope": MARKETS_SCOPE,
             "error_limit": error_limit,
