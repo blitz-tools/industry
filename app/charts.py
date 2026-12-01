@@ -108,7 +108,10 @@ def _layout(
     if x_max == x_min:
         x_max = x_min + 1
     span = max(values) - min(values)
-    step = _nice_step(span if span > 0 else max(values, 1))
+    # All-equal values (a single point, or equal durations across kinds —
+    # the flake test_admin_sync_page_lists_families hit under load): a
+    # degenerate span of the values' own magnitude, floored at 1.
+    step = _nice_step(span if span > 0 else max(max(values), 1.0))
     y_max = math.ceil(max(values) / step) * step
     if y_max <= 0:
         y_max = step

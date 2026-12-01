@@ -20,7 +20,6 @@ from app.models import (
     Character,
     CostIndex,
     DataSync,
-    MarketPrice,
     RateLimitObservation,
     SyncHub,
     SyncRun,
@@ -534,22 +533,6 @@ async def test_admin_page_families_live_and_pending(app, client, db_session):
             started_at=utc_now(),
         )
     )
-    # A second kind with a distinct duration: the durations chart needs
-    # a non-degenerate value span until the all-equal crash fix lands
-    # (its own PR, per the owner's ordering).
-    db_session.add(
-        SyncRun(
-            kind="market-prices",
-            owner_type="public",
-            owner_id=0,
-            status="ok",
-            duration_ms=800,
-            item_count=2,
-            started_at=utc_now(),
-        )
-    )
-    db_session.add(MarketPrice(type_id=1, adjusted_price=1.0, average_price=1.0))
-    db_session.add(MarketPrice(type_id=2, adjusted_price=2.0, average_price=2.0))
     db_session.add(CostIndex(system_id=1, activity="manufacturing", cost_index=0.1))
     db_session.add(CostIndex(system_id=2, activity="manufacturing", cost_index=0.2))
     await db_session.commit()

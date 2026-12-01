@@ -780,6 +780,34 @@ def test_line_chart_renders_series_grid_and_data_twin():
     assert line_chart([]) == ""
 
 
+def test_line_chart_all_equal_values_degrade_not_crash():
+    """The flake test_admin_sync_page_lists_families hit under load: two
+    kinds' sync durations landing on the same millisecond make the
+    durations chart's value span zero — a degenerate span of the values'
+    own magnitude, never a TypeError (max(list, int))."""
+    now = utc_now()
+    series = [
+        {
+            "name": "Cost indices",
+            "hue": "#1f99b0",
+            "points": [(now - timedelta(hours=1), 0.002), (now, 0.002)],
+        },
+        {
+            "name": "Market prices",
+            "hue": "#a8942a",
+            "points": [(now - timedelta(hours=1), 0.002), (now, 0.002)],
+        },
+    ]
+    svg = line_chart(series, y_unit=" s", value_format="{:.2f}")
+    assert svg.count("<polyline") == 2
+    # A single point is the same degenerate case.
+    assert "<polyline" in line_chart(
+        [{"name": "Only", "hue": "#1f99b0", "points": [(now, 3.0)]}],
+        y_unit=" s",
+        value_format="{:.2f}",
+    )
+
+
 @respx.mock
 async def test_admin_observability_page_renders(app, client, db_session):
     await _login(client)
