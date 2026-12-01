@@ -706,6 +706,39 @@ async def test_sync_duration_history_filters(db_session):
     assert sorted(filtered) == ["char-skills"]
 
 
+async def test_sync_duration_history_since_cutoff(db_session):
+    """The Observability durations chart bounds its window (3 days,
+    owner direction 2026-11-30: not all-time) — the `since` cutoff
+    drops older runs while the retention (30 days) keeps them stored."""
+    now = utc_now()
+
+    def run(kind, started_at, duration_ms):
+        return SyncRun(
+            kind=kind,
+            owner_type="public",
+            owner_id=0,
+            status="ok",
+            duration_ms=duration_ms,
+            started_at=started_at,
+        )
+
+    db_session.add_all(
+        [
+            run("cost-indices", now - timedelta(days=9), 900),
+            run("cost-indices", now - timedelta(days=3), 1500),
+            run("cost-indices", now - timedelta(hours=1), 500),
+        ]
+    )
+    await db_session.commit()
+
+    all_history = await sync_duration_history(db_session, owner_type="public")
+    assert [secs for _, secs in all_history["cost-indices"]] == [0.9, 1.5, 0.5]
+    windowed = await sync_duration_history(
+        db_session, owner_type="public", since=now - timedelta(days=7)
+    )
+    assert [secs for _, secs in windowed["cost-indices"]] == [1.5, 0.5]
+
+
 def test_sparkline_renders_trend():
     now = utc_now()
     points = [(now - timedelta(minutes=m), float(m)) for m in (10, 5, 0)]

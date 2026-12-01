@@ -353,15 +353,20 @@ async def sync_duration_history(
     *,
     owner_type: str | None = None,
     kinds: Sequence[str] | None = None,
+    since: datetime | None = None,
 ) -> dict[str, list[tuple[datetime, float]]]:
     """Per kind, (started_at, duration in seconds) across the retained
     run history — the durations chart's feed. Same filters as
-    latest_sync_runs (the subset rule's kind list)."""
+    latest_sync_runs (the subset rule's kind list), plus an optional
+    `since` cutoff so a chart can bound its window below the 30-day
+    retention (the Observability durations chart shows three days)."""
     query = select(SyncRun).where(SyncRun.duration_ms.is_not(None))
     if owner_type is not None:
         query = query.where(SyncRun.owner_type == owner_type)
     if kinds is not None:
         query = query.where(SyncRun.kind.in_(kinds))
+    if since is not None:
+        query = query.where(SyncRun.started_at >= since)
     runs = (
         await db.execute(query.order_by(SyncRun.started_at, SyncRun.id))
     ).scalars().all()

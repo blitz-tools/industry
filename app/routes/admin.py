@@ -231,6 +231,11 @@ _STATUS_CHIP = {
 
 _FRESH_STATUSES = ("ok", "synced")
 
+# The durations chart's window (owner direction 2026-11-30): 3 days for
+# now — a future control can make it user-tunable; the horizon stays
+# inside the rate-observation retention either way.
+_DURATIONS_WINDOW_DAYS = 3
+
 # Worst-status-first for an owner panel's summary chip (an owner is as
 # bad as its worst kind; unknown statuses rank with the gates).
 _STATUS_SEVERITY = {"error": 0, "reauth": 1, "no-roles": 2, "no-scope": 3, "ok": 4}
@@ -428,10 +433,14 @@ async def admin_sync_page(request: Request, db: DbDep):
     # Sync durations over time (the public families): one line per kind,
     # hues assigned in the fixed family order (color follows the entity),
     # with a JSON twin feeding the crosshair tooltip and a table-view
-    # twin for the values.
+    # twin for the values. The window is _DURATIONS_WINDOW_DAYS — not
+    # all-time (owner direction 2026-11-30).
     public_kinds = list(_SYNC_FAMILIES)
     durations = await sync_duration_history(
-        db, owner_type=PUBLIC_OWNER_TYPE, kinds=public_kinds
+        db,
+        owner_type=PUBLIC_OWNER_TYPE,
+        kinds=public_kinds,
+        since=now - timedelta(days=_DURATIONS_WINDOW_DAYS),
     )
     duration_series = [
         {
@@ -495,6 +504,7 @@ async def admin_sync_page(request: Request, db: DbDep):
             "duration_chart_json": duration_chart_json,
             "duration_series": duration_series,
             "duration_rows": duration_rows,
+            "durations_window_days": _DURATIONS_WINDOW_DAYS,
             "database": database,
             "interval_minutes": settings.world_sync_interval_minutes,
             "assets_interval_minutes": settings.assets_sync_interval_minutes,
