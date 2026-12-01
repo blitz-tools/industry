@@ -68,8 +68,10 @@ PAGE_TWO = [
     },
 ]
 
-# Live-verified items shape: record_id keys the line; runs/ME/TE arrive
-# only on blueprint-copy lines.
+# Live-verified items shape: record_id keys the line; is_blueprint_copy
+# and runs/ME/TE arrive ONLY on blueprint-copy lines — a non-BPC line
+# carries just the five identity fields (the first cold sweep caught a
+# KeyError on exactly this, 2026-12-01).
 BPC_ITEMS = [
     {
         "record_id": 9001,
@@ -84,11 +86,11 @@ BPC_ITEMS = [
 ]
 MATERIAL_ITEMS = [
     {
+        "is_included": True,
+        "item_id": 1056368144147,
+        "quantity": 500,
         "record_id": 9002,
         "type_id": 34,
-        "quantity": 500,
-        "is_blueprint_copy": False,
-        "is_included": True,
     }
 ]
 
@@ -274,6 +276,23 @@ async def test_items_404_flags_fetched(app, db_session):
         .all()
     )
     assert items == []
+
+
+@respx.mock
+async def test_malformed_items_line_records_family_error(app, db_session):
+    """A payload-shape bug (here: a line missing a required key) is a
+    recorded family error, not an unhandled tick crash — the first cold
+    sweep's lesson (KeyError on is_blueprint_copy, 2026-12-01)."""
+    _listing_routes([PAGE_ONE, PAGE_TWO])
+    respx.get(f"{ITEMS_URL}101/").respond(json=[{"record_id": 9001}])
+    respx.get(f"{ITEMS_URL}104/").respond(json=[{"record_id": 9002}])
+
+    outcome = await sync_public_contracts(db_session, _make_esi(app, db_session))
+
+    assert outcome.status == "error"
+    assert "KeyError" in (outcome.detail or "")
+    sync = await _sync_row(db_session, KIND_PUBLIC_CONTRACTS)
+    assert sync is not None and sync.status == "error"
 
 
 @respx.mock
