@@ -56,7 +56,7 @@
 
     {% if duration_chart %}
     <div class="chart-block">
-      <p class="chart-title">Sync durations over time</p>
+      <p class="chart-title">Sync durations over time — last {{ durations_window_days }} days</p>
       <div class="chart-legend">
         {% for entry in duration_series %}
         <span class="chart-legend-item"><span class="chart-key" style="background: {{ entry.hue }};"></span>{{ entry.name }}</span>
