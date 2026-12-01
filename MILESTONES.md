@@ -1181,7 +1181,10 @@ framework.*
     `time_efficiency`, the fields the BPC selection bias consumes
     (live-verified: lines key on `record_id`, so same-type multiples
     stay separate rows, and carry `is_included` — a line requested in
-    exchange is part of the contents and breaks an exact match).
+    exchange is part of the contents and breaks an exact match;
+    `is_blueprint_copy` itself arrives only on BPC lines, the first
+    cold sweep's KeyError lesson — a non-ESI failure now records as
+    the family's error instead of only hitting the log).
     Expired/finished contracts prune so the tables describe the live
     market.
 - **Global market prices** (moved from M10): cached `/markets/prices/`

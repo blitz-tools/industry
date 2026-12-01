@@ -55,7 +55,7 @@ from ..db import utc_now
 from ..markets import enabled_regions
 from ..models import Contract, ContractItem, CostIndex, DataSync, MarketPrice
 from .assets import SyncOutcome, _parse_esi_datetime
-from .client import ESIClient, ESIError, ESIStatusError
+from .client import ESIClient, ESIStatusError
 from .telemetry import (
     elapsed_ms,
     monotonic_start,
@@ -133,13 +133,16 @@ async def _sync_public_kind(
     (inside `fetch`, so the replace stays the fetch's last write), the
     data_syncs record, the sync_runs history row with the attempt's
     duration, and the outcome. No scope gate exists to check — a public
-    endpoint either answers or errors."""
+    endpoint either answers or errors. Any failure records as the
+    family's error (not just ESIError — a payload-shape bug must show
+    on Admin > Observability, not only in the log; the first cold sweep
+    caught exactly that, 2026-12-01)."""
     label = "public"
     start = monotonic_start()
     try:
         item_count = await fetch()
-    except ESIError as exc:
-        detail = str(exc)
+    except Exception as exc:  # noqa: BLE001 — recorded, never raised
+        detail = f"{type(exc).__name__}: {exc}"
         await _record_data_sync(
             db, kind, "error", detail, duration_ms=elapsed_ms(start)
         )
@@ -216,14 +219,16 @@ def _contract_row(region_id: int, row: dict[str, Any]) -> dict[str, Any]:
 
 def _item_row(contract_id: int, line: dict[str, Any]) -> ContractItem:
     """One contents line as a contract_items row, verbatim — the BPC
-    facts (runs/ME/TE) arrive only on blueprint-copy lines and stay
-    null otherwise."""
+    facts (runs/ME/TE) and is_blueprint_copy itself arrive only on
+    blueprint-copy lines (live-verified 2026-12-01: a non-BPC line
+    carries only is_included/item_id/quantity/record_id/type_id), so
+    the flag defaults false and the numbers stay null."""
     return ContractItem(
         record_id=line["record_id"],
         contract_id=contract_id,
         type_id=line["type_id"],
         quantity=line["quantity"],
-        is_blueprint_copy=line["is_blueprint_copy"],
+        is_blueprint_copy=line.get("is_blueprint_copy", False),
         is_included=line["is_included"],
         runs=line.get("runs"),
         material_efficiency=line.get("material_efficiency"),
