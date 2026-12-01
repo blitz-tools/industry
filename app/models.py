@@ -574,7 +574,10 @@ class MarketOrder(Base, TimestampMixin):
     order_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     region_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
-    system_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # Absent on structure-market rows (the structures route doesn't
+    # carry it, live-verified 2026-12-01) — the structure's system is
+    # derivable via universe_locations, like the region.
+    system_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     location_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     is_buy_order: Mapped[bool] = mapped_column(Boolean, nullable=False)
     price: Mapped[float] = mapped_column(Float, nullable=False)

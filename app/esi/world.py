@@ -458,16 +458,18 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
 
 
 def _order_row(region_id: int | None, row: dict[str, Any]) -> dict[str, Any]:
-    """One order as a market_orders insert, verbatim — region_id None
-    marks a structure-market row (the scoped family's rows key on the
-    structure's location_id instead); no `expires`: ESI sends duration
-    + issued and expiry is their sum (query-layer derivation, the
-    mirror philosophy)."""
+    """One order as a market_orders insert, verbatim — region_id and
+    system_id None mark a structure-market row (the scoped family's
+    rows key on the structure's location_id, and the structures route
+    carries no system_id — live-verified 2026-12-01; the structure's
+    system is derivable via universe_locations); no `expires`: ESI
+    sends duration + issued and expiry is their sum (query-layer
+    derivation, the mirror philosophy)."""
     return {
         "order_id": row["order_id"],
         "region_id": region_id,
         "type_id": row["type_id"],
-        "system_id": row["system_id"],
+        "system_id": row.get("system_id"),
         "location_id": row["location_id"],
         "is_buy_order": row["is_buy_order"],
         "price": float(row["price"]),
@@ -733,18 +735,31 @@ async def sync_structure_markets(
             continue
 
         # Snapshot-replace the structure's rows, strictly after the
-        # fetch (the light-family ordering rule).
-        values = [_order_row(None, row) for row in orders]
-        await db.execute(
-            delete(MarketOrder).where(
-                MarketOrder.region_id.is_(None),
-                MarketOrder.location_id == location_id,
-            )
-        )
-        for start_at in range(0, len(values), 1000):
+        # fetch (the light-family ordering rule). A payload-shape bug
+        # here records as THIS structure's error, not a dead tick —
+        # the per-structure form of the family-error lesson (the
+        # contracts soak's KeyError, PR #116).
+        try:
+            values = [_order_row(None, row) for row in orders]
             await db.execute(
-                insert(MarketOrder), values[start_at : start_at + 1000]
+                delete(MarketOrder).where(
+                    MarketOrder.region_id.is_(None),
+                    MarketOrder.location_id == location_id,
+                )
             )
+            for start_at in range(0, len(values), 1000):
+                await db.execute(
+                    insert(MarketOrder), values[start_at : start_at + 1000]
+                )
+        except Exception as exc:  # noqa: BLE001 — recorded, never raised
+            detail = f"{type(exc).__name__}: {exc}"
+            await _record_structure_sync(
+                db, location_id, "error", detail, duration_ms=elapsed_ms(start)
+            )
+            outcomes.append(
+                SyncOutcome(location_id, name, "error", detail=detail)
+            )
+            continue
         await _record_structure_sync(
             db,
             location_id,
