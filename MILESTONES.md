@@ -58,7 +58,7 @@ paid contracts), or **pick a better target**.
 
 ---
 
-## Status (updated 2026-11-25)
+## Status (updated 2026-12-01)
 
 | Milestone | State |
 |---|---|
@@ -70,7 +70,7 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M7+ | Not started (M7 folded into M5; M8–M14, M16+ per the order of operations) |
-| M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
+| M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **the M15 band is complete** (all six families landed
 2026-12-01 — contracts with the M6 fallbacks, orders & history,
@@ -80,11 +80,10 @@ with The Forge alone enabled — hub expansion is the owner's toggle
 call against Admin > Observability's headroom panel. **M9 follows the
 band, with M8 paralleling** (the waves model and the invention
 overlay — M9's BPC selection bias and M10's analysis read the soaked
-data).
-with M8 paralleling; the asset_names companion (container custom
-names, ESIClient.post) is TODO'd as M6's one loose end — note
-ESIClient now has a POST path (post_public, the region catalog's bulk
-name resolution), so that item's client work is a small authenticated
+data). The asset_names companion (container custom names,
+ESIClient.post) stays TODO'd as M6's one loose end — note ESIClient
+now has a POST path (post_public, the region catalog's bulk name
+resolution), so that item's client work is a small authenticated
 variant of an existing shape, not a new one.
 
 **Order of operations** (refined 2026-11-22, final pre-implementation
@@ -154,7 +153,7 @@ flowchart TD
     M1["M1 ✅ Corp pool<br/>main char, Director gate,<br/>owner-keyed syncs"]
     M2["M2 ✅ SDE + catalog<br/>verbatim mirror, admin self-update,<br/>char/corp syncs, catalog query layer"]
     M3["M3 ✅ Structure manager<br/>user-state facility registry:<br/>activity, type, rigs, security, tax"]
-    M15["M15 World-state syncs<br/>framework + indices/prices soaking;<br/>contracts, orders/history, LP offers"]
+    M15["M15 ✅ World-state syncs<br/>all six families landed & soaking:<br/>contracts, orders & history,<br/>structure markets, LP offers"]
     M4["M4 ✅ Planner: single-BP calc<br/>materials, time, install cost,<br/>facility + skill multipliers"]
     M5["M5 ✅ Chain resolution<br/>recursive BOM explosion → phases,<br/>test-first against ten chain anchors"]
     M6["M6 ✅ Build plans<br/>export, correlation, refresh tick,<br/>active surface, markings + multibuy,<br/>bulk management, LP node + roster flag"]
@@ -224,7 +223,7 @@ resolver extensions* instead of schema rewrites.
 | Layer | Source | Nature | Examples |
 |---|---|---|---|
 | **Static (recipes)** | EVE SDE, imported | Write-once per EVE release | blueprint → materials, products, required skills, activity durations, invention probabilities |
-| **Dynamic (world state)** | ESI (EVE Swagger Interface), ETag-cached sync | Refreshed in background | owned blueprints (ME (Material Efficiency)/TE (Time Efficiency)/runs), skills, industry jobs, assets, cost indices, public contracts, market prices & regional orders/history (M15) |
+| **Dynamic (world state)** | ESI (EVE Swagger Interface), ETag-cached sync | Refreshed in background | owned blueprints (ME (Material Efficiency)/TE (Time Efficiency)/runs), skills, industry jobs, assets, cost indices, market prices, public contracts, regional & player-structure orders/history, LP store offers (M15) |
 | **User state** | This app | User-managed CRUD | main character, structures, build plans, job assignments |
 
 Two consequences worth stating outright:
@@ -1274,8 +1273,9 @@ framework.*
   future multi-user/account system will carry RBAC over what each
   account can see, and content-level admin pointers would leak):
   **Admin > Observability** holds all available observability data
-  centrally, including the M15 band's pending families and the
-  hub-expansion candidates (the staged-rollout gate); the checks are
+  centrally — each M15 family rode a pending row until it landed, and
+  the headroom panel is the staged-rollout gate for hub expansion; the
+  checks are
   never duplicated — one stored dataset, the central page
   authoritative. Panels are durable, not milestone-framed (2026-11-30,
   owner direction from the sync_hubs review): the Market hubs panel
@@ -1392,7 +1392,7 @@ answers entirely from the DB.
 
 ---
 
-## M4 — Planner: single-blueprint calculation
+## M4 — Planner: single-blueprint calculation — ✅ COMPLETE (PR #88, 2026-11-23)
 
 *The calculator core, before any chaining. One blueprint, one activity,
 real numbers. This and M5 are the substrate the M9 distribution engine
@@ -1537,7 +1537,7 @@ against in-game numbers.
 
 ---
 
-## M5 — Planner: full chain resolution & phase view
+## M5 — Planner: full chain resolution & phase view — ✅ COMPLETE (PR #89, 2026-11-24)
 
 *Build note (revised 2026-11-22): the reference-chain test harness
 and the whole-catalog `--all` census — validating this
@@ -2240,7 +2240,7 @@ gets flagged, not silently assigned.
 
 ---
 
-## M10 — Market pricing & build-vs-buy (deferred by decision)
+## M10 — Market analysis: build-vs-buy & profitability (analysis only — the price syncs landed with M15)
 
 - Analysis only — every price pipeline (global prices, regional
   orders/history) syncs in M15's world-state band; the region policy
