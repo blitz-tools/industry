@@ -77,17 +77,20 @@ paid contracts), or **pick a better target**.
 structure markets, and LP offers with the pin swap; every
 completion-plan item closed). The band soaks on the dev deployment
 with The Forge alone enabled — hub expansion is the owner's toggle
-call against Admin > Observability's headroom panel. **M9 follows the
-band, with M8 paralleling** (the waves model and the invention
-overlay — M9's BPC selection bias and M10's analysis read the soaked
-data). The asset_names companion (container custom names,
-ESIClient.post) stays TODO'd as M6's one loose end — note ESIClient
-now has a POST path (post_public, the region catalog's bulk name
-resolution), so that item's client work is a small authenticated
-variant of an existing shape, not a new one.
+call against Admin > Observability's headroom panel. **Order re-decided
+2026-12-01 (the near-term evaluation session): M8 next, then M10, then
+M12, with M9 after M12 is underway** — see the order-of-operations
+note below for the recorded rationale. The asset_names companion
+(container custom names, ESIClient.post) stays TODO'd as M6's one loose
+end — note ESIClient now has a POST path (post_public, the region
+catalog's bulk name resolution), so that item's client work is a small
+authenticated variant of an existing shape, not a new one; its natural
+home is M9's job-allocation slice (per-character install lists name
+locations).
 
 **Order of operations** (refined 2026-11-22, final pre-implementation
-evaluation): the spine holds (M2 → M4 → M5 → M6 → M9) with three
+evaluation; **near-term order re-decided 2026-12-01** — see the re-order
+note): the spine holds (M2 → M4 → M5 → M6 → M9) with three
 refinements the completed design program makes possible:
 
 - **M3 lands immediately after (or alongside) M2**: it is
@@ -109,6 +112,34 @@ The 2026-11-22 TODO fold-in dissolved the planner-track TODO
 sections into their owning milestones (M6 carries the triaged
 five-item scope; the skill planner generalization moved to M13);
 TODO.md now holds the platform track and smaller items.
+
+**Near-term re-order (2026-12-01, owner decision from the milestone
+evaluation session): M8 → M10 → M12, with M9 after M12 is underway** —
+superseding the "M9 follows the band, with M8 paralleling" position
+above. The recorded rationale:
+
+- **M8 before M9**: the recorded design makes invention a parallel
+  branch whose attempts *are* waves (the Panther batch is wave 1; the
+  Trimark retry re-arm is a scheduled-with-cause wave), whose BPC pool
+  sizing is `min(attempt budget, invention slot pool)`, and whose copy
+  layer needs per-destination run earmarking — every one an M8 concept
+  M9's wave composition, allocation input model, and copy planning must
+  encode. Landing M9 first against T1-only chains means designing the
+  scheduler without probabilistic nodes, then reworking it.
+- **M12 does not gate on M9**: the graph's M12 edges are M8
+  (full-chain matching), M10 (profitability ranking), and M6 (done) —
+  capability + margin, not schedule. M9 is a fidelity amplifier for
+  M12 and the substrate for the M13/M14 fork, not a gate.
+- **M10 alongside/after M8**: pure query layer + one panel over the
+  soaked M15 tables, zero open sync questions; its engine slices touch
+  disjoint files from M8's late surface slices, so overlap is safe. Two
+  M12-facing acceptance criteria recorded for M10 at pickup: the
+  profitability function must be **per-target reusable** (M12 ranks the
+  catalog by it), and catalog-scale lazy resolution is M12's own
+  performance slice to own.
+- **M9 lands sub-ordered after M12 starts**: 9a slot math (+ the
+  asset_names rider) → 9b allocation → 9c waves → 9d copy & BPC
+  planning → 9e the three-position slider and capsuleer views.
 
 **The mockup program's output** (2026-11-19 → 2026-11-21): ten chain
 reference documents (`reference/chains/`, Typhoon through Ragnarok)
@@ -195,6 +226,10 @@ Notes on the graph:
   catalog → M4 → M5 → M6 → M9. M8 branches off M5 (the invention
   resolver extends the chain resolver; it can land in parallel with
   M6/M9). M11 is presentation-only and sequenced freely after M5/M6.
+  **Re-ordered 2026-12-01** (see the near-term re-order note above):
+  M8 → M10 → M12 → M9 — M8's resolver output is an input M9's
+  scheduler consumes (build M9 on the final chain shape, not a T1-only
+  one), and M12's graph edges do not include M9.
 - **M15's position** (recorded 2026-11-19): after M3, as one cohesive
   sync band; consumption is deferred to each consuming milestone and
   the pre-consumer gap is a deliberate soak test. Cost indices feed
@@ -2080,9 +2115,24 @@ designed.
 
 ---
 
-## M8 — Invention & T2/T3 chains
+## M8 — Invention & T2/T3 chains — NEXT UP (2026-12-01 re-order)
 
 *Full-chain ambition: any buildable thing resolvable end-to-end.*
+
+**Pickup note (2026-12-01)**: M8 is next. Build test-first against the
+four chain references (M5's pattern). Two owner decisions settle at
+pickup because they shape the golden tests: the invented-BPC base
+ME/TE (live evidence points **2/4**, not the assumed −4/−4 — it shifts
+every EV material quantity) and the sibling roll semantics
+(by-product-or-miss — it changes the EV math structurally). The
+fixed-decryptor-per-plan vs EV-comparison UX: fixed-per-plan is the
+recommended v1 (the recorded ≈1%/ME-point argument); T3 grade-set
+ME/TE and skills-modify-probability ride as data-table entries. A
+small pre-slice lands first or alongside: the planner's **sell-side
+market selector** reading the market manager's enabled set (M10's
+slice 1, pulled forward — the one milestone-promised consumer surface
+the M15 completion left unconsumed; the `routes/planner.py` "omitted
+until M15" docstring is stale as of the band's completion).
 
 **Scope**
 
