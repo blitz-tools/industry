@@ -70,19 +70,27 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M7+ | Not started (M7 folded into M5; M8–M14, M16+ per the order of operations) |
-| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)** — remaining: sync_hubs + the market manager, public contracts, regional orders/history, player-structure markets, LP store offers |
+| M15 — world-state syncs | 🚧 **In progress** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (branch m15-sync-hubs, pending review)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carries the pending families and a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns join when the hub-riding families land; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped) — remaining families: public contracts, regional orders/history, player-structure markets, LP store offers |
 
-**Pick up at**: **M15 — completion plan item 2: sync_hubs + the market
-manager** (the design/markets mockup is the surface spec; the
-completion plan in M15 records the owner decisions — telemetry landed
-as item 1, PR #110, with the first headroom read recorded: all groups
-≤ 0.7% of window, error budget ~16%). The remaining families follow in
-an order the accumulating headroom data supports — the heavier ones
+**Pick up at**: **M15 — the remaining sync families** (sync_hubs +
+the market manager landed 2026-11-30 on branch m15-sync-hubs, pending
+review — completion-plan items 1 and 2 are done). The families follow
+in an order the accumulating headroom data supports — the heavier ones
 (public contracts, regional orders/history) need NEW world.py
 scaffolding (pruning, items-once, append-only history), not the
-full-snapshot kind the two light families use. M9 follows the band,
+full-snapshot kind the two light families use, and they read the
+enabled hub set through app.markets.enabled_regions (the reader-side
+seed ensure means no family remembers to seed). Completion-plan items
+3–5 stand: consuming surfaces land with their owning milestones; the
+LP store offers family swaps M6's curated `LP_OFFERS` pin for the
+synced table; `esi-markets.structure_markets.v1` is already in
+`.env.example` (the player-market rows render the scope-needed state
+until a rostered character re-auths holding it). M9 follows the band,
 with M8 paralleling; the asset_names companion (container custom
-names, ESIClient.post) is TODO'd as M6's one loose end.
+names, ESIClient.post) is TODO'd as M6's one loose end — note
+ESIClient now has a POST path (post_public, the region catalog's bulk
+name resolution), so that item's client work is a small authenticated
+variant of an existing shape, not a new one.
 
 **Order of operations** (refined 2026-11-22, final pre-implementation
 evaluation): the spine holds (M2 → M4 → M5 → M6 → M9) with three
@@ -1212,12 +1220,24 @@ framework.*
   error-limit budget the most-consumed at ~16% (universe-resolution
   403/404s — the scope-gate discipline's exact burn). Family order
   decisions gate on these numbers from here.
-  **Central page + subset rule** (2026-11-22): **Admin >
-  Observability** holds all available observability data centrally;
-  specific pages show subsets (the Markets sync panel shows its
-  families and headroom; the structures page its sync-source lines)
-  but the checks are never duplicated — one stored dataset,
-  page-filtered views, the central page authoritative. **Storage**
+  **Central page + subset rule** (2026-11-22; **market panels removed
+  2026-11-30, owner direction from the sync_hubs review**: observability
+  data is an admin-level interface — the Markets page carries no
+  observability panels, not even subsets; the structures page's
+  sync-source lines stay. **User-facing pages never point at admin
+  surfaces** — no "see Admin > …" links in page content, because a
+  future multi-user/account system will carry RBAC over what each
+  account can see, and content-level admin pointers would leak):
+  **Admin > Observability** holds all available observability data
+  centrally, including the M15 band's pending families and the
+  hub-expansion candidates (the staged-rollout gate); the checks are
+  never duplicated — one stored dataset, the central page
+  authoritative. Panels are durable, not milestone-framed (2026-11-30,
+  owner direction from the sync_hubs review): the Market hubs panel
+  lists every registered hub with its enabled/scope state — the
+  sync-side view the families consume — rather than "next expansion
+  candidates"; per-hub sync columns join when those families land, and
+  no panel renders placeholder columns for unlanded work. **Storage**
   (2026-11-22): local by default, exportable to third-party storage
   domains — Prometheus, Loki, Thanos, or other open-source
   observability applications. **Code tracing for debugging** is

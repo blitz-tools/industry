@@ -1,0 +1,296 @@
+"""Markets section (M15's market manager): the synced market sources —
+the sync_hubs registry page.
+
+The sibling surface to the structures registry (the design/markets
+mockup is the spec): seeded trade hubs toggle enable/disable without
+deletion, custom region hubs and player-structure markets carry full
+CRUD. Observability is admin-level (owner direction 2026-11-30): sync
+families and rate-limit headroom render on Admin > Observability, not
+here — and user-facing pages never point at admin surfaces (a future
+multi-user/RBAC system decides who sees those). Page renders stay
+DB-pure — ESI (region name resolution) happens at save time and in the
+type-ahead endpoints only, through the cached public client.
+"""
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, RedirectResponse
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from ..deps import DbDep, EsiDep, is_authenticated
+from ..esi.client import ESIError
+from ..markets import (
+    KIND_LABELS,
+    KIND_REGION,
+    KIND_STRUCTURE,
+    MARKETS_SCOPE,
+    hub_rows,
+    region_suggestions,
+    structure_scope_held,
+    structure_suggestions,
+)
+from ..models import SyncHub, UniverseLocation, UniverseRegion
+from ..templates import templates
+
+router = APIRouter()
+
+
+def _login() -> RedirectResponse:
+    return RedirectResponse("/", status_code=302)
+
+
+async def _resolve_region_name(
+    db: DbDep, esi: EsiDep, region_id: int
+) -> str | None:
+    """A region's name: ESI's region endpoint (public, ETag-cached)
+    first, the local universe_regions row as fallback when ESI is
+    unreachable — the resolve_system shape. None when neither source
+    knows the id."""
+    try:
+        body = await esi.get_public(f"/universe/regions/{region_id}/")
+    except ESIError:
+        body = None
+    if body is not None and body.get("name"):
+        return str(body["name"])
+    return (
+        await db.execute(
+            select(UniverseRegion.name).where(UniverseRegion.region_id == region_id)
+        )
+    ).scalar_one_or_none()
+
+
+async def _page_context(request: Request, db: DbDep) -> dict:
+    """The shared render context (the GET page and the 422 re-render
+    build the same page)."""
+    rows = await hub_rows(db)
+    region_hubs = [row for row in rows if row.kind == KIND_REGION]
+    structure_hubs = [row for row in rows if row.kind == KIND_STRUCTURE]
+    return {
+        "authenticated": True,
+        "active": "markets",
+        "region_hubs": region_hubs,
+        "structure_hubs": structure_hubs,
+        "kind_labels": KIND_LABELS,
+        "structure_scope_held": await structure_scope_held(db),
+        "markets_scope": MARKETS_SCOPE,
+        "show_form": False,
+        "form_hub": None,
+        "form_errors": None,
+        "form_values": None,
+    }
+
+
+@router.get("/markets")
+async def markets_page(
+    request: Request,
+    db: DbDep,
+    form: str | None = None,
+    hub: int | None = None,
+):
+    """The market manager page. DB-pure: hub_rows ensures the seed hubs
+    (a DB-only write), the families and headroom cards read the stored
+    dataset, and no ESI call happens on a passive load."""
+    if not is_authenticated(request):
+        return _login()
+    context = await _page_context(request, db)
+    # The form panel: the Add market button (?form=add) or a custom
+    # hub's Edit link (?hub=<id>) reveals it. Seed rows never edit —
+    # they toggle, so a seed id here leaves the panel hidden.
+    if hub is not None:
+        form_hub = (
+            await db.execute(select(SyncHub).where(SyncHub.id == hub))
+        ).scalar_one_or_none()
+        if form_hub is not None and not form_hub.is_seed:
+            context["show_form"] = True
+            context["form_hub"] = form_hub
+    elif form == "add":
+        context["show_form"] = True
+    return templates.TemplateResponse(request, "markets.html", context)
+
+
+@router.get("/markets/regions/search")
+async def markets_regions_search(
+    request: Request, db: DbDep, esi: EsiDep, q: str = ""
+):
+    """The add form's region type-ahead (action-triggered, so the
+    catalog ensure's ESI calls are allowed here — like the structures
+    system search)."""
+    if not is_authenticated(request):
+        return JSONResponse({"regions": []}, status_code=403)
+    return JSONResponse({"regions": await region_suggestions(db, esi, q)})
+
+
+@router.get("/markets/structures/search")
+async def markets_structures_search(request: Request, db: DbDep, q: str = ""):
+    """The add form's player-structure type-ahead over the asset sync's
+    sightings. DB-only."""
+    if not is_authenticated(request):
+        return JSONResponse({"structures": []}, status_code=403)
+    return JSONResponse({"structures": await structure_suggestions(db, q)})
+
+
+@router.post("/markets")
+async def markets_save(request: Request, db: DbDep, esi: EsiDep):
+    """Add a market source, or rename a custom one. Adding an
+    already-listed region is an idempotent no-op (303, nothing changed —
+    re-enabling is the toggle's deliberate act, never the add form's);
+    custom adds land enabled — whether the sync loop actually syncs a
+    hub is the headroom gate's job, not the form's."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+
+    errors: list[str] = []
+    kind = form.get("kind", "")
+    if kind not in (KIND_REGION, KIND_STRUCTURE):
+        errors.append("Pick a market type.")
+    hub_id = (form.get("hub_id", "") or "").strip()
+    hub_id = int(hub_id) if hub_id.isdigit() else None
+    region_id = (form.get("region_id", "") or "").strip()
+    region_id = int(region_id) if region_id.isdigit() else None
+    location_id = (form.get("location_id", "") or "").strip()
+    location_id = int(location_id) if location_id.isdigit() else None
+    name = (form.get("name", "") or "").strip()
+
+    hub = None
+    if hub_id is not None:
+        hub = (
+            await db.execute(select(SyncHub).where(SyncHub.id == hub_id))
+        ).scalar_one_or_none()
+        if hub is None or hub.is_seed:
+            errors.append("That market no longer exists.")
+
+    sighting: UniverseLocation | None = None
+    if not errors and hub is None:
+        if kind == KIND_REGION:
+            if region_id is None:
+                errors.append("Pick a region from the list.")
+        else:
+            if location_id is None:
+                errors.append("Pick a structure from the list.")
+            else:
+                sighting = (
+                    await db.execute(
+                        select(UniverseLocation).where(
+                            UniverseLocation.location_id == location_id,
+                            UniverseLocation.kind == "structure",
+                        )
+                    )
+                ).scalar_one_or_none()
+                if sighting is None or sighting.restricted or not sighting.name:
+                    errors.append(
+                        "Pick a structure from the list — restricted sightings "
+                        "cannot be markets."
+                    )
+
+    if errors:
+        context = await _page_context(request, db)
+        context["show_form"] = True  # errors render inside the panel
+        context["form_hub"] = hub
+        context["form_errors"] = errors
+        context["form_values"] = {
+            "kind": kind,
+            "region_id": region_id,
+            "location_id": location_id,
+            "name": name,
+        }
+        return templates.TemplateResponse(
+            request, "markets.html", context, status_code=422
+        )
+
+    # Rename (custom hubs only — the target is immutable; changing a
+    # hub's region or structure is delete + re-add).
+    if hub is not None:
+        if name:
+            hub.name = name
+            await db.commit()
+        return RedirectResponse("/markets", status_code=303)
+
+    if kind == KIND_REGION:
+        # Idempotent no-op on an already-listed region (a raced insert
+        # hits the partial unique and degrades the same way — never a
+        # 500).
+        existing = (
+            await db.execute(
+                select(SyncHub).where(SyncHub.region_id == region_id)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return RedirectResponse("/markets", status_code=303)
+        resolved_name = await _resolve_region_name(db, esi, region_id)
+        if resolved_name is None:
+            context = await _page_context(request, db)
+            context["show_form"] = True
+            context["form_errors"] = [
+                "That region could not be resolved — pick one from the list."
+            ]
+            context["form_values"] = {
+                "kind": kind,
+                "region_id": region_id,
+                "location_id": location_id,
+                "name": name,
+            }
+            return templates.TemplateResponse(
+                request, "markets.html", context, status_code=422
+            )
+        hub = SyncHub(
+            kind=KIND_REGION,
+            name=name or resolved_name,
+            region_id=region_id,
+            enabled=True,
+            is_seed=False,
+        )
+    else:
+        existing = (
+            await db.execute(
+                select(SyncHub).where(SyncHub.location_id == location_id)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return RedirectResponse("/markets", status_code=303)
+        hub = SyncHub(
+            kind=KIND_STRUCTURE,
+            name=name or sighting.name,
+            location_id=location_id,
+            enabled=True,
+            is_seed=False,
+        )
+    db.add(hub)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+    return RedirectResponse("/markets", status_code=303)
+
+
+@router.post("/markets/{hub_id}/toggle")
+async def markets_toggle(request: Request, db: DbDep, hub_id: int):
+    """Flip a hub's enabled flag — any hub, seeded or custom. This is
+    the deliberate enable control (the staged rollout's owner act); the
+    headroom card is the same gate rendered legibly, and the add form
+    never bypasses it."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    hub = (
+        await db.execute(select(SyncHub).where(SyncHub.id == hub_id))
+    ).scalar_one_or_none()
+    if hub is not None:
+        hub.enabled = not hub.enabled
+        await db.commit()
+    return RedirectResponse("/markets", status_code=303)
+
+
+@router.post("/markets/{hub_id}/delete")
+async def markets_delete(request: Request, db: DbDep, hub_id: int):
+    """Delete a custom market. Seed rows redirect untouched — the five
+    trade hubs toggle, they never delete (the structures missing-row
+    no-op pattern)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    hub = (
+        await db.execute(select(SyncHub).where(SyncHub.id == hub_id))
+    ).scalar_one_or_none()
+    if hub is not None and not hub.is_seed:
+        await db.delete(hub)
+        await db.commit()
+    return RedirectResponse("/markets", status_code=303)

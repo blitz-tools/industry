@@ -379,6 +379,24 @@ async def sync_duration_history(
 # documented-constant derivation.
 ERROR_LIMIT_BUDGET = 100
 
+# Meter thresholds (the markets mockup's headroom-gate classes): warn at
+# 60% of window, low at 85%. Shared by every meter-rendering surface —
+# the Observability page and the page-filtered subsets (the markets sync
+# panel) — so the classes can't drift between them.
+METER_WARN_PCT = 60
+METER_LOW_PCT = 85
+
+
+def meter_class(pct: float | None) -> str:
+    """Meter-fill class for a percent-of-window value: "" | "warn" | "low"."""
+    if pct is None:
+        return ""
+    if pct >= METER_LOW_PCT:
+        return "low"
+    if pct >= METER_WARN_PCT:
+        return "warn"
+    return ""
+
 
 def error_limit_pct_used(observation: RateLimitObservation | None) -> float | None:
     """Percentage of the legacy error budget consumed (100 = breached,

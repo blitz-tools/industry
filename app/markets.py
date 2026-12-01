@@ -1,0 +1,347 @@
+"""Market manager data layer (M15's sync_hubs): the market-source
+registry constants, seed rows, and read/suggestion helpers.
+
+The sibling registry to app/facilities.py — division of record: industry
+facilities in the structure manager, markets here. The planner's
+sell-side market selector reads the enabled set the same way the
+facilities section reads structure registrations (the registry→selector
+pattern); the heavier sync families (contracts, orders, history) read it
+too when they land, which is why the seed ensure hangs off the readers
+rather than any one route.
+
+Real data throughout: the five hub regions and their ids, the hub
+systems, and the staged-rollout decision (The Forge enabled alone) come
+from MILESTONES' recorded market-data region policy. Headroom rendering
+follows the no-fabricated-numbers rule — groups without observations
+render placeholders, never illustrative percentages.
+"""
+
+import contextlib
+import logging
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .esi.client import ESIClient
+from .models import (
+    Character,
+    SyncHub,
+    UniverseLocation,
+    UniverseRegion,
+)
+
+logger = logging.getLogger(__name__)
+
+# --- Registry vocabulary ------------------------------------------------------
+
+KIND_REGION = "region"
+KIND_STRUCTURE = "structure"
+
+KIND_LABELS: dict[str, str] = {
+    KIND_REGION: "trade hub",
+    KIND_STRUCTURE: "player market",
+}
+
+# The scope player-structure markets need (already in .env.example's
+# requested set; per-character grants live on Character.scopes). The row
+# shows the prerequisite state, never an error — the universe-resolver
+# scope-gating pattern.
+MARKETS_SCOPE = "esi-markets.structure_markets.v1"
+
+# The five seed hubs (the market-data region policy's target set):
+# region id, region name, hub system, enabled. The Forge alone is
+# enabled — the staged-rollout decision; the four disabled rows are the
+# gate's decision, not missing configuration.
+SEED_HUBS: tuple[tuple[int, str, str, bool], ...] = (
+    (10000002, "The Forge", "Jita", True),
+    (10000043, "Domain", "Amarr", False),
+    (10000048, "Heimatar", "Rens", False),
+    (10000052, "Metropolis", "Hek", False),
+    (10000037, "Sinq Laison", "Dodixie", False),
+)
+
+# Seed rows' location-cell display: "Jita · region 10000002". Keyed by
+# region_id so custom region hubs (no hub system) simply don't look up.
+HUB_SYSTEMS: dict[int, str] = {
+    region_id: hub_system for region_id, _, hub_system, _ in SEED_HUBS
+}
+
+
+# --- Hub reads -----------------------------------------------------------------
+
+
+@dataclass
+class HubRow:
+    """One market source for the registry table, with the display facts
+    denormalized (the RegistrationRow pattern)."""
+
+    id: int
+    kind: str
+    name: str
+    region_id: int | None
+    location_id: int | None
+    enabled: bool
+    is_seed: bool
+    # Seed display: "Jita"; custom region hubs have none.
+    hub_system: str | None
+    # Structure rows: the sighting's system name, for the location cell.
+    system_name: str | None
+
+
+async def ensure_seed_hubs(db: AsyncSession) -> None:
+    """Insert any missing seed hubs (idempotent — the five rows exist on
+    every reader's first call, including create_all-based test schema,
+    which is why seeding is code-side rather than a migration insert).
+    Never raises: a failed write must not break the render."""
+    try:
+        existing = set(
+            (
+                await db.execute(
+                    select(SyncHub.region_id).where(
+                        SyncHub.is_seed, SyncHub.region_id.is_not(None)
+                    )
+                )
+            ).scalars()
+        )
+        missing = [
+            SyncHub(
+                kind=KIND_REGION,
+                name=name,
+                region_id=region_id,
+                enabled=enabled,
+                is_seed=True,
+            )
+            for region_id, name, _, enabled in SEED_HUBS
+            if region_id not in existing
+        ]
+        if missing:
+            db.add_all(missing)
+            await db.commit()
+    except Exception:
+        logger.warning("seed hub ensure failed", exc_info=True)
+        with contextlib.suppress(Exception):
+            await db.rollback()
+
+
+async def hub_rows(db: AsyncSession) -> list[HubRow]:
+    """Every market source, seeds first then name-ordered within each
+    kind. Ensures the seeds exist (the reader-side ensure — future
+    family syncs call this or enabled_regions and get seeds for free)."""
+    await ensure_seed_hubs(db)
+    hubs = (
+        await db.execute(
+            select(SyncHub).order_by(SyncHub.kind, SyncHub.is_seed.desc(), SyncHub.name)
+        )
+    ).scalars().all()
+    # Structure rows' system names, one lookup for the whole table.
+    system_ids = {
+        hub.location_id for hub in hubs if hub.kind == KIND_STRUCTURE
+    } - {None}
+    system_names: dict[int, str | None] = {}
+    if system_ids:
+        locations = (
+            await db.execute(
+                select(UniverseLocation.location_id, UniverseLocation.system_id).where(
+                    UniverseLocation.location_id.in_(system_ids)
+                )
+            )
+        ).all()
+        sys_ids = {system_id for _, system_id in locations if system_id}
+        sys_names = {}
+        if sys_ids:
+            sys_names = dict(
+                (
+                    await db.execute(
+                        select(UniverseLocation.location_id, UniverseLocation.name)
+                        .where(
+                            UniverseLocation.location_id.in_(sys_ids),
+                            UniverseLocation.kind == "solar_system",
+                        )
+                    )
+                ).all()
+            )
+        system_names = {
+            location_id: sys_names.get(system_id)
+            for location_id, system_id in locations
+        }
+    return [
+        HubRow(
+            id=hub.id,
+            kind=hub.kind,
+            name=hub.name,
+            region_id=hub.region_id,
+            location_id=hub.location_id,
+            enabled=hub.enabled,
+            is_seed=hub.is_seed,
+            hub_system=HUB_SYSTEMS.get(hub.region_id or -1),
+            system_name=system_names.get(hub.location_id or -1),
+        )
+        for hub in hubs
+    ]
+
+
+async def enabled_regions(db: AsyncSession) -> set[int]:
+    """The enabled region hubs' region ids — the reader the heavier sync
+    families (contracts, orders, history) and the planner's sell-side
+    selector consume when they land. Ensures the seeds first."""
+    await ensure_seed_hubs(db)
+    return set(
+        (
+            await db.execute(
+                select(SyncHub.region_id).where(
+                    SyncHub.kind == KIND_REGION, SyncHub.enabled
+                )
+            )
+        ).scalars()
+    )
+
+
+async def structure_scope_held(db: AsyncSession) -> bool:
+    """Whether any tracked character holds the structure-markets scope
+    (the universe-resolver's inline gating pattern — a scopeless 403
+    never parks and would burn error budget, so the row shows the
+    prerequisite state instead)."""
+    characters = (
+        await db.execute(select(Character.scopes))
+    ).scalars().all()
+    return any(MARKETS_SCOPE in scopes.split() for scopes in characters)
+
+
+# --- Suggestions (the add form's type-aheads) -----------------------------------
+
+
+async def ensure_region_catalog(db: AsyncSession, esi: ESIClient) -> None:
+    """Populate universe_regions with every region's name, once: the
+    id list (ETag-cached, free after the first call) diffed against the
+    table, the missing names resolved in one bulk POST /universe/names/
+    call (the ids→names direction; /universe/ids/ goes the other way).
+    Never raises — the search degrades to local ILIKE over whatever
+    regions system resolution has already cached."""
+    try:
+        ids = await esi.get_public("/universe/regions/")
+        existing = set(
+            (await db.execute(select(UniverseRegion.region_id))).scalars()
+        )
+        missing = sorted({int(region_id) for region_id in ids} - existing)
+        if not missing:
+            return
+        resolved = await esi.post_public("/universe/names/", json_body=missing)
+        for entry in resolved:
+            if entry.get("category") != "region":
+                continue
+            region_id = int(entry["id"])
+            if region_id in existing:
+                continue
+            db.add(UniverseRegion(region_id=region_id, name=entry["name"]))
+        await db.commit()
+    except Exception:
+        logger.warning("region catalog ensure failed", exc_info=True)
+        with contextlib.suppress(Exception):
+            await db.rollback()
+
+
+async def region_suggestions(
+    db: AsyncSession, esi: ESIClient, query: str, *, limit: int = 8
+) -> list[dict]:
+    """Type-ahead over the region catalog (the planner autocomplete,
+    repurposed a second time — structures used it for systems). Each
+    row carries the hub state so the form can badge seeded regions
+    (adding one of those is an idempotent no-op, so the badge is the
+    honest warning)."""
+    await ensure_region_catalog(db, esi)
+    pattern = f"{query.strip()}%"
+    rows = (
+        await db.execute(
+            select(UniverseRegion.region_id, UniverseRegion.name)
+            .where(UniverseRegion.name.ilike(pattern))
+            .order_by(UniverseRegion.name)
+            .limit(limit)
+        )
+    ).all()
+    hub_states = dict(
+        (
+            await db.execute(
+                select(SyncHub.region_id, SyncHub.enabled).where(
+                    SyncHub.kind == KIND_REGION
+                )
+            )
+        ).all()
+    )
+    suggestions = []
+    for region_id, name in rows:
+        enabled = hub_states.get(region_id)
+        suggestions.append(
+            {
+                "region_id": region_id,
+                "name": name,
+                "hub_system": HUB_SYSTEMS.get(region_id),
+                # None = not a hub; "enabled"/"disabled" = already listed.
+                "hub_state": None if enabled is None else (
+                    "enabled" if enabled else "disabled"
+                ),
+            }
+        )
+    return suggestions
+
+
+async def structure_suggestions(
+    db: AsyncSession, query: str, *, limit: int = 8
+) -> list[dict]:
+    """Type-ahead over the asset sync's structure sightings (the
+    structures import card's source). Restricted sightings are excluded
+    — unnamed and unresolvable, meaningless as a market row — and so
+    are structures already on the hub list. DB-only. CONTAINS match,
+    not prefix: sighting names are long ("Amamake - 5 times nearly AT
+    winners"), so the mockup's own example ("5 Times…") must find its
+    structure mid-name."""
+    pattern = f"%{query.strip()}%"
+    added = set(
+        (
+            await db.execute(
+                select(SyncHub.location_id).where(
+                    SyncHub.kind == KIND_STRUCTURE,
+                    SyncHub.location_id.is_not(None),
+                )
+            )
+        ).scalars()
+    )
+    rows = (
+        (
+            await db.execute(
+                select(UniverseLocation)
+                .where(
+                    UniverseLocation.kind == "structure",
+                    UniverseLocation.restricted.is_(False),
+                    UniverseLocation.name.is_not(None),
+                    UniverseLocation.name.ilike(pattern),
+                )
+                .order_by(UniverseLocation.name)
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    system_ids = {row.system_id for row in rows if row.system_id}
+    system_names: dict[int, str] = {}
+    if system_ids:
+        system_names = dict(
+            (
+                await db.execute(
+                    select(UniverseLocation.location_id, UniverseLocation.name).where(
+                        UniverseLocation.location_id.in_(system_ids),
+                        UniverseLocation.kind == "solar_system",
+                    )
+                )
+            ).all()
+        )
+    return [
+        {
+            "location_id": row.location_id,
+            "name": row.name,
+            "system_name": system_names.get(row.system_id) if row.system_id else None,
+        }
+        for row in rows
+        if row.location_id not in added
+    ]
