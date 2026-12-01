@@ -6,7 +6,10 @@ real mirror's quirks: an unpublished CCP test artifact sitting first by
 rowid (the prefer-published producer rule), an exact-duplicate skill
 row, an invention-only product (excluded from the catalog), and an
 orphan product row whose type lives only in universe_types (the name
-merge rule's fallback path)."""
+merge rule's fallback path). The M8 invention slice layers activity-8
+rows for the four chain-reference shapes onto the same blueprints —
+inert to every catalog read (all filter activities 1/11), exercised
+by tests/test_invention.py."""
 
 from datetime import timedelta
 
@@ -44,6 +47,8 @@ SDE_DDL = (
     " activityID INTEGER, productTypeID INTEGER, quantity INTEGER)",
     "CREATE TABLE sde_industryActivitySkills (typeID INTEGER,"
     " activityID INTEGER, skillID INTEGER, level INTEGER)",
+    "CREATE TABLE sde_industryActivityProbabilities (typeID INTEGER,"
+    " activityID INTEGER, productTypeID INTEGER, probability REAL)",
 )
 
 SDE_ROWS = {
@@ -68,6 +73,48 @@ SDE_ROWS = {
         (88888, "Orphan Producer Blueprint", 0.01, 0.01, 176, 1),
         # typeID 99999 is deliberately absent: the orphan product row
         # references it, and only universe_types names it.
+        # --- The M8 invention slice (real ids and values from the live
+        # mirror and the four chain references; see tests/test_invention.py).
+        # Panther (T2): source BPC 998 invents 22441.
+        (20172, "Datacore - Minmatar Starship Engineering", 0.1, 0.1, 711, 1),
+        # The real second datacore is 20411 (High Energy Physics); the
+        # miniature already spends that id on the CPG blueprint, so
+        # Nanite Engineering's 20416 stands in.
+        (20416, "Datacore - Nanite Engineering", 0.1, 0.1, 711, 1),
+        (11433, "High Energy Physics", 0.1, 0.1, 269, 1),
+        (11445, "Minmatar Starship Engineering", 0.1, 0.1, 269, 1),
+        (21791, "Minmatar Encryption Methods", 0.1, 0.1, 269, 1),
+        # Trimark (T2 rig): source BPC 25895 invents 26303.
+        (25895, "Large Trimark Armor Pump I Blueprint", 0.01, 0.01, 176, 1),
+        (26303, "Large Trimark Armor Pump II Blueprint", 0.01, 0.01, 176, 1),
+        (20171, "Datacore - Hydromagnetic Physics", 0.1, 0.1, 711, 1),
+        (11443, "Hydromagnetic Physics", 0.1, 0.1, 269, 1),
+        (11442, "Nanite Engineering", 0.1, 0.1, 269, 1),
+        (23087, "Amarr Encryption Methods", 0.1, 0.1, 269, 1),
+        # Rage (T2 ammo): source BPC 26762 invents 2680 with the Javelin
+        # sibling 24614 on the same recipe.
+        (26762, "Scourge Heavy Assault Missile Blueprint", 0.01, 0.01, 176, 1),
+        (2680, "Scourge Rage Heavy Assault Missile Blueprint", 0.01, 0.01, 176, 1),
+        (24614, "Scourge Javelin Heavy Assault Missile Blueprint", 0.01, 0.01, 176, 1),
+        (20418, "Datacore - Electronic Engineering", 0.1, 0.1, 711, 1),
+        (20420, "Datacore - Rocket Science", 0.1, 0.1, 711, 1),
+        (11453, "Electronic Engineering", 0.1, 0.1, 269, 1),
+        (11449, "Rocket Science", 0.1, 0.1, 269, 1),
+        (21790, "Caldari Encryption Methods", 0.1, 0.1, 269, 1),
+        # Jackdaw (T3): the relic items themselves carry activity 8; the
+        # recipe is shared across all four racial tactical destroyers.
+        (34829, "Jackdaw Blueprint", 0.01, 0.01, 176, 1),
+        (34318, "Confessor Blueprint", 0.01, 0.01, 176, 1),
+        (34563, "Svipul Blueprint", 0.01, 0.01, 176, 1),
+        (35684, "Hecate Blueprint", 0.01, 0.01, 176, 1),
+        (34412, "Small Intact Hull Section", 10.0, 10.0, 500, 1),
+        (34414, "Small Malfunctioning Hull Section", 10.0, 10.0, 500, 1),
+        (34416, "Small Wrecked Hull Section", 10.0, 10.0, 500, 1),
+        (20412, "Datacore - Plasma Physics", 0.1, 0.1, 711, 1),
+        (20424, "Datacore - Mechanical Engineering", 0.1, 0.1, 711, 1),
+        (3408, "Sleeper Encryption Methods", 0.1, 0.1, 269, 1),
+        (11441, "Plasma Physics", 0.1, 0.1, 269, 1),
+        (11452, "Mechanical Engineering", 0.1, 0.1, 269, 1),
     ],
     "sde_invGroups": [
         (176, "Blueprint", 9),
@@ -76,14 +123,55 @@ SDE_ROWS = {
         (33, "Capital Component", 6),
         (269, "Skills", 16),
         (28, "Composite", 16),
+        # M8 slice: datacores and relics land in Misc — the acquisition
+        # grouping is the resolver's concern, not the seed's.
+        (711, "Datacores", 16),
+        (500, "Ancient Relics", 16),
     ],
     "sde_invCategories": [(9, "Blueprint"), (6, "Ship"), (4, "Material"),
                           (16, "Misc")],
-    "sde_industryBlueprints": [(998, 10), (46207, 1000), (20411, 600)],
-    "sde_industryActivity": [(998, 1, 18000), (998, 8, 12000)],
+    "sde_industryBlueprints": [
+        (998, 10),
+        (46207, 1000),
+        (20411, 600),
+        # M8 slice: maxProductionLimit 1 is the T2-rig/T3-destroyer job
+        # shape (volume scales job count, not job size).
+        (25895, 40),
+        (26303, 1),
+        (26762, 300),
+        (34829, 1),
+    ],
+    "sde_industryActivity": [
+        (998, 1, 18000),
+        # M8 slice: attempt durations — the Panther's 53.33 h, the
+        # Trimark's 6.5 h, the Rage recipe's 12.67 h, and the relic
+        # grades' 1 h each (the chain docs' attempt times).
+        (998, 8, 192000),
+        (25895, 8, 23400),
+        (26762, 8, 45600),
+        (34412, 8, 3600),
+        (34414, 8, 3600),
+        (34416, 8, 3600),
+    ],
     "sde_industryActivityMaterials": [
         (998, 1, 34, 8000000),
         (998, 1, 20410, 55),
+        # M8 slice: datacores per attempt — the Panther's 32 + 32 (one
+        # id swapped per the invTypes comment), the Trimark's 3 + 3,
+        # the Rage recipe's 1 + 1, and the grades-shared relic recipe's
+        # 3 + 3.
+        (998, 8, 20172, 32),
+        (998, 8, 20416, 32),
+        (25895, 8, 20416, 3),
+        (25895, 8, 20171, 3),
+        (26762, 8, 20418, 1),
+        (26762, 8, 20420, 1),
+        (34412, 8, 20412, 3),
+        (34412, 8, 20424, 3),
+        (34414, 8, 20412, 3),
+        (34414, 8, 20424, 3),
+        (34416, 8, 20412, 3),
+        (34416, 8, 20424, 3),
     ],
     "sde_industryActivityProducts": [
         (998, 1, 644, 1),
@@ -101,11 +189,73 @@ SDE_ROWS = {
         # in the catalog under its #id fallback, never silently drop.
         (88888, 1, 99999, 1),
         (88888, 1, 77777, 1),
+        # M8 slice: activity-8 product quantities are BPC runs per
+        # success — 1 for the T2 rig, 10 for T2 ammo, and the relic
+        # grade's 20/10/3 shared across all four racial destroyers.
+        (25895, 8, 26303, 1),
+        (26762, 8, 2680, 10),
+        (26762, 8, 24614, 10),
+        (34412, 8, 34318, 20),
+        (34412, 8, 34563, 20),
+        (34412, 8, 34829, 20),
+        (34412, 8, 35684, 20),
+        (34414, 8, 34318, 10),
+        (34414, 8, 34563, 10),
+        (34414, 8, 34829, 10),
+        (34414, 8, 35684, 10),
+        (34416, 8, 34318, 3),
+        (34416, 8, 34563, 3),
+        (34416, 8, 34829, 3),
+        (34416, 8, 35684, 3),
     ],
     "sde_industryActivitySkills": [
         (998, 1, 3380, 1),
         (998, 1, 3380, 1),  # the dump carries exact duplicates
         (998, 1, 22242, 3),
+        # M8 slice: invention gates — the Panther's sole-inventor
+        # 4/4/1 set, the Trimark's nobody-holds-Amarr gap, the Rage
+        # and relic recipes' level-1 gates.
+        (998, 8, 11433, 1),
+        (998, 8, 11445, 1),
+        (998, 8, 21791, 1),
+        (25895, 8, 11443, 1),
+        (25895, 8, 11442, 1),
+        (25895, 8, 23087, 1),
+        (26762, 8, 11453, 1),
+        (26762, 8, 11449, 1),
+        (26762, 8, 21790, 1),
+        (34412, 8, 3408, 1),
+        (34412, 8, 11441, 1),
+        (34412, 8, 11452, 1),
+        (34414, 8, 3408, 1),
+        (34414, 8, 11441, 1),
+        (34414, 8, 11452, 1),
+        (34416, 8, 3408, 1),
+        (34416, 8, 11441, 1),
+        (34416, 8, 11452, 1),
+    ],
+    "sde_industryActivityProbabilities": [
+        # M8 slice: the dispatch shapes — one row for T2 (Panther 22%,
+        # Trimark 34%, the Rage recipe's two sibling products at 34%
+        # each), one row per relic grade for T3 (Intact 26%,
+        # Malfunctioning 21%, Wrecked 14%, every racial output at the
+        # grade's probability).
+        (998, 8, 22441, 0.22),
+        (25895, 8, 26303, 0.34),
+        (26762, 8, 2680, 0.34),
+        (26762, 8, 24614, 0.34),
+        (34412, 8, 34318, 0.26),
+        (34412, 8, 34563, 0.26),
+        (34412, 8, 34829, 0.26),
+        (34412, 8, 35684, 0.26),
+        (34414, 8, 34318, 0.21),
+        (34414, 8, 34563, 0.21),
+        (34414, 8, 34829, 0.21),
+        (34414, 8, 35684, 0.21),
+        (34416, 8, 34318, 0.14),
+        (34416, 8, 34563, 0.14),
+        (34416, 8, 34829, 0.14),
+        (34416, 8, 35684, 0.14),
     ],
 }
 
