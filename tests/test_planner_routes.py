@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlparse
 
 import respx
 
+from app.models import SyncHub
 from tests.conftest import token_response
 from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
@@ -308,3 +309,49 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     )
     assert empty.status_code == 200
     assert "measured against 0 selected sources" in empty.text
+
+
+@respx.mock
+async def test_planner_market_selector(client, planner_db):  # noqa: F811
+    """The sell-side market selector (M10's input half, pulled forward):
+    it reads the market manager's enabled set — The Forge seeds enabled,
+    so it is the default — and the absence-means-default rule holds (no
+    mkt serializes for the default; an override rides every link and
+    the calculated page's market line; an unknown id falls back)."""
+    await _login(client)
+    response = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "Sell-side market" in response.text
+    assert "The Forge — Jita" in response.text
+    assert "mkt=" not in response.text  # the default serializes nothing
+
+    # A second enabled hub to override with (committed — the request
+    # session's exit rolls back the shared connection's transaction, so
+    # an uncommitted seed would vanish between requests).
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    planner_db.add(hub)
+    await planner_db.commit()
+
+    response = await client.get(
+        "/planner", params={"target": 644, "qty": 10, "mkt": hub.id}
+    )
+    assert response.status_code == 200
+    assert f"mkt={hub.id}" in response.text  # Calculate carries the override
+
+    response = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "mkt": hub.id}
+    )
+    assert response.status_code == 200
+    assert "Sell-side market: <b>Delve</b>" in response.text
+    assert f"mkt={hub.id}" in response.text  # round-trips through the links
+
+    # An id that isn't an enabled hub falls back to the default.
+    fallback = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "mkt": 999999}
+    )
+    assert fallback.status_code == 200
+    assert "Sell-side market: <b>The Forge — Jita</b>" in fallback.text
+    assert "mkt=" not in fallback.text

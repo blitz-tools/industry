@@ -626,3 +626,72 @@ async def test_post_public_records_telemetry(app, db_session):
     assert observation.rate_remaining == 148
     with pytest.raises(ESIStatusError):
         await client_.post_public("/universe/names/", json_body=[10000043])
+
+
+# --- The planner's sell-side market selector (market_state) ---------------------
+
+
+async def test_market_state_defaults_to_the_forge(db_session):
+    """The default is The Forge when enabled (the liquidity reference),
+    and the seeded trade hubs carry "Region — hub system" labels."""
+    from app.markets import hub_label, market_state
+
+    rows, chosen, default = await market_state(db_session, {})
+    forge = next(row for row in rows if row.region_id == 10000002)
+    assert chosen is not None and chosen.id == default.id == forge.id
+    assert hub_label(forge) == "The Forge — Jita"
+    # Disabled seed hubs never list.
+    assert not any(row.region_id == 10000043 for row in rows)
+
+
+async def test_market_state_override_and_fallback(db_session):
+    """An explicit mkt picks another enabled hub; an id that isn't an
+    enabled hub (unknown, or disabled) falls back to the default —
+    the facility selectors' semantics."""
+    from app.markets import market_state
+
+    hub = await seed_custom_hub(db_session)  # Delve, enabled, non-seed
+    _, chosen, default = await market_state(db_session, {"mkt": str(hub.id)})
+    assert chosen is not None and chosen.id == hub.id
+    assert default.region_id == 10000002
+
+    _, fallback, _ = await market_state(db_session, {"mkt": "999999"})
+    assert fallback is not None and fallback.id == default.id
+
+
+async def test_market_state_structure_hub_label(db_session):
+    """A player market lists with its system; the custom region hub
+    carries its bare name (no hub system)."""
+    from app.markets import hub_label, market_state
+
+    seed_structure_location(db_session)  # the sighting: system_id 30004482
+    db_session.add(
+        UniverseLocation(location_id=30004482, kind="solar_system", name="Amamake")
+    )
+    hub = await seed_custom_hub(
+        db_session,
+        kind="structure",
+        name="5 Times Nearly Winners",
+        location_id=1_000_000_000_001,
+    )
+    _, chosen, _ = await market_state(db_session, {"mkt": str(hub.id)})
+    assert chosen is not None and hub_label(chosen) == (
+        "5 Times Nearly Winners · Amamake"
+    )
+
+
+async def test_market_state_nothing_enabled(db_session):
+    """A registry with every hub disabled is a real state (the staged
+    rollout's owner toggle): no rows, no chosen, no default."""
+    from sqlalchemy import update
+
+    from app.markets import ensure_seed_hubs, market_state
+
+    # The seeds ensure lazily on first read — ensure them before
+    # disabling, or the update matches nothing and the ensure re-lands
+    # The Forge enabled.
+    await ensure_seed_hubs(db_session)
+    await db_session.execute(update(SyncHub).values(enabled=False))
+    await db_session.commit()
+    rows, chosen, default = await market_state(db_session, {})
+    assert rows == [] and chosen is None and default is None

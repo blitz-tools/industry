@@ -39,14 +39,20 @@ Start at **Industry → Planner**.
    rig), job durations (TE rig + hull), install cost (system cost
    index × facility tax).
 
-5. **Material sources** — where the stock meters count from. The
+5. **Sell-side market** — where the product would sell. The Markets
+   page's enabled set supplies the options (The Forge is the default
+   while enabled); the choice rides the plan's links and saved state.
+   The estimated sell price and profit readout that consume it land
+   with the market panel.
+
+6. **Material sources** — where the stock meters count from. The
    default is every corp office hangar and container in them;
    personal hangars opt in per character per location. Narrowing to
    the local build system is the normal move — the acquisition table
    shows where stock sits either way, so what is not in place is
    visible as a move.
 
-6. **Calculate** — resolves the full chain: phases from raw
+7. **Calculate** — resolves the full chain: phases from raw
    terminators to the target, per-node runs and jobs, the stage states
    (ready / missing inputs, with the gating reason), blueprint
    coverage, install cost, per-participant time, and the raw-material

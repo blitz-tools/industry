@@ -349,3 +349,23 @@ async def test_export_serializes_facility_overrides(client, chain_db):  # noqa: 
     assert plan.source_query == (
         f"?target=644&qty=10&manufacturing={registration_id}"
     )
+
+
+@respx.mock
+async def test_export_serializes_market_override(client, chain_db):  # noqa: F811
+    """The sell-side market override round-trips through the form into
+    source_query, so a Re-run visit re-resolves with the same market
+    (the snapshot itself gains its market pin with M10's panel)."""
+    from app.models import SyncHub
+
+    await _login(client)
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    await chain_db.commit()
+
+    plan_id = await _export(client, target=TYPHOON, qty=10, mkt=hub.id)
+    plan = await _plan_row(chain_db, plan_id)
+    assert plan.source_query == f"?target=644&qty=10&mkt={hub.id}"

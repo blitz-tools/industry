@@ -47,6 +47,7 @@ from .industry import (
     owned_blueprints_for_types,
     type_names,
 )
+from .markets import HubRow
 from .models import (
     AssetSync,
     BuildPlan,
@@ -217,13 +218,16 @@ def state_pairs(
     te: int | None = None,
     owned: bool = False,
     material_sources: list[str] | None = None,
+    market: HubRow | None = None,
+    market_default: HubRow | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
     count, an explicit participant pool, the material-source selection,
-    and facility overrides (only when they differ from the registry
+    facility overrides (only when they differ from the registry
     default — absence-means-default keeps links honest when the default
-    changes), and ME/TE overrides."""
+    changes), the sell-side market override (the same
+    absence-means-default rule), and ME/TE overrides."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -247,6 +251,10 @@ def state_pairs(
             default_row is None or row.registration_id != default_row.registration_id
         ):
             params.append((activity, str(row.registration_id)))
+    if market is not None and (
+        market_default is None or market.id != market_default.id
+    ):
+        params.append(("mkt", str(market.id)))
     if me is not None:
         params.append(("me", str(me)))
     if te is not None:
@@ -264,11 +272,13 @@ def state_qs(
     te: int | None = None,
     owned: bool = False,
     material_sources: list[str] | None = None,
+    market: HubRow | None = None,
+    market_default: HubRow | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
         target, qty, participants, chosen, defaults, me, te, owned,
-        material_sources,
+        material_sources, market, market_default,
     )
     return ("?" + urlencode(params)) if params else ""
 
