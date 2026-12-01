@@ -14,6 +14,7 @@ from sqlalchemy import text
 
 from app.esi.assets import OWNER_CHARACTER, OWNER_CORPORATION
 from app.industry import ChainMaterial, RecipeHeader
+from app.invention import probability_at_least
 from app.models import (
     Asset,
     Blueprint,
@@ -803,3 +804,217 @@ async def test_chain_plan_surfaces_self_reference_cycle(chain_db):
     # real input lands adjusted (100 × Azbel 0.99 × 0.962 = 95).
     totals = {row.type_id: row.qty for row in chain.raw_totals}
     assert totals == {TRITANIUM: 95}
+
+
+# --- Invention overlays (M8: chain_plan over T2/T3 targets) ---------------------
+#
+# The T2/T3 target miniature, layered on planner_db's seed (which
+# already carries the invention slice in tests/test_catalog.py): the
+# Panther, buildable from its invention-sourced blueprint over
+# Tritanium, and the Jackdaw, relic-sourced. One node deep each, so
+# the invention assertions stand alone.
+
+PANTHER = 22440
+JACKDAW = 34828
+PANTHER_BP = 22441
+JACKDAW_BP = 34829
+
+
+@pytest_asyncio.fixture
+async def invention_chain_db(planner_db):  # noqa: F811 (layered fixture, like chain_db above)
+    rows = {
+        "sde_invTypes": [
+            (PANTHER, "Panther", 245000.0, 245000.0, 26, 1),
+            (JACKDAW, "Jackdaw", 245000.0, 245000.0, 26, 1),
+        ],
+        # 34829's maxProductionLimit 1 already rides the shared seed.
+        "sde_industryBlueprints": [(PANTHER_BP, 10)],
+        "sde_industryActivity": [
+            (PANTHER_BP, 1, 18000),
+            (JACKDAW_BP, 1, 180000),
+        ],
+        "sde_industryActivityMaterials": [
+            (PANTHER_BP, 1, 34, 100000),
+            (JACKDAW_BP, 1, 34, 100000),
+        ],
+        "sde_industryActivityProducts": [
+            (PANTHER_BP, 1, PANTHER, 1),
+            (JACKDAW_BP, 1, JACKDAW, 1),
+        ],
+        "sde_industryActivitySkills": [
+            (PANTHER_BP, 1, 3380, 1),
+            (JACKDAW_BP, 1, 3380, 1),
+        ],
+    }
+    for table, table_rows in rows.items():
+        columns = range(len(table_rows[0]))
+        marks = ", ".join(f":c{i}" for i in columns)
+        await planner_db.execute(
+            text(f"INSERT INTO {table} VALUES ({marks})"),
+            [{f"c{i}": value for i, value in enumerate(row)} for row in table_rows],
+        )
+    await planner_db.commit()
+    return planner_db
+
+
+async def test_chain_plan_t2_target_gains_invention_overlay(invention_chain_db):
+    """The Panther over its invention-sourced blueprint: the walk's
+    demand computes at the projected BPC's pinned base (ME 2 —
+    100,000 Tritanium → 98,000), and the overlay carries the from-zero
+    invention story — one success at 22%, an 80% plan buying 7 attempts
+    of 32 + 32 datacores each."""
+    plan = await chain_plan(invention_chain_db, target_type_id=PANTHER, units=1)
+    assert plan is not None
+    node = _node(plan.chain, PANTHER)
+    assert node.runs == 1
+    assert node.calc is not None
+    assert node.calc.me == 2
+    assert node.calc.te == 4
+    (demand,) = node.demands
+    assert demand.required_qty == 98_000
+    assert set(plan.invention_overlays) == {PANTHER_BP}
+    overlay = plan.invention_overlays[PANTHER_BP]
+    assert overlay.source.source_type_id == 998
+    assert overlay.probability == pytest.approx(0.22)
+    assert overlay.attempts == 7
+    assert overlay.expected_materials == ((20172, 224), (20416, 224))
+    assert overlay.facts is not None
+    assert overlay.facts.duration_seconds == 192_000
+
+
+async def test_chain_plan_t2_decryptor_pins_the_bill(invention_chain_db):
+    """The fixed decryptor choice is material determinism: Attainment
+    lands the projected BPC at ME 1 / TE 8 / 5 runs, shifting the bill
+    (99,000 Tritanium) and the overlay's probability (0.396 — an 80%
+    plan buys 4 attempts, 128 of each datacore)."""
+    plan = await chain_plan(
+        invention_chain_db, target_type_id=PANTHER, units=1, decryptor="Attainment"
+    )
+    assert plan is not None
+    node = _node(plan.chain, PANTHER)
+    assert node.calc is not None
+    assert node.calc.me == 1
+    (demand,) = node.demands
+    assert demand.required_qty == 99_000
+    overlay = plan.invention_overlays[PANTHER_BP]
+    assert overlay.invented is not None
+    assert overlay.invented.runs == 5
+    assert overlay.probability == pytest.approx(0.396)
+    assert overlay.attempts == 4
+    assert overlay.expected_materials == ((20172, 128), (20416, 128))
+
+
+async def test_chain_plan_unknown_decryptor_raises(invention_chain_db):
+    with pytest.raises(ValueError):
+        await chain_plan(
+            invention_chain_db,
+            target_type_id=PANTHER,
+            units=1,
+            decryptor="Not a decryptor",
+        )
+
+
+async def test_chain_plan_t2_owned_pool_top_up(invention_chain_db):
+    """Run-pool arithmetic: two owned 3-run Panther BPCs against a ×10
+    target leave a 4-run shortfall (four 1-run successes); the owned
+    copies' ME 0 wins the bill — inventory is read, projections are
+    computed (the v1 mixed-pool rule)."""
+    invention_chain_db.add_all(
+        [
+            Blueprint(
+                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5001,
+                type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
+                quantity=1, runs=3, material_efficiency=0, time_efficiency=0,
+            ),
+            Blueprint(
+                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5002,
+                type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
+                quantity=1, runs=3, material_efficiency=0, time_efficiency=0,
+            ),
+        ]
+    )
+    await invention_chain_db.commit()
+    plan = await chain_plan(invention_chain_db, target_type_id=PANTHER, units=10)
+    assert plan is not None
+    node = _node(plan.chain, PANTHER)
+    assert node.calc is not None
+    assert node.calc.me == 0  # owned copies win over the projection
+    (demand,) = node.demands
+    assert demand.required_qty == 1_000_000  # 100,000 × 10 runs at ME 0
+    overlay = plan.invention_overlays[PANTHER_BP]
+    assert overlay.owned_pool_runs == 6
+    assert overlay.shortfall_runs == 4
+    assert overlay.successes_needed == 4
+    assert probability_at_least(4, 0.22, overlay.attempts) >= 0.80
+    assert probability_at_least(4, 0.22, overlay.attempts - 1) < 0.80
+
+
+async def test_chain_plan_covering_pool_zeroes_the_overlay(invention_chain_db):
+    # Owned copies covering the run need: the availability overlay —
+    # stock is the live shortcut, no invention layer at all.
+    invention_chain_db.add(
+        Blueprint(
+            owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5003,
+            type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
+            quantity=1, runs=2, material_efficiency=0, time_efficiency=0,
+        )
+    )
+    await invention_chain_db.commit()
+    plan = await chain_plan(invention_chain_db, target_type_id=PANTHER, units=2)
+    assert plan is not None
+    assert plan.invention_overlays == {}
+
+
+async def test_chain_plan_owned_original_needs_no_invention(invention_chain_db):
+    # An owned original covers any run need (unlimited runs): no
+    # overlay, and the original's ME wins.
+    invention_chain_db.add(
+        Blueprint(
+            owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5004,
+            type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
+            quantity=1, runs=-1, material_efficiency=5, time_efficiency=0,
+        )
+    )
+    await invention_chain_db.commit()
+    plan = await chain_plan(invention_chain_db, target_type_id=PANTHER, units=10)
+    assert plan is not None
+    node = _node(plan.chain, PANTHER)
+    assert node.calc is not None
+    assert node.calc.me == 5
+    assert plan.invention_overlays == {}
+
+
+async def test_chain_plan_t3_target_chooses_best_grade(invention_chain_db):
+    """The Jackdaw over its relic-sourced blueprint: the overlay picks
+    the Intact grade (26%, 20 runs per success), six attempts buy 80%
+    (3 + 3 datacores each), and — the grade-set ME/TE pin still open —
+    the walk's demand stays unadjusted and the projection carries runs
+    only. A T3 attempt targets one output: no sibling by-products."""
+    plan = await chain_plan(invention_chain_db, target_type_id=JACKDAW, units=1)
+    assert plan is not None
+    node = _node(plan.chain, JACKDAW)
+    assert node.calc is not None
+    assert node.calc.me == 0  # the T3 pin is open: no projection applied
+    (demand,) = node.demands
+    assert demand.required_qty == 100_000
+    overlay = plan.invention_overlays[JACKDAW_BP]
+    assert overlay.source.source_type_id == 34412
+    assert overlay.invented is None
+    assert overlay.runs_per_success == 20
+    assert overlay.probability == pytest.approx(0.26)
+    assert overlay.attempts == 6
+    assert overlay.expected_materials == ((20412, 18), (20424, 18))
+    assert overlay.expected_siblings == ()
+    assert overlay.facts is not None
+    assert overlay.facts.duration_seconds == 3_600
+
+
+async def test_chain_plan_t1_chain_has_no_invention_overlays(chain_db):
+    # The Typhoon miniature: every blueprint is NPC-seeded T1 — the
+    # overlay set is empty and nothing about the walk changes.
+    plan = await chain_plan(
+        chain_db, target_type_id=TYPHOON, units=10,
+        facilities=await _facilities(chain_db),
+    )
+    assert plan is not None
+    assert plan.invention_overlays == {}
