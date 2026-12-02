@@ -69,18 +69,19 @@ paid contracts), or **pick a better target**.
 | M4 — planner: single-BP calc | ✅ **Complete** (PR #88) — depth-1 planner + build plan, M15 sync slice soaking |
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
-| M7+ | Not started (M7 folded into M5; M8–M14, M16+ per the order of operations) |
+| M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
+| M9+ | Not started (M10 next per the 2026-12-01 re-order, then M12; M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late) |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **the M15 band is complete** (all six families landed
-2026-12-01 — contracts with the M6 fallbacks, orders & history,
-structure markets, and LP offers with the pin swap; every
-completion-plan item closed). The band soaks on the dev deployment
-with The Forge alone enabled — hub expansion is the owner's toggle
-call against Admin > Observability's headroom panel. **Order re-decided
-2026-12-01 (the near-term evaluation session): M8 next, then M10, then
-M12, with M9 after M12 is underway** — see the order-of-operations
-note below for the recorded rationale. The asset_names companion
+**Pick up at**: **M8 is complete** (2026-12-01, PRs #124–#126 — the
+invention layer end to end: pins and EV math, resolver overlays, and
+the calculated-plan surfaces). **M10 is next** (build-vs-buy and
+target profitability over M15's local tables — the sell-side selector
+input half already landed with PR #123), then M12, with M9 after M12
+is underway — see the order-of-operations note below for the recorded
+rationale. The M15 band soaks on the dev deployment with The Forge
+alone enabled — hub expansion is the owner's toggle call against
+Admin > Observability's headroom panel. The asset_names companion
 (container custom names, ESIClient.post) stays TODO'd as M6's one loose
 end — note ESIClient now has a POST path (post_public, the region
 catalog's bulk name resolution), so that item's client work is a small
@@ -2115,9 +2116,34 @@ designed.
 
 ---
 
-## M8 — Invention & T2/T3 chains — NEXT UP (2026-12-01 re-order)
+## M8 — Invention & T2/T3 chains — COMPLETE (2026-12-01)
 
 *Full-chain ambition: any buildable thing resolvable end-to-end.*
+
+**Landed status (2026-12-01, PRs #124–#126)**: built test-first
+against the four chain references in three slices — the pins and pure
+EV math over the mirror reads (`app/invention.py`: the decryptor
+table with item ids, the binomial confidence and attempts-to-buy
+math, `sde_industryActivityProbabilities` reads); the resolver
+integration (`chain_plan`'s invention overlays — run-pool arithmetic,
+the fixed-decryptor ME/TE projection pinned into the walk, T3
+best-grade choice); and the calculated-plan surfaces (the Invention
+plan section, decryptor/confidence URL-state chips, the Invented
+blueprint group, node badges and gating). The review round's
+decisions of record: **the T1-input highlight is the full transitive
+closure** under the T1 root, shared inputs included (a shared row
+shrinks rather than vanishes when the T1 input is purchased — the
+legend says so; 589 of 1201 invention products consume their T1 item,
+recipe-specific, not ship-specific); **the phase tree renders
+all-open by default** on the calculated page, matching the
+rendered-plan view; **in-place swaps carry the reader's open-row
+state** (re-rendered defaults moved the content under the restored
+pixel offset — reproduced in headless Chrome and fixed); decryptor
+chips carry hover tooltips (the applied p and projected BPC
+ME/TE/runs) and read green when owned stock covers their own attempt
+count. V1 simplification of record: a mixed BPC pool computes the
+whole bill at the owned copies' ME/TE with the overlay modeling only
+the top-up at projected stats.
 
 **Pickup note (2026-12-01, decisions settled at pickup)**: Build
 test-first against the four chain references (M5's pattern). The
