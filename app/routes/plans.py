@@ -15,6 +15,7 @@ from sqlalchemy import delete
 from ..db import utc_now
 from ..deps import DbDep, is_authenticated
 from ..industry import owned_blueprints_for_types
+from ..invention import DECRYPTORS
 from ..markets import market_state
 from ..models import BuildPlan, BuildPlanJob
 from ..planner import chain_plan
@@ -239,6 +240,18 @@ async def plans_export(request: Request, db: DbDep):
     qty = max(1, qty_field or 1)
     me = _int_field(form, "me")
     te = _int_field(form, "te")
+    # The invention selections (the plan page's chips): an unknown
+    # decryptor or out-of-range confidence degrades to the default —
+    # the form re-resolves, never 500s.
+    decryptor_field = (form.get("decryptor", "") or "").strip()
+    decryptor = decryptor_field if decryptor_field in DECRYPTORS else None
+    conf_field = (form.get("conf", "") or "").strip()
+    try:
+        conf = float(conf_field) if conf_field else None
+    except ValueError:
+        conf = None
+    if conf is not None and not 0.0 < conf < 1.0:
+        conf = None
 
     participants, _registrations, chosen, defaults = await planner_state(db, form)
     material_sources = parse_material_sources(form)
@@ -253,6 +266,8 @@ async def plans_export(request: Request, db: DbDep):
         me_override=me,
         te_override=te,
         material_sources=material_sources,
+        decryptor=decryptor,
+        invention_confidence=conf,
     )
     if resolved is None:
         return RedirectResponse("/planner", status_code=303)
@@ -269,6 +284,7 @@ async def plans_export(request: Request, db: DbDep):
             target, qty, participants, chosen, defaults, me, te,
             material_sources=material_sources,
             market=market_chosen, market_default=market_default,
+            decryptor=decryptor, conf=conf,
         ),
         sources=material_sources,
         me_override=me,

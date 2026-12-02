@@ -66,8 +66,12 @@
 <p class="meta-line" style="margin: 0 0 0.75rem;"><span class="badge missing">{{ chain.cycles | length }} SDE self-reference{{ 's' if chain.cycles | length != 1 }} cut</span> <span class="muted">{% for cut in chain.cycles %}{{ cut.material_name or cut.material_type_id }} demanded by {{ cut.consumer_name or cut.consumer_type_id }} at phase {{ cut.phase }}{% if not loop.last %} · {% endif %}{% endfor %} — the producer graph's structure-array cycles, treated as terminal and never built.</span></p>
 {% endif %}
 
+{% if t1_inputs %}
+<p class="meta-line" style="margin: 0 0 0.75rem;"><span class="badge bpc">T1 input</span> <span class="muted">Purple-tinted rows feed the T1 build that {% for consumer in t1_inputs.values() | unique %}{{ consumer }}{% if not loop.last %} / {% endif %}{% endfor %} consumes — everything untinted is the T2 output's own chain. A tinted row the T2 build also demands (shared minerals, for example) shrinks rather than vanishes if the T1 input is purchased instead.</span></p>
+{% endif %}
+
 {% for view in phase_views %}
-<details class="phase-row"{{ ' open' if loop.index <= 2 }}>
+<details class="phase-row" open>
   <summary>
     <span class="phase-title">Phase {{ view.phase.phase }} — {{ view.name }}</span>
     {% for tag in view.activity_tags %}<span class="activity-tag {{ tag[0] }}">{{ tag[1] }}</span>{% endfor %}
@@ -79,14 +83,16 @@
   <div class="phase-body">
     {% for entry in view.nodes %}
     {% set node = entry.node %}
-    <div class="node-row">
+    <div class="node-row{{ ' t1-input' if entry.t1_input }}">
       <img class="type-icon" src="{{ type_icon_url(node.type_id, 32) }}" alt="">
       <span class="node-name">{{ node.name }}</span>
       <span class="node-qty">×{{ '{:,}'.format(node.qty) }}</span>
       <span class="node-runs">{{ '{:,}'.format(node.runs) }} run{{ 's' if node.runs != 1 }} · {{ node.jobs }} job{{ 's' if node.jobs != 1 }}</span>
       <span class="node-right">
+        {% if entry.t1_root %}<span class="badge bpc" title="This build exists to feed the {{ entry.t1_root }} build, which consumes it as its T1 input.">T1 input — feeds the {{ entry.t1_root }} build</span>{% endif %}
         {% if node.calc.has_original %}<span class="badge owned">BPO{% if node.calc.selected.owner_name %} · {{ node.calc.selected.owner_name }}{% endif %}</span>
         {% elif node.calc.selected %}<span class="badge owned">BPC ×{{ '{:,}'.format(node.calc.bpc_pool_runs) }} runs</span>
+        {% elif entry.invention %}<span class="badge bpc">BPCs · invented · {{ entry.invention.runs_per_success }} run{{ 's' if entry.invention.runs_per_success != 1 }} each</span>
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
         <span class="stage-state {{ entry.state }}">{{ 'Ready to build' if entry.state == 'ready' else 'Missing inputs' }}</span>
         {% if entry.gating %}<span class="node-gating">{{ entry.gating }}</span>{% endif %}
@@ -96,6 +102,55 @@
   </div>
 </details>
 {% endfor %}
+
+{% if invention_views %}
+<!-- Invention plan -->
+<h2 style="margin: 1.75rem 0 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Invention plan</h2>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Blueprints this chain builds from with no owned original, acquired by invention: the run need minus the owned copy pool, the successes covering the shortfall, and attempts bought to the confidence target. The target never silently shrinks — under-delivery is an owner decision (extend, escalate decryptor, buy BPCs, descope) — and surplus BPC runs bank for future plans. Expected quantities stay out of the deterministic acquisition table below.</p>
+
+{% if decryptor_chips %}
+<div style="margin-bottom: 0.375rem;">
+  <span class="muted" style="font-size: 0.82rem;">Decryptor (T2 — one choice per plan, pins every projected BPC's ME/TE; hover for the applied numbers, green when owned stock covers the attempts):</span><br>
+  {% for chip in decryptor_chips %}<a class="chip-button{{ ' selected' if chip.selected }}{{ ' stocked' if chip.stocked }}" data-keep-scroll title="{{ chip.title }}" href="{{ chip.href }}">{{ chip.label }}{% if chip.count %} · {{ '{:,}'.format(chip.count) }}{% endif %}</a> {% endfor %}
+</div>
+{% endif %}
+{% if conf_chips %}
+<div style="margin-bottom: 0.75rem;">
+  <span class="muted" style="font-size: 0.82rem;">Attempts bought to:</span><br>
+  {% for chip in conf_chips %}<a class="chip-button{{ ' selected' if chip.selected }}" data-keep-scroll href="{{ chip.href }}">{{ chip.label }}</a> {% endfor %}
+</div>
+{% endif %}
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Blueprint</th>
+      <th>Source</th>
+      <th class="num">Attempts</th>
+      <th>Consumes</th>
+      <th>Decryptor / grade</th>
+      <th class="num">Window</th>
+      <th>Confidence</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in invention_views %}
+    {% set overlay = row.overlay %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(overlay.blueprint_type_id, 32, 'bpc') }}" alt="">{{ row.blueprint_name }}<br>
+        <span class="muted" style="font-size: 0.78rem;">run need {{ '{:,}'.format(overlay.runs_needed) }} · owned pool {{ '{:,}'.format(overlay.owned_pool_runs) }} · shortfall {{ '{:,}'.format(overlay.shortfall_runs) }}</span></td>
+      <td class="muted">{{ row.source_name }} — 1 {{ row.source_unit }} per attempt</td>
+      <td class="num qty">{{ '{:,}'.format(overlay.attempts) }}<br>
+        <span class="muted" style="font-size: 0.78rem;">E {{ '{:.1f}'.format(overlay.expected_attempts) }}</span></td>
+      <td class="muted">{{ '{:,}'.format(overlay.attempts) }} {{ row.source_units }}{% if row.material_lines %} · {% for name, quantity in row.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %} expected{% endif %}</td>
+      <td class="muted">{% if row.is_t3 %}{{ row.source_name }} — p {{ '{:.2f}'.format(overlay.probability) }} · {{ overlay.runs_per_success }} runs per success (best grade){% if row.grade_alternatives %}; alternatives {% for grade in row.grade_alternatives %}{{ grade.name }} {{ '{:.2f}'.format(grade.probability) }}/{{ grade.runs }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% elif overlay.decryptor %}{{ overlay.decryptor.name }} — p {{ '{:.2f}'.format(overlay.source.probability) }} → {{ '{:.2f}'.format(overlay.probability) }} · BPC ME {{ overlay.invented.me }} / TE {{ overlay.invented.te }} / {{ overlay.invented.runs }} runs{% else %}none — p {{ '{:.2f}'.format(overlay.probability) }} · BPC ME {{ overlay.invented.me }} / TE {{ overlay.invented.te }} / {{ overlay.invented.runs }} runs{% endif %}</td>
+      <td class="num">{% if overlay.facts and overlay.facts.duration_seconds %}{{ format_duration(overlay.facts.duration_seconds) }}{% else %}—{% endif %}</td>
+      <td class="muted">P(≥{{ overlay.successes_needed }}) {{ ((overlay.achieved * 100) | round | int) }}% · E[successes] {{ '{:.1f}'.format(overlay.attempts * overlay.probability) }}{% if overlay.expected_surplus_runs > 0.05 %} · ≈{{ '{:.1f}'.format(overlay.expected_surplus_runs) }} surplus runs banked{% endif %}{% if row.sibling_lines %} · by-product {% for name, runs in row.sibling_lines %}≈{{ '{:.1f}'.format(runs) }} runs of {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 
 <!-- Required blueprints -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Required blueprints</h2>
@@ -114,8 +169,25 @@
     </tr>
   </thead>
   <tbody>
+    {% set invented_rows = blueprints.exceptions | selectattr('invented') | list %}
+    {% set plain_rows = blueprints.exceptions | rejectattr('invented') | list %}
+    {% if invented_rows %}
+    <tr class="group-row"><td colspan="6">Invented — acquisition via the invention plan</td></tr>
+    {% for exception in invented_rows %}
+    {% set node = exception.node %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
+      <td><span class="activity-tag {{ 'mfg' if node.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if node.activity_id == 1 else 'reaction' }}</span></td>
+      <td>{% if exception.status == 'missing' %}<span class="badge missing">Missing</span>{% else %}<span class="badge owned">Owned · BPC only</span>{% endif %}</td>
+      <td class="muted">{% if node.calc.selected %}{{ node.calc.bpc_pool_runs }} BPC runs — top-up via invention{% if exception.shortfall %} (short {{ '{:,}'.format(exception.shortfall) }} of the {{ '{:,}'.format(node.runs) }}-run need){% endif %}{% else %}—{% endif %}</td>
+      <td class="muted">{{ node.calc.selected.location_name if node.calc.selected else '—' }}</td>
+      <td class="muted"><span class="activity-tag inv">invention</span> staged attempts — see the invention plan</td>
+    </tr>
+    {% endfor %}
+    {% endif %}
+    {% if plain_rows %}
     <tr class="group-row"><td colspan="6">Exceptions — no original in the pool</td></tr>
-    {% for exception in blueprints.exceptions %}
+    {% for exception in plain_rows %}
     {% set node = exception.node %}
     <tr>
       <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
@@ -126,6 +198,7 @@
       <td class="muted">{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}
+    {% endif %}
   </tbody>
 </table>
 {% endif %}
@@ -191,7 +264,7 @@
     <tr class="group-row"><td colspan="5">{{ label }}</td></tr>
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
-    <tr>
+    <tr{{ ' class="t1-input"' if row.t1 }}>
       <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if stock_lines.get(row.row.type_id) %}<br>
         <span class="muted" style="font-size: 0.78rem;">{% for line in stock_lines[row.row.type_id] %}{% if line.counted %}{{ '{:,}'.format(line.qty) }} {{ line.label }}{% else %}({{ '{:,}'.format(line.qty) }} {{ line.label }} — not counted){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.qty) }}</td>

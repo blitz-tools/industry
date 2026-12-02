@@ -1018,3 +1018,21 @@ async def test_chain_plan_t1_chain_has_no_invention_overlays(chain_db):
     )
     assert plan is not None
     assert plan.invention_overlays == {}
+
+
+async def test_chain_plan_marks_the_t1_input_subtree(invention_chain_db):
+    """The Sabre shape: a T2 build whose recipe consumes the T1 item
+    its blueprint invents from (here the Panther consuming a Typhoon
+    hull). The FULL transitive closure under the root tints — shared
+    inputs included (they shrink rather than vanish when the T1 input
+    is purchased), per the owner's 2026-12-01 call."""
+    await invention_chain_db.execute(
+        text("INSERT INTO sde_industryActivityMaterials VALUES (22441, 1, 644, 1)")
+    )
+    await invention_chain_db.commit()
+    plan = await chain_plan(invention_chain_db, target_type_id=PANTHER, units=1)
+    assert plan is not None
+    assert plan.t1_inputs == {TYPHOON: "Panther"}
+    assert TYPHOON in plan.t1_input_types  # the T1 hull itself
+    assert CPG in plan.t1_input_types  # only the Typhoon demands it
+    assert TRITANIUM in plan.t1_input_types  # shared with the Panther's own bill

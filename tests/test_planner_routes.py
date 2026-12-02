@@ -8,10 +8,15 @@ suites use."""
 from urllib.parse import parse_qs, urlparse
 
 import respx
+from sqlalchemy import text
 
-from app.models import SyncHub
+from app.esi.assets import OWNER_CORPORATION
+from app.models import Asset, SyncHub
 from tests.conftest import token_response
-from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
+from tests.test_planner_chain import (  # noqa: F401  (fixtures)
+    chain_db,
+    invention_chain_db,
+)
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
@@ -355,3 +360,157 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
     assert fallback.status_code == 200
     assert "Sell-side market: <b>The Forge — Jita</b>" in fallback.text
     assert "mkt=" not in fallback.text
+
+
+# --- The invention plan surface (M8) --------------------------------------------
+#
+# The T2/T3 miniature from tests/test_planner_chain.py: the Panther
+# over its invention-sourced blueprint, the Jackdaw relic-sourced.
+
+
+@respx.mock
+async def test_plan_page_t2_invention_section(client, invention_chain_db):  # noqa: F811
+    await _login(client)
+    response = await client.get("/planner/plan", params={"target": 22440})
+    assert response.status_code == 200
+    assert "Invention plan" in response.text
+    # The from-zero overlay: 7 attempts at the 80% default, expected
+    # datacores, and the achieved confidence read.
+    assert "P(≥1) 82%" in response.text
+    assert "224× Datacore - Minmatar Starship Engineering" in response.text
+    assert "224× Datacore - Nanite Engineering" in response.text
+    # The walk's demand at the projected base through the registry
+    # default Azbel (100,000 × ME 2 × hull 0.99 × rig 0.962 = 93,333).
+    assert "93,333" in response.text
+    # Node gating and the invented badge; the Invented blueprint group.
+    assert "BPCs pending invention" in response.text
+    assert "BPCs · invented · 1 run each" in response.text
+    assert "Invented — acquisition via the invention plan" in response.text
+    # The chip rows: the decryptor set and the confidence targets.
+    assert "No decryptor" in response.text
+    assert "decryptor=Attainment" in response.text
+    assert "conf=0.9" in response.text
+
+
+@respx.mock
+async def test_plan_page_decryptor_param_shifts_the_bill(client, invention_chain_db):  # noqa: F811
+    await _login(client)
+    response = await client.get(
+        "/planner/plan", params={"target": 22440, "decryptor": "Attainment"}
+    )
+    assert response.status_code == 200
+    assert "94,286" in response.text  # 100,000 × ME 1 × hull 0.99 × rig 0.962
+    assert "p 0.22 → 0.40" in response.text
+    assert "BPC ME 1 / TE 8 / 5 runs" in response.text
+    assert "P(≥1) 87%" in response.text  # 4 attempts at p_eff 0.396
+    # The selection serializes into the page's links and export form.
+    assert 'name="decryptor" value="Attainment"' in response.text
+    assert "decryptor=Attainment" in response.text
+
+
+@respx.mock
+async def test_plan_page_conf_param_resizes_attempts(client, invention_chain_db):  # noqa: F811
+    await _login(client)
+    response = await client.get(
+        "/planner/plan", params={"target": 22440, "conf": 0.95}
+    )
+    assert response.status_code == 200
+    assert "P(≥1) 96%" in response.text  # 13 attempts: 1 − 0.78¹³
+
+
+@respx.mock
+async def test_plan_page_invalid_invention_params_degrade(client, invention_chain_db):  # noqa: F811
+    # A stale or hand-built link re-resolves at the defaults, never 500s.
+    await _login(client)
+    response = await client.get(
+        "/planner/plan",
+        params={"target": 22440, "decryptor": "Bogus", "conf": 1.5},
+    )
+    assert response.status_code == 200
+    assert "93,333" in response.text  # the projected-base default again
+    assert "P(≥1) 82%" in response.text
+
+
+@respx.mock
+async def test_plan_page_t3_grade_flavor(client, invention_chain_db):  # noqa: F811
+    await _login(client)
+    response = await client.get("/planner/plan", params={"target": 34828})
+    assert response.status_code == 200
+    assert "Invention plan" in response.text
+    assert "Small Intact Hull Section" in response.text
+    assert "runs per success (best grade)" in response.text
+    assert "18× Datacore - Plasma Physics" in response.text  # 6 attempts × 3
+    # No decryptor slot on relic grades — the chip row stays hidden.
+    assert "Decryptor (T2" not in response.text
+
+
+@respx.mock
+async def test_plan_page_t1_chain_has_no_invention_section(client, chain_db):  # noqa: F811
+    await _login(client)
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "Invention plan" not in response.text
+
+
+@respx.mock
+async def test_plan_page_decryptor_chips_carry_tooltips(client, invention_chain_db):  # noqa: F811
+    """The chip hover: the applied probability and the projected BPC's
+    ME/TE/runs — the simple overview of what the decryptor does."""
+    await _login(client)
+    response = await client.get("/planner/plan", params={"target": 22440})
+    assert response.status_code == 200
+    assert 'title="p 0.22 · BPC ME 2 / TE 4 / 1 runs"' in response.text
+    assert (
+        'title="p 0.22 → 0.40 · BPC ME 1 / TE 8 / 5 runs · 4 attempts"'
+        in response.text
+    )
+
+
+@respx.mock
+async def test_plan_page_decryptor_stock_highlight(client, invention_chain_db):  # noqa: F811
+    """Five owned Attainment decryptors at the corp office cover the
+    chip's own attempt count (4 at p_eff 0.396, 80%): the chip reads
+    green with the owned count beside the label."""
+    await _login(client)
+    invention_chain_db.add_all(
+        [
+            # The corp office (chain_db's pattern), so the decryptors
+            # sit in a counted source.
+            Asset(
+                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9201,
+                type_id=27, quantity=1, location_id=8000,
+                location_flag="OfficeFolder", location_type="item",
+                parent_location_id=8000, is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9200,
+                type_id=34202, quantity=5, location_id=8000,
+                location_flag="CorpSAG1", location_type="item",
+                parent_location_id=8000, is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+        ]
+    )
+    await invention_chain_db.commit()
+    response = await client.get("/planner/plan", params={"target": 22440})
+    assert response.status_code == 200
+    assert "Attainment · 5" in response.text
+    assert "chip-button stocked" in response.text
+    # No stock, no marker: the count suffix stays off the other chips.
+    assert "Symmetry ·" not in response.text
+
+
+@respx.mock
+async def test_plan_page_t1_input_highlight(client, invention_chain_db):  # noqa: F811
+    # The Sabre shape (the Panther consuming a Typhoon hull): the root
+    # row carries the T1-input badge and the sub-tree tints.
+    await _login(client)
+    await invention_chain_db.execute(
+        text("INSERT INTO sde_industryActivityMaterials VALUES (22441, 1, 644, 1)")
+    )
+    await invention_chain_db.commit()
+    response = await client.get("/planner/plan", params={"target": 22440})
+    assert response.status_code == 200
+    assert "T1 input — feeds the Panther build" in response.text
+    assert 'class="node-row t1-input"' in response.text
