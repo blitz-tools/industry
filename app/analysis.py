@@ -37,9 +37,17 @@ measured. The route layer owns the reads and the rendering.
 
 from dataclasses import dataclass
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from .invention import InventionPlan
-from .markets import BuyQuote
-from .planner import ChainResult
+from .markets import (
+    BuyQuote,
+    HubRow,
+    history_percentile_range,
+    hub_ask_prices,
+    hub_buy_quotes,
+)
+from .planner import ChainPlan, ChainResult
 
 
 @dataclass(frozen=True)
@@ -79,8 +87,11 @@ class ChainEconomics:
     the rolled-up totals the Market panel renders. `input_cost` and
     `install_cost` are the verdict-following spends; each is None with
     its counter whenever a component lacks a price (the install-cost
-    degrade convention). `profit_low`/`profit_high` bracket the sell
-    side only — inputs stay at their point estimates."""
+    degrade convention). The input-cost components
+    (`buy_verdict_cost`, `raw_gap_cost`, `invention_cost`) sum to it —
+    partial sums when the total degrades, for the tile's breakdown
+    clause. `profit_low`/`profit_high` bracket the sell side only —
+    inputs stay at their point estimates."""
 
     verdicts: tuple[NodeVerdict, ...]
     raw_gaps: tuple[RawGapCost, ...]
@@ -88,6 +99,9 @@ class ChainEconomics:
     input_missing_types: int
     install_cost: float | None
     install_missing_nodes: int
+    buy_verdict_cost: float
+    raw_gap_cost: float
+    invention_cost: float
     target_ask: float | None
     sell_value: float | None
     profit: float | None
@@ -104,6 +118,7 @@ def chain_economics(
     overlays: dict[int, InventionPlan] | None = None,
     target_ask: float | None = None,
     sell_range: tuple[float, float] | None = None,
+    sourcing: dict[tuple[int, int], str] | None = None,
 ) -> ChainEconomics:
     """Compute a resolved chain's build-vs-buy verdicts and
     profitability. `quotes` keys every type the walk may price (node
@@ -111,7 +126,12 @@ def chain_economics(
     the pool stock measurement (raw types); `overlays` are chain_plan's
     invention overlays (invention inputs join the build side);
     `target_ask` is the selected hub's lowest ask for the target;
-    `sell_range` is the history percentile bracket."""
+    `sell_range` is the history percentile bracket. `sourcing` — the
+    rendered plan's Purchase⇄Build chip states, keyed (type, phase) —
+    OVERRIDES the price verdicts in the walk (the chips are
+    authoritative, the 2026-11-22 record): a purchase-marked node
+    spends its buy cost and cuts its subtree regardless of what the
+    prices say; the verdict rows still show the comparison."""
     overlays = overlays or {}
 
     def _unit(type_id: int) -> float | None:
@@ -197,20 +217,30 @@ def chain_economics(
     # tally per type and price only their gap over pool stock.
     node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
     raw_tally: dict[int, int] = {}
-    input_cost = 0.0
+    buy_verdict_cost = 0.0
+    raw_gap_cost = 0.0
+    invention_cost_total = 0.0
     input_missing = 0
     install_total = 0.0
     install_missing = 0
     visited: set[tuple[int, int]] = set()
 
     def _walk(node) -> None:
-        nonlocal input_cost, input_missing, install_total, install_missing
+        nonlocal buy_verdict_cost, raw_gap_cost, invention_cost_total
+        nonlocal input_missing, install_total, install_missing
         key = (node.type_id, node.phase)
         if key in visited:
             return
         visited.add(key)
-        if verdict_by_key[key].verdict == "buy":
-            input_cost += verdict_by_key[key].buy_cost or 0.0
+        decision = (sourcing or {}).get(key) or verdict_by_key[key].verdict
+        if decision in ("buy", "purchase"):
+            buy_cost = verdict_by_key[key].buy_cost
+            if buy_cost is None:
+                # A purchase-marked node with no book at the hub: the
+                # chip is authoritative but unpriceable — degrade.
+                input_missing += 1
+            else:
+                buy_verdict_cost += buy_cost
             return
         calc = node.calc
         if calc is None or calc.install.total is None:
@@ -230,7 +260,7 @@ def chain_economics(
                 )
         invention_cost, invention_priced = _invention_cost(node)
         if invention_cost is not None:
-            input_cost += invention_cost
+            invention_cost_total += invention_cost
         if not invention_priced:
             input_missing += 1
 
@@ -247,7 +277,7 @@ def chain_economics(
             cost = None
         else:
             cost = unit * gap
-            input_cost += cost
+            raw_gap_cost += cost
         raw_gaps.append(
             RawGapCost(
                 type_id=type_id,
@@ -258,6 +288,7 @@ def chain_economics(
                 cost=cost,
             )
         )
+    input_cost = buy_verdict_cost + raw_gap_cost + invention_cost_total
 
     sell_value = target_ask * chain.units if target_ask is not None else None
     profit = margin = None
@@ -279,10 +310,111 @@ def chain_economics(
         input_missing_types=input_missing,
         install_cost=install_total if install_missing == 0 else None,
         install_missing_nodes=install_missing,
+        buy_verdict_cost=buy_verdict_cost,
+        raw_gap_cost=raw_gap_cost,
+        invention_cost=invention_cost_total,
         target_ask=target_ask,
         sell_value=sell_value,
         profit=profit,
         margin_percent=margin,
         profit_low=profit_low,
         profit_high=profit_high,
+    )
+
+
+# --- The plan glue (reads; DB below this line) ----------------------------------
+
+
+def _quote_demands(
+    chain: ChainResult, overlays: dict[int, InventionPlan]
+) -> dict[int, int]:
+    """Every type the walk may price, at its walked quantity: node
+    types, raw totals, and the invention inputs at their expected
+    counts (datacores, decryptors, T3 relics)."""
+    demands: dict[int, int] = {
+        node.type_id: node.qty for node in chain.buildable_nodes
+    }
+    for overlay in overlays.values():
+        for type_id, quantity in overlay.expected_materials:
+            demands[type_id] = demands.get(type_id, 0) + quantity
+        if overlay.decryptor is not None:
+            demands[overlay.decryptor.type_id] = (
+                demands.get(overlay.decryptor.type_id, 0) + overlay.attempts
+            )
+        if len(overlay.recipe.sources) > 1:  # T3: one relic per attempt
+            source = overlay.source.source_type_id
+            demands[source] = demands.get(source, 0) + overlay.attempts
+    return demands
+
+
+async def economics_at_hub(
+    db: AsyncSession,
+    chain: ChainResult,
+    *,
+    overlays: dict[int, InventionPlan],
+    on_hand: dict[int, int],
+    hub: HubRow | None,
+    raw_demand_qty: dict[int, int] | None = None,
+    sourcing: dict[tuple[int, int], str] | None = None,
+) -> ChainEconomics | None:
+    """A chain's economics at one market hub: reads the hub's book (a
+    region hub's rows, or a player market's location-scoped book with
+    no history bracket) and runs the verdict engine. `raw_demand_qty`
+    carries the raw terminators' walked quantities into the quote
+    basis (the calculated page's raw totals; the rendered plan's
+    acquisition rows); `sourcing` is the rendered plan's chip states.
+    None when no hub is given: the panel renders its no-market
+    state."""
+    if hub is None:
+        return None
+    target_type_id = chain.target_type_id
+    demands = _quote_demands(chain, overlays)
+    for type_id, quantity in (raw_demand_qty or {}).items():
+        demands[type_id] = max(demands.get(type_id, 0), quantity)
+    if hub.kind == "structure":
+        quotes = await hub_buy_quotes(
+            db, None, demands, location_id=hub.location_id
+        )
+        asks = await hub_ask_prices(
+            db, None, [target_type_id], location_id=hub.location_id
+        )
+        # History is region-keyed — a player market's book has no
+        # bracket.
+        sell_range = None
+    else:
+        quotes = await hub_buy_quotes(db, hub.region_id, demands)
+        asks = await hub_ask_prices(db, hub.region_id, [target_type_id])
+        sell_range = await history_percentile_range(
+            db, hub.region_id, target_type_id
+        )
+    return chain_economics(
+        chain,
+        quotes=quotes,
+        on_hand=on_hand,
+        overlays=overlays,
+        target_ask=asks.get(target_type_id),
+        sell_range=sell_range,
+        sourcing=sourcing,
+    )
+
+
+async def chain_plan_economics(
+    db: AsyncSession, plan: ChainPlan, hub: HubRow | None
+) -> ChainEconomics | None:
+    """A calculated plan's economics at one market hub. None when no
+    hub is chosen (nothing enabled): the panel renders its no-market
+    state."""
+    if hub is None:
+        return None
+    return await economics_at_hub(
+        db,
+        plan.chain,
+        overlays=plan.invention_overlays,
+        on_hand={
+            row.type_id: row.on_hand or 0 for row in plan.chain.raw_totals
+        },
+        hub=hub,
+        raw_demand_qty={
+            row.type_id: row.qty for row in plan.chain.raw_totals
+        },
     )

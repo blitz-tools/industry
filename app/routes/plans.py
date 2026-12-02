@@ -32,7 +32,9 @@ from ..plans import (
     parse_material_sources,
     phase_views,
     plan_job_views,
+    plan_market_view,
     plan_read,
+    plan_verdict_purchases,
     planner_state,
     plans_overview,
     pool_badge,
@@ -134,6 +136,22 @@ async def plan_detail_page(
         node.id for node in nodes if not owned.get(node.blueprint_type_id)
     }
     needed = necessary_nodes(nodes)
+    views = phase_views(nodes, needed)
+    # The Market panel (M10): the snapshot chain walked at the pinned
+    # market, chip states authoritative — prices are live reads (the
+    # running estimate).
+    market_panel = await plan_market_view(
+        db, plan, nodes, materials,
+        {view["phase"]: view["name"] for view in views},
+    )
+    if market_panel:
+        # The chips ride the verdict rows: a purchase-marked commodity
+        # shows its state beside the recommendation (an override when
+        # they disagree).
+        marked = {(node.type_id, node.phase): node.sourcing for node in nodes}
+        for group in market_panel["groups"]:
+            for row in group["rows"]:
+                row["marked"] = marked.get((row["type_id"], row["phase"]))
     build_nodes = [
         node
         for node in nodes
@@ -181,7 +199,8 @@ async def plan_detail_page(
             "nodes": nodes,
             "materials": materials,
             "needed": needed,
-            "phase_views": phase_views(nodes, needed),
+            "phase_views": views,
+            "market_panel": market_panel,
             "multibuy_text": multibuy_body(materials),
             "material_groups": groups,
             "covered_count": covered_count,
@@ -287,6 +306,7 @@ async def plans_export(request: Request, db: DbDep):
             decryptor=decryptor, conf=conf,
         ),
         sources=material_sources,
+        market=market_chosen,
         me_override=me,
         te_override=te,
         from_plan_id=_int_field(form, "from_plan"),
@@ -445,7 +465,21 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     read = await plan_read(db, plan.id)
     assert read is not None  # the row loaded above
     _plan, nodes, materials = read
-    if "node" in form:
+    apply_mode = (form.get("apply") or "").strip()
+    if apply_mode == "verdicts":
+        # The Market panel's bulk action: every still-build-marked node
+        # whose price verdict says Buy flips to Purchase in one shot —
+        # the chips stay individually flippable afterwards. Verdicts
+        # re-read the market at click time; Purchase markings always
+        # land (the fresh-gate lock only guards Build).
+        selected = await plan_verdict_purchases(db, plan, nodes, materials)
+    elif apply_mode == "reset":
+        # The panel's other direction: every purchase-marked node back
+        # to Build — the fresh-gate filter below silently keeps locked
+        # nodes Purchase (a blueprint that left the pool can't be
+        # built), the Build-all bulk's rule.
+        selected = [node for node in nodes if node.sourcing == "purchase"]
+    elif "node" in form:
         node_id = _int_field(form, "node")
         selected = [node for node in nodes if node.id == node_id]
     else:

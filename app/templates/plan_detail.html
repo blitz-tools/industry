@@ -303,6 +303,88 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">{{ covered_count }} type{{ 's' if covered_count != 1 }} fully covered — hidden in this view.</p>
 {% endif %}
 
+{% if market_panel %}
+<!-- Market — running estimate (M10) -->
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Market — running estimate</h2>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>) — prices are live reads, so the numbers re-check with every sync. The plan's Purchase ⇄ Build chips are authoritative: the input cost and profit below follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot.{% endif %}</p>
+
+{% if plan.status in ("draft", "active") %}
+<div style="margin-bottom: 0.75rem;">
+  <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
+    <input type="hidden" name="apply" value="verdicts">
+    <input type="hidden" name="sourcing" value="purchase">
+    <button type="submit" class="chip-button" title="Mark every still-Build commodity whose verdict says Buy for purchase — the chips stay individually flippable afterwards.">Apply buy verdicts</button>
+  </form>
+  <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline; margin-left: 0.375rem;">
+    <input type="hidden" name="apply" value="reset">
+    <input type="hidden" name="sourcing" value="build">
+    <button type="submit" class="chip-button" title="Mark every purchase-marked commodity back to Build — nodes whose blueprint the pool no longer holds stay Purchase (the fresh gate).">Reset to Build</button>
+  </form>
+</div>
+{% endif %}
+
+<div class="stats">
+  <div class="stat">
+    <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
+    <p class="stat-label">Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>
+    <p class="stat-label">Input cost — buy verdicts {{ format_isk_compact(market_panel.buy_verdict_cost) }} + raw gaps {{ format_isk_compact(market_panel.raw_gap_cost) }}{% if market_panel.invention_cost %} + invention {{ format_isk_compact(market_panel.invention_cost) }}{% endif %}{% if market_panel.input_missing_types %} · {{ market_panel.input_missing_types }} type{{ 's' if market_panel.input_missing_types != 1 }} unpriced{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value" title="{{ format_isk(market_panel.install_cost) }}">{{ format_isk_compact(market_panel.install_cost) }}</p>
+    <p class="stat-label">Install cost — the build-verdict nodes' pinned math{% if market_panel.install_missing_nodes %} · {{ market_panel.install_missing_nodes }} node{{ 's' if market_panel.install_missing_nodes != 1 }} missing price data{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value"{% if market_panel.profit is not none and market_panel.profit < 0 %} style="color: var(--pink);"{% elif market_panel.profit is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(market_panel.profit) }}">{% if market_panel.profit is not none and market_panel.profit >= 0 %}+{% endif %}{{ format_isk_compact(market_panel.profit) }}</p>
+    <p class="stat-label">{% if market_panel.profit is not none %}Estimated profit ({{ format_isk(market_panel.profit_per) }} per) · {{ '%+.1f'|format(market_panel.margin) }}%{% if market_panel.profit_low is not none %} · range {{ format_isk_compact(market_panel.profit_low) }} … {{ format_isk_compact(market_panel.profit_high) }}{% endif %}{% else %}Estimated profit — waiting on prices{% endif %}</p>
+  </div>
+</div>
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Commodity</th>
+      <th class="num">Need</th>
+      <th class="num">Build cost</th>
+      <th class="num">Buy cost</th>
+      <th>Verdict</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for group in market_panel.groups %}
+    <tr class="group-row"><td colspan="5">{{ group.label }}</td></tr>
+    {% for row in group.rows %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}{% if row.is_target %} <span class="muted">— the target</span>{% endif %}</td>
+      <td class="num qty">{{ '{:,}'.format(row.qty) }}</td>
+      <td class="num">{% if row.build is not none %}{{ format_isk(row.build) }}{% else %}—{% endif %}</td>
+      <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% else %}—{% endif %}</td>
+      <td>{% if row.verdict == 'build' %}<span class="stage-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
+        {% elif row.verdict == 'buy' %}<span class="stage-chip purchase">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}% — building costs more</span>
+        {% else %}<span class="muted">— no book at this market</span>{% endif %}{% if row.marked == 'purchase' %} <span class="muted">— marked Purchase{% if row.verdict != 'buy' %} (an override){% endif %}</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+    {% if market_panel.raw_rows %}
+    <tr class="group-row"><td colspan="5">Raw gaps — the market is the floor</td></tr>
+    {% for row in market_panel.raw_rows %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
+      <td class="num">—</td>
+      <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
+      <td><span class="stage-chip purchase">Buy</span></td>
+    </tr>
+    {% endfor %}
+    {% endif %}
+  </tbody>
+</table>
+
+<p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_cost) }} + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
+{% endif %}
+
 {% if lp_view %}
 <!-- LP acquisition (the target's blueprint is LP-store only and the pool holds none) -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">LP acquisition — {{ target_node.blueprint_name }}</h2>

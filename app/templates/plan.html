@@ -39,10 +39,6 @@
   </div>
 </div>
 
-{% if market_label %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Sell-side market: <b>{{ market_label }}</b> — the estimated sell price and the profit readout against it land with the market panel (M10).</p>
-{% endif %}
-
 <!-- Reverse chain -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Reverse chain</h2>
 <p class="meta-line" style="margin: 0 0 0.75rem;">The full chain from raw terminators to the target, resolved at the selected facilities and blueprints — runs and quantities are computed per node (ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target). Purchase⇄Build marking and the active-plan states land with M6.</p>
@@ -266,7 +262,7 @@
     {% if show_all or row.meter != 'full' %}
     <tr{{ ' class="t1-input"' if row.t1 }}>
       <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if stock_lines.get(row.row.type_id) %}<br>
-        <span class="muted" style="font-size: 0.78rem;">{% for line in stock_lines[row.row.type_id] %}{% if line.counted %}{{ '{:,}'.format(line.qty) }} {{ line.label }}{% else %}({{ '{:,}'.format(line.qty) }} {{ line.label }} — not counted){% endif %}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</td>
+        <span class="muted" style="font-size: 0.78rem;">{% for line in stock_lines[row.row.type_id] %}{% if line.counted %}{{ '{:,}'.format(line.qty) }} {{ line.label }}{% else %}({{ '{:,}'.format(line.qty) }} {{ line.label }} — not counted){% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.qty) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>
@@ -275,7 +271,7 @@
           <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
         </div>
       </td>
-      <td class="muted">{{ row.acquire }}</td>
+      <td class="muted">{{ row.acquire }}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
     </tr>
     {% endif %}
     {% endfor %}
@@ -318,8 +314,86 @@
 </table>
 {% endif %}
 
+{% if market_panel %}
+<!-- Market — build vs buy -->
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Market — build vs buy</h2>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>, the estimated sell price, and the plan's profit readout — buy-side verdicts read the same market's prices. Verdicts are recommendations: on a rendered plan the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
+
+{% if market_hubs %}
+<div class="drop-select facility-drop" data-activity="mkt" data-default-id="{{ market_default_id }}" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Market: {{ market_chosen_label or '—' }} ▾</button>
+  <div class="drop-panel" hidden>
+    {% for hub in market_hubs %}
+    <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="stats">
+  <div class="stat">
+    <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
+    <p class="stat-label">Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% else %} — no ask for {{ target.name }} at this market{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>
+    <p class="stat-label">Input cost — buy verdicts {{ format_isk_compact(market_panel.buy_verdict_cost) }} + raw gaps {{ format_isk_compact(market_panel.raw_gap_cost) }}{% if market_panel.invention_cost %} + invention {{ format_isk_compact(market_panel.invention_cost) }}{% endif %}{% if market_panel.input_missing_types %} · {{ market_panel.input_missing_types }} type{{ 's' if market_panel.input_missing_types != 1 }} unpriced{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value" title="{{ format_isk(market_panel.install_cost) }}">{{ format_isk_compact(market_panel.install_cost) }}</p>
+    <p class="stat-label">Install cost — system index × facility tax{% if market_panel.install_missing_nodes %} · {{ market_panel.install_missing_nodes }} node{{ 's' if market_panel.install_missing_nodes != 1 }} missing price data{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value"{% if market_panel.profit is not none and market_panel.profit < 0 %} style="color: var(--pink);"{% elif market_panel.profit is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(market_panel.profit) }}">{% if market_panel.profit is not none and market_panel.profit >= 0 %}+{% endif %}{{ format_isk_compact(market_panel.profit) }}</p>
+    <p class="stat-label">{% if market_panel.profit is not none %}Estimated profit ({{ format_isk(market_panel.profit_per) }} per) · {{ '%+.1f'|format(market_panel.margin) }}%{% if market_panel.profit_low is not none %} · range {{ format_isk_compact(market_panel.profit_low) }} … {{ format_isk_compact(market_panel.profit_high) }}{% endif %}{% else %}Estimated profit — waiting on prices{% endif %}</p>
+  </div>
+</div>
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Commodity</th>
+      <th class="num">Need</th>
+      <th class="num">Build cost</th>
+      <th class="num">Buy cost</th>
+      <th>Verdict</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for group in market_panel.groups %}
+    <tr class="group-row"><td colspan="5">{{ group.label }}</td></tr>
+    {% for row in group.rows %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}{% if row.is_target %} <span class="muted">— the target</span>{% endif %}</td>
+      <td class="num qty">{{ '{:,}'.format(row.qty) }}</td>
+      <td class="num">{% if row.build is not none %}{{ format_isk(row.build) }}{% else %}—{% endif %}</td>
+      <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% else %}—{% endif %}</td>
+      <td>{% if row.verdict == 'build' %}<span class="stage-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
+        {% elif row.verdict == 'buy' %}<span class="stage-chip purchase">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}% — building costs more</span>
+        {% else %}<span class="muted">— no book at this market</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    {% endfor %}
+    {% if market_panel.raw_rows %}
+    <tr class="group-row"><td colspan="5">Raw gaps — the market is the floor</td></tr>
+    {% for row in market_panel.raw_rows %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
+      <td class="num">—</td>
+      <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
+      <td><span class="stage-chip purchase">Buy</span></td>
+    </tr>
+    {% endfor %}
+    {% endif %}
+  </tbody>
+</table>
+
+<p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_cost) }} + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. Verdicts re-run with every market change{% if market_panel.profit_low is not none %}; the range spans the 5th–95th percentile of the 30-day price history{% endif %}.</p>
+{% endif %}
+
 <p class="meta-line" style="margin-top: 1.25rem;">
-  Waves, job allocation, the copy plan, and the market panel are their own
+  Waves, job allocation, and the copy plan are their own
   milestones' surfaces.
   <a href="{{ planner_href }}">← back to planner</a>
 </p>

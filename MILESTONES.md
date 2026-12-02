@@ -2347,6 +2347,14 @@ catalog-scale lazy resolution stays M12's slice).
   cost against market buy; mark nodes where buying beats building.
 - Target profitability: product sale value (market sell) vs. full
   chain cost.
+- **Open input — material cost overrides (owner, 2026-12-02)**: the
+  verdict math prices buys at the hub's walked sell orders, but real
+  acquisition often differs — buy orders placed below the ask and
+  waited on, the Jita buy/sell split, or corporation purchase
+  programs (e.g. buying from capsuleers at 90% of Jita sell). A
+  plan-level cost-basis control (ask walk / split / a custom
+  percentage or explicit rates) belongs on the Market panel before
+  M12's ranking consumes the profitability function.
 
 ## M11 — Interactive chain DAG
 
