@@ -514,3 +514,21 @@ async def test_plan_page_t1_input_highlight(client, invention_chain_db):  # noqa
     assert response.status_code == 200
     assert "T1 input — feeds the Panther build" in response.text
     assert 'class="node-row t1-input"' in response.text
+
+
+@respx.mock
+async def test_plan_export_on_a_t2_target(client, invention_chain_db):  # noqa: F811
+    """Render plan on an invention-sourced chain: the export POST
+    re-resolves with the default confidence when the form carries no
+    conf field (the None-overrides-default regression), snapshots, and
+    the detail page renders."""
+    await _login(client)
+    response = await client.post(
+        "/plans",
+        data={"target": 22440, "qty": 1, "name": "Test Panther"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    detail = await client.get(response.headers["location"])
+    assert detail.status_code == 200
+    assert "Test Panther" in detail.text

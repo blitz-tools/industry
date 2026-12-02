@@ -1081,6 +1081,11 @@ async def chain_plan(
     chosen_decryptor = DECRYPTORS.get(decryptor) if decryptor else None
     if decryptor is not None and chosen_decryptor is None:
         raise ValueError(f"unknown decryptor: {decryptor}")
+    # None means the default here too — an explicitly-passed None must
+    # not override the parameter default (the export POST's no-conf
+    # form tripped this: the overlay path then compared against None).
+    if invention_confidence is None:
+        invention_confidence = INVENTION_CONFIDENCE_DEFAULT
     invention_map = await invention_recipes(
         db, sorted({header.blueprint_type_id for header in catalog.headers.values()})
     )

@@ -708,9 +708,7 @@ async def planner_plan_page(
         te_override=te,
         material_sources=material_sources,
         decryptor=decryptor_name,
-        invention_confidence=(
-            confidence if confidence is not None else INVENTION_CONFIDENCE_DEFAULT
-        ),
+        invention_confidence=confidence,
     )
     if plan is None:
         return RedirectResponse("/planner", status_code=302)
