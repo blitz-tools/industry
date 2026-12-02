@@ -1,5 +1,6 @@
 """Market manager data layer (M15's sync_hubs): the market-source
-registry constants, seed rows, and read/suggestion helpers.
+registry constants, seed rows, and read/suggestion helpers — plus the
+M10 consumer reads over the synced order book and history.
 
 The sibling registry to app/facilities.py — division of record: industry
 facilities in the structure manager, markets here. The planner's
@@ -18,14 +19,18 @@ render placeholders, never illustrative percentages.
 
 import contextlib
 import logging
+import math
 from dataclasses import dataclass
+from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.client import ESIClient
 from .models import (
     Character,
+    MarketHistory,
+    MarketOrder,
     SyncHub,
     UniverseLocation,
     UniverseRegion,
@@ -413,3 +418,142 @@ async def structure_suggestions(
         for row in rows
         if row.location_id not in added
     ]
+
+
+# --- The M10 consumer reads (the synced book and history) ----------------------
+
+
+@dataclass(frozen=True)
+class BuyQuote:
+    """One type's buy-side price at a hub region: the volume-weighted
+    unit price of walking the region's sell orders ascending until the
+    need is covered (the 2026-12-02 pickup pin — a bulk need at the
+    floor order's volume is fiction). When the book cannot cover the
+    need, the whole book is weighted and `short` flags the depth gap;
+    `covered_volume` is what the walk took (the full book when short).
+    Types with no sell orders at the region key nothing — the consumer
+    degrades, never guesses."""
+
+    unit_price: float
+    total: float
+    covered_volume: int
+    short: bool
+
+
+async def hub_buy_quotes(
+    db: AsyncSession, region_id: int, demands: dict[int, int]
+) -> dict[int, BuyQuote]:
+    """Volume-weighted buy quotes for a set of (type id → needed
+    quantity) at one hub region, in a single read over the snapshot-
+    replaced order book. Structure-market rows (region NULL) never
+    match — a player market's book is its own selector's context."""
+    if not demands:
+        return {}
+    rows = (
+        await db.execute(
+            select(MarketOrder.type_id, MarketOrder.price, MarketOrder.volume_remain)
+            .where(
+                MarketOrder.region_id == region_id,
+                MarketOrder.is_buy_order.is_(False),
+                MarketOrder.type_id.in_(list(demands)),
+            )
+            .order_by(MarketOrder.type_id, MarketOrder.price)
+        )
+    ).all()
+    book_by_type: dict[int, list[tuple[float, int]]] = {}
+    for type_id, price, volume in rows:
+        if volume:
+            book_by_type.setdefault(type_id, []).append((price, volume))
+    quotes: dict[int, BuyQuote] = {}
+    for type_id, need in demands.items():
+        book = book_by_type.get(type_id)
+        if not book:
+            continue
+        taken = 0
+        spend = 0.0
+        for price, volume in book:
+            if taken >= need:
+                break
+            take = min(volume, need - taken)
+            spend += price * take
+            taken += take
+        short = taken < need
+        if short:  # weight the whole book — the need exceeds its depth
+            taken = sum(volume for _price, volume in book)
+            spend = sum(price * volume for price, volume in book)
+        quotes[type_id] = BuyQuote(
+            unit_price=spend / taken if taken else 0.0,
+            total=spend,
+            covered_volume=taken,
+            short=short,
+        )
+    return quotes
+
+
+async def hub_ask_prices(
+    db: AsyncSession, region_id: int, type_ids: list[int]
+) -> dict[int, float]:
+    """The lowest active sell order per type at a hub region — the ask
+    side a patient seller lists against (the estimated-sell-price
+    basis, the 2026-12-02 pickup pin). Absent types key nothing."""
+    if not type_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                MarketOrder.type_id,
+                func.min(MarketOrder.price),
+            ).where(
+                MarketOrder.region_id == region_id,
+                MarketOrder.is_buy_order.is_(False),
+                MarketOrder.type_id.in_(type_ids),
+            )
+            .group_by(MarketOrder.type_id)
+        )
+    ).all()
+    return {type_id: price for type_id, price in rows}
+
+
+async def history_percentile_range(
+    db: AsyncSession,
+    region_id: int,
+    type_id: int,
+    days: int = 30,
+) -> tuple[float, float] | None:
+    """The 5th–95th percentile of the daily average over the last
+    `days` of synced history — the profit readout's bracket (the
+    mockup program's 'the range spans the 5th–95th percentile of the
+    30-day price history'). Linear interpolation between the sorted
+    daily values; None when the window holds nothing (the readout
+    degrades to the point estimate alone)."""
+    since = date.today() - timedelta(days=days)
+    values = sorted(
+        (
+            await db.execute(
+                select(MarketHistory.average)
+                .where(
+                    MarketHistory.region_id == region_id,
+                    MarketHistory.type_id == type_id,
+                    MarketHistory.date >= since,
+                    MarketHistory.average.is_not(None),
+                )
+                .order_by(MarketHistory.date)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not values:
+        return None
+
+    def _percentile(fraction: float) -> float:
+        position = fraction * (len(values) - 1)
+        lower = math.floor(position)
+        upper = math.ceil(position)
+        if lower == upper:
+            return values[lower]
+        return values[lower] + (values[upper] - values[lower]) * (
+            position - lower
+        )
+
+    return (_percentile(0.05), _percentile(0.95))
