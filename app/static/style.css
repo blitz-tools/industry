@@ -1038,6 +1038,28 @@ button.danger:hover {
   cursor: pointer;
 }
 
+/* M8: a decryptor chip with enough owned stock for its attempt count
+   reads green (the owned-badge color) — the inventory highlight. The
+   owned count rides the label; the hover title carries the math. */
+.chip-button.stocked,
+.chip-button.stocked:hover {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+/* M8: the T1-input sub-tree — rows whose only chain role is feeding
+   the T1 item a T2 build consumes (the Sabre's Thrasher hull). Tinted
+   purple (the invention color) with a left accent, so the T2 output's
+   own inputs read plain by contrast. */
+.node-row.t1-input {
+  background: rgba(174, 129, 255, 0.07);
+  box-shadow: inset 2px 0 0 var(--purple);
+}
+
+.asset-table tr.t1-input td {
+  background: rgba(174, 129, 255, 0.07);
+}
+
 /* Fixed pill width sized to the widest label ("Deselect") so the
    Select/Deselect swap never shifts the row; the pill sits beside the
    corporation name rather than pinned to the far right, so expanding

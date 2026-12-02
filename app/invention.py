@@ -45,6 +45,10 @@ from .industry import ChainMaterial, RecipeSkill
 BASE_INVENTED_ME = 2
 BASE_INVENTED_TE = 4
 
+# The confidence target invention overlays buy attempts to when a plan
+# carries no explicit one (the Trimark chain's 80% planning posture).
+INVENTION_CONFIDENCE_DEFAULT = 0.80
+
 
 @dataclass(frozen=True)
 class Decryptor:
@@ -53,9 +57,12 @@ class Decryptor:
     modifiers over the pinned base, and the max-run modifier added to
     the SDE base runs. One decryptor is consumed per attempt — a
     material demand the resolver adds, because the SDE material list
-    omits it (like the source-BPC run)."""
+    omits it (like the source-BPC run). `type_id` is the decryptor
+    item's id (live mirror), so owned stock can measure against the
+    attempt count."""
 
     name: str
+    type_id: int
     probability_multiplier: float
     me_modifier: int
     te_modifier: int
@@ -65,14 +72,14 @@ class Decryptor:
 DECRYPTORS: dict[str, Decryptor] = {
     decryptor.name: decryptor
     for decryptor in (
-        Decryptor("Accelerant", 1.2, 2, 10, 1),
-        Decryptor("Attainment", 1.8, -1, 4, 4),
-        Decryptor("Augmentation", 0.6, -2, 2, 9),
-        Decryptor("Parity", 1.5, 1, -2, 3),
-        Decryptor("Process", 1.1, 3, 6, 0),
-        Decryptor("Symmetry", 1.0, 1, 8, 2),
-        Decryptor("Optimized Attainment", 1.9, 1, -2, 2),
-        Decryptor("Optimized Augmentation", 0.9, 2, 0, 7),
+        Decryptor("Accelerant", 34201, 1.2, 2, 10, 1),
+        Decryptor("Attainment", 34202, 1.8, -1, 4, 4),
+        Decryptor("Augmentation", 34203, 0.6, -2, 2, 9),
+        Decryptor("Parity", 34204, 1.5, 1, -2, 3),
+        Decryptor("Process", 34205, 1.1, 3, 6, 0),
+        Decryptor("Symmetry", 34206, 1.0, 1, 8, 2),
+        Decryptor("Optimized Attainment", 34207, 1.9, 1, -2, 2),
+        Decryptor("Optimized Augmentation", 34208, 0.9, 2, 0, 7),
     )
 }
 
@@ -146,9 +153,12 @@ def attempts_for_confidence(successes: int, probability: float, confidence: floa
     confidence target — the "attempts to buy" decision. Planning to
     the expected value under-supplies about half the time (the
     Trimark chain's 55% at E[attempts]); the plan buys to a target,
-    never the mean."""
+    never the mean. A target of exactly 1 is rejected: certainty
+    costs infinite attempts at any probability below 1."""
     if not 0.0 < probability <= 1.0:
         raise ValueError(f"probability must be in (0, 1], got {probability}")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
     if successes <= 0:
         return 0
     attempts = max(successes, 1)
@@ -264,6 +274,7 @@ class InventionPlan:
     expected_attempts: float
     attempts: int  # bought to the confidence target
     confidence: float
+    achieved: float  # P(≥ successes) at the bought attempts
     expected_surplus_runs: float  # E[delivered runs] − shortfall
     expected_materials: tuple[tuple[int, int], ...]  # type id → quantity
     expected_siblings: tuple[tuple[int, float], ...]  # type id → expected runs
@@ -313,6 +324,7 @@ def plan_invention(
         expected_attempts=expected_attempts(successes, probability),
         attempts=attempts,
         confidence=confidence,
+        achieved=probability_at_least(successes, probability, attempts),
         expected_surplus_runs=attempts * probability * runs_per_success - shortfall,
         expected_materials=(
             tuple(

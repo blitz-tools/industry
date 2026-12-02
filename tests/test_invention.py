@@ -219,6 +219,16 @@ def test_attempts_for_confidence_rejects_impossible_probability():
         attempts_for_confidence(1, 1.5, 0.8)
 
 
+def test_attempts_for_confidence_rejects_certainty_target():
+    # Certainty costs infinite attempts at any probability below 1 —
+    # a target of exactly 1 (or below 0) is a caller bug, never a
+    # search.
+    with pytest.raises(ValueError):
+        attempts_for_confidence(1, 0.22, 1.0)
+    with pytest.raises(ValueError):
+        attempts_for_confidence(1, 0.22, 0.0)
+
+
 def test_expected_sibling_successes_rides_the_failure_space():
     """The Rage Javelin by-product under the pinned semantics: outcomes
     are mutually exclusive, so siblings land only on target-failure
@@ -244,6 +254,7 @@ def test_plan_invention_panther_from_zero():
     assert plan.probability == pytest.approx(0.22)
     assert plan.expected_attempts == pytest.approx(4.55, abs=0.01)
     assert plan.attempts == 7
+    assert plan.achieved == pytest.approx(0.8243, abs=0.001)  # P(≥1) at n=7
     assert plan.expected_surplus_runs == pytest.approx(0.54, abs=0.01)
     assert plan.expected_materials == ((20172, 224), (20416, 224))
     assert plan.expected_siblings == ()

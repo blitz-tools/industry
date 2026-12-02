@@ -40,6 +40,8 @@ Both pages swap `<main>` in place (static/planner.js, the structures
 conventions).
 """
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
@@ -55,6 +57,14 @@ from ..industry import (
     catalog_size,
     search_catalog,
     type_names,
+)
+from ..invention import (
+    DECRYPTORS,
+    INVENTION_CONFIDENCE_DEFAULT,
+    InventionPlan,
+    attempts_for_confidence,
+    effective_probability,
+    invented_blueprint,
 )
 from ..markets import hub_label, market_state
 from ..models import Character, UniverseCorporation, UniverseLocation
@@ -202,12 +212,24 @@ def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
     return lines
 
 
-def _phase_views(chain: ChainResult, lp_types: set[int]) -> list[dict]:
+def _phase_views(
+    chain: ChainResult,
+    lp_types: set[int],
+    overlays: dict[int, InventionPlan] | None = None,
+    t1_inputs: dict[int, str] | None = None,
+    t1_input_types: set[int] | None = None,
+) -> list[dict]:
     """The phase tree's view models: one entry per phase that holds
     buildable nodes (the all-raw level is the acquisition table's
     story), each node carrying its computed stage state and gating
     text. Phases count up in build order. `lp_types` is the render's
-    precomputed synced-offer type set (the LP-front flavor)."""
+    precomputed synced-offer type set (the LP-front flavor);
+    `overlays` keys the invention overlays by blueprint type — a node
+    whose blueprint is invention-sourced carries its overlay and gates
+    as BPCs-pending-invention rather than a plain missing blueprint;
+    `t1_inputs`/`t1_input_types` carry the T1-input sub-tree (a node
+    in the set tints as feeding the T1 build, a root carries the
+    consuming T2 node's name)."""
     views = []
     for phase in chain.phases:
         buildables = [node for node in phase.nodes if node.buildable]
@@ -216,8 +238,13 @@ def _phase_views(chain: ChainResult, lp_types: set[int]) -> list[dict]:
         nodes = []
         for node in sorted(buildables, key=lambda n: n.name):
             state, reason = fresh_node_state(node)
+            overlay = (overlays or {}).get(node.blueprint_type_id or 0)
             gating = None
-            if reason == "waiting-upstream":
+            if overlay is not None and reason == "blueprint-missing":
+                gating = (
+                    "BPCs pending invention — the invention plan sizes the attempts"
+                )
+            elif reason == "waiting-upstream":
                 gating = REASON_TEXT[reason].format(phase=node.phase - 1)
             elif reason == "blueprint-missing" and lp_gate_text(
                 node.blueprint_type_id, lp_types
@@ -232,6 +259,9 @@ def _phase_views(chain: ChainResult, lp_types: set[int]) -> list[dict]:
                     "reason": reason,
                     "gating": gating,
                     "tag": _ACTIVITY_TAGS.get(node.activity_id, ("mfg", "manufacture")),
+                    "invention": overlay,
+                    "t1_input": node.type_id in (t1_input_types or set()),
+                    "t1_root": (t1_inputs or {}).get(node.type_id),
                 }
             )
         # The phase's display name: the modal invGroups name among its
@@ -267,11 +297,14 @@ def _phase_views(chain: ChainResult, lp_types: set[int]) -> list[dict]:
     return views
 
 
-def _raw_groups(chain: ChainResult) -> list[tuple[str, list[dict]]]:
+def _raw_groups(
+    chain: ChainResult, t1_input_types: set[int] | None = None
+) -> list[tuple[str, list[dict]]]:
     """The acquisition table's grouping: chain terminators by display
     label, largest requirement first within each group, each row
     carrying its meter class and gap (the mockup's gaps-only default
-    hides covered rows)."""
+    hides covered rows). `t1_input_types` tints the terminators
+    specific to a T1-input sub-tree."""
     groups: dict[str, list[dict]] = {}
     for row in chain.raw_totals:
         label = raw_label(row.category_name, row.group_name, row.name)
@@ -291,15 +324,20 @@ def _raw_groups(chain: ChainResult) -> list[tuple[str, list[dict]]]:
                 "meter": meter,
                 "gap": max(0, row.qty - on_hand),
                 "acquire": RAW_ACQUIRE.get(label, "Market"),
+                "t1": row.type_id in (t1_input_types or set()),
             }
         )
     return sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))
 
 
-def _blueprint_views(chain: ChainResult) -> dict:
+def _blueprint_views(
+    chain: ChainResult, overlays: dict[int, InventionPlan] | None = None
+) -> dict:
     """The chain-wide blueprint overlay: the owned summary plus the
     exceptions (no original — missing entirely or BPC-only with the
-    run-coverage shortfall)."""
+    run-coverage shortfall). `overlays` marks the exceptions the
+    invention plan covers (acquired by invention, not the contract
+    market)."""
     nodes = sorted(chain.buildable_nodes, key=lambda n: n.name)
     owned = sum(1 for node in nodes if node.calc and node.calc.selected is not None)
     with_originals = sum(
@@ -314,6 +352,8 @@ def _blueprint_views(chain: ChainResult) -> dict:
             {
                 "node": node,
                 "status": "missing" if calc.selected is None else "bpc",
+                "invented": (overlays or {}).get(node.blueprint_type_id or 0)
+                is not None,
                 "shortfall": (
                     None
                     if calc.bpc_pool_runs is None
@@ -325,8 +365,67 @@ def _blueprint_views(chain: ChainResult) -> dict:
         "total": len(nodes),
         "owned": owned,
         "with_originals": with_originals,
+        "invented_count": sum(1 for row in exceptions if row["invented"]),
         "exceptions": exceptions,
     }
+
+
+async def _invention_views(db: DbDep, plan: ChainPlan) -> list[dict]:
+    """The invention plan section's rows, one per overlay: the overlay
+    carries ids and numbers, this reads the names once (blueprint,
+    source, datacores, siblings) and splits the T3 grade flavor (the
+    chosen grade plus its alternatives — a T3 attempt targets one
+    output, so grades are alternatives, never by-products)."""
+    if not plan.invention_overlays:
+        return []
+    name_ids: set[int] = set()
+    for overlay in plan.invention_overlays.values():
+        name_ids.add(overlay.blueprint_type_id)
+        name_ids.add(overlay.source.source_type_id)
+        name_ids.update(
+            sibling.product_type_id for sibling in overlay.source.siblings
+        )
+        if overlay.facts is not None:
+            name_ids.update(m.type_id for m in overlay.facts.materials)
+    names = await type_names(db, sorted(name_ids))
+
+    def _name(type_id: int | None) -> str:
+        return names.get(type_id or 0, f"#{type_id}")
+
+    rows = []
+    for bp_type_id in sorted(plan.invention_overlays):
+        overlay = plan.invention_overlays[bp_type_id]
+        is_t3 = len(overlay.recipe.sources) > 1
+        rows.append(
+            {
+                "overlay": overlay,
+                "blueprint_name": _name(bp_type_id),
+                "source_name": _name(overlay.source.source_type_id),
+                "source_unit": "relic" if is_t3 else "BPC run",
+                "source_units": "relics" if is_t3 else "BPC runs",
+                "material_lines": [
+                    (_name(type_id), quantity)
+                    for type_id, quantity in overlay.expected_materials
+                ],
+                "sibling_lines": [
+                    (_name(type_id), runs)
+                    for type_id, runs in overlay.expected_siblings
+                ],
+                "is_t3": is_t3,
+                "grade_alternatives": [
+                    {
+                        "name": _name(source.source_type_id),
+                        "probability": source.probability,
+                        "runs": source.runs_per_success,
+                    }
+                    for source in overlay.recipe.sources
+                    if source.source_type_id != overlay.source.source_type_id
+                ]
+                if is_t3
+                else [],
+            }
+        )
+    return rows
 
 
 def _missing_blueprint_types(chain) -> list[int]:
@@ -482,10 +581,25 @@ async def planner_page(
             "plan": plan,
             "chain": plan.chain if plan else None,
             "phase_views": (
-                _phase_views(plan.chain, lp_types) if plan else []
+                _phase_views(
+                    plan.chain,
+                    lp_types,
+                    plan.invention_overlays,
+                    plan.t1_inputs,
+                    plan.t1_input_types,
+                )
+                if plan
+                else []
             ),
-            "raw_groups": _raw_groups(plan.chain) if plan else [],
-            "blueprints": _blueprint_views(plan.chain) if plan else None,
+            "raw_groups": (
+                _raw_groups(plan.chain, plan.t1_input_types) if plan else []
+            ),
+            "blueprints": (
+                _blueprint_views(plan.chain, plan.invention_overlays)
+                if plan
+                else None
+            ),
+            "invention_overlays": plan.invention_overlays if plan else {},
             "multiplies": _multiplies_lines(plan, chosen) if plan else [],
             "backfill": backfill,
             "calculate_href": calculate_href,
@@ -554,15 +668,21 @@ async def planner_plan_page(
     te: int | None = None,
     show_all: bool = Query(False, alias="all"),
     from_plan: str = "",
+    decryptor: str = "",
+    conf: float | None = None,
 ):
     """The calculated chain build plan (Calculate's destination): stat
     tiles, the chain-flow strip, the phase tree with stage states, the
-    chain-wide blueprint overlay, the raw-material acquisition table
-    with coverage meters (gaps-only by default), per-participant time,
-    and the copy-time readout, and the Save-plan export form (M6).
-    Wave bar, copy plan, market panel, and job allocation are their own
-    milestones' surfaces. `from_plan` is the Re-run fork context: the
-    plan id a save from this page supersedes."""
+    chain-wide blueprint overlay, the invention plan (when the chain
+    builds from invention-sourced blueprints — the decryptor and
+    attempts-at-confidence selections land here as URL-state chips),
+    the raw-material acquisition table with coverage meters (gaps-only
+    by default), per-participant time, and the copy-time readout, and
+    the Save-plan export form (M6). Wave bar, copy plan, market panel,
+    and job allocation are their own milestones' surfaces. `from_plan`
+    is the Re-run fork context: the plan id a save from this page
+    supersedes. An unknown `decryptor` or an out-of-range `conf`
+    degrades to the default — a stale link re-resolves, never 500s."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     if target is None:
@@ -575,6 +695,8 @@ async def planner_plan_page(
     _market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
+    decryptor_name = decryptor if decryptor in DECRYPTORS else None
+    confidence = conf if conf is not None and 0.0 < conf < 1.0 else None
 
     plan = await chain_plan(
         db,
@@ -585,15 +707,21 @@ async def planner_plan_page(
         me_override=me,
         te_override=te,
         material_sources=material_sources,
+        decryptor=decryptor_name,
+        invention_confidence=confidence,
     )
     if plan is None:
         return RedirectResponse("/planner", status_code=302)
 
-    state_query = state_qs(
-        target, qty, participants, chosen, defaults, me, te,
-        material_sources=material_sources,
-        market=market_chosen, market_default=market_default,
-    )
+    def _state(decryptor=None, conf=None) -> str:
+        return state_qs(
+            target, qty, participants, chosen, defaults, me, te,
+            material_sources=material_sources,
+            market=market_chosen, market_default=market_default,
+            decryptor=decryptor, conf=conf,
+        )
+
+    state_query = _state(decryptor_name, confidence)
     # The fork context rides every link (the acquisition toggle, the
     # back-to-planner link, Calculate's round trips) so a save from a
     # Re-run visit keeps its source plan; a fresh visit never carries
@@ -604,8 +732,93 @@ async def planner_plan_page(
     toggle_href = (
         base_href if show_all else base_href + ("&all=1" if state_query else "?all=1")
     )
+
+    # The invention plan's chip rows: each chip's link carries the
+    # plan state minus the dimension the chip sets (a selection
+    # replaces, never duplicates). Decryptor chips render only for T2
+    # chains — relic grades have no decryptor slot. Each chip's hover
+    # title carries the simple overview (the applied p and the BPC's
+    # ME/TE/runs), read from one reference recipe — the target's when
+    # it invents, else the first T2 overlay — and a chip with enough
+    # owned stock for its own attempt count reads green.
+    confidence_used = (
+        confidence if confidence is not None else INVENTION_CONFIDENCE_DEFAULT
+    )
+    has_t2 = any(
+        len(overlay.recipe.sources) == 1
+        for overlay in plan.invention_overlays.values()
+    )
+    decryptor_chips = []
+    if plan.invention_overlays and has_t2:
+        chip_base = "/planner/plan" + _state(conf=confidence) + fork_qs
+
+        def _chip(base: str, key: str, value: str) -> str:
+            return f"{base}{'&' if '?' in base else '?'}{key}={quote(value)}"
+
+        t2_overlays = [
+            overlay
+            for overlay in plan.invention_overlays.values()
+            if len(overlay.recipe.sources) == 1
+        ]
+        reference = plan.invention_overlays.get(
+            plan.chain.target_node.blueprint_type_id or 0
+        ) or t2_overlays[0]
+        plain = invented_blueprint(reference.source.runs_per_success, None)
+        decryptor_chips = [
+            {
+                "label": "No decryptor",
+                "href": chip_base,
+                "selected": decryptor_name is None,
+                "title": (
+                    f"p {reference.source.probability:.2f} ·"
+                    f" BPC ME {plain.me} / TE {plain.te} / {plain.runs} runs"
+                ),
+                "stocked": False,
+                "count": None,
+            }
+        ]
+        for name, decryptor in DECRYPTORS.items():
+            stats = invented_blueprint(reference.source.runs_per_success, decryptor)
+            p_eff = effective_probability(reference.source.probability, decryptor)
+            needed = attempts_for_confidence(
+                reference.successes_needed, p_eff, confidence_used
+            )
+            owned = plan.decryptor_stock.get(decryptor.type_id, 0)
+            decryptor_chips.append(
+                {
+                    "label": name,
+                    "href": _chip(chip_base, "decryptor", name),
+                    "selected": decryptor_name == name,
+                    "title": (
+                        f"p {reference.source.probability:.2f} → {p_eff:.2f} ·"
+                        f" BPC ME {stats.me} / TE {stats.te} / {stats.runs} runs ·"
+                        f" {needed} attempts"
+                    ),
+                    "stocked": owned >= needed,
+                    "count": owned or None,
+                }
+            )
+    conf_chips = []
+    if plan.invention_overlays:
+        chip_base = "/planner/plan" + _state(decryptor_name) + fork_qs
+        conf_chips = [
+            {
+                "label": f"{int(level * 100)}%",
+                "href": (
+                    chip_base
+                    if abs(level - INVENTION_CONFIDENCE_DEFAULT) < 1e-9
+                    else f"{chip_base}{'&' if '?' in chip_base else '?'}conf={level}"
+                ),
+                "selected": (
+                    confidence is None
+                    and abs(level - INVENTION_CONFIDENCE_DEFAULT) < 1e-9
+                )
+                or (confidence is not None and abs(confidence - level) < 1e-9),
+            }
+            for level in (0.80, 0.90, 0.95)
+        ]
     labeled_sources = await _labeled_sources(db, plan)
-    raw_groups = _raw_groups(plan.chain)
+    raw_groups = _raw_groups(plan.chain, plan.t1_input_types)
     covered_count = sum(
         1 for _label, rows in raw_groups for row in rows if row["meter"] == "full"
     )
@@ -639,10 +852,20 @@ async def planner_plan_page(
             "active": "planner",
             "plan": plan,
             "chain": plan.chain,
-            "phase_views": _phase_views(plan.chain, lp_types),
+            "phase_views": _phase_views(
+                plan.chain,
+                lp_types,
+                plan.invention_overlays,
+                plan.t1_inputs,
+                plan.t1_input_types,
+            ),
             "raw_groups": raw_groups,
             "covered_count": covered_count,
-            "blueprints": _blueprint_views(plan.chain),
+            "blueprints": _blueprint_views(plan.chain, plan.invention_overlays),
+            "invention_views": await _invention_views(db, plan),
+            "decryptor_chips": decryptor_chips,
+            "conf_chips": conf_chips,
+            "t1_inputs": plan.t1_inputs,
             "show_all": show_all,
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,
@@ -659,6 +882,7 @@ async def planner_plan_page(
                 target, qty, participants, chosen, defaults, me, te,
                 material_sources=material_sources,
                 market=market_chosen, market_default=market_default,
+                decryptor=decryptor_name, conf=confidence,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,

@@ -480,6 +480,17 @@ window.initPlansPage = () => {
 
 function swapMain(url, push = true, keepScroll = true) {
   const scrollY = window.scrollY;
+  // An in-place swap that keeps the viewport must also keep the phase
+  // tree's expanded rows (the sourcing swap's rule): fresh markup
+  // re-renders them at the default open state, the page shrinks above
+  // the viewport, and the content moves under the restored pixel
+  // offset — the reader's screen moves even though the scroll number
+  // does not. Cross-page swaps land at the top with the default rows.
+  const openRows = keepScroll
+    ? Array.from(document.querySelectorAll("details.phase-row")).map(
+        (row) => row.open
+      )
+    : [];
   fetch(url, { headers: { "X-Requested-With": "fetch" } })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -496,6 +507,11 @@ function swapMain(url, push = true, keepScroll = true) {
       window.initPlannerPage();
       window.initPlanPage();
       window.initPlansPage();
+      if (keepScroll) {
+        document.querySelectorAll("details.phase-row").forEach((row, i) => {
+          if (i < openRows.length) row.open = openRows[i];
+        });
+      }
       // Interactions keep the viewport where it was (the owner's
       // standing call: a control deep in the page must never bounce the
       // reader to the top); only cross-page navigations (Calculate,

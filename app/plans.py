@@ -47,6 +47,7 @@ from .industry import (
     owned_blueprints_for_types,
     type_names,
 )
+from .invention import INVENTION_CONFIDENCE_DEFAULT
 from .markets import HubRow
 from .models import (
     AssetSync,
@@ -220,6 +221,8 @@ def state_pairs(
     material_sources: list[str] | None = None,
     market: HubRow | None = None,
     market_default: HubRow | None = None,
+    decryptor: str | None = None,
+    conf: float | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -227,7 +230,9 @@ def state_pairs(
     facility overrides (only when they differ from the registry
     default — absence-means-default keeps links honest when the default
     changes), the sell-side market override (the same
-    absence-means-default rule), and ME/TE overrides."""
+    absence-means-default rule), ME/TE overrides, the invention
+    decryptor choice (named; absence means none), and the invention
+    confidence target (absence means the 0.80 default)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -259,6 +264,10 @@ def state_pairs(
         params.append(("me", str(me)))
     if te is not None:
         params.append(("te", str(te)))
+    if decryptor:
+        params.append(("decryptor", decryptor))
+    if conf is not None and conf != INVENTION_CONFIDENCE_DEFAULT:
+        params.append(("conf", str(conf)))
     return params
 
 
@@ -274,11 +283,13 @@ def state_qs(
     material_sources: list[str] | None = None,
     market: HubRow | None = None,
     market_default: HubRow | None = None,
+    decryptor: str | None = None,
+    conf: float | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
         target, qty, participants, chosen, defaults, me, te, owned,
-        material_sources, market, market_default,
+        material_sources, market, market_default, decryptor, conf,
     )
     return ("?" + urlencode(params)) if params else ""
 
