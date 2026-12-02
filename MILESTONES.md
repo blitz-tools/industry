@@ -70,18 +70,22 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
-| M9+ | Not started (M10 next per the 2026-12-01 re-order, then M12; M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late) |
+| M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). Open item of record: material cost overrides (buy orders, the Jita split, corp purchase rates) before M12's ranking consumes the profitability function |
+| M11+ | Not started (M12 next per the 2026-12-01 re-order; M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late) |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M8 is complete** (2026-12-01, PRs #124–#126 — the
-invention layer end to end: pins and EV math, resolver overlays, and
-the calculated-plan surfaces). **M10 is next** (build-vs-buy and
-target profitability over M15's local tables — the sell-side selector
-input half already landed with PR #123), then M12, with M9 after M12
-is underway — see the order-of-operations note below for the recorded
-rationale. The M15 band soaks on the dev deployment with The Forge
-alone enabled — hub expansion is the owner's toggle call against
-Admin > Observability's headroom panel. The asset_names companion
+**Pick up at**: **M10's core is complete** (2026-12-02, PRs #128–#129 —
+build-vs-buy verdicts and target profitability on both plan surfaces,
+prices live reads at the selected or pinned market; the active-plan
+lifecycle variant deferred as M9-adjacent, the material-cost-override
+input recorded as M10's open item). **M12 is next** (capability
+analysis — the catalog-wide match, recommended end products, the gap
+report, and the BPO obtainment ladder; its mockup surface landed with
+the capability set, 2026-11-22), then M9 after M12 is underway — see
+the order-of-operations note below for the recorded rationale. The
+M15 band soaks on the dev deployment with The Forge alone enabled —
+hub expansion is the owner's toggle call against Admin >
+Observability's headroom panel. The asset_names companion
 (container custom names, ESIClient.post) stays TODO'd as M6's one loose
 end — note ESIClient now has a POST path (post_public, the region
 catalog's bulk name resolution), so that item's client work is a small
@@ -2316,7 +2320,34 @@ gets flagged, not silently assigned.
 
 ---
 
-## M10 — Market analysis: build-vs-buy & profitability (analysis only — the price syncs landed with M15)
+## M10 — Market analysis: build-vs-buy & profitability — CORE COMPLETE (2026-12-02)
+
+**Landed status (2026-12-02, PRs #128–#129)**: the first slice landed
+the order-book/history reads (`market_orders` and `market_history`'s
+first consumers — `hub_buy_quotes`'s volume-weighted walk, the ask
+floor, the 5th–95th percentile history bracket) and the pure verdict
+engine (`app/analysis.py`'s `chain_economics` — isolated per-node
+verdicts, the verdict-following walk, invention inputs on the build
+side), golden-tested against the miniature chain. The second landed
+the Market panel on both plan surfaces: the calculated page's four
+tiles + verdict table + picker (the Typhoon reference set's mocked
+shape) and the rendered plan's running estimate over the SNAPSHOT
+(migration 0020 pins the sell-side market's identity and the invention
+overlays at export, so a T2 plan's cost carries its datacores,
+decryptors, and relics through the snapshot; the Purchase⇄Build chip
+states are authoritative in the walk). The owner review round added
+the Apply-buy-verdicts / Reset-to-Build bulk actions (riding the
+sourcing route's in-place swap), stacked per-location stock lines, and
+the planner Intermediates tier in the Raw-materials shape (phase
+groups, category counts, largest requirement — runs and per-node
+quantities wait for Calculate). Player-market hubs read their
+location-scoped books (no history bracket). **Deferred as
+M9-adjacent**: the active-plan lifecycle variant — input cost
+tracking only cleared purchases, sell re-checks at wave boundaries,
+the settled-verdicts ledger (the mockup program's full spec lives on
+the chain sets' active pages). The material-cost-override open item
+below is the gate before M12's ranking consumes the profitability
+function.
 
 **Pickup note (2026-12-02, decisions settled at pickup)**: built in
 three slices — the market reads + pure verdict math, the calculated
