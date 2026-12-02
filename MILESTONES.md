@@ -2318,6 +2318,24 @@ gets flagged, not silently assigned.
 
 ## M10 — Market analysis: build-vs-buy & profitability (analysis only — the price syncs landed with M15)
 
+**Pickup note (2026-12-02, decisions settled at pickup)**: built in
+three slices — the market reads + pure verdict math, the calculated
+plan's Market panel (the four tiles, the verdict table, the totals
+line, per the Typhoon reference set's mocked shape), then the
+active-plan "running estimate" variant on the plan detail (its own
+slice, deferred until the first two land). The pickup pins: the
+estimated sell price is the selected hub's **lowest ask** (the side a
+patient seller lists against); buy-side prices are **volume-weighted**
+— the hub's sell orders walk ascending until the need is covered, the
+whole book weighted and flagged short when its depth can't cover (a
+bulk need at the floor order's volume is fiction). The input cost
+follows the recommended strategy recursively (a buy verdict spends
+its buy cost and cuts its subtree; raw terminators cost only their gap
+over pool stock — stock is sunk), with quotes read at full-chain
+quantities as a documented v1 simplification. The profitability
+function is per-target reusable (M12's catalog ranking calls it;
+catalog-scale lazy resolution stays M12's slice).
+
 - Analysis only — every price pipeline (global prices, regional
   orders/history) syncs in M15's world-state band; the region policy
   is decided (2026-11-19: five NPC hub regions plus custom hubs, The

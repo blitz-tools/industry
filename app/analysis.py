@@ -1,0 +1,288 @@
+"""Market analysis (M10): the build-vs-buy verdict math and target
+profitability over a resolved chain — the per-target-reusable function
+M12's catalog ranking calls (catalog-scale lazy resolution stays M12's
+own performance slice, per the recorded acceptance criteria).
+
+Pins (decisions of record — MILESTONES.md M10, settled at pickup
+2026-12-02):
+
+- The estimated sell price is the selected hub's LOWEST ASK — the
+  side a patient seller lists against; the profit bracket spans the
+  5th–95th percentile of the synced 30-day history.
+- Buy-side prices are VOLUME-WEIGHTED: the hub's sell orders walk
+  ascending until the need is covered (a bulk need at the floor
+  order's volume is fiction); quotes arrive pre-weighted from
+  app/markets.py's reads.
+- Verdicts are isolated per commodity: chain-adjusted build cost —
+  the node's adjusted input demands at market, its install cost, and
+  its invention inputs when the blueprint is invention-sourced —
+  against buying the node's quantity at the same market. They are
+  recommendations; the Purchase⇄Build chips stay authoritative (the
+  2026-11-22 record — a verdict never flips a chip).
+- The plan's input cost follows the recommended strategy recursively:
+  a buy verdict spends its buy cost and cuts its subtree; a build
+  verdict spends its inputs and its install; raw terminators cost
+  only their GAP over pool stock (stock is sunk). Quotes weight at
+  full-chain quantities (the read's basis) — a documented v1
+  simplification when verdicts shrink a raw's actual need below the
+  walked total.
+- Missing prices degrade (None with counters, the install-cost
+  convention) — never a guessed number. Cycle-cut demands price as
+  acquired raws (the walk treats them as terminal).
+
+Everything here is pure: the chain arrives resolved and enriched
+(chain_plan's ChainResult), prices arrive as quotes, stock arrives
+measured. The route layer owns the reads and the rendering.
+"""
+
+from dataclasses import dataclass
+
+from .invention import InventionPlan
+from .markets import BuyQuote
+from .planner import ChainResult
+
+
+@dataclass(frozen=True)
+class NodeVerdict:
+    """One buildable node's isolated comparison: building it against
+    buying its quantity at the same market. `savings_percent` reads
+    like the mockup's chips — (build − buy) ÷ buy, so Build −30% means
+    building costs 30% less; None marks an unpriceable side (the
+    verdict degrades, never guesses)."""
+
+    type_id: int
+    phase: int
+    qty: int
+    build_cost: float | None
+    buy_cost: float | None
+    verdict: str | None  # "build" | "buy" | None
+    savings_percent: float | None
+
+
+@dataclass(frozen=True)
+class RawGapCost:
+    """One raw terminator's verdict-following acquisition cost: the
+    walked need, the pool stock covering it from the bottom, and the
+    gap priced at the hub (None when the type has no book there)."""
+
+    type_id: int
+    need: int
+    on_hand: int
+    gap: int
+    unit_price: float | None
+    cost: float | None
+
+
+@dataclass(frozen=True)
+class ChainEconomics:
+    """The plan's economics: per-node verdicts, the raw gap costs, and
+    the rolled-up totals the Market panel renders. `input_cost` and
+    `install_cost` are the verdict-following spends; each is None with
+    its counter whenever a component lacks a price (the install-cost
+    degrade convention). `profit_low`/`profit_high` bracket the sell
+    side only — inputs stay at their point estimates."""
+
+    verdicts: tuple[NodeVerdict, ...]
+    raw_gaps: tuple[RawGapCost, ...]
+    input_cost: float | None
+    input_missing_types: int
+    install_cost: float | None
+    install_missing_nodes: int
+    target_ask: float | None
+    sell_value: float | None
+    profit: float | None
+    margin_percent: float | None
+    profit_low: float | None
+    profit_high: float | None
+
+
+def chain_economics(
+    chain: ChainResult,
+    *,
+    quotes: dict[int, BuyQuote],
+    on_hand: dict[int, int],
+    overlays: dict[int, InventionPlan] | None = None,
+    target_ask: float | None = None,
+    sell_range: tuple[float, float] | None = None,
+) -> ChainEconomics:
+    """Compute a resolved chain's build-vs-buy verdicts and
+    profitability. `quotes` keys every type the walk may price (node
+    types, demand types, invention inputs, the target); `on_hand` is
+    the pool stock measurement (raw types); `overlays` are chain_plan's
+    invention overlays (invention inputs join the build side);
+    `target_ask` is the selected hub's lowest ask for the target;
+    `sell_range` is the history percentile bracket."""
+    overlays = overlays or {}
+
+    def _unit(type_id: int) -> float | None:
+        quote = quotes.get(type_id)
+        return quote.unit_price if quote is not None else None
+
+    def _invention_cost(node) -> tuple[float | None, bool]:
+        """(cost, priced): the expected invention inputs for a node
+        whose blueprint the chain invents — datacores and decryptors
+        at the attempts bought, plus the relic itself per attempt for
+        T3 grades (the T2 source-BPC runs are stock or copy-layer
+        costs, not market buys). None when any input is unpriced."""
+        overlay = overlays.get(node.blueprint_type_id or 0)
+        if overlay is None:
+            return 0.0, True
+        cost = 0.0
+        for type_id, quantity in overlay.expected_materials:
+            unit = _unit(type_id)
+            if unit is None:
+                return None, False
+            cost += unit * quantity
+        if overlay.decryptor is not None:
+            unit = _unit(overlay.decryptor.type_id)
+            if unit is None:
+                return None, False
+            cost += unit * overlay.attempts
+        if len(overlay.recipe.sources) > 1:
+            unit = _unit(overlay.source.source_type_id)
+            if unit is None:
+                return None, False
+            cost += unit * overlay.attempts
+        return cost, True
+
+    # Isolated verdicts, one per buildable node.
+    verdicts: list[NodeVerdict] = []
+    verdict_by_key: dict[tuple[int, int], NodeVerdict] = {}
+    for node in chain.buildable_nodes:
+        build_cost: float | None = None
+        buy_cost: float | None = None
+        verdict = None
+        savings: float | None = None
+        calc = node.calc
+        if calc is not None:
+            priced = True
+            build_cost = 0.0
+            for demand in node.demands:
+                unit = _unit(demand.type_id)
+                if unit is None:
+                    priced = False
+                else:
+                    build_cost += unit * demand.required_qty
+            invention_cost, invention_priced = _invention_cost(node)
+            if invention_cost is not None:
+                build_cost += invention_cost
+            priced = priced and invention_priced
+            if calc.install.total is None:
+                build_cost = None  # no guessed install — degrade the side
+            elif priced:
+                build_cost += calc.install.total
+            else:
+                build_cost = None
+        buy_unit = _unit(node.type_id)
+        if buy_unit is not None:
+            buy_cost = buy_unit * node.qty
+        if build_cost is not None and buy_cost is not None and buy_cost > 0:
+            savings = (build_cost - buy_cost) / buy_cost * 100
+            verdict = "build" if build_cost < buy_cost else "buy"
+        node_verdict = NodeVerdict(
+            type_id=node.type_id,
+            phase=node.phase,
+            qty=node.qty,
+            build_cost=build_cost,
+            buy_cost=buy_cost,
+            verdict=verdict,
+            savings_percent=savings,
+        )
+        verdicts.append(node_verdict)
+        verdict_by_key[(node.type_id, node.phase)] = node_verdict
+
+    # The verdict-following walk from the target: buy verdicts spend
+    # their buy cost and cut their subtree; build verdicts spend their
+    # inputs, their invention inputs, and their install; raw demands
+    # tally per type and price only their gap over pool stock.
+    node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
+    raw_tally: dict[int, int] = {}
+    input_cost = 0.0
+    input_missing = 0
+    install_total = 0.0
+    install_missing = 0
+    visited: set[tuple[int, int]] = set()
+
+    def _walk(node) -> None:
+        nonlocal input_cost, input_missing, install_total, install_missing
+        key = (node.type_id, node.phase)
+        if key in visited:
+            return
+        visited.add(key)
+        if verdict_by_key[key].verdict == "buy":
+            input_cost += verdict_by_key[key].buy_cost or 0.0
+            return
+        calc = node.calc
+        if calc is None or calc.install.total is None:
+            install_missing += 1
+        else:
+            install_total += calc.install.total
+        for demand in node.demands:
+            # A demand's node sits exactly one phase below its
+            # consumer (the walk's level structure); a miss means a
+            # terminator — a raw, or a cycle cut priced as acquired.
+            child = node_by_key.get((demand.type_id, node.phase - 1))
+            if child is not None:
+                _walk(child)
+            else:
+                raw_tally[demand.type_id] = (
+                    raw_tally.get(demand.type_id, 0) + demand.required_qty
+                )
+        invention_cost, invention_priced = _invention_cost(node)
+        if invention_cost is not None:
+            input_cost += invention_cost
+        if not invention_priced:
+            input_missing += 1
+
+    _walk(chain.target_node)
+
+    raw_gaps: list[RawGapCost] = []
+    for type_id in sorted(raw_tally):
+        need = raw_tally[type_id]
+        stock = on_hand.get(type_id, 0)
+        gap = max(0, need - stock)
+        unit = _unit(type_id)
+        if unit is None:
+            input_missing += 1
+            cost = None
+        else:
+            cost = unit * gap
+            input_cost += cost
+        raw_gaps.append(
+            RawGapCost(
+                type_id=type_id,
+                need=need,
+                on_hand=stock,
+                gap=gap,
+                unit_price=unit,
+                cost=cost,
+            )
+        )
+
+    sell_value = target_ask * chain.units if target_ask is not None else None
+    profit = margin = None
+    if (
+        sell_value is not None
+        and input_missing == 0
+        and install_missing == 0
+    ):
+        profit = sell_value - input_cost - install_total
+        margin = (profit / sell_value * 100) if sell_value else None
+    profit_low = profit_high = None
+    if sell_range is not None and input_missing == 0 and install_missing == 0:
+        profit_low = sell_range[0] * chain.units - input_cost - install_total
+        profit_high = sell_range[1] * chain.units - input_cost - install_total
+    return ChainEconomics(
+        verdicts=tuple(verdicts),
+        raw_gaps=tuple(raw_gaps),
+        input_cost=input_cost if input_missing == 0 else None,
+        input_missing_types=input_missing,
+        install_cost=install_total if install_missing == 0 else None,
+        install_missing_nodes=install_missing,
+        target_ask=target_ask,
+        sell_value=sell_value,
+        profit=profit,
+        margin_percent=margin,
+        profit_low=profit_low,
+        profit_high=profit_high,
+    )
