@@ -322,3 +322,39 @@ async def test_chain_economics_degrades_on_missing_prices(chain_db):  # noqa: F8
     assert economics.input_cost is None
     assert economics.input_missing_types > 0
     assert economics.profit is None
+
+
+async def test_structure_market_quotes_read_the_location_book(chain_db):  # noqa: F811
+    """A player market's book: rows with region NULL scoped to the
+    structure's location — the Amamake crash regression (the `and`
+    between SQLAlchemy expressions raised on the structure branch;
+    the region path never evaluated it)."""
+    chain_db.add_all(
+        [
+            # A regional order at the same type — never matches a
+            # structure read.
+            _order(21, TRITANIUM, 3.0, 10_000_000),
+            # The structure's book, plus a different structure's rows
+            # that must stay excluded.
+            MarketOrder(
+                order_id=22, region_id=None, type_id=TRITANIUM, system_id=None,
+                location_id=9001, is_buy_order=False, price=2.6,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="station", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=23, region_id=None, type_id=TRITANIUM, system_id=None,
+                location_id=9002, is_buy_order=False, price=9.9,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="station", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    quotes = await hub_buy_quotes(
+        chain_db, None, {TRITANIUM: 500_000}, location_id=9001
+    )
+    assert quotes[TRITANIUM].unit_price == pytest.approx(2.6)
+    assert not quotes[TRITANIUM].short
+    asks = await hub_ask_prices(chain_db, None, [TRITANIUM], location_id=9001)
+    assert asks[TRITANIUM] == pytest.approx(2.6)

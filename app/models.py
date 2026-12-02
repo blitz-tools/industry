@@ -678,6 +678,16 @@ class BuildPlan(Base, TimestampMixin):
     copy_facility_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     # ChainResult.cycles rendered shape (JSON; display-only).
     cycles_json: Mapped[str] = mapped_column(Text, nullable=False)
+    # The pinned sell-side market at export (JSON: the hub's identity —
+    # kind, region_id or location_id, name — never prices, which stay
+    # live reads; the _facility_pin rule). Null: exported before the
+    # pin or with no market enabled.
+    market_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The invention overlays at export (M8: JSON keyed by blueprint
+    # type id — run-pool arithmetic, attempts bought, expected inputs),
+    # so the rendered plan's economics carries datacores, decryptors,
+    # and relics. Null: exported before the pin.
+    invention_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Set on the plan a Re-run fork replaced (the only auto-abandon
     # path; fresh exports never touch sibling plans).
     superseded_by_plan_id: Mapped[int | None] = mapped_column(

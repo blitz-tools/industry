@@ -226,33 +226,9 @@ window.initPlannerPage = () => {
   });
 
   // --- Facility selectors (chip-model dropdowns) -------------------------------
-  // Same semantics as the selects they replaced: picking the registry
-  // default drops the URL param (absence-means-default keeps links
-  // honest); anything else serializes the override. Selection applies
-  // immediately — one option per activity, no multi-step to batch.
-  // The Sell-side market selector rides the same binding: a
-  // .facility-drop with data-activity="mkt" and hub options — one
-  // option, absence-means-default, identical mechanics.
-  document.querySelectorAll(".facility-drop").forEach((drop) => {
-    const trigger = drop.querySelector(".drop-chip");
-    const panel = drop.querySelector(".drop-panel");
-    trigger.addEventListener("click", () => {
-      panel.hidden = !panel.hidden;
-    });
-    drop.querySelectorAll(".drop-option").forEach((option) => {
-      option.addEventListener("click", () => {
-        const next = params();
-        const activity = drop.dataset.activity;
-        if (option.dataset.id === drop.dataset.defaultId) {
-          next.delete(activity);
-        } else {
-          next.set(activity, option.dataset.id);
-        }
-        const query = next.toString();
-        swapMain("/planner" + (query ? "?" + query : ""), true, true);
-      });
-    });
-  });
+  // Bound at the document level (the shared wired-once section below)
+  // so both pages carry them: the planner's activity selectors and the
+  // calculated page's Market panel picker share the mechanics.
 };
 
 window.initPlanPage = () => {
@@ -541,6 +517,37 @@ if (!window.initPlannerPageWired) {
         panel.hidden = true;
       }
     });
+  });
+
+  // Facility/market selectors (chip-model dropdowns), delegated at the
+  // document level so both pages carry them — the planner's activity
+  // selectors and the calculated page's Market panel picker share the
+  // mechanics. Same semantics as the selects they replaced: picking
+  // the registry default drops the URL param (absence-means-default
+  // keeps links honest); anything else serializes the override.
+  // Selection applies immediately — one option per activity — and the
+  // swap targets the CURRENT page, so the picker works wherever it
+  // renders.
+  document.addEventListener("click", (event) => {
+    const drop = event.target.closest(".facility-drop");
+    if (!drop) return;
+    const trigger = drop.querySelector(".drop-chip");
+    const panel = drop.querySelector(".drop-panel");
+    if (event.target === trigger || trigger.contains(event.target)) {
+      panel.hidden = !panel.hidden;
+      return;
+    }
+    const option = event.target.closest(".drop-option");
+    if (!option || !drop.contains(option) || !panel || panel.hidden) return;
+    const next = new URLSearchParams(window.location.search);
+    const activity = drop.dataset.activity;
+    if (option.dataset.id === drop.dataset.defaultId) {
+      next.delete(activity);
+    } else {
+      next.set(activity, option.dataset.id);
+    }
+    const query = next.toString();
+    swapMain(window.location.pathname + (query ? "?" + query : ""), true, true);
   });
 
   // In-main planner and plans links (Calculate, back to planner, plan

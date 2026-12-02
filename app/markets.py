@@ -441,19 +441,32 @@ class BuyQuote:
 
 
 async def hub_buy_quotes(
-    db: AsyncSession, region_id: int, demands: dict[int, int]
+    db: AsyncSession,
+    region_id: int | None,
+    demands: dict[int, int],
+    *,
+    location_id: int | None = None,
 ) -> dict[int, BuyQuote]:
     """Volume-weighted buy quotes for a set of (type id → needed
-    quantity) at one hub region, in a single read over the snapshot-
-    replaced order book. Structure-market rows (region NULL) never
-    match — a player market's book is its own selector's context."""
+    quantity) at one hub, in a single read over the snapshot-replaced
+    order book. A region hub reads its region's rows; a player market
+    passes region_id None with the structure's location_id — its book
+    is its own selector's context, never mixed into a region's."""
     if not demands:
         return {}
+    if region_id is not None:
+        book = MarketOrder.region_id == region_id
+    else:
+        # A player market's book: the structure's rows — `&`, never
+        # `and`, between expressions (the Amamake crash).
+        book = MarketOrder.region_id.is_(None) & (
+            MarketOrder.location_id == (location_id or 0)
+        )
     rows = (
         await db.execute(
             select(MarketOrder.type_id, MarketOrder.price, MarketOrder.volume_remain)
             .where(
-                MarketOrder.region_id == region_id,
+                book,
                 MarketOrder.is_buy_order.is_(False),
                 MarketOrder.type_id.in_(list(demands)),
             )
@@ -491,20 +504,32 @@ async def hub_buy_quotes(
 
 
 async def hub_ask_prices(
-    db: AsyncSession, region_id: int, type_ids: list[int]
+    db: AsyncSession,
+    region_id: int | None,
+    type_ids: list[int],
+    *,
+    location_id: int | None = None,
 ) -> dict[int, float]:
-    """The lowest active sell order per type at a hub region — the ask
-    side a patient seller lists against (the estimated-sell-price
-    basis, the 2026-12-02 pickup pin). Absent types key nothing."""
+    """The lowest active sell order per type at a hub — the ask side a
+    patient seller lists against (the estimated-sell-price basis, the
+    2026-12-02 pickup pin). Region hubs read their region's rows;
+    player markets pass region_id None with the structure's
+    location_id. Absent types key nothing."""
     if not type_ids:
         return {}
+    if region_id is not None:
+        book = MarketOrder.region_id == region_id
+    else:
+        book = MarketOrder.region_id.is_(None) & (
+            MarketOrder.location_id == (location_id or 0)
+        )
     rows = (
         await db.execute(
             select(
                 MarketOrder.type_id,
                 func.min(MarketOrder.price),
             ).where(
-                MarketOrder.region_id == region_id,
+                book,
                 MarketOrder.is_buy_order.is_(False),
                 MarketOrder.type_id.in_(type_ids),
             )

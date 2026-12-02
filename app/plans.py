@@ -21,13 +21,15 @@ owns plan semantics, not chain math:
 import asyncio
 import json
 import logging
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
+from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urlencode
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from .analysis import ChainEconomics, economics_at_hub
 from .db import utc_now
 from .esi.world import (
     KIND_PUBLIC_CONTRACTS,
@@ -47,8 +49,8 @@ from .industry import (
     owned_blueprints_for_types,
     type_names,
 )
-from .invention import INVENTION_CONFIDENCE_DEFAULT
-from .markets import HubRow
+from .invention import INVENTION_CONFIDENCE_DEFAULT, InventionPlan
+from .markets import HubRow, hub_label, hub_rows, market_state
 from .models import (
     AssetSync,
     BuildPlan,
@@ -67,7 +69,18 @@ from .models import (
     UniverseCorporation,
     UniverseRegion,
 )
-from .planner import SDE_ACTIVITY_KEYS, ChainPlan, active_node_state, fresh_node_state
+from .planner import (
+    SDE_ACTIVITY_KEYS,
+    ChainNode,
+    ChainPhase,
+    ChainPlan,
+    ChainResult,
+    InstallCost,
+    NodeCalculation,
+    NodeDemand,
+    active_node_state,
+    fresh_node_state,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -320,6 +333,35 @@ def _facility_pin(row: RegistrationRow | None) -> dict | None:
     }
 
 
+def _market_pin(hub) -> dict | None:
+    """The pinned sell-side market at export: the hub's identity, never
+    its prices (those stay live reads — the running estimate's whole
+    point). The _facility_pin rule: a registry edit never moves an
+    existing plan's market."""
+    if hub is None:
+        return None
+    return {
+        "id": hub.id,
+        "kind": hub.kind,
+        "name": hub.name,
+        "region_id": hub.region_id,
+        "location_id": hub.location_id,
+    }
+
+
+def _invention_pin(overlays: dict) -> dict | None:
+    """The invention overlays at export (M8), keyed by blueprint type
+    id — the run-pool arithmetic, attempts bought, and expected inputs,
+    so the rendered plan's economics carries its datacores, decryptors,
+    and relics."""
+    if not overlays:
+        return None
+    return {
+        str(bp_type_id): asdict(overlay)
+        for bp_type_id, overlay in overlays.items()
+    }
+
+
 async def snapshot_plan(
     db: AsyncSession,
     *,
@@ -331,13 +373,15 @@ async def snapshot_plan(
     me_override: int | None = None,
     te_override: int | None = None,
     from_plan_id: int | None = None,
+    market: HubRow | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
     facilities, every buildable node's identity/calc/materials/skills,
     the acquisition rows from the chain terminators, the copy readout,
-    and the cycle cuts — and initializes the materialized columns from
-    the export-time measurement (the same values the planner page
+    the cycle cuts, the sell-side market's identity, and the invention
+    overlays — and initializes the materialized columns from the
+    export-time measurement (the same values the planner page
     showed; the refresh tick owns them from here on). `from_plan_id` is
     the one auto-abandon path: the Re-run fork marks that plan abandoned
     and superseded. Fresh exports never touch sibling plans."""
@@ -380,6 +424,14 @@ async def snapshot_plan(
             else None
         ),
         cycles_json=json.dumps([asdict(cut) for cut in chain.cycles]),
+        market_json=(
+            json.dumps(_market_pin(market)) if market is not None else None
+        ),
+        invention_json=(
+            json.dumps(_invention_pin(resolved.invention_overlays))
+            if resolved.invention_overlays
+            else None
+        ),
     )
     db.add(plan)
     await db.flush()  # plan.id for the node rows and the fork pointer
@@ -460,6 +512,285 @@ async def snapshot_plan(
             source.status = "abandoned"
             source.abandoned_at = now
     return plan
+
+
+# --- The rendered plan's Market panel (M10) --------------------------------------
+#
+# The detail page never re-runs the resolver: the economics walk over
+# a plan's SNAPSHOT — the chain shape rebuilt from the node rows, the
+# invention overlays and market identity reloaded from their export
+# pins, prices always live reads at the pinned hub (the running
+# estimate's whole point), and the Purchase⇄Build chip states
+# authoritative in the walk.
+
+
+def _load_dataclass(cls, data: dict):
+    """Rebuild one frozen dataclass from its asdict shape (the export
+    pins' JSON), recursing into nested dataclasses and tuples of them;
+    JSON's lists become tuples again."""
+    hints = get_type_hints(cls)
+    kwargs = {}
+    for name, value in data.items():
+        hint = hints.get(name)
+        if is_dataclass(hint) and isinstance(value, dict):
+            kwargs[name] = _load_dataclass(hint, value)
+        elif get_origin(hint) is tuple and isinstance(value, list):
+            item_hint = get_args(hint)[0]
+            kwargs[name] = tuple(
+                _load_dataclass(item_hint, item)
+                if isinstance(item, dict)
+                else tuple(item)
+                if isinstance(item, list)
+                else item
+                for item in value
+            )
+        else:
+            kwargs[name] = value
+    return cls(**kwargs)
+
+
+def _load_overlays(pin: str | None) -> dict[int, InventionPlan]:
+    """The invention overlays from the export pin, keyed by blueprint
+    type id. Empty for plans exported before the pin — their economics
+    runs without invention inputs (a Re-run carries them)."""
+    if not pin:
+        return {}
+    return {
+        int(bp_type_id): _load_dataclass(InventionPlan, data)
+        for bp_type_id, data in json.loads(pin).items()
+    }
+
+
+def _snapshot_chain(plan: BuildPlan, nodes: list[BuildPlanNode]) -> ChainResult:
+    """The resolver's chain shape rebuilt from a plan's snapshot rows:
+    (type, phase) nodes with their pinned demands and install costs —
+    everything the economics walk reads; display-only fields stay
+    empty."""
+    chain_nodes: list[ChainNode] = []
+    for row in nodes:
+        demands = [
+            NodeDemand(
+                type_id=material["type_id"],
+                base_qty=material["base_qty"],
+                required_qty=material["required_qty"],
+            )
+            for material in json.loads(row.materials_json)
+        ]
+        chain_nodes.append(
+            ChainNode(
+                type_id=row.type_id,
+                name=row.name,
+                phase=row.phase,
+                qty=row.qty,
+                runs=row.runs,
+                jobs=row.jobs,
+                activity_id=row.activity_id,
+                blueprint_type_id=row.blueprint_type_id,
+                products_per_run=row.products_per_run,
+                max_production_limit=row.max_production_limit,
+                is_target=row.is_target,
+                cycle=False,
+                blueprint_name=row.blueprint_name,
+                group_name=row.group_name,
+                demands=demands,
+                calc=NodeCalculation(
+                    me=row.me,
+                    te=row.te,
+                    selected=None,
+                    has_original=row.has_original,
+                    bpc_pool_runs=row.bpc_pool_runs,
+                    materials=[],
+                    base_quantities={},
+                    job_seconds=row.job_seconds,
+                    total_seconds=row.total_seconds,
+                    install=InstallCost(**json.loads(row.install_json)),
+                    holds_gate=row.holds_gate,
+                    on_hand=None,
+                    coverage=None,
+                    has_buildable_inputs=any(
+                        demand.type_id
+                        in {other.type_id for other in nodes}
+                        for demand in demands
+                    ),
+                    inputs_ready=True,
+                ),
+            )
+        )
+    by_phase: dict[int, list[ChainNode]] = {}
+    for node in chain_nodes:
+        by_phase.setdefault(node.phase, []).append(node)
+    return ChainResult(
+        target_type_id=plan.target_type_id,
+        units=plan.units,
+        phases=[
+            ChainPhase(phase=phase, nodes=by_phase[phase])
+            for phase in sorted(by_phase)
+        ],
+        raw_totals=[],
+        cycles=[],
+    )
+
+
+async def _resolve_pinned_market(db: AsyncSession, pin_json: str | None):
+    """The plan's market: the pinned hub when it still resolves in the
+    registry (the _facility_pin rule), else the registry default —
+    plans exported before the pin, or with nothing enabled, carry no
+    market context at all."""
+    rows = await hub_rows(db)
+    if pin_json:
+        pin = json.loads(pin_json)
+        for row in rows:
+            if row.id == pin.get("id") and row.kind == pin.get("kind"):
+                return row
+    _hubs, chosen, default = await market_state(db, {})
+    return chosen or default
+
+
+def market_panel_view(
+    chain: ChainResult, economics: ChainEconomics, phase_names: dict[int, str]
+) -> dict:
+    """The Market panel's view model (both the calculated page and the
+    rendered plan render it): the four tiles' numbers, the verdict rows
+    joined to their nodes and grouped by phase, and the raw-gap rows —
+    only rows with a gap, the acquisition table's gaps-only convention.
+    None costs render as em-dashes — the degrade convention, never a
+    guessed number."""
+    node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
+    by_phase: dict[int, list[dict]] = {}
+    for verdict in economics.verdicts:
+        node = node_by_key[(verdict.type_id, verdict.phase)]
+        by_phase.setdefault(verdict.phase, []).append(
+            {
+                "type_id": verdict.type_id,
+                "phase": verdict.phase,
+                "name": node.name,
+                "qty": verdict.qty,
+                "build": verdict.build_cost,
+                "buy": verdict.buy_cost,
+                "verdict": verdict.verdict,
+                "savings": verdict.savings_percent,
+                "is_target": node.is_target,
+            }
+        )
+    groups = [
+        {
+            "label": f"Phase {phase} — {phase_names.get(phase, '')}".rstrip(" —"),
+            "rows": by_phase[phase],
+        }
+        for phase in sorted(by_phase)
+    ]
+    raw_rows = [
+        {
+            "type_id": gap.type_id,
+            "name": f"#{gap.type_id}",
+            "need": gap.need,
+            "gap": gap.gap,
+            "unit": gap.unit_price,
+            "cost": gap.cost,
+        }
+        for gap in economics.raw_gaps
+        if gap.gap > 0
+    ]
+    units = chain.units
+    return {
+        "groups": groups,
+        "raw_rows": raw_rows,
+        "sell_value": economics.sell_value,
+        "sell_per": economics.target_ask,
+        "input_cost": economics.input_cost,
+        "buy_verdict_cost": economics.buy_verdict_cost,
+        "raw_gap_cost": economics.raw_gap_cost,
+        "invention_cost": economics.invention_cost,
+        "input_missing_types": economics.input_missing_types,
+        "install_cost": economics.install_cost,
+        "install_missing_nodes": economics.install_missing_nodes,
+        "profit": economics.profit,
+        "profit_per": (
+            economics.profit / units if economics.profit is not None and units else None
+        ),
+        "margin": economics.margin_percent,
+        "profit_low": economics.profit_low,
+        "profit_high": economics.profit_high,
+    }
+
+
+async def _plan_economics(
+    db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode],
+    materials: list[BuildPlanMaterial],
+) -> tuple[ChainResult, ChainEconomics, HubRow] | None:
+    """The snapshot chain, its economics, and the resolved market —
+    chip states authoritative in the walk. None when no market
+    resolves."""
+    hub = await _resolve_pinned_market(db, plan.market_json)
+    if hub is None:
+        return None
+    acquisition = [row for row in materials if not row.is_purchase_line]
+    chain = _snapshot_chain(plan, nodes)
+    economics = await economics_at_hub(
+        db,
+        chain,
+        overlays=_load_overlays(plan.invention_json),
+        on_hand={row.type_id: row.available_qty for row in acquisition},
+        hub=hub,
+        raw_demand_qty={row.type_id: row.required_qty for row in acquisition},
+        sourcing={
+            (node.type_id, node.phase): node.sourcing
+            for node in nodes
+            if node.sourcing == "purchase"
+        },
+    )
+    if economics is None:
+        return None
+    return chain, economics, hub
+
+
+async def plan_market_view(
+    db: AsyncSession,
+    plan: BuildPlan,
+    nodes: list[BuildPlanNode],
+    materials: list[BuildPlanMaterial],
+    phase_names: dict[int, str],
+) -> dict | None:
+    """The rendered plan's Market panel: the snapshot chain walked at
+    the pinned market with the chip states authoritative, raw gaps
+    measured against the acquisition rows' materialized stock. None
+    when no market resolves."""
+    computed = await _plan_economics(db, plan, nodes, materials)
+    if computed is None:
+        return None
+    chain, economics, hub = computed
+    view = market_panel_view(chain, economics, phase_names)
+    raw_names = {
+        row.type_id: row.name for row in materials if not row.is_purchase_line
+    }
+    for row in view["raw_rows"]:
+        row["name"] = raw_names.get(row["type_id"], row["name"])
+    view["hub_label"] = hub_label(hub)
+    return view
+
+
+async def plan_verdict_purchases(
+    db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode],
+    materials: list[BuildPlanMaterial],
+) -> list[BuildPlanNode]:
+    """The nodes a bulk 'apply buy verdicts' flips: still-build-marked
+    nodes whose price verdict says Buy (building costs more at the
+    plan's market). Purchase markings always land — the fresh-gate
+    lock only guards Build markings."""
+    computed = await _plan_economics(db, plan, nodes, materials)
+    if computed is None:
+        return []
+    _chain, economics, _hub = computed
+    buy_keys = {
+        (verdict.type_id, verdict.phase)
+        for verdict in economics.verdicts
+        if verdict.verdict == "buy"
+    }
+    return [
+        node
+        for node in nodes
+        if (node.type_id, node.phase) in buy_keys and node.sourcing != "purchase"
+    ]
 
 
 # --- Reads (DB-pure; pages never re-run the resolver) ----------------------------

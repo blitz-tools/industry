@@ -46,6 +46,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 
+from ..analysis import chain_plan_economics
 from ..deps import DbDep, is_authenticated
 from ..facilities import (
     ACTIVITIES,
@@ -54,6 +55,7 @@ from ..facilities import (
     effective_rig_percent,
 )
 from ..industry import (
+    adjusted_prices,
     catalog_size,
     search_catalog,
     type_names,
@@ -83,6 +85,7 @@ from ..plans import (
     lp_acquisition,
     lp_gate_text,
     lp_offer_types,
+    market_panel_view,
     parse_material_sources,
     planner_state,
     raw_label,
@@ -295,6 +298,37 @@ def _phase_views(
             }
         )
     return views
+
+
+def _intermediate_tier(views: list[dict]) -> list[dict]:
+    """The planner page's Intermediates tier: the Raw materials tier's
+    shape — per phase, the buildables grouped by invGroups category
+    with type counts and the largest requirement. Runs and per-node
+    quantities stay off (the owner's 2026-12-02 call: those are the
+    calculated page's material, not plan-creation reading)."""
+    tier = []
+    for view in views:
+        categories: dict[str, dict] = {}
+        for entry in view["nodes"]:
+            node = entry["node"]
+            label = node.group_name or node.name
+            row = categories.setdefault(
+                label, {"label": label, "count": 0, "largest": node}
+            )
+            row["count"] += 1
+            if node.qty > row["largest"].qty:
+                row["largest"] = node
+        tier.append(
+            {
+                "phase": view["phase"].phase,
+                "name": view["name"],
+                "categories": sorted(
+                    categories.values(),
+                    key=lambda row: (-row["count"], row["label"]),
+                ),
+            }
+        )
+    return tier
 
 
 def _raw_groups(
@@ -559,6 +593,17 @@ async def planner_page(
         backfill = await contract_backfill(
             db, _missing_blueprint_types(plan.chain)
         )
+    views = (
+        _phase_views(
+            plan.chain,
+            lp_types,
+            plan.invention_overlays,
+            plan.t1_inputs,
+            plan.t1_input_types,
+        )
+        if plan
+        else []
+    )
     # Calculate carries the fork context so a save from a Re-run visit
     # supersedes the source plan.
     calculate_href = "/planner/plan" + state_query
@@ -580,17 +625,8 @@ async def planner_page(
             "te_override": te,
             "plan": plan,
             "chain": plan.chain if plan else None,
-            "phase_views": (
-                _phase_views(
-                    plan.chain,
-                    lp_types,
-                    plan.invention_overlays,
-                    plan.t1_inputs,
-                    plan.t1_input_types,
-                )
-                if plan
-                else []
-            ),
+            "phase_views": views,
+            "intermediate_views": _intermediate_tier(views),
             "raw_groups": (
                 _raw_groups(plan.chain, plan.t1_input_types) if plan else []
             ),
@@ -844,6 +880,26 @@ async def planner_plan_page(
     backfill = await contract_backfill(
         db, _missing_blueprint_types(plan.chain)
     )
+    views = _phase_views(
+        plan.chain,
+        lp_types,
+        plan.invention_overlays,
+        plan.t1_inputs,
+        plan.t1_input_types,
+    )
+    economics = await chain_plan_economics(db, plan, market_chosen)
+    market_panel = (
+        market_panel_view(
+            plan.chain,
+            economics,
+            {view["phase"].phase: view["name"] for view in views},
+        )
+        if economics is not None
+        else None
+    )
+    avg_prices = await adjusted_prices(
+        db, [row.type_id for row in plan.chain.raw_totals]
+    )
     return templates.TemplateResponse(
         request,
         "plan.html",
@@ -852,13 +908,7 @@ async def planner_plan_page(
             "active": "planner",
             "plan": plan,
             "chain": plan.chain,
-            "phase_views": _phase_views(
-                plan.chain,
-                lp_types,
-                plan.invention_overlays,
-                plan.t1_inputs,
-                plan.t1_input_types,
-            ),
+            "phase_views": views,
             "raw_groups": raw_groups,
             "covered_count": covered_count,
             "blueprints": _blueprint_views(plan.chain, plan.invention_overlays),
@@ -866,6 +916,15 @@ async def planner_plan_page(
             "decryptor_chips": decryptor_chips,
             "conf_chips": conf_chips,
             "t1_inputs": plan.t1_inputs,
+            "market_panel": market_panel,
+            "avg_prices": avg_prices,
+            "market_hubs": [
+                {"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs
+            ],
+            "market_chosen_label": (
+                hub_label(market_chosen) if market_chosen else None
+            ),
+            "market_default_id": market_default.id if market_default else "",
             "show_all": show_all,
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,

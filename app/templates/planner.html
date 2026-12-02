@@ -134,7 +134,7 @@
 
     <!-- Sell-side market -->
     <h2 style="font-size: 0.95rem;">Sell-side market</h2>
-    <p class="card-sub">Where the product would sell — sets the estimated sell price and the profit readout on the build plan (the market panel lands with M10); buy-side build-vs-buy verdicts read the same market's prices. The list is the market manager's enabled set, the same way the facilities above read the Structures registry.</p>
+    <p class="card-sub">Where the product would sell — sets the estimated sell price and the profit readout on the build plan's Market panel; buy-side build-vs-buy verdicts read the same market's prices. The list is the market manager's enabled set, the same way the facilities above read the Structures registry.</p>
 
     {% if market_hubs %}
     <div class="drop-select facility-drop" data-activity="mkt"
@@ -206,18 +206,21 @@
         <table class="asset-table">
           <thead>
             <tr>
-              <th>Phase</th>
-              <th>Intermediates</th>
-              <th class="num">Runs</th>
+              <th>Category</th>
+              <th class="num">Types</th>
+              <th>Largest requirement</th>
             </tr>
           </thead>
           <tbody>
-            {% for view in phase_views %}
+            {% for group in intermediate_views %}
+            <tr class="group-row"><td colspan="3">Phase {{ group.phase }} — {{ group.name }}</td></tr>
+            {% for category in group.categories %}
             <tr>
-              <td class="muted">phase {{ view.phase.phase }} — {{ view.name }}</td>
-              <td>{% for entry in view.nodes %}{{ entry.node.name }} ×{{ '{:,}'.format(entry.node.qty) }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
-              <td class="num">{% for entry in view.nodes %}{{ '{:,}'.format(entry.node.runs) }}{% if not loop.last %} · {% endif %}{% endfor %}</td>
+              <td>{{ category.label }}</td>
+              <td class="num">{{ category.count }}</td>
+              <td class="muted">{{ category.largest.name }} {{ '{:,}'.format(category.largest.qty) }}</td>
             </tr>
+            {% endfor %}
             {% endfor %}
           </tbody>
         </table>

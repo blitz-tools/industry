@@ -5,13 +5,14 @@ planner_db fixture (tests/test_planner_plan.py) seeds the world these
 render against; SSO login drives the same callback the other route
 suites use."""
 
+from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
 import respx
 from sqlalchemy import text
 
 from app.esi.assets import OWNER_CORPORATION
-from app.models import Asset, SyncHub
+from app.models import Asset, MarketOrder, SyncHub
 from tests.conftest import token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     chain_db,
@@ -240,8 +241,10 @@ async def test_plan_page_acquisition_toggle(client, chain_db):  # noqa: F811
 @respx.mock
 async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     """The requirement overview deepened to the full chain: every
-    buildable node's blueprint, intermediates grouped by phase, and the
-    full-chain terminators by category."""
+    buildable node's blueprint, intermediates grouped by phase into
+    category rows (the Raw materials tier's shape — counts and the
+    largest requirement, no runs or per-node quantities until
+    Calculate), and the full-chain terminators by category."""
     await _login(client)
     response = await client.get("/planner", params={"target": 644, "qty": 10})
     assert response.status_code == 200
@@ -249,11 +252,15 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     assert "4 types" in response.text
     assert "4 / 4 owned" in response.text
     assert "Test Fuel Block Blueprint" in response.text
-    # Tier 2: intermediates grouped by phase, titled by the modal
-    # invGroups name (the owner's call over commodity names).
-    assert "phase 1 — Fuel Block" in response.text
-    assert "phase 4 — Battleship" in response.text
-    assert "phase 3 — Capital Component" in response.text
+    # Tier 2: intermediates — phase group rows titled by the modal
+    # invGroups name, category rows beneath (the owner's 2026-12-02
+    # call: the Raw materials shape, numbers-free until Calculate).
+    assert "Phase 1 — Fuel Block" in response.text
+    assert "Phase 4 — Battleship" in response.text
+    assert "Phase 3 — Capital Component" in response.text
+    assert "Capital Power Generator 471" in response.text  # 550 × ME 10 × Azbel factors
+    # No runs column (the per-node quantity lists went with it).
+    assert "<th>Runs</th>" not in response.text
     # Tier 3: full-chain terminators by category.
     assert "Minerals" in response.text and "Ice products" in response.text
     assert "68,582,789" in response.text
@@ -350,7 +357,7 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
         "/planner/plan", params={"target": 644, "qty": 10, "mkt": hub.id}
     )
     assert response.status_code == 200
-    assert "Sell-side market: <b>Delve</b>" in response.text
+    assert "verdicts at <b>Delve</b>" in response.text  # the panel's market
     assert f"mkt={hub.id}" in response.text  # round-trips through the links
 
     # An id that isn't an enabled hub falls back to the default.
@@ -358,7 +365,7 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
         "/planner/plan", params={"target": 644, "qty": 10, "mkt": 999999}
     )
     assert fallback.status_code == 200
-    assert "Sell-side market: <b>The Forge — Jita</b>" in fallback.text
+    assert "verdicts at <b>The Forge — Jita</b>" in fallback.text
     assert "mkt=" not in fallback.text
 
 
@@ -532,3 +539,269 @@ async def test_plan_export_on_a_t2_target(client, invention_chain_db):  # noqa: 
     detail = await client.get(response.headers["location"])
     assert detail.status_code == 200
     assert "Test Panther" in detail.text
+
+
+@respx.mock
+async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
+    """The Market panel over the seeded Forge book: the four tiles,
+    the verdict rows with their chips and savings notes, the raw-gap
+    rows, the totals line, and the market picker. The Typhoon reads
+    Build (≈186M of materials against the 2.4B ask); the acquisition
+    table gains the global-average figure."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=401, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=402, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.7,
+                volume_remain=500_000_000, volume_total=500_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=403, region_id=10000002, type_id=20410, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=100.0,
+                volume_remain=10_000, volume_total=10_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=404, region_id=10000002, type_id=16672, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=20.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=405, region_id=10000002, type_id=4100, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=406, region_id=10000002, type_id=4102, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=0.5,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=407, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "Market — build vs buy" in response.text
+    # The tiles and their per-item forms.
+    assert "Estimated sell price" in response.text
+    assert "(240,000,000.00 Ƶ per Typhoon)" in response.text
+    assert "Input cost — buy verdicts" in response.text
+    assert "Install cost — system index" in response.text
+    assert "Estimated profit" in response.text
+    # The verdict rows: the chips render on both sides.
+    assert "— the target" in response.text
+    assert 'class="stage-chip build">Build' in response.text
+    assert 'class="stage-chip purchase">Buy' in response.text
+    # The raw-gap group with the floor note.
+    assert "Raw gaps — the market is the floor" in response.text
+    # The picker and the totals line.
+    assert "Market: The Forge — Jita ▾" in response.text
+    assert "Totals: input" in response.text
+    # The acquisition table's average figure (global adjusted price).
+    assert "avg 2.70 Ƶ" in response.text
+
+
+@respx.mock
+async def test_plan_page_market_panel_at_a_player_market(client, chain_db):  # noqa: F811
+    """The owner's Amamake flow: a player-structure market in the
+    picker re-resolves the plan against its location-scoped book —
+    the panel renders, never a 500 (the `and`-between-expressions
+    crash)."""
+    await _login(client)
+    hub = SyncHub(
+        kind="structure", name="Amamake — Test Structure", location_id=9001,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=510, region_id=None, type_id=34, system_id=None,
+                location_id=9001, is_buy_order=False, price=2.6,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000,
+                min_volume=1, range="station",
+                issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=511, region_id=None, type_id=644, system_id=None,
+                location_id=9001, is_buy_order=False, price=250_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="station", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    response = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "mkt": hub.id}
+    )
+    assert response.status_code == 200
+    assert "Market — build vs buy" in response.text
+    assert "verdicts at <b>Amamake — Test Structure</b>" in response.text
+    assert "(250,000,000.00 Ƶ per Typhoon)" in response.text
+    # No history bracket for a player market's book.
+    assert "30-day price history" not in response.text
+
+
+@respx.mock
+async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa: F811
+    """The rendered plan keeps its market context: the export pins the
+    sell-side market, the detail renders the running-estimate panel
+    over the snapshot (prices live), and the bulk action flips every
+    buy-verdict commodity to Purchase in one shot — the chips stay
+    individually flippable."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=601, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=602, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.7,
+                volume_remain=500_000_000, volume_total=500_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # CPG cheap on the book: its verdict reads Buy.
+            MarketOrder(
+                order_id=603, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=1.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=604, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=605, region_id=10000002, type_id=4100,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=2.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=606, region_id=10000002, type_id=4102,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=0.5, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=607, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "name": "Market Panel Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1])
+
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert "Market — running estimate" in detail.text
+    assert "the pinned market (<b>The Forge — Jita</b>)" in detail.text
+    assert "Estimated sell price" in detail.text
+    assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
+    assert "Apply buy verdicts" in detail.text
+
+    # The bulk flip: the buy-verdict commodity (CPG, cheap on the
+    # book) turns Purchase in one shot.
+    bulk = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"apply": "verdicts", "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    assert bulk.status_code == 303
+    after = await client.get(f"/plans/{plan_id}")
+    assert after.status_code == 200
+    assert "marked Purchase" in after.text
+    # The Typhoon target still builds — only the buy verdict flipped.
+    assert 'class="stage-chip build">Build' in after.text
+
+    # And back: the reset chip flips every purchase marking to Build.
+    reset = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"apply": "reset", "sourcing": "build"},
+        follow_redirects=False,
+    )
+    assert reset.status_code == 303
+    restored = await client.get(f"/plans/{plan_id}")
+    assert restored.status_code == 200
+    assert "marked Purchase" not in restored.text
+    assert "Reset to Build" in restored.text
+
+
+@respx.mock
+async def test_plan_detail_carries_invention_inputs(client, invention_chain_db):  # noqa: F811
+    """The invention pin: a T2 plan's detail economics includes its
+    expected datacores (the input-cost tile's invention clause) — the
+    overlay survives the snapshot round-trip."""
+    await _login(client)
+    invention_chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=701, region_id=10000002, type_id=20172,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=100_000.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=702, region_id=10000002, type_id=20416,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=150_000.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=703, region_id=10000002, type_id=22440,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=240_000_000, volume_remain=100, volume_total=100,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+        ]
+    )
+    await invention_chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 22440, "qty": 1, "name": "T2 Invention Pin Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    detail = await client.get(export.headers["location"])
+    assert detail.status_code == 200
+    assert "Market — running estimate" in detail.text
+    # 224 datacores of each type at the seeded prices.
+    assert "+ invention" in detail.text
