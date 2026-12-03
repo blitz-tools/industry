@@ -71,34 +71,25 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine, slice 2 — the catalog-scale pass + the ranked Capability surface, slice 3 — the per-target gap report with the acquisition-detail panel — all landed 2026-12-02, and slice 4 — the BPO obtainment ladder with the LP portfolio card — landed 2026-12-03; slice 5 — the Est. margin ranking with the market + cost-basis pickers — built 2026-12-03 on the m12-slice5-margin-ranking branch awaiting owner review, see the M12 section). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion — the pickup decisions and the first slot-math golden values recorded in the M9 section's pickup note); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M12 is underway** (picked up 2026-12-02 — the four
-pickup decisions settled and recorded in the M12 section's pickup
-note; slice 0, the M10 cost-basis control, landed with the pickup;
-slice 1, the capability match engine, landed 2026-12-02 with the
-gap-type definitions of record and the ten targets' live positions as
-golden values; slice 2, the catalog-scale pass + the ranked Capability
-surface, landed 2026-12-02; slice 3, the per-target gap report with
-the acquisition-detail panel, landed 2026-12-02 with its review round;
-slice 4, the BPO obtainment ladder with the LP portfolio card, landed
-2026-12-03 — see the M12 section).
-Slice 5, the Est. margin ranking, is **built on the
-m12-slice5-margin-ranking branch awaiting owner review (2026-12-03)** —
-the three settle decisions (snapshot re-key, one-run pricing basis,
-the degrade convention) and the golden values are recorded in the
-M12 section's slice 5 entry. M10's core is complete (2026-12-02, PRs #128–#129 —
+**Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
+completion — the four pickup decisions settled: serial waves v1 with
+pipelining staying open, the M6-deferred lifecycle variant as its own
+slice after 9c's wave output, the 6h window as a plan parameter, the
+slice map approved as sketched; the first slot-math golden values
+verified from dogma + live — see the M9 section's pickup note. M12 is
+complete (2026-12-03, six slices, PRs #131–#138). M10's core is
+complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
 prices live reads at the selected or pinned market; the active-plan
-lifecycle variant deferred as M9-adjacent). M9 lands after M12 is
-underway — see
-the order-of-operations note below for the recorded rationale. The
+lifecycle variant deferred as M9-adjacent). The
 M15 band soaks on the dev deployment with The Forge alone enabled —
 hub expansion is the owner's toggle call against Admin >
 Observability's headroom panel. The asset_names companion
-(container custom names, ESIClient.post) stays TODO'd as M6's one loose
-end — note ESIClient now has a POST path (post_public, the region
+(container custom names, ESIClient.post) rides M9's 9a — note
+ESIClient now has a POST path (post_public, the region
 catalog's bulk name resolution), so that item's client work is a small
 authenticated variant of an existing shape, not a new one; its natural
 home is M9's job-allocation slice (per-character install lists name
@@ -2237,6 +2228,116 @@ work-distribution core of the end goal. A logic proof-out of the
 target behavior — Typhoon ×100 spread across the live corp roster's
 slots, with model rules and assumptions — is in `reference/chains/TYPHOON-CHAIN.md`.*
 
+**Pickup note (2026-12-03, decisions settled at pickup; the first
+golden values verified from SDE dogma + ESI live reads + the live job
+history)**: M9 builds in the recorded 9a–9e sub-order across ~10–12
+slices — **9a** the slot-math foundation (three slices: the skill→slot
+data table + per-character ceilings + live occupancy; the eligibility
+layer — required skills, the roster "available for plan assignment"
+flag, out-of-corp participation, remote-install range flags; the
+asset_names companion, the authenticated post variant of
+`post_public`), **9b** allocation (the pure assignment engine, then
+the user-editable surface), **9c** waves (the scheduler core, then the
+real wave surfaces — the plan_detail wave bar stops being
+illustrative, wave paging goes real, the per-character install-next
+lists), **9d** copy & BPC planning (the copy-vs-direct engine, then
+M8's copy earmarks), **9e** the three-position slider. The settled
+decisions:
+
+- **Pipelining stays open — v1 ships serial waves**: the eligibility
+  gate remains "phase complete"; wave paging's Early start control
+  already delivers the owner-facing manual pipelining; the reference
+  model shows the Typhoon critical path is the AIPS copy queue, not
+  wave boundaries. Revisit with post-M9 evidence from a chain where
+  wave boundaries (not BPO copy queues) gate the schedule.
+- **The M6-deferred active-plan lifecycle variant stays its own
+  slice, sequenced after 9c's wave output** (it consumes real wave
+  boundaries); whether it rides M9's tail or follows immediately is
+  decided when it's next up.
+- **Window length = 6h, a plan parameter** — golden values computed
+  at 6h matching the recorded proof-outs; editable per plan.
+- The proactive ladder-surfacing TODO stays standalone (not folded
+  into M9's surfaces).
+
+**Slot math — the first golden values (2026-12-03)**: dogma read via
+ESI `/universe/types` + `/dogma/attributes` cross-checked against the
+SDE mirror's skill descriptions; live values from the dev deployment's
+synced tables (pool 98830898: Octavia Arbitrage, schlepzrage,
+theblitzrage I). The skill→slot mapping lands as an app data table
+beside the rig multipliers (the `HULL_BONUSES` pattern), golden-tested:
+
+- **Three separate slot pools, dogma-confirmed** — the reference's
+  open flag resolves as modeled (reactions never share manufacturing
+  slots): manufacturing = attribute 450 `manufacturingSlotBonus`
+  (Mass Production 3387, Advanced Mass Production 24625, +1
+  slot/level each); research = 471 `laboratorySlotsBonus` (Laboratory
+  Operation 3406, Advanced Laboratory Operation 24624); reaction =
+  2661 `reactionSlotBonus` (Mass Reactions 45748, Advanced Mass
+  Reactions 45749) — each pool with its own remote-range skill
+  (Remote Reactions 45750 completes the trio).
+- **Base = 1 slot per pool** — live-proven: all three pool members
+  peaked at 10 concurrent manufacturing jobs (2026-09-12) at Mass
+  Production 5 + Advanced Mass Production 4. Ceiling = 1 + skills:
+  **10 per pool per character live** (all three members hold
+  identical profiles — the Mass/Laboratory families at 5, the
+  Advanced families at 4), 11 at true max skills. The reference's
+  "10 slots at max skills" was right in number, wrong in derivation.
+- **Time multipliers dogma-confirmed**: manufacturing
+  ×(1−0.04·Industry)×(1−0.03·Advanced Industry) = **0.68 live** (the
+  reference's flagged value verified); reaction
+  ×(1−0.04·Reactions) = **0.80 live** — the reference's "reaction and
+  copy times unadjusted" assumption is corrected; research
+  ×(1−0.03·Advanced Industry) = 0.85 (whether copying also takes the
+  Advanced Industry reduction is open — the copy-duration formula
+  pins in 9d).
+- **Remote ranges** (5 jumps/level, max 25): Supply Chain Management
+  24268 manufacturing, Scientific Networking 24270 research, Remote
+  Reactions 45750 reactions. Live: SCM 4/4/4 = 20 jumps; SciNet
+  4/4/3 = 20/20/15; Remote Reactions 3/4/3 = 15/20/15 — the
+  flag-don't-silently-assign rule has real per-character deltas.
+- **Live occupancy**: zero active jobs at pickup — ceilings fully
+  free; the historical 10-concurrent peaks are the
+  occupancy-subtraction validation.
+- **Blueprint job-lock validated on the live history**: every
+  reaction formula's max concurrent ≤ BPOs held (Carbon Polymers 2/2
+  and Sulfuric Acid 2/2, RCF 2/2 three times; the crisp case —
+  Oxy-Organic Solvents held at 1 BPO: five jobs across two
+  installers, never once overlapping). **The reference's "one BPO per
+  formula per character" (3 concurrent) is corrected: the corporation
+  holds 2 of each Typhoon-phase formula, 1 OOS — live concurrency 2
+  (OOS 1)**; blueprint counts are read from the synced blueprints
+  table, never assumed per-character.
+- SDE base times: all seven Typhoon-phase reaction formulas 3.0h/run;
+  maxProductionLimit — Typhoon 10, CTR 40, AIPS/LSBU/fuel blocks 200,
+  formulas 1000 (the reference's pins hold).
+- **The reaction time model closes exactly on live data**: 3.0h ×
+  0.80 (Reactions 5) × 0.75 (Tatara hull) × 0.76 (T2 reactor TE rig,
+  lowsec — Amamake's Police Refinery) = **1.368h/run**, matching the
+  clean 1-run live jobs (1.371h, 1.377h); longer jobs read 1.4–1.55h
+  (pause contamination — one OOS 1-run job took 60.8h).
+  Hand-derived preview at live inputs: phase 2/3's 625-run formulas
+  at the live 2-BPO concurrency ≈ 428h ≈ 17.8d each (vs the
+  reference's 627h / 26.2d at 3-concurrent unadjusted — the
+  corrections partly cancel); 9c's scheduler golden-re-derives the
+  ×100 time-balanced model at live inputs.
+- **Manufacturing time decomposition flagged open for 9c**: live
+  per-run observations (AIPS ≈ 0.137–0.140h on the TE-16 BPO, LSBU
+  ≈ 0.121h on the TE-20, CTR 1-run 0.58h) don't close against
+  skills 0.68 × TE × Sotiyo hull 0.70 × any single rig tier with the
+  held copies' known TEs — pin the facility's rig tier and the exact
+  formula against a controlled live install. Riding finding: the
+  synced jobs' NULL `station_id` on activity-1/9 rows obscures
+  facility attribution (a sync gap to close — ESI returns the
+  structure id).
+- **CSC (Capital Ship Construction)**: held at 1 by Octavia
+  Arbitrage, the sole holder; the Hel hull requires 4 — the
+  eligibility-flag case of record.
+- Validation-roster note: the pool's three members carry identical
+  slot/skill profiles — the "two registered characters of differing
+  skills" criterion needs an out-of-pool character (the roster spans
+  three corporations; blitzrage at 1413715023 is the recorded
+  out-of-corp distribution case) or a seeded test sheet.
+
 **Scope**
 
 - Job-slot math per character per activity, from synced skills
@@ -2451,7 +2552,7 @@ gains (M14). They are deliberately not sequenced against each other;
 the product owner decides at pickup which is the higher priority.
 M10's market pricing is a dependency of M14 only.
 
-## M12 — Capability analysis & recommended end products
+## M12 — Capability analysis & recommended end products — COMPLETE (2026-12-03)
 
 *The fork-point substrate: what this corporation is actually
 positioned to build, and what it's missing.*
@@ -2778,8 +2879,8 @@ market. Live: the Sabre report's Thrasher row (8.73M Ƶ) carries
 High Energy Physics per attempt · 30% × 1 run · ≈2.39M Ƶ per
 expected run."
 
-**Slice 5 — the Est. margin ranking (built 2026-12-03 on the
-m12-slice5-margin-ranking branch, awaiting owner review)**: the
+**Slice 5 — the Est. margin ranking (landed 2026-12-03, merged as
+PR #138 — the milestone's closing slice)**: the
 mockup's staged-disabled chip retires — Est. margin becomes the active
 within-group sort beside Fewest gaps, the market picker and the
 cost-basis control land on the Capability page (nothing else there
@@ -3187,8 +3288,12 @@ tagged expense; a recorded sale shows the realized return.
   required/available/delivered needs chunk granularity); payoff:
   every dead zone shrinks. The hybrid copy strategy is the one
   hand-built pipelined edge. The `reference/chains/TYPHOON-CHAIN.md`
-  proof-outs are deliberately serial. Decide at M9 pickup whether v1
-  ships serial-only. See `reference/GLOSSARY.md`'s pipelining entry.
+  proof-outs are deliberately serial. **Decided at M9 pickup
+  (2026-12-03): v1 ships serial-only** — the eligibility gate stays
+  "phase complete"; wave paging's Early start control remains the
+  owner-facing manual pipelining; the question reopens with post-M9
+  evidence from a chain where wave boundaries (not BPO copy queues)
+  gate the schedule. See `reference/GLOSSARY.md`'s pipelining entry.
   **Wave paging — pipelining's UI preview** (2026-11-22, landed on the
   Typhoon reference set): the job-allocation section pages through
   waves (`‹ Wave ## ›`) — historical, current, future — with the
