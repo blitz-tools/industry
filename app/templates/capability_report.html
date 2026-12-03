@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}Gap report — {{ match.target_name }} — soliton{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Gap report — {{ match.target_name }}</h1>
+  <div class="actions">
+    <a class="chip-button" href="/capability{{ '?' + pool_qs if pool_qs else '' }}">← Ranked products</a>
+    <a class="chip-button" href="/planner?target={{ match.target_type_id }}">Open in planner →</a>
+  </div>
+</div>
+
+<p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
+  Per node: the missing thing, its detail, the remediation. The match re-ran live
+  for this view — the same gap list both fork branches respond to (train, farm
+  out). Acquisition detail is an availability drill-down, never a transaction:
+  the plan is where decisions land.
+</p>
+
+<section class="card">
+  <div class="card-body">
+    <h2>Buildability</h2>
+    <p class="card-sub"><span class="stage-state {{ 'ready' if match.buildability == 'producible' else ('deliver' if match.buildability == 'partial' else 'missing') }}">{{ match.buildability }}</span>
+      {% for label, count in [('skills', match.gap_counts['skill']), ('blueprints', match.gap_counts['blueprint']), ('lp', match.gap_counts['lp']), ('facility', match.gap_counts['facility'])] %}
+        {% if count %}· {{ label }} {{ count }}{% endif %}
+      {% endfor %}
+      {% if not match.total_gaps %}· no gaps — every chain layer buildable in pool{% endif %}
+    </p>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-body">
+    <h2>Gap report</h2>
+    <p class="card-sub">Per node: the missing thing, its detail, the remedy. The skill rows hold the no-holder and underleveled-holder states; every gap type carries its remediation link — acquire (the panel), train, farm.</p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Node</th>
+          <th>Gap</th>
+          <th>Detail</th>
+          <th>Remedy</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if blueprint_rows %}
+        <tr class="group-row"><td colspan="4">Blueprints — {{ blueprint_rows | length }} manufacturing type{{ 's' if blueprint_rows | length != 1 }}</td></tr>
+        {% for row in blueprint_rows %}
+        {% include "_capability_gap_row.html" %}
+        {% endfor %}
+        {% endif %}
+
+        {% if formula_rows %}
+        <tr class="group-row"><td colspan="4">Formulas — {{ formula_rows | length }} reaction type{{ 's' if formula_rows | length != 1 }}</td></tr>
+        {% for row in formula_rows %}
+        {% include "_capability_gap_row.html" %}
+        {% endfor %}
+        {% endif %}
+
+        {% if lp_rows %}
+        <tr class="group-row"><td colspan="4">Loyalty — {{ lp_rows | length }} LP-gated type{{ 's' if lp_rows | length != 1 }}</td></tr>
+        {% for row in lp_rows %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td><span class="badge missing">lp</span></td>
+          <td class="muted">{{ row.detail }}</td>
+          <td style="text-align: right;">
+            {% if row.open %}
+              <a class="chip-button selected" href="/capability/report/{{ match.target_type_id }}{{ '?' + pool_qs if pool_qs else '' }}">Acquire ▴</a>
+            {% else %}
+              <a class="chip-button" href="/capability/report/{{ match.target_type_id }}?acquire={{ row.blueprint_type_id }}{{ '&' + pool_qs if pool_qs else '' }}">Acquire ▾</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% if row.open and row.lp %}
+        <tr>
+          <td colspan="4" style="padding: 0 0.5rem;">
+            <div class="residue-card" style="margin: 0.4rem 0;">
+              <div style="font-weight: 650; margin-bottom: 0.5rem;">Acquisition detail — {{ row.name }} <span class="badge plan-state" style="margin-left: 0.5rem;">path: LP store</span></div>
+              <div class="residue-group">Offer variants — against the pooled balance</div>
+              <ul>
+                {% for store in row.lp.rows %}
+                <li>{{ store.name }} · {{ store.offer.label }} — {{ '{:,}'.format(store.offer.lp_cost) }} LP + {{ '{:,}'.format(store.offer.isk_cost) }} Ƶ{% if store.offer.items %} + {{ store.offer.items | map(attribute='2') | join(' + ') }} {{ store.offer.items[0][1] }}{% endif %} · balance {{ '{:,}'.format(store.balance) }} · short {{ '{:,}'.format(store.short) }} LP</li>
+                {% endfor %}
+              </ul>
+              <div style="display: flex; gap: 0.75rem; align-items: center; margin-top: 0.6rem;">
+                <a href="/planner?target={{ match.target_type_id }}"><button type="button">Open in planner →</button></a>
+                <span class="muted" style="font-size: 0.75rem;">the only action — acquisition decisions are plan-time</span>
+              </div>
+            </div>
+          </td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+        {% endif %}
+
+        {% if facility_rows %}
+        <tr class="group-row"><td colspan="4">Facility — {{ facility_rows | length }} node{{ 's' if facility_rows | length != 1 }}</td></tr>
+        {% for row in facility_rows %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td><span class="badge missing">facility</span></td>
+          <td class="muted">{{ row.detail }}</td>
+          <td style="text-align: right;">
+            <a class="chip-button" href="/structures">Structures →</a>
+          </td>
+        </tr>
+        {% endfor %}
+        {% endif %}
+
+        {% if skill_rows %}
+        <tr class="group-row"><td colspan="4">Skills — {{ skill_rows | length }} required</td></tr>
+        {% for row in skill_rows %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td>{% if row.is_gap %}<span class="badge missing">skill</span>{% else %}<span class="badge owned">held</span>{% endif %}</td>
+          <td class="muted">{{ row.held }} · required: {{ row.required_level }}</td>
+          <td style="text-align: right;">
+            <button class="chip-button" type="button" disabled
+                    style="opacity: 0.5; cursor: not-allowed;"
+                    title="Training recommendations arrive with the skill-analysis branch">Train →</button>
+            <span class="badge missing">M13</span>
+            <button class="chip-button" type="button" disabled
+                    style="opacity: 0.5; cursor: not-allowed;"
+                    title="Farming recommendations arrive with the capsuleer-bidding branch">Farm →</button>
+            <span class="badge missing">M14</span>
+          </td>
+        </tr>
+        {% endfor %}
+        {% endif %}
+
+        {% if not match.total_gaps and not skill_rows %}
+        <tr><td colspan="4" class="muted">No requirements beyond the pool.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<p class="meta-line" style="margin-top: 1rem;">
+  The gap report is the fork substrate → train (M13) · farm (M14) ·
+  the ranked list feeds the planner →
+  <a href="/planner?target={{ match.target_type_id }}">/planner?target={{ match.target_type_id }}</a>
+</p>
+{% endblock %}

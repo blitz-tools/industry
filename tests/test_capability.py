@@ -592,9 +592,11 @@ async def test_match_target_none_for_non_catalog_type(planner_db):  # noqa: F811
 # --- The catalog-scale batch (M12 slice 2) --------------------------------------
 #
 # The fixture's whole buildable catalog: 644 Typhoon, 32311 TFI, 20185
-# Charon, 20410 CPG, 16672 Tungsten Carbide, and the two orphan
-# products (99999, 77777) — seven products walked over one shared
-# catalog with the pool facts read once.
+# Charon, 20410 CPG, 16672 Tungsten Carbide — five products walked over
+# one shared catalog with the pool facts read once. The fixture's two
+# orphan products (99999, 77777 — product rows with no sde_invTypes
+# row) are the dump's dead types: the batch excludes them (live ESI
+# 404s on their kind; the capability match doesn't rank phantoms).
 
 import json  # noqa: E402
 
@@ -615,8 +617,7 @@ async def test_match_catalog_walks_the_whole_catalog(planner_db):  # noqa: F811
     await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
     batch = await match_catalog(planner_db)
     assert batch is not None
-    assert set(_by_target(batch)) == {644, 32311, 20185, 20410, 16672,
-                                      99999, 77777}
+    assert set(_by_target(batch)) == {644, 32311, 20185, 20410, 16672}
     by_target = _by_target(batch)
     # Both blueprints owned, gates held: producible.
     assert by_target[644].buildability == "producible"
@@ -629,7 +630,15 @@ async def test_match_catalog_walks_the_whole_catalog(planner_db):  # noqa: F811
     # rule exercised at batch scale.
     assert by_target[16672].buildability == "blocked"
     assert by_target[16672].gap_counts["facility"] == 1
-    assert by_target[99999].buildability == "partial"
+
+
+async def test_match_catalog_excludes_dump_orphan_products(planner_db):  # noqa: F811
+    """Product rows whose type has no sde_invTypes row are dead types
+    (deleted from the game — the discontinued outpost-upgrade lines):
+    the batch never ranks them, so the table shows no #id rows."""
+    batch = await match_catalog(planner_db)
+    assert 99999 not in _by_target(batch)  # named only by universe_types
+    assert 77777 not in _by_target(batch)  # named nowhere at all
 
 
 async def test_match_catalog_is_pool_relative(planner_db):  # noqa: F811
@@ -657,7 +666,7 @@ async def test_match_catalog_keys_pools(planner_db):  # noqa: F811
 async def test_refresh_snapshot_replaces_within_pool(planner_db):  # noqa: F811
     await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
     first = await refresh_capability_snapshot(planner_db)
-    assert first.product_count == 7
+    assert first.product_count == 5
     rows = (
         await planner_db.execute(
             select(CapabilityMatchRow).where(
@@ -665,7 +674,7 @@ async def test_refresh_snapshot_replaces_within_pool(planner_db):  # noqa: F811
             )
         )
     ).scalars().all()
-    assert len(rows) == 7
+    assert len(rows) == 5
 
     # A second refresh for the same pool replaces wholesale: one
     # snapshot header, fresh rows.
@@ -682,7 +691,7 @@ async def test_refresh_snapshot_replaces_within_pool(planner_db):  # noqa: F811
     live_rows = (
         (await planner_db.execute(select(CapabilityMatchRow))).scalars().all()
     )
-    assert len(live_rows) == 7
+    assert len(live_rows) == 5
 
     # A different pool keeps its own snapshot.
     other = await refresh_capability_snapshot(
@@ -713,3 +722,92 @@ async def test_snapshot_rows_carry_the_typed_gaps(planner_db):  # noqa: F811
     gaps = json.loads(row.gap_json)
     assert gaps["blueprint"][0]["blueprint_type_id"] == 20186
     assert gaps["blueprint"][0]["name"] == "Charon Blueprint"
+
+
+# --- The full skill surface (M12 slice 3) ---------------------------------------
+
+
+def test_skill_surface_carries_held_states():
+    """The report's skill surface renders EVERY required skill with its
+    holder state — held rows beside gaps (the mockup's "the state still
+    legible" story) — while skill_gaps stays the gap subset."""
+    catalog = ChainCatalog(
+        headers={
+            500: header(500, 590, 1, 1),
+        },
+        materials={500: [mat(1, 50)]},
+        names={500: "Target", 590: "Target Blueprint"},
+    )
+    pool = facts(
+        required_skills={
+            (590, 1): (
+                skill(INDUSTRY, 1, "Industry"),
+                skill(22242, 3, "Advanced Industry"),
+            )
+        },
+    )
+    result = match(500, pool, catalog=catalog)
+    states = {state.name: state for state in result.skill_states}
+    assert set(states) == {"Industry", "Advanced Industry"}
+    assert states["Industry"].is_gap is False
+    assert states["Industry"].best_holder_name == "Solo"
+    assert states["Industry"].best_holder_level == 5
+    assert states["Advanced Industry"].is_gap is True
+    assert states["Advanced Industry"].best_holder_name is None
+    assert [gap.name for gap in result.skill_gaps] == ["Advanced Industry"]
+    assert result.buildability == "partial"
+
+
+def test_via_invention_marks_invention_pathed_matches():
+    """A producible match whose chain builds from an invention-sourced
+    blueprint carries via_invention (the ranked table's marker);
+    an owned-blueprint match does not."""
+    recipe = InventionRecipe(
+        product_type_id=594,
+        sources=(InventionSource(source_type_id=595, probability=0.3,
+                                 runs_per_success=10, siblings=()),),
+    )
+    result = match(
+        540,
+        facts(
+            owned_blueprint_types={590, 591, 592, 593},
+            invention_recipes={594: recipe},
+            invention_skills={594: ()},
+        ),
+    )
+    assert result.buildability == "producible"
+    assert result.via_invention is True
+
+    result = match(540, facts())
+    assert result.buildability == "producible"
+    assert result.via_invention is False
+
+
+def test_zero_lp_offers_are_not_in_pool_paths():
+    """The dataset's zero-LP offers (item/ISK-priced trades — the
+    pirate-ship BPCs against nexus chips) are not currency-gated paths
+    (owner direction 2026-12-03): the type falls back to a blueprint
+    gap, never a free producible or an LP gap."""
+    result = match(
+        540,
+        facts(
+            owned_blueprint_types={590, 591, 592, 593},
+            lp_offers={594: (LpOfferVariant(7001, 0),)},
+            corporation_names={7001: "Sisters"},
+        ),
+    )
+    assert result.buildability == "partial"
+    assert result.gap_counts == {"skill": 0, "blueprint": 1, "lp": 0,
+                                 "facility": 0}
+
+    # A priced offer still gates as an LP gap.
+    result = match(
+        540,
+        facts(
+            owned_blueprint_types={590, 591, 592, 593},
+            lp_offers={594: (LpOfferVariant(7001, 0),
+                             LpOfferVariant(7001, 100_000))},
+            corporation_names={7001: "Sisters"},
+        ),
+    )
+    assert result.gap_counts["lp"] == 1

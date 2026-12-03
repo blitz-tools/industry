@@ -818,9 +818,14 @@ async def catalog_size(db: AsyncSession) -> int:
 
 
 async def catalog_product_ids(db: AsyncSession) -> list[int]:
-    """Every buildable catalog product's type id (the census membership
-    rule, same as catalog_size) — the capability batch's seed set: the
-    whole catalog walked over one shared chain catalog."""
+    """Every buildable catalog product's type id — the capability
+    batch's seed set: the census membership rule (same as
+    catalog_size) minus the dump's orphan products, the ~20 dead types
+    whose product rows survive in sde_industryActivityProducts while
+    the type itself has no sde_invTypes row (deleted from the game —
+    live ESI 404s; the discontinued outpost-upgrade lines). The
+    capability match doesn't rank phantoms; the catalog layer's
+    membership rule itself is unchanged (census parity)."""
     return [
         row[0]
         for row in (
@@ -830,6 +835,8 @@ async def catalog_product_ids(db: AsyncSession) -> list[int]:
                     SELECT DISTINCT p.productTypeID
                     FROM sde_industryActivityProducts p
                     WHERE p.activityID IN {CATALOG_ACTIVITIES}
+                      AND EXISTS (SELECT 1 FROM sde_invTypes t
+                                  WHERE t.typeID = p.productTypeID)
                     ORDER BY 1
                     """
                 )
