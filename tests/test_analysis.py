@@ -419,11 +419,45 @@ def test_apply_cost_basis_modes():
     assert split[CPG].unit_price == pytest.approx(100.0)  # no bid: the walk stands
 
 
+def test_apply_cost_basis_buy_order():
+    """The buy-order basis (owner, 2026-12-02): a filed buy order
+    prices at the top bid plus the required margin — what it takes to
+    sit at the head of the queue — capped at the floor ask, never above
+    the instant-fill price. A type with no bid side keeps its walk
+    (nothing to outbid)."""
+    quotes = {
+        TRITANIUM: BuyQuote(
+            unit_price=2.6, total=2_600_000.0,
+            covered_volume=1_000_000, short=False,
+        ),
+        CPG: BuyQuote(
+            unit_price=100.0, total=100_000.0, covered_volume=1_000, short=False,
+        ),
+    }
+    asks = {TRITANIUM: 2.5, CPG: 100.0}
+    bids = {TRITANIUM: 2.1}  # CPG has no bid side at the hub
+
+    bid = apply_cost_basis(
+        quotes, CostBasis(mode="bid", percent=5.0), asks=asks, bids=bids
+    )
+    assert bid[TRITANIUM].unit_price == pytest.approx(2.1 * 1.05)  # under the ask
+    assert bid[TRITANIUM].total == pytest.approx(2.1 * 1.05 * 1_000_000)
+    assert bid[CPG].unit_price == pytest.approx(100.0)  # no bid: the walk stands
+
+    # The cap: a margin that would outbid the ask prices at the ask —
+    # a filed order never pays above instant fill.
+    steep = apply_cost_basis(
+        quotes, CostBasis(mode="bid", percent=50.0), asks=asks, bids=bids
+    )
+    assert steep[TRITANIUM].unit_price == pytest.approx(2.5)
+
+
 def test_parse_cost_basis_params():
     """`basis`/`pct` semantics: absent or unknown means the ask walk (a
     stale link re-resolves, never errors — the market_state rule);
-    custom reads `pct` with the 90 default, and an out-of-range or
-    unparseable value resets to it — never a guessed basis."""
+    custom reads `pct` with the 90 default and bid with the 5 margin
+    default, and an out-of-range or unparseable value resets to the
+    mode's default — never a guessed basis."""
     assert parse_cost_basis({}) == CostBasis(mode="ask")
     assert parse_cost_basis({"basis": "ask"}) == CostBasis(mode="ask")
     assert parse_cost_basis({"basis": "split"}) == CostBasis(mode="split")
@@ -440,6 +474,15 @@ def test_parse_cost_basis_params():
     assert parse_cost_basis({"basis": "custom", "pct": "zero"}) == CostBasis(
         mode="custom", percent=90.0
     )
+    assert parse_cost_basis({"basis": "bid"}) == CostBasis(
+        mode="bid", percent=5.0
+    )
+    assert parse_cost_basis({"basis": "bid", "pct": "10"}) == CostBasis(
+        mode="bid", percent=10.0
+    )
+    assert parse_cost_basis({"basis": "bid", "pct": "150"}) == CostBasis(
+        mode="bid", percent=5.0
+    )
 
 
 def test_cost_basis_labels():
@@ -450,6 +493,9 @@ def test_cost_basis_labels():
     )
     assert cost_basis_label(CostBasis(mode="custom", percent=82.5)) == (
         "82.5% of the ask walk"
+    )
+    assert cost_basis_label(CostBasis(mode="bid", percent=5.0)) == (
+        "Buy order (+5% over the top bid)"
     )
 
 
@@ -526,6 +572,14 @@ async def test_economics_at_hub_applies_the_basis(chain_db):  # noqa: F811 (fixt
     assert trit_gap.unit_price == pytest.approx(
         walked[TRITANIUM].unit_price * 0.9
     )
+
+    # The buy-order basis: the Tritanium gap prices at its top bid
+    # (2.0) plus 5% — under the 2.5 floor ask, so no cap — while the
+    # sell side stays the ask pin.
+    filed = await _at(CostBasis(mode="bid", percent=5.0))
+    (trit_gap,) = [g for g in filed.raw_gaps if g.type_id == TRITANIUM]
+    assert trit_gap.unit_price == pytest.approx(2.0 * 1.05)
+    assert filed.target_ask == pytest.approx(240_000_000)
 
 
 async def test_chain_economics_target_always_builds(chain_db):  # noqa: F811

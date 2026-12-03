@@ -325,9 +325,14 @@
     <button type="button" class="drop-option" data-id="ask" title="The hub's sell orders walked ascending until the need is covered — the patient-buyer ceiling.">Ask walk — the walked sell orders (default)</button>
     <button type="button" class="drop-option" data-id="split" title="The midpoint of the hub's top buy order and floor sell order — what a placed buy order realistically fills at.">Bid/ask split — top bid and floor ask, midpoint</button>
     <button type="button" class="drop-option" data-id="custom" title="A percentage of the ask walk — corporation purchase programs buy below sell.">Custom — a percentage of the ask walk</button>
+    <button type="button" class="drop-option" data-id="bid" title="A filed buy order: the top bid plus a margin — the rate that heads the queue, never above the floor ask (instant fill).">Buy order — outbid the top bid by a margin</button>
     <div style="display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 0.5rem;">
       <input class="basis-pct" type="number" min="1" max="100" step="0.5" value="90" aria-label="Custom percentage of the ask walk" style="width: 5rem;">
-      <button type="button" class="chip-button basis-pct-apply" title="Price the buy side at this percentage of the ask walk.">% of ask — Apply</button>
+      <button type="button" class="chip-button basis-apply" data-basis="custom" data-input=".basis-pct" title="Price the buy side at this percentage of the ask walk.">% of ask — Apply</button>
+    </div>
+    <div style="display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 0.5rem;">
+      <input class="basis-margin" type="number" min="0.5" max="100" step="0.5" value="5" aria-label="Margin over the top bid" style="width: 5rem;">
+      <button type="button" class="chip-button basis-apply" data-basis="bid" data-input=".basis-margin" title="Price the buy side at the top bid plus this margin — the filed-order rate, capped at the floor ask.">+% over top bid — Apply</button>
     </div>
   </div>
 </div>

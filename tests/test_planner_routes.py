@@ -749,6 +749,17 @@ async def test_plan_page_cost_basis_control(client, chain_db):  # noqa: F811
     assert custom.status_code == 200
     assert "Cost basis: 80% of the ask walk ▾" in custom.text
 
+    # The buy-order basis: the chip states the filed-order rate, and
+    # the Tritanium raw row prices at its top bid (2.0) plus the
+    # margin — the rate a filed buy order needs to head the queue.
+    filed = await client.get(
+        "/planner/plan",
+        params={"target": 644, "qty": 10, "basis": "bid", "pct": 5},
+    )
+    assert filed.status_code == 200
+    assert "Cost basis: Buy order (+5% over the top bid) ▾" in filed.text
+    assert "(2.10 Ƶ each)" in filed.text
+
 
 @respx.mock
 async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa: F811
