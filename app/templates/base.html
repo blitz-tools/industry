@@ -41,6 +41,7 @@
           <a href="/markets"{% if active == 'markets' %} class="active" aria-current="page"{% endif %}>Markets</a>
         </div>
       </div>
+      <a href="/capability"{% if active == 'capability' %} class="active" aria-current="page"{% endif %}>Capability</a>
       {% set char_active = active is defined and active in ('characters', 'assets', 'blueprints', 'skills', 'jobs') %}
       <div class="nav-group" id="nav-character-group">
         <button class="nav-group-toggle" type="button" aria-controls="nav-character"

@@ -36,9 +36,11 @@ walks many targets over one shared catalog; `cyclic` threads through
 to resolve_chain for exactly that.
 """
 
-from dataclasses import dataclass
+import asyncio
+import json
+from dataclasses import asdict, dataclass
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .facilities import registration_rows
@@ -46,6 +48,7 @@ from .industry import (
     RecipeSkill,
     active_skill_levels,
     activity_skills,
+    catalog_product_ids,
     material_categories,
     type_names,
     usable_blueprint_types,
@@ -56,7 +59,14 @@ from .invention import (
     invention_facts,
     invention_recipes,
 )
-from .models import Character, CharacterLoyalty, LpOffer, UniverseCorporation
+from .models import (
+    CapabilityMatchRow,
+    CapabilitySnapshot,
+    Character,
+    CharacterLoyalty,
+    LpOffer,
+    UniverseCorporation,
+)
 from .planner import (
     SDE_ACTIVITY_KEYS,
     ChainCatalog,
@@ -376,28 +386,27 @@ def classify_target(
 # --- The orchestrator (bulk reads → PoolFacts → the pure match) -----------------
 
 
-async def match_target(
-    db: AsyncSession,
-    target_type_id: int,
-    *,
-    participants: list[int] | None = None,
-    catalog: ChainCatalog | None = None,
-    cyclic: set[int] | None = None,
-) -> CapabilityMatch | None:
-    """Resolve one target's chain and match it against the pool. The
-    participant pool mirrors chain_plan's resolution (the main's
-    corporation members by default, else the explicit list; the main's
-    corporation is the blueprint owner scope regardless) — the match is
-    pool-relative: an out-of-pool owner's blueprint is not a path.
-    `catalog`/`cyclic` let a caller walking many targets share one
-    bulk-read catalog and its precomputed on-cycle set. None when the
-    type is not a catalog product."""
-    if catalog is None:
-        catalog = await build_chain_catalog(db, [target_type_id])
-    if catalog is None or target_type_id not in catalog.headers:
-        return None
-    chain = resolve_chain(target_type_id, 1, catalog, cyclic=cyclic)
+@dataclass
+class Pool:
+    """The resolved participant pool: the corporation whose blueprints
+    scope the match (the main's, regardless of participants — the
+    chain_plan convention), the participant character ids, and the
+    canonical `pool_key` snapshots key on."""
 
+    corporation_id: int | None
+    ids: list[int]
+    names: dict[int, str]
+    pool_key: str
+
+
+async def resolve_pool(
+    db: AsyncSession, participants: list[int] | None = None
+) -> Pool:
+    """The participant pool, mirroring chain_plan's resolution: the
+    main's corporation members by default, else the explicit list. The
+    pool key is the corporation plus the sorted participant ids, so a
+    pool and an explicit selection of exactly its members are one
+    pool."""
     main = (
         await db.execute(select(Character).where(Character.is_main))
     ).scalar_one_or_none()
@@ -413,33 +422,43 @@ async def match_target(
         roster = (
             (
                 await db.execute(
-                    select(Character).where(
-                        Character.character_id.in_(pool_ids)
-                    )
+                    select(Character)
+                    .where(Character.character_id.in_(pool_ids))
+                    .order_by(Character.name)
                 )
-            ).scalars().all()
+            )
+            .scalars()
+            .all()
             if pool_ids
             else []
         )
-    pool_ids = [character.character_id for character in roster]
+    ids = [character.character_id for character in roster]
     corporation_id = main.corporation_id if main is not None else None
-
-    bp_type_ids = sorted(
-        {
-            catalog.headers[node.type_id].blueprint_type_id
-            for node in chain.buildable_nodes
-        }
+    corp = str(corporation_id) if corporation_id is not None else "none"
+    return Pool(
+        corporation_id=corporation_id,
+        ids=ids,
+        names={character.character_id: character.name for character in roster},
+        pool_key=f"corp:{corp}|chars:{','.join(str(i) for i in sorted(ids))}",
     )
+
+
+async def build_pool_facts(
+    db: AsyncSession,
+    pool: Pool,
+    bp_type_ids: list[int],
+    node_type_ids: list[int],
+) -> PoolFacts:
+    """The bulk-read pool facts over the given id sets — chain-scoped
+    for match_target, catalog-wide for the batch pass. Every read is
+    set-at-a-time, so one shared call covers any number of targets."""
     owned = await usable_blueprint_types(
         db,
         bp_type_ids,
-        corporation_id=corporation_id,
-        participant_ids=pool_ids,
+        corporation_id=pool.corporation_id,
+        participant_ids=pool.ids,
     )
-    levels = await active_skill_levels(db, pool_ids) if pool_ids else {}
-    participant_names = {
-        character.character_id: character.name for character in roster
-    }
+    levels = await active_skill_levels(db, pool.ids) if pool.ids else {}
     required_skills = await activity_skills(db, bp_type_ids)
 
     # Invention paths for the unowned types, and their science gates.
@@ -478,12 +497,12 @@ async def match_target(
             )
         lp_offers = {bp: tuple(variants) for bp, variants in by_type.items()}
     lp_balances: dict[int, int] = {}
-    if pool_ids:
+    if pool.ids:
         for row in (
             (
                 await db.execute(
                     select(CharacterLoyalty).where(
-                        CharacterLoyalty.character_id.in_(pool_ids)
+                        CharacterLoyalty.character_id.in_(pool.ids)
                     )
                 )
             )
@@ -515,12 +534,11 @@ async def match_target(
 
     # The registry's two flags and the name/group lookups.
     registrations = await registration_rows(db)
-    node_type_ids = sorted(occurrence_keys(chain, catalog))
     classified = await material_categories(db, node_type_ids)
-    facts = PoolFacts(
+    return PoolFacts(
         owned_blueprint_types=owned,
         levels=levels,
-        participant_names=participant_names,
+        participant_names=pool.names,
         required_skills=required_skills,
         invention_recipes=recipes,
         invention_skills=invention_skills,
@@ -540,10 +558,251 @@ async def match_target(
             for type_id in node_type_ids
         },
     )
-    return classify_target(chain, catalog, facts)
 
 
 def occurrence_keys(chain: ChainResult, catalog: ChainCatalog) -> set[int]:
     """The chain's distinct buildable product types — the id set the
     group classification read keys on."""
     return {node.type_id for node in chain.buildable_nodes}
+
+
+async def match_target(
+    db: AsyncSession,
+    target_type_id: int,
+    *,
+    participants: list[int] | None = None,
+    catalog: ChainCatalog | None = None,
+    cyclic: set[int] | None = None,
+) -> CapabilityMatch | None:
+    """Resolve one target's chain and match it against the pool. The
+    match is pool-relative: an out-of-pool owner's blueprint is not a
+    path. `catalog`/`cyclic` let a caller walking many targets share
+    one bulk-read catalog and its precomputed on-cycle set. None when
+    the type is not a catalog product."""
+    if catalog is None:
+        catalog = await build_chain_catalog(db, [target_type_id])
+    if catalog is None or target_type_id not in catalog.headers:
+        return None
+    chain = resolve_chain(target_type_id, 1, catalog, cyclic=cyclic)
+    pool = await resolve_pool(db, participants)
+    bp_type_ids = sorted(
+        {
+            catalog.headers[node.type_id].blueprint_type_id
+            for node in chain.buildable_nodes
+        }
+    )
+    facts = await build_pool_facts(
+        db, pool, bp_type_ids, sorted(occurrence_keys(chain, catalog))
+    )
+    return classify_target(chain, catalog, facts)
+
+
+# --- The catalog-scale batch (M12 slice 2) --------------------------------------
+#
+# One shared catalog walk over the whole buildable catalog (the census
+# membership rule), pool facts read once, every target classified —
+# ~1.7s for 5,014 products against the live mirror. The result lands
+# in the DB snapshot the ranked page pages over, refreshed on demand.
+
+
+@dataclass
+class CapabilityBatch:
+    """match_catalog's output: every catalog product's match plus the
+    pool it was matched against (the snapshot's key and the picker's
+    re-render state)."""
+
+    matches: list[CapabilityMatch]
+    pool: Pool
+
+
+async def match_catalog(
+    db: AsyncSession, *, participants: list[int] | None = None
+) -> CapabilityBatch | None:
+    """Match the whole buildable catalog against the pool: one shared
+    bulk-read catalog, one cyclic precompute, one pool-facts read, then
+    the pure match per product. None when the catalog is empty."""
+    product_ids = await catalog_product_ids(db)
+    if not product_ids:
+        return None
+    catalog = await build_chain_catalog(db, product_ids)
+    if catalog is None:
+        return None
+    # The shared on-cycle set — planner's SCC pass, imported from its
+    # private home (a public wrapper would only forward).
+    from .planner import _cyclic_types
+
+    cyclic = _cyclic_types(catalog)
+    pool = await resolve_pool(db, participants)
+    bp_type_ids = sorted(
+        {header.blueprint_type_id for header in catalog.headers.values()}
+    )
+    facts = await build_pool_facts(db, pool, bp_type_ids, list(catalog.headers))
+    matches = [
+        classify_target(
+            resolve_chain(type_id, 1, catalog, cyclic=cyclic), catalog, facts
+        )
+        for type_id in product_ids
+        if type_id in catalog.headers
+    ]
+    return CapabilityBatch(matches=matches, pool=pool)
+
+
+def _gaps_json(match: CapabilityMatch) -> str:
+    """The typed gap lists as JSON — the per-target gap report's input
+    (a later slice), stored on the snapshot row so the report never
+    re-walks."""
+    return json.dumps(
+        {
+            GAP_SKILL: [asdict(gap) for gap in match.skill_gaps],
+            GAP_BLUEPRINT: [asdict(gap) for gap in match.blueprint_gaps],
+            GAP_LP: [asdict(gap) for gap in match.lp_gaps],
+            GAP_FACILITY: [asdict(gap) for gap in match.facility_gaps],
+        }
+    )
+
+
+# Snapshot writes are serialized per process: two first-visits (or a
+# refresh racing one) must not interleave their wholesale replaces.
+_SNAPSHOT_LOCK = asyncio.Lock()
+
+
+async def refresh_capability_snapshot(
+    db: AsyncSession, *, participants: list[int] | None = None
+) -> CapabilitySnapshot | None:
+    """Run the catalog-scale match for the pool and replace its
+    snapshot wholesale — the header and every match row go in one
+    transaction, so a reader never sees a half-written pool. None when
+    the catalog is empty."""
+    batch = await match_catalog(db, participants=participants)
+    if batch is None:
+        return None
+    counts = {PRODUCIBLE: 0, PARTIAL: 0, BLOCKED: 0}
+    for match in batch.matches:
+        counts[match.buildability] += 1
+    old = (
+        await db.execute(
+            select(CapabilitySnapshot).where(
+                CapabilitySnapshot.pool_key == batch.pool.pool_key
+            )
+        )
+    ).scalar_one_or_none()
+    if old is not None:
+        # The DB-level cascade clears the match rows (make_engine's
+        # foreign-keys pragma enforces it).
+        await db.delete(old)
+        await db.flush()
+    snapshot = CapabilitySnapshot(
+        pool_key=batch.pool.pool_key,
+        corporation_id=batch.pool.corporation_id,
+        participants_json=json.dumps(batch.pool.ids),
+        product_count=len(batch.matches),
+        class_counts_json=json.dumps(counts),
+    )
+    db.add(snapshot)
+    await db.flush()
+    db.add_all(
+        CapabilityMatchRow(
+            snapshot_id=snapshot.id,
+            target_type_id=match.target_type_id,
+            target_name=match.target_name,
+            group_name=next(
+                (
+                    node.group_name
+                    for phase in match.chain.phases
+                    for node in phase.nodes
+                    if node.is_target
+                ),
+                None,
+            ),
+            buildability=match.buildability,
+            skill_gaps=match.gap_counts[GAP_SKILL],
+            blueprint_gaps=match.gap_counts[GAP_BLUEPRINT],
+            lp_gaps=match.gap_counts[GAP_LP],
+            facility_gaps=match.gap_counts[GAP_FACILITY],
+            total_gaps=match.total_gaps,
+            gap_json=_gaps_json(match),
+        )
+        for match in batch.matches
+    )
+    await db.commit()
+    return snapshot
+
+
+async def capability_snapshot_for(
+    db: AsyncSession, pool_key: str
+) -> CapabilitySnapshot | None:
+    """The pool's stored snapshot, if one has been computed."""
+    return (
+        await db.execute(
+            select(CapabilitySnapshot).where(
+                CapabilitySnapshot.pool_key == pool_key
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def ensure_capability_snapshot(
+    db: AsyncSession, *, participants: list[int] | None = None
+) -> CapabilitySnapshot | None:
+    """The page's read path: the pool's snapshot, computing it on a
+    first visit (the pass is ~2s live — acceptable inside one request;
+    the lock keeps concurrent first-visits from double-computing)."""
+    pool = await resolve_pool(db, participants)
+    snapshot = await capability_snapshot_for(db, pool.pool_key)
+    if snapshot is not None:
+        return snapshot
+    async with _SNAPSHOT_LOCK:
+        snapshot = await capability_snapshot_for(db, pool.pool_key)
+        if snapshot is not None:
+            return snapshot  # lost the race — the winner's result stands
+        return await refresh_capability_snapshot(db, participants=participants)
+
+
+# The ranked table's within-group order: the fixed buildability
+# grouping first (producible → partial → blocked), then Fewest gaps
+# (total ascending), then name — the composed selector's active chip.
+_BUILDABILITY_RANK = case(
+    (CapabilityMatchRow.buildability == PRODUCIBLE, 0),
+    (CapabilityMatchRow.buildability == PARTIAL, 1),
+    (CapabilityMatchRow.buildability == BLOCKED, 2),
+    else_=3,
+)
+
+
+async def paged_matches(
+    db: AsyncSession,
+    snapshot: CapabilitySnapshot,
+    *,
+    page: int,
+    page_size: int,
+) -> tuple[list[CapabilityMatchRow], int, int]:
+    """One page of the ranked table: the rows in (group, total gaps,
+    name) order plus the clamped page number and page count. The
+    caller renders; the order is the whole sort story."""
+    total = (
+        await db.execute(
+            select(func.count())
+            .select_from(CapabilityMatchRow)
+            .where(CapabilityMatchRow.snapshot_id == snapshot.id)
+        )
+    ).scalar_one()
+    pages = max(1, -(-total // page_size))
+    used_page = min(max(1, page), pages)
+    rows = (
+        (
+            await db.execute(
+                select(CapabilityMatchRow)
+                .where(CapabilityMatchRow.snapshot_id == snapshot.id)
+                .order_by(
+                    _BUILDABILITY_RANK,
+                    CapabilityMatchRow.total_gaps,
+                    CapabilityMatchRow.target_name,
+                )
+                .offset((used_page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return rows, used_page, pages

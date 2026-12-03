@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Asset sync: background interval and page-render knobs.
     assets_sync_interval_minutes: int = 30
     assets_page_size: int = 50
+    # The ranked Capability table's page size (M12) — the snapshot
+    # holds the whole buildable catalog, so the page reads a window.
+    capability_page_size: int = 50
     # Public world-state syncs (cost indices, market prices): their own
     # background loop — the character-sync tick early-returns on an empty
     # roster, and public data must sync regardless. ETag revalidation

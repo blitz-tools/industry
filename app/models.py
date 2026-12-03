@@ -881,3 +881,61 @@ class CharacterLoyalty(Base, TimestampMixin):
     corporation_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     points: Mapped[int] = mapped_column(nullable=False)
 
+
+class CapabilitySnapshot(Base, TimestampMixin):
+    """One completed catalog-scale capability pass for one pool (M12):
+    the ranked Capability page's cached result, refreshed on demand —
+    never incrementally updated. The match rows hang off it and are
+    replaced wholesale together with it. `pool_key` is the canonical
+    pool composition (the main's corporation plus the sorted
+    participant character ids), so each pool keeps its own snapshot
+    and switching pools reads (or computes) that pool's."""
+
+    __tablename__ = "capability_snapshots"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    pool_key: Mapped[str] = mapped_column(String(200), unique=True)
+    corporation_id: Mapped[int | None] = mapped_column(BigInteger)
+    # The resolved participant ids at compute time (JSON list) — the
+    # pool picker re-renders what was matched.
+    participants_json: Mapped[str] = mapped_column(Text, nullable=False)
+    product_count: Mapped[int] = mapped_column(nullable=False)
+    # {"producible": n, "partial": n, "blocked": n} — the footer's
+    # counts, read without walking the rows.
+    class_counts_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
+class CapabilityMatchRow(Base, TimestampMixin):
+    """One target's match result inside a snapshot: the buildability
+    class, the per-type gap counts (the ranked table's fields), and
+    the typed gap lists as JSON — the per-target gap report's input,
+    so the report slice never re-walks the chain. `target_name` and
+    `group_name` are materialized at compute time (the snapshot is an
+    as-of view; an SDE release's renames land at the next refresh)."""
+
+    __tablename__ = "capability_matches"
+    __table_args__ = (
+        Index(
+            "ix_capability_matches_sort",
+            "snapshot_id",
+            "buildability",
+            "total_gaps",
+            "target_name",
+        ),
+    )
+
+    snapshot_id: Mapped[int] = mapped_column(
+        ForeignKey("capability_snapshots.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    target_type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    target_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    group_name: Mapped[str | None] = mapped_column(String(100))
+    buildability: Mapped[str] = mapped_column(String(16), nullable=False)
+    skill_gaps: Mapped[int] = mapped_column(nullable=False)
+    blueprint_gaps: Mapped[int] = mapped_column(nullable=False)
+    lp_gaps: Mapped[int] = mapped_column(nullable=False)
+    facility_gaps: Mapped[int] = mapped_column(nullable=False)
+    total_gaps: Mapped[int] = mapped_column(nullable=False)
+    gap_json: Mapped[str] = mapped_column(Text, nullable=False)
+
