@@ -587,3 +587,129 @@ async def test_match_target_invention_skills_count_under_skills(planner_db):  # 
 
 async def test_match_target_none_for_non_catalog_type(planner_db):  # noqa: F811 (fixture)
     assert await match_target(planner_db, 34) is None  # Tritanium: raw
+
+
+# --- The catalog-scale batch (M12 slice 2) --------------------------------------
+#
+# The fixture's whole buildable catalog: 644 Typhoon, 32311 TFI, 20185
+# Charon, 20410 CPG, 16672 Tungsten Carbide, and the two orphan
+# products (99999, 77777) — seven products walked over one shared
+# catalog with the pool facts read once.
+
+import json  # noqa: E402
+
+from sqlalchemy import select  # noqa: E402
+
+from app.capability import (  # noqa: E402
+    match_catalog,
+    refresh_capability_snapshot,
+)
+from app.models import CapabilityMatchRow, CapabilitySnapshot  # noqa: E402
+
+
+def _by_target(batch):
+    return {match.target_type_id: match for match in batch.matches}
+
+
+async def test_match_catalog_walks_the_whole_catalog(planner_db):  # noqa: F811
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    batch = await match_catalog(planner_db)
+    assert batch is not None
+    assert set(_by_target(batch)) == {644, 32311, 20185, 20410, 16672,
+                                      99999, 77777}
+    by_target = _by_target(batch)
+    # Both blueprints owned, gates held: producible.
+    assert by_target[644].buildability == "producible"
+    assert by_target[20410].buildability == "producible"
+    # Unowned blueprints with no invention/LP path: partial.
+    assert by_target[20185].buildability == "partial"
+    assert by_target[32311].buildability == "partial"
+    # The reaction product: formula unowned AND no registered refinery
+    # (the fixture registers manufacturing only) — blocked, the class
+    # rule exercised at batch scale.
+    assert by_target[16672].buildability == "blocked"
+    assert by_target[16672].gap_counts["facility"] == 1
+    assert by_target[99999].buildability == "partial"
+
+
+async def test_match_catalog_is_pool_relative(planner_db):  # noqa: F811
+    await _seed_cpg_original(planner_db, OWNER_CHARACTER, OUT_OF_CORP)
+    batch = await match_catalog(planner_db)
+    assert _by_target(batch)[644].buildability == "partial"
+    batch = await match_catalog(
+        planner_db, participants=[MAIN, CORP_MEMBER, OUT_OF_CORP]
+    )
+    assert _by_target(batch)[644].buildability == "producible"
+
+
+async def test_match_catalog_keys_pools(planner_db):  # noqa: F811
+    default = await match_catalog(planner_db)
+    roster = await match_catalog(
+        planner_db, participants=[MAIN, CORP_MEMBER, OUT_OF_CORP]
+    )
+    assert default.pool.pool_key != roster.pool.pool_key
+    # The same pool resolves to the same key (corp mode and an explicit
+    # selection of exactly the corp members are one pool).
+    explicit = await match_catalog(planner_db, participants=[MAIN, CORP_MEMBER])
+    assert explicit.pool.pool_key == default.pool.pool_key
+
+
+async def test_refresh_snapshot_replaces_within_pool(planner_db):  # noqa: F811
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    first = await refresh_capability_snapshot(planner_db)
+    assert first.product_count == 7
+    rows = (
+        await planner_db.execute(
+            select(CapabilityMatchRow).where(
+                CapabilityMatchRow.snapshot_id == first.id
+            )
+        )
+    ).scalars().all()
+    assert len(rows) == 7
+
+    # A second refresh for the same pool replaces wholesale: one
+    # snapshot header, fresh rows.
+    second = await refresh_capability_snapshot(planner_db)
+    assert second.pool_key == first.pool_key
+    headers = (
+        await planner_db.execute(
+            select(CapabilitySnapshot).where(
+                CapabilitySnapshot.pool_key == first.pool_key
+            )
+        )
+    ).scalars().all()
+    assert len(headers) == 1
+    live_rows = (
+        (await planner_db.execute(select(CapabilityMatchRow))).scalars().all()
+    )
+    assert len(live_rows) == 7
+
+    # A different pool keeps its own snapshot.
+    other = await refresh_capability_snapshot(
+        planner_db, participants=[MAIN, CORP_MEMBER, OUT_OF_CORP]
+    )
+    assert other.id != second.id
+    assert len(
+        (
+            await planner_db.execute(
+                select(CapabilitySnapshot)
+            )
+        ).scalars().all()
+    ) == 2
+
+
+async def test_snapshot_rows_carry_the_typed_gaps(planner_db):  # noqa: F811
+    await refresh_capability_snapshot(planner_db)
+    row = (
+        await planner_db.execute(
+            select(CapabilityMatchRow).where(
+                CapabilityMatchRow.target_type_id == 20185
+            )
+        )
+    ).scalar_one()
+    assert row.buildability == "partial"
+    assert row.blueprint_gaps == 1
+    assert row.total_gaps == 1
+    gaps = json.loads(row.gap_json)
+    assert gaps["blueprint"][0]["blueprint_type_id"] == 20186
+    assert gaps["blueprint"][0]["name"] == "Charon Blueprint"

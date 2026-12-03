@@ -2448,3 +2448,33 @@ button.primary:hover,
   color: var(--faint);
   font-size: 1.1rem;
 }
+
+/* --- Capability page (M12): the pool picker and the ranked table's
+       bits not already covered by the shared table/badge classes ------- */
+
+.pool-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pool-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.pool-form .form-select {
+  width: auto;
+}
+
+/* The gap-count fields in the ranked table's Gaps cell ("skills 4 ·
+   blueprints 11") — the count reads stronger than its label. */
+.gap-count {
+  font-weight: 600;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}

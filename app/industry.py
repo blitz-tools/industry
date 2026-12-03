@@ -817,6 +817,27 @@ async def catalog_size(db: AsyncSession) -> int:
     ).scalar_one()
 
 
+async def catalog_product_ids(db: AsyncSession) -> list[int]:
+    """Every buildable catalog product's type id (the census membership
+    rule, same as catalog_size) — the capability batch's seed set: the
+    whole catalog walked over one shared chain catalog."""
+    return [
+        row[0]
+        for row in (
+            await db.execute(
+                text(
+                    f"""
+                    SELECT DISTINCT p.productTypeID
+                    FROM sde_industryActivityProducts p
+                    WHERE p.activityID IN {CATALOG_ACTIVITIES}
+                    ORDER BY 1
+                    """
+                )
+            )
+        ).all()
+    ]
+
+
 async def commodity_recipe(db: AsyncSession, type_id: int) -> CommodityRecipe | None:
     """The full recipe read for one buildable commodity: producer
     blueprint (prefer-published first row), per-run materials flagged for

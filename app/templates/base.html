@@ -19,7 +19,7 @@
     <a class="brand" href="/">soliton</a>
     <nav aria-label="Sections">
       <a href="/dashboard"{% if active == 'dashboard' %} class="active" aria-current="page"{% endif %}>Dashboard</a>
-      {% set planner_active = active is defined and (active.startswith('planner') or active in ('structures', 'plans')) %}
+      {% set planner_active = active is defined and (active.startswith('planner') or active in ('structures', 'plans', 'capability')) %}
       <div class="nav-group" id="nav-planner-group">
         <button class="nav-group-toggle" type="button" aria-controls="nav-planner"
                 aria-expanded="{{ 'true' if planner_active else 'false' }}">
@@ -29,6 +29,7 @@
           <a href="/structures"{% if active == 'structures' %} class="active" aria-current="page"{% endif %}>Structures</a>
           <a href="/planner"{% if active == 'planner' %} class="active" aria-current="page"{% endif %}>Planner</a>
           <a href="/plans"{% if active == 'plans' %} class="active" aria-current="page"{% endif %}>Plans</a>
+          <a href="/capability"{% if active == 'capability' %} class="active" aria-current="page"{% endif %}>Capability</a>
         </div>
       </div>
       {% set market_active = active is defined and active == 'markets' %}
