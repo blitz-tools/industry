@@ -20,7 +20,9 @@ from app.markets import (
     hub_ask_prices,
     hub_bid_prices,
     hub_buy_quotes,
+    hub_order_book,
     parse_cost_basis,
+    walk_buy_quotes,
 )
 from app.models import MarketHistory, MarketOrder
 from app.planner import chain_plan
@@ -329,6 +331,53 @@ async def test_chain_economics_degrades_on_missing_prices(chain_db):  # noqa: F8
     assert economics.input_cost is None
     assert economics.input_missing_types > 0
     assert economics.profit is None
+
+
+async def test_hub_order_book_shapes_the_batch_read(chain_db):  # noqa: F811
+    """The margin batch's one book read: per-type sell rows ascending
+    (the walk's input, volume-0 rows dropped), the floor ask per type
+    (spanning volume-0 rows — hub_ask_prices' min), and the top bid
+    (hub_bid_prices' max). A structure read scopes to the location,
+    never mixing a region's rows in."""
+    chain_db.add_all(
+        [
+            _order(51, TRITANIUM, 2.7, 50_000_000),
+            _order(52, TRITANIUM, 2.5, 10_000_000),
+            _order(53, TRITANIUM, 2.5, 0),  # filled: dropped from walks
+            _order(54, TRITANIUM, 2.2, 1_000_000, buy=True),
+            _order(55, TRITANIUM, 2.4, 1_000_000, buy=True),
+        ]
+    )
+    await chain_db.commit()
+
+    sells, asks, bids = await hub_order_book(chain_db, FORGE)
+    assert sells[TRITANIUM] == [(2.5, 10_000_000), (2.7, 50_000_000)]
+    assert asks[TRITANIUM] == pytest.approx(2.5)  # the floor, volume-0 spanned
+    assert bids[TRITANIUM] == pytest.approx(2.4)  # the ceiling
+    # The shared walk over the shaped book equals hub_buy_quotes' read.
+    walked = walk_buy_quotes(sells, {TRITANIUM: 12_000_000})
+    direct = await hub_buy_quotes(chain_db, FORGE, {TRITANIUM: 12_000_000})
+    assert walked[TRITANIUM].unit_price == direct[TRITANIUM].unit_price
+    assert walked[TRITANIUM].short == direct[TRITANIUM].short
+
+    # A player market's book: location-scoped, a region's rows never
+    # leak in (the Amamake scoping rule).
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=56, region_id=None, type_id=TRITANIUM,
+                system_id=None, location_id=9001, is_buy_order=False,
+                price=2.6, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="station",
+                issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    sells, asks, bids = await hub_order_book(chain_db, None, location_id=9001)
+    assert sells[TRITANIUM] == [(2.6, 1_000_000)]
+    assert asks[TRITANIUM] == pytest.approx(2.6)
+    assert bids == {}  # the region's bid rows never match
 
 
 async def test_structure_market_quotes_read_the_location_book(chain_db):  # noqa: F811

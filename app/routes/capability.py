@@ -5,19 +5,23 @@ The design/capability mockup is the spec: the pool picker (the main's
 corporation by default, the full roster, or an explicit character
 selection — the pool-relative footnote's scenario), the ranked
 end-products table with the FIXED buildability grouping (producible /
-partial / blocked) and the composed sort selector (Fewest gaps active;
-Est. margin staged-disabled until the margin slice — it needs this
-page's cost-basis control and batch-scale pricing, settled as its own
-slice). The market picker lands with the margin work: nothing else on
-this page consumes a market.
+partial / blocked) and the composed sort selector — Fewest gaps or
+Est. margin (the margin slice: the percent return on one run of each
+target's blueprint, at the page's chosen market and cost basis — the
+same number the planner's Market panel shows at that count). The
+market picker and the cost-basis control land with the margins: the
+margins are the only thing on this page consuming a market.
 
-Page renders read the DB snapshot (the catalog-scale match cached per
-pool, refreshed on demand); a first visit computes it synchronously
-(~2s live). No ESI anywhere — the match joins synced skills,
-blueprints, loyalty, and the registry against the SDE mirror.
+Page renders read the DB snapshot (the catalog-scale match + margin
+pass cached per pool AND pricing identity — market and basis are view
+state that selects the key; a first visit at a new key computes it
+synchronously, ~2s live). No ESI anywhere — the match joins synced
+skills, blueprints, loyalty, and the registry against the SDE mirror;
+the margins read the synced order book.
 """
 
 import json
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
@@ -28,6 +32,8 @@ from ..capability import (
     BLOCKED,
     PARTIAL,
     PRODUCIBLE,
+    SORT_GAPS,
+    SORT_MARGIN,
     contract_listings,
     contracts_synced,
     ensure_capability_snapshot,
@@ -38,6 +44,13 @@ from ..capability import (
     type_sell_summary,
 )
 from ..deps import DbDep, is_authenticated
+from ..markets import (
+    cost_basis_label,
+    cost_basis_pairs,
+    hub_label,
+    market_state,
+    parse_cost_basis,
+)
 from ..models import Character, UniverseCorporation
 from ..plans import lp_acquisition
 from ..templates import format_isk_compact, templates
@@ -100,12 +113,11 @@ async def _participants(
 
 
 def _pool_qs(pool: str, participants: list[int] | None) -> str:
-    """The pool's query string, carried by paging links, the report
-    links, and the refresh redirect — built from the RESOLVED
-    participant ids (validated against the tracked roster), never the
-    raw `chars` param: every URL the surface emits or redirects to
-    carries server-derived values only (the PR #19 taint-break rule;
-    code-scanning alert #6)."""
+    """The pool's query string, carried by the report links — built
+    from the RESOLVED participant ids (validated against the tracked
+    roster), never the raw `chars` param: every URL the surface emits
+    or redirects to carries server-derived values only (the PR #19
+    taint-break rule; code-scanning alert #6)."""
     if pool == POOL_CUSTOM:
         chars = ",".join(str(i) for i in sorted(participants or []))
         return f"pool={POOL_CUSTOM}&chars={chars}"
@@ -114,16 +126,94 @@ def _pool_qs(pool: str, participants: list[int] | None) -> str:
     return ""
 
 
+def _view_pairs(
+    *,
+    pool: str | None,
+    participants: list[int] | None,
+    group: str | None,
+    market_chosen,
+    market_default,
+    basis,
+    sort: str,
+) -> list[tuple[str, str]]:
+    """The page's view state as param pairs — pool (None: no pool
+    params, the character chips' shared base), group filter, market
+    override (only when it differs from the default — the state_pairs
+    absence-means-default rule), cost basis (only when non-ask), and
+    the sort (only when margin)."""
+    pairs: list[tuple[str, str]] = []
+    if pool == POOL_ROSTER:
+        pairs.append(("pool", POOL_ROSTER))
+    elif pool == POOL_CUSTOM:
+        pairs.append(("pool", POOL_CUSTOM))
+        pairs.append(
+            ("chars", ",".join(str(i) for i in sorted(participants or [])))
+        )
+    if group:
+        pairs.append(("group", group))
+    if market_chosen is not None and (
+        market_default is None or market_chosen.id != market_default.id
+    ):
+        pairs.append(("mkt", str(market_chosen.id)))
+    pairs.extend(cost_basis_pairs(basis))
+    if sort == SORT_MARGIN:
+        pairs.append(("sort", SORT_MARGIN))
+    return pairs
+
+
+def _view_qs(
+    pool: str,
+    participants: list[int] | None,
+    group: str | None,
+    market_chosen,
+    market_default,
+    basis,
+    sort: str,
+) -> str:
+    """The full view state as a query string — carried by the paging
+    links, the group counts, the sort chips, and the refresh redirect,
+    so every same-page control preserves what the viewer chose."""
+    return urlencode(
+        _view_pairs(
+            pool=pool, participants=participants, group=group,
+            market_chosen=market_chosen, market_default=market_default,
+            basis=basis, sort=sort,
+        )
+    )
+
+
 def _pager_window(page: int, pages: int, span: int = 2) -> list:
     """The numbered pager's page set: the current page with `span`
-    neighbours, anchored by first and last, "…" markers for the gaps.
-    The jump-between-pages control (owner direction 2026-12-03)."""
+    neighbours, anchored by first and last, "…" markers for the gaps —
+    plus DECADE jump chips, every 10th page of the half the viewer is
+    in (the first half's decades — up to the middle — while browsing
+    the front; the back half's once the middle is reached, owner
+    direction 2026-12-03: coarse jumps relative to the total, so any
+    page sits within five steps of a chip, and reaching the middle
+    swaps in the back half's ladder rather than re-showing the front's).
+    The decade step doubles on very long tables (10 → 20 → 40 …) to
+    cap the chip count; short tables (≤ 9 pages) list every page."""
     if pages <= 9:
         return list(range(1, pages + 1))
     numbers = {1, pages, page}
     for offset in range(1, span + 1):
         numbers.add(min(pages, page + offset))
         numbers.add(max(1, page - offset))
+    mid = pages / 2
+    if page < mid:
+        # The first half's ladder: every 10th page up to the middle.
+        low, high = 10, min(pages - 1, int(mid))
+    else:
+        # The back half's ladder: the decades past the first half's.
+        low, high = (int(mid) // 10 + 1) * 10, pages - 1
+    step = 10
+    while (high - low) // step + 1 > 9 and step < 10_000:
+        step *= 2  # 10, 20, 40, 80 … — widen the step, not the chips
+    numbers.update(
+        number
+        for number in range(low, high + 1, step)
+        if 1 < number < pages
+    )
     window: list = []
     previous = 0
     for number in sorted(numbers):
@@ -142,21 +232,33 @@ async def capability_page(
     chars: str | None = None,
     group: str | None = None,
     page: int = 1,
+    sort: str = SORT_GAPS,
 ):
-    """The ranked end-products page. The snapshot read is the pool's
-    own (keyed by composition); a first visit computes it. `group`
-    narrows the table to one buildability group (the footer's count
-    links — the grouping itself stays fixed; None is the full table)."""
+    """The ranked end-products page. The snapshot read is keyed by the
+    pool AND the viewed market + cost basis (the margin slice's
+    compute-site decision); a first visit at a new key computes it.
+    `group` narrows the table to one buildability group (the footer's
+    count links — the grouping itself stays fixed; None is the full
+    table); `sort` selects the within-group order (Fewest gaps, the
+    default, or Est. margin). The market and basis arrive as `mkt` /
+    `basis` / `pct` query params — market_state's and parse_cost_basis's
+    absence-means-default semantics."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
         pool = POOL_CORP
     if group not in (None, PRODUCIBLE, PARTIAL, BLOCKED):
         group = None
+    if sort not in (SORT_GAPS, SORT_MARGIN):
+        sort = SORT_GAPS
     participants = await _participants(db, pool, chars)
+    market_hubs, market_chosen, market_default = await market_state(
+        db, request.query_params
+    )
+    cost_basis = parse_cost_basis(request.query_params)
 
     snapshot = await ensure_capability_snapshot(
-        db, participants=participants
+        db, participants=participants, hub=market_chosen, basis=cost_basis
     )
     roster = (
         (
@@ -172,7 +274,16 @@ async def capability_page(
     selected = set(participants or [])
 
     # The pool picker's custom chip row: each character toggles in and
-    # out of the selection (links, so the no-script path works).
+    # out of the selection (links, so the no-script path works). The
+    # chips carry the market/basis/sort view — a pool change must not
+    # silently re-price the table back to the default market.
+    chip_base = urlencode(
+        _view_pairs(
+            pool=None, participants=None, group=None,
+            market_chosen=market_chosen, market_default=market_default,
+            basis=cost_basis, sort=sort,
+        )
+    )
     selected_ids = sorted(selected)
     chips = []
     for character in roster:
@@ -182,11 +293,18 @@ async def capability_page(
             ]
         else:
             toggled = selected_ids + [character.character_id]
+        chip_chars = ",".join(str(cid) for cid in sorted(toggled))
+        chip_qs = (
+            f"chars={chip_chars}&{chip_base}"
+            if chip_base
+            else f"chars={chip_chars}"
+        )
         chips.append(
             {
                 "name": character.name,
                 "included": character.character_id in selected,
-                "chars": ",".join(str(cid) for cid in sorted(toggled)),
+                "chars": chars,
+                "href": f"/capability?pool=custom&{chip_qs}",
             }
         )
 
@@ -213,6 +331,7 @@ async def capability_page(
             page=page,
             page_size=request.app.state.settings.capability_page_size,
             buildability=group,
+            sort=sort,
         )
         for row in match_rows:
             gaps = []
@@ -241,15 +360,58 @@ async def capability_page(
                     # behind a direct URL wastes the gain.
                     "report_url": f"/capability/report/{row.target_type_id}",
                     "via_invention": row.via_invention,
+                    "margin": row.margin_percent,
+                    "margin_unpriced": row.margin_unpriced,
+                    "margin_output": row.margin_output,
+                    "margin_stub": row.margin_stub,
                 }
             )
 
     pool_qs = _pool_qs(pool, participants)
-    group_qs = f"&group={group}" if group else ""
-    view_qs = f"{pool_qs}{group_qs}".lstrip("&")
+    view_qs = _view_qs(
+        pool, participants, group, market_chosen, market_default,
+        cost_basis, sort,
+    )
+    # The sort chips' URLs: the view minus the sort itself (each chip
+    # carries its own).
+    sort_base_qs = urlencode(
+        [
+            pair
+            for pair in _view_pairs(
+                pool=pool, participants=participants, group=group,
+                market_chosen=market_chosen, market_default=market_default,
+                basis=cost_basis, sort=sort,
+            )
+            if pair[0] != "sort"
+        ]
+    )
+    sort_urls = {
+        SORT_GAPS: (
+            f"/capability?{sort_base_qs}" if sort_base_qs else "/capability"
+        ),
+        SORT_MARGIN: (
+            f"/capability?{sort_base_qs}&sort={SORT_MARGIN}"
+            if sort_base_qs
+            else f"/capability?sort={SORT_MARGIN}"
+        ),
+    }
     # The pager's windowed page numbers: the current page with two
     # neighbours either side, anchored by first and last with ellipses.
     page_numbers = _pager_window(used_page, pages)
+    # The group captions' and footer's toggle links: one URL per
+    # buildability group (filtered), plus the unfiltered table's.
+    def _page_url(group_key: str | None) -> str:
+        qs = _view_qs(
+            pool, participants, group_key, market_chosen, market_default,
+            cost_basis, sort,
+        )
+        return f"/capability?{qs}" if qs else "/capability"
+
+    group_urls = {
+        key: _page_url(None if group == key else key)
+        for key in (PRODUCIBLE, PARTIAL, BLOCKED)
+    }
+    all_groups_url = _page_url(None)
     lp_rows = await lp_portfolio(db, snapshot, participants=participants)
     return templates.TemplateResponse(
         request,
@@ -264,6 +426,8 @@ async def capability_page(
             "page_numbers": page_numbers,
             "group": group,
             "view_qs": view_qs,
+            "group_urls": group_urls,
+            "all_groups_url": all_groups_url,
             "counts": counts,
             "group_captions": GROUP_CAPTIONS,
             "group_badges": GROUP_BADGES,
@@ -277,6 +441,23 @@ async def capability_page(
             ),
             "chips": chips,
             "corp_name": corp_name,
+            # The margin slice's view state: the market picker's
+            # options (labelled per hub_label), the chosen market and
+            # basis, and the sort's chip URLs.
+            "market_options": [
+                {"id": hub.id, "label": hub_label(hub)}
+                for hub in market_hubs
+            ],
+            "market_chosen_id": (
+                market_chosen.id if market_chosen is not None else None
+            ),
+            "market_chosen_label": (
+                hub_label(market_chosen) if market_chosen is not None else None
+            ),
+            "cost_basis": cost_basis,
+            "cost_basis_label": cost_basis_label(cost_basis),
+            "sort": sort,
+            "sort_urls": sort_urls,
         },
     )
 
@@ -287,19 +468,32 @@ async def capability_refresh(
     db: DbDep,
     pool: str = POOL_CORP,
     chars: str | None = None,
+    group: str | None = None,
+    sort: str = SORT_GAPS,
 ):
-    """Re-run the pool's catalog-scale match — the snapshot's on-demand
-    refresh (a roster change, a blueprint acquisition, a registry
-    edit). The pool params ride the form's action query; the redirect
-    restores them."""
+    """Re-run the pool's catalog-scale match and margin pass — the
+    snapshot's on-demand refresh (a roster change, a blueprint
+    acquisition, a registry edit, a book move). The view params ride
+    the form's action query; the redirect restores the exact view the
+    refresh was clicked from."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
         pool = POOL_CORP
+    if group not in (None, PRODUCIBLE, PARTIAL, BLOCKED):
+        group = None
+    if sort not in (SORT_GAPS, SORT_MARGIN):
+        sort = SORT_GAPS
     participants = await _participants(db, pool, chars)
-    await refresh_capability_snapshot(db, participants=participants)
+    _hubs, market_chosen, _default = await market_state(db, request.query_params)
+    basis = parse_cost_basis(request.query_params)
+    await refresh_capability_snapshot(
+        db, participants=participants, hub=market_chosen, basis=basis
+    )
     target = "/capability"
-    qs = _pool_qs(pool, participants)
+    qs = _view_qs(
+        pool, participants, group, market_chosen, _default, basis, sort
+    )
     return RedirectResponse(
         f"{target}?{qs}" if qs else target, status_code=303
     )

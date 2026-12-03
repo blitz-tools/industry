@@ -2501,6 +2501,17 @@ main.is-loading::after {
   font-weight: 600;
 }
 
+/* A sell-side-only margin in the ranked table's Est. margin cell: the
+   run priced no real input bill (the mirror publishes empty or 1-unit
+   placeholder bills for special-edition and event hulls), so the
+   number is the sell side alone — dimmed and dotted so it never reads
+   as a buildable product's return; the tooltip carries the why. */
+.margin-stub {
+  color: var(--muted);
+  border-bottom: 1px dotted var(--muted);
+  cursor: help;
+}
+
 .pager {
   display: flex;
   align-items: center;

@@ -390,5 +390,8 @@ LICENSE**; this item aligns everything around it.
   detail — needs a cheap per-plan ladder summary (the full re-schedule
   per plan row is too heavy for the list; a candidate is caching the
   top rung's days-saved on the snapshot rows or computing it at
-  refresh). Revisit when the margin slice lands (both consume the
-  batch-scale pricing decision).
+  refresh). The batch-scale pricing decision is now settled (M12
+  slice 5, 2026-12-03: catalog-scale compute rides the snapshot
+  refresh, keyed per pool + market + basis — the margin pass's
+  pattern; a ladder summary could ride the same refresh the same
+  way, pricing-free since days-saved needs no market).

@@ -14,14 +14,18 @@
   window.initCapabilityPage = () => {
     const form = document.querySelector("[data-pool-form]");
     if (!form) return;
-    const select = form.querySelector("select[name=pool]");
-    if (!select || select.dataset.bound) return;
-    select.dataset.bound = "1";
-    // The select navigates through the same in-place swap as every
-    // other same-page control — a native form submit reloads the whole
-    // page, which reads as the screen redrawing.
-    select.addEventListener("change", () => {
-      swapMain(formUrl(form));
+    // Every view select navigates through the same in-place swap —
+    // pool, market, and cost basis alike (a native form submit reloads
+    // the whole page, which reads as the screen redrawing; a market or
+    // basis change re-keys the snapshot, so the wait must read as
+    // loading too). The pct input applies through the form's submit
+    // (the Apply button), which the data-swap binding below intercepts.
+    form.querySelectorAll("select").forEach((select) => {
+      if (select.dataset.bound) return;
+      select.dataset.bound = "1";
+      select.addEventListener("change", () => {
+        swapMain(formUrl(form));
+      });
     });
   };
 

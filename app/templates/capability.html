@@ -4,7 +4,7 @@
 <div class="page-header">
   <h1>Capability</h1>
   <div class="actions">
-    <form method="get" action="/capability" class="pool-form" data-pool-form>
+    <form method="get" action="/capability" class="pool-form" data-pool-form data-swap>
       <label class="pool-label" for="pool-select">Pool</label>
       <select class="form-select" id="pool-select" name="pool"
               aria-label="Participant pool">
@@ -12,13 +12,36 @@
         <option value="roster"{{ ' selected' if pool_mode == 'roster' }}>Full roster</option>
         <option value="custom"{{ ' selected' if pool_mode == 'custom' }}>Pick characters…</option>
       </select>
+      {% if market_options %}
+      <label class="pool-label" for="market-select">Market</label>
+      <select class="form-select" id="market-select" name="mkt"
+              aria-label="Margin pricing market">
+        {% for option in market_options %}
+        <option value="{{ option.id }}"{{ ' selected' if option.id == market_chosen_id }}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <label class="pool-label" for="basis-select">Cost basis</label>
+      <select class="form-select" id="basis-select" name="basis"
+              aria-label="Buy-side cost basis">
+        <option value="ask"{{ ' selected' if cost_basis.mode == 'ask' }}>Ask walk</option>
+        <option value="split"{{ ' selected' if cost_basis.mode == 'split' }}>Bid/ask split</option>
+        <option value="custom"{{ ' selected' if cost_basis.mode == 'custom' }}>Custom % of ask</option>
+        <option value="bid"{{ ' selected' if cost_basis.mode == 'bid' }}>Filed buy order</option>
+      </select>
+      {% if cost_basis.mode in ('custom', 'bid') %}
+      <input class="form-input" type="number" name="pct" min="0.5" max="100" step="0.5"
+             value="{{ cost_basis.percent }}" style="width: 5rem;"
+             aria-label="{{ 'Percentage of the ask walk' if cost_basis.mode == 'custom' else 'Margin over the top bid' }}">
+      <button type="submit" class="chip-button" title="Re-price the margins at this basis.">Apply</button>
+      {% endif %}
       {% if pool_mode == 'custom' and chars_param %}
         <input type="hidden" name="chars" value="{{ chars_param }}">
       {% endif %}
       <noscript><button type="submit" class="chip-button">Go</button></noscript>
     </form>
-    <form method="post" action="/capability/refresh{{ '?' + pool_qs if pool_qs else '' }}">
-      <button type="submit" class="icon-button" title="Re-run the match for this pool"
+    <form method="post" action="/capability/refresh{{ '?' + view_qs if view_qs else '' }}">
+      <button type="submit" class="icon-button" title="Re-run the match and margins for this pool"
               aria-label="Refresh snapshot">⟳</button>
     </form>
   </div>
@@ -28,16 +51,17 @@
   What this pool is positioned to build. The match joins synced skills
   and owned blueprints against the buildable catalog
   ({{ snapshot.product_count if snapshot else 0 }} products), lazily per
-  target — never pre-expanded. Margin ranking arrives with its own
-  slice, priced at this page's chosen market:
-  <span class="badge missing">not yet present</span>
+  target — never pre-expanded. Margins price <b>one run of each target's
+  blueprint</b> at {{ market_chosen_label or 'no market' }} on the
+  {{ cost_basis_label }} basis — the same number the planner's Market
+  panel shows at that count.
 </p>
 
 {% if pool_mode == 'custom' %}
 <div class="chip-row" style="margin-bottom: 1rem;">
   {% for chip in chips %}
     <a class="chip-button{{ ' selected' if chip.included }}"
-       href="/capability?pool=custom&chars={{ chip.chars }}">{{ chip.name }}</a>
+       href="{{ chip.href }}">{{ chip.name }}</a>
   {% endfor %}
 </div>
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
@@ -52,14 +76,16 @@
       <h2>Recommended end products</h2>
       <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
         <span class="meta-line">Rank within buildability groups:</span>
-        <button class="chip-button selected" type="button">Fewest gaps</button>
-        <button class="chip-button" type="button" disabled
-                style="opacity: 0.5; cursor: not-allowed;"
-                title="Margin ranking arrives with its slice — batch pricing at the chosen market">Est. margin</button>
-        <span class="badge missing">not yet present</span>
+        {% if sort == 'margin' %}
+        <a class="chip-button" href="{{ sort_urls.gaps }}">Fewest gaps</a>
+        <span class="chip-button selected">Est. margin</span>
+        {% else %}
+        <span class="chip-button selected">Fewest gaps</span>
+        <a class="chip-button" href="{{ sort_urls.margin }}">Est. margin</a>
+        {% endif %}
       </div>
     </div>
-    <p class="card-sub">Buildability grouping is fixed — producible, partial, blocked — and the sort selects within groups. Fully buildable targets lead either way; the sort only changes whether the partial group orders by closest-to-buildable or by margin once pricing exists.</p>
+    <p class="card-sub">Buildability grouping is fixed — producible, partial, blocked — and the sort selects within groups. Fully buildable targets lead either way; the sort only changes whether the partial group orders by closest-to-buildable or by margin.</p>
 
     {% if rows %}
     <table class="asset-table">
@@ -68,7 +94,7 @@
           <th>Product</th>
           <th>Buildability</th>
           <th>Gaps</th>
-          <th>Est. margin</th>
+          <th>Est. margin (per run)</th>
           <th></th>
         </tr>
       </thead>
@@ -76,7 +102,7 @@
         {% for row in rows %}
         {% if loop.first or row.buildability != loop.previtem.buildability %}
         <tr class="group-row"><td colspan="5">{{ group_captions[row.buildability] }}
-          <a href="/capability?{{ ('group=' + row.buildability + ('&' + view_qs if view_qs else '')) if row.buildability != group else (view_qs if view_qs else '') }}">{{ counts[row.buildability] }}</a>
+          <a href="{{ group_urls[row.buildability] }}">{{ counts[row.buildability] }}</a>
         </td></tr>
         {% endif %}
         <tr>
@@ -85,7 +111,21 @@
           <td>
             {% for label, count in row.gaps %}{{ label }} <span class="gap-count">{{ count }}</span>{{ ' ·' if not loop.last }}{% endfor %}{% if not row.gaps %}<span class="muted">—</span>{% endif %}
           </td>
-          <td class="num muted"><span class="badge missing">not yet present</span></td>
+          <td class="num">
+            {% if row.margin is not none %}
+            {% if row.margin_stub %}
+            <span class="margin-stub" title="sell-side only — the mirror publishes no real build bill for this blueprint (special-edition and event hulls); not realistically buildable">{{ '%+.1f'|format(row.margin) }}%</span>
+            {% else %}
+            <span>{{ '%+.1f'|format(row.margin) }}%</span>{% if row.margin_output and row.margin_output > 1 %} <span class="muted" title="one run of the target's blueprint produces {{ row.margin_output }}">· {{ row.margin_output }}/run</span>{% endif %}
+            {% endif %}
+            {% elif not market_chosen_id %}
+            <span class="muted" title="no market enabled in the registry">—</span>
+            {% elif row.margin_unpriced %}
+            <span class="muted" title="{{ row.margin_unpriced }} unpriced component{{ 's' if row.margin_unpriced != 1 }} — no guessed number">—</span>
+            {% else %}
+            <span class="muted">—</span>
+            {% endif %}
+          </td>
           <td style="text-align: right;">
             {% if row.plan_url %}<a class="chip-button" href="{{ row.plan_url }}">Plan →</a>{% endif %}
             {% if row.report_url %}<a class="chip-button" href="{{ row.report_url }}{{ '?' + pool_qs if pool_qs else '' }}">Report →</a>{% endif %}
@@ -99,7 +139,7 @@
     {% endif %}
 
     <nav class="pager" aria-label="Ranked products pages" style="margin-top: 0.75rem; flex-wrap: wrap;">
-      {% if group %}<a class="chip-button" href="/capability{{ '?' + view_qs if view_qs else '' }}">All groups</a>{% endif %}
+      {% if group %}<a class="chip-button" href="{{ all_groups_url }}">All groups</a>{% endif %}
       {% if pages > 1 %}
       {% set base = '/capability?' + (view_qs + '&' if view_qs else '') + 'page=' %}
       {% if page > 1 %}<a class="chip-button" href="{{ base }}{{ page - 1 }}">‹</a>{% endif %}
@@ -116,10 +156,11 @@
     <p class="meta-line" style="margin: 0.75rem 0 0;">
       <span class="muted">{{ snapshot.product_count if snapshot else 0 }} buildable products ·
       {% for group_key in ['producible', 'partial', 'blocked'] %}
-      <a href="/capability?group={{ group_key }}{{ '&' + pool_qs if pool_qs else '' }}">{{ counts[group_key] }} {{ group_key }}</a> ·
+      <a href="{{ group_urls[group_key] }}">{{ counts[group_key] }} {{ group_key }}</a> ·
       {% endfor %}
       ranked within buildability groups by
-      fewest gaps · snapshot computed {{ format_age(snapshot.created_at) if snapshot else 'never' }}</span>
+      {{ 'estimated margin (per run)' if sort == 'margin' else 'fewest gaps' }} ·
+      dotted margins are sell-side only — the mirror publishes no real build bill for those blueprints (special-edition and event hulls), so they rank below every real margin · snapshot computed {{ format_age(snapshot.created_at) if snapshot else 'never' }}</span>
     </p>
   </div>
 </section>

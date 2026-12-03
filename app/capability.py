@@ -64,6 +64,8 @@ from .invention import (
     invention_facts,
     invention_recipes,
 )
+from .margins import MarginOutcome, basis_json, catalog_margins
+from .markets import CostBasis, HubRow, basis_slug
 from .models import (
     CapabilityMatchRow,
     CapabilitySnapshot,
@@ -647,10 +649,14 @@ async def match_target(
 class CapabilityBatch:
     """match_catalog's output: every catalog product's match plus the
     pool it was matched against (the snapshot's key and the picker's
-    re-render state)."""
+    re-render state), and the shared catalog + effective target list —
+    the margin pass (app/margins.py) re-resolves chains through the
+    same bulk-read catalog instead of walking it again."""
 
     matches: list[CapabilityMatch]
     pool: Pool
+    catalog: ChainCatalog
+    product_ids: list[int]
 
 
 async def match_catalog(
@@ -675,14 +681,16 @@ async def match_catalog(
         {header.blueprint_type_id for header in catalog.headers.values()}
     )
     facts = await build_pool_facts(db, pool, bp_type_ids, list(catalog.headers))
+    targets = [type_id for type_id in product_ids if type_id in catalog.headers]
     matches = [
         classify_target(
             resolve_chain(type_id, 1, catalog, cyclic=cyclic), catalog, facts
         )
-        for type_id in product_ids
-        if type_id in catalog.headers
+        for type_id in targets
     ]
-    return CapabilityBatch(matches=matches, pool=pool)
+    return CapabilityBatch(
+        matches=matches, pool=pool, catalog=catalog, product_ids=targets
+    )
 
 
 def _gaps_json(match: CapabilityMatch) -> str:
@@ -704,23 +712,53 @@ def _gaps_json(match: CapabilityMatch) -> str:
 _SNAPSHOT_LOCK = asyncio.Lock()
 
 
+def snapshot_key(
+    pool: Pool, hub: HubRow | None, basis: CostBasis | None
+) -> str:
+    """The canonical snapshot key: the pool composition PLUS the
+    margin pricing identity (the hub row id and the cost-basis slug).
+    The margin slice's compute-site decision — market and basis are
+    view state that selects the key, so each combination keeps its own
+    snapshot and margins always ride the match they were priced with.
+    No hub (nothing enabled in the registry) keys `mkt:none`: the
+    match stands, the margins are all None."""
+    if hub is None:
+        return f"{pool.pool_key}|mkt:none"
+    return f"{pool.pool_key}|mkt:{hub.id}|basis:{basis_slug(basis or CostBasis())}"
+
+
 async def refresh_capability_snapshot(
-    db: AsyncSession, *, participants: list[int] | None = None
+    db: AsyncSession,
+    *,
+    participants: list[int] | None = None,
+    hub: HubRow | None = None,
+    basis: CostBasis | None = None,
 ) -> CapabilitySnapshot | None:
-    """Run the catalog-scale match for the pool and replace its
-    snapshot wholesale — the header and every match row go in one
-    transaction, so a reader never sees a half-written pool. None when
-    the catalog is empty."""
+    """Run the catalog-scale match for the pool — and, at a chosen
+    hub and cost basis, the margin pass over the same shared catalog —
+    then replace that key's snapshot wholesale: the header and every
+    match row go in one transaction, so a reader never sees a
+    half-written pool. None when the catalog is empty."""
     batch = await match_catalog(db, participants=participants)
     if batch is None:
         return None
+    margins: dict[int, MarginOutcome] = {}
+    if hub is not None:
+        margins = await catalog_margins(
+            db,
+            catalog=batch.catalog,
+            product_ids=batch.product_ids,
+            hub=hub,
+            basis=basis,
+        )
     counts = {PRODUCIBLE: 0, PARTIAL: 0, BLOCKED: 0}
     for match in batch.matches:
         counts[match.buildability] += 1
+    key = snapshot_key(batch.pool, hub, basis)
     old = (
         await db.execute(
             select(CapabilitySnapshot).where(
-                CapabilitySnapshot.pool_key == batch.pool.pool_key
+                CapabilitySnapshot.pool_key == key
             )
         )
     ).scalar_one_or_none()
@@ -730,11 +768,13 @@ async def refresh_capability_snapshot(
         await db.delete(old)
         await db.flush()
     snapshot = CapabilitySnapshot(
-        pool_key=batch.pool.pool_key,
+        pool_key=key,
         corporation_id=batch.pool.corporation_id,
         participants_json=json.dumps(batch.pool.ids),
         product_count=len(batch.matches),
         class_counts_json=json.dumps(counts),
+        market_id=hub.id if hub is not None else None,
+        basis_json=basis_json(basis),
     )
     db.add(snapshot)
     await db.flush()
@@ -760,6 +800,26 @@ async def refresh_capability_snapshot(
             facility_gaps=match.gap_counts[GAP_FACILITY],
             total_gaps=match.total_gaps,
             gap_json=_gaps_json(match),
+            margin_percent=(
+                margins[match.target_type_id].margin_percent
+                if match.target_type_id in margins
+                else None
+            ),
+            margin_unpriced=(
+                margins[match.target_type_id].unpriced
+                if match.target_type_id in margins
+                else 0
+            ),
+            margin_output=(
+                margins[match.target_type_id].output_count
+                if match.target_type_id in margins
+                else None
+            ),
+            margin_stub=(
+                margins[match.target_type_id].stub
+                if match.target_type_id in margins
+                else False
+            ),
         )
         for match in batch.matches
     )
@@ -781,25 +841,38 @@ async def capability_snapshot_for(
 
 
 async def ensure_capability_snapshot(
-    db: AsyncSession, *, participants: list[int] | None = None
+    db: AsyncSession,
+    *,
+    participants: list[int] | None = None,
+    hub: HubRow | None = None,
+    basis: CostBasis | None = None,
 ) -> CapabilitySnapshot | None:
-    """The page's read path: the pool's snapshot, computing it on a
-    first visit (the pass is ~2s live — acceptable inside one request;
-    the lock keeps concurrent first-visits from double-computing)."""
+    """The page's read path: the pool's snapshot at the viewed market
+    and basis, computing it on a first visit (the pass is ~2s live —
+    acceptable inside one request; the lock keeps concurrent
+    first-visits from double-computing)."""
     pool = await resolve_pool(db, participants)
-    snapshot = await capability_snapshot_for(db, pool.pool_key)
+    key = snapshot_key(pool, hub, basis)
+    snapshot = await capability_snapshot_for(db, key)
     if snapshot is not None:
         return snapshot
     async with _SNAPSHOT_LOCK:
-        snapshot = await capability_snapshot_for(db, pool.pool_key)
+        snapshot = await capability_snapshot_for(db, key)
         if snapshot is not None:
             return snapshot  # lost the race — the winner's result stands
-        return await refresh_capability_snapshot(db, participants=participants)
+        return await refresh_capability_snapshot(
+            db, participants=participants, hub=hub, basis=basis
+        )
 
 
-# The ranked table's within-group order: the fixed buildability
-# grouping first (producible → partial → blocked), then Fewest gaps
-# (total ascending), then name — the composed selector's active chip.
+# The ranked table's within-group sorts (the composed selector's chip
+# pair): Fewest gaps (the default) or Est. margin — the margin slice's
+# active ranking, unpriced rows last (the degrade convention).
+SORT_GAPS = "gaps"
+SORT_MARGIN = "margin"
+
+# The fixed buildability grouping's rank: producible → partial →
+# blocked, ahead of either within-group sort.
 _BUILDABILITY_RANK = case(
     (CapabilityMatchRow.buildability == PRODUCIBLE, 0),
     (CapabilityMatchRow.buildability == PARTIAL, 1),
@@ -815,15 +888,42 @@ async def paged_matches(
     page: int,
     page_size: int,
     buildability: str | None = None,
+    sort: str = SORT_GAPS,
 ) -> tuple[list[CapabilityMatchRow], int, int]:
-    """One page of the ranked table: the rows in (group, total gaps,
-    name) order plus the clamped page number and page count —
-    optionally narrowed to one buildability group (the footer's count
-    links filter the table; the grouping itself stays fixed). The
-    caller renders; the order is the whole sort story."""
+    """One page of the ranked table: the rows in the fixed buildability
+    grouping, within-group ordered by the chosen sort — Fewest gaps
+    (total ascending, then name; the default) or Est. margin (the
+    percent return on one run, descending, then name) — plus the
+    clamped page number and page count, optionally narrowed to one
+    buildability group (the footer's count links filter the table; the
+    grouping itself stays fixed). The margin order demotes the
+    sell-side-only stubs below every real margin and the unpriced rows
+    last (the owner's 2026-12-03 call: a ranking of buildable products
+    leads with buildable products). The caller renders; the order is
+    the whole sort story."""
     conditions = [CapabilityMatchRow.snapshot_id == snapshot.id]
     if buildability is not None:
         conditions.append(CapabilityMatchRow.buildability == buildability)
+    if sort == SORT_MARGIN:
+        # Three tiers: real margins (descending), then the
+        # sell-side-only stubs below every real one, then the unpriced
+        # rows — a plain stub-flag-first key would rank unpriced rows
+        # above stubs (the flag outranks the NULLS LAST).
+        margin_tier = case(
+            (CapabilityMatchRow.margin_percent.is_(None), 2),
+            (CapabilityMatchRow.margin_stub, 1),
+            else_=0,
+        )
+        within = (
+            margin_tier,
+            CapabilityMatchRow.margin_percent.desc(),
+            CapabilityMatchRow.target_name,
+        )
+    else:
+        within = (
+            CapabilityMatchRow.total_gaps,
+            CapabilityMatchRow.target_name,
+        )
     total = (
         await db.execute(
             select(func.count())
@@ -838,11 +938,7 @@ async def paged_matches(
             await db.execute(
                 select(CapabilityMatchRow)
                 .where(and_(*conditions))
-                .order_by(
-                    _BUILDABILITY_RANK,
-                    CapabilityMatchRow.total_gaps,
-                    CapabilityMatchRow.target_name,
-                )
+                .order_by(_BUILDABILITY_RANK, *within)
                 .offset((used_page - 1) * page_size)
                 .limit(page_size)
             )
