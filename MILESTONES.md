@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine — landed 2026-12-02, the three gap-type definitions of record pinned in the M12 section; slice 2 — the catalog-scale pass + the ranked Capability surface — landed 2026-12-02, see the M12 section; next: the per-target gap report with the acquisition-detail panel). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine, slice 2 — the catalog-scale pass + the ranked Capability surface, and slice 3 — the per-target gap report with the acquisition-detail panel — all landed 2026-12-02, see the M12 section; next: the BPO obtainment ladder with the LP portfolio card, then the margin slice). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M12 is underway** (picked up 2026-12-02 — the four
@@ -81,12 +81,12 @@ slice 1, the capability match engine, landed 2026-12-02 with the
 gap-type definitions of record and the ten targets' live positions as
 golden values; slice 2, the catalog-scale pass + the ranked Capability
 surface, landed 2026-12-02 — see the M12 section).
-Next slice: the per-target gap report with the acquisition-detail
-panel (the snapshot rows already carry the typed gap lists), then the
-BPO obtainment ladder with the LP portfolio card, then the margin
-slice (the cost-basis control on the Capability page + batch-scale
-pricing, which activates the Est. margin chip and lands the market
-picker). M10's core is complete (2026-12-02, PRs #128–#129 —
+Next slice: the BPO obtainment ladder with the LP portfolio card
+("this BPO buys N days" — the closed-form math recorded in
+TYPHOON-CHAIN.md; days-saved renders per selected target at a chosen
+count), then the margin slice (the cost-basis control on the
+Capability page + batch-scale pricing, which activates the Est. margin
+chip and lands the market picker). M10's core is complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
 prices live reads at the selected or pinned market; the active-plan
 lifecycle variant deferred as M9-adjacent). M9 lands after M12 is
@@ -2564,6 +2564,70 @@ it** (nothing else on this page consumes a market). Producible rows
 link **Plan →** to the planner with the target prefilled; the gap
 report's Report link waits for its slice. Live at the default pool:
 113 producible · 4,887 partial · 14 blocked (the supercapitals).
+
+**Slice 3 landed (2026-12-02)**: the per-target gap report with the
+acquisition-detail panel — the fork substrate both M13 and M14
+respond to. **The report re-matches its target live** (match_target,
+~0.3s live — settled at pickup over reading the snapshot: the FULL
+skill surface renders, held states beside gaps, and an acquisition
+since the last snapshot refresh shows closed; the ranked table stays
+the cached snapshot, and the slice-2 note that the report would read
+gap_json is revised accordingly — the JSON stays on the rows as the
+match's recorded shape). The surface
+(`/capability/report/{target}`, Report → from the ranked table's
+gapped rows): grouped rows (Blueprints / Formulas / Loyalty /
+Facility / Skills) with gap badges, per-type detail, and remediations
+— **Acquire ▾ opens the acquisition-detail panel** via `?acquire=`
+(URL state, one at a time, the no-JS path): the exact-contents
+contract matches with per-listing runs/ME/TE/price/region (the
+contract_backfill matching rules — a type-mixing pack is a bundle,
+never a match), the type's sell orders from the synced books (the
+NPC-seeded formulas' market path — a real read, not a curated pin),
+and the LP store's best variant per store against the pooled balance
+(lp_acquisition). Buy-the-commodity and the BPO-original ladder rung
+defer (the margin and ladder slices). **Train/Farm render
+staged-disabled with M13/M14 badges** (the fork made visible, not yet
+clickable); the facility rows' remediation links the structures
+registry (the fix lives there). One action everywhere: **Open in
+planner** — the 2026-11-18 no-pre-calculation-purchase-intent rule
+intact. Live: the Charon report re-derives the mockup's shape exactly
+(8 manufacturing blueprints + 10 reaction formulas = the mocked 18;
+the CSC held-at-1 row); the Hel carries Facility 1 with the
+supercapital reason; the Charon Blueprint panel reads 71 live Forge
+listings; the TFI's LP panel shows the TLF path with the 100k
+shortfall.
+
+**Slice 3's owner-review round (2026-12-03, all landed in the slice)**:
+five directions from the live review —
+
+- **The security fix** (code-scanning alert #6): the refresh POST's
+  redirect and every surface URL are built from the RESOLVED
+  participant ids, never the raw `chars` param (the PR #19
+  taint-break rule; junk and unknown ids drop, pinned by a
+  regression test).
+- **The zero-LP rule**: an LP offer counts as an in-pool path only
+  when it costs LP (lp_cost ≥ 1) and the balance covers it — the
+  fuzzwork dataset's 680 zero-LP rows are item/ISK-priced trades
+  (pirate-ship BPCs against nexus chips), not currency-gated paths,
+  so those types read as gaps with the offers visible in the report's
+  acquisition panel. The default pool's producible count corrected
+  113 → 42 (41 owned-blueprint + 1 via invention; the 71 flipped
+  types are the pirate/faction ships and item-priced families, now
+  LP-gated or blueprint gaps).
+- **The via-invention marker** (migration 0022): producible rows whose
+  chains build from invention-sourced blueprints carry "· via
+  invention" beside the badge — "producible" never reads as "we hold
+  the blueprints" (the settled in-pool path stays the settled path).
+- **Group filtering + the numbered pager**: the footer's counts and
+  the table's group-row captions filter the table to one buildability
+  group (the grouping itself stays fixed); the pager carries a
+  windowed numbered page set (first/last anchored, ellipses) beside
+  prev/next.
+- **Scroll preservation**: same-page navigation on /capability
+  (paging, the group filter, the character chips) swaps `<main>` in
+  place — the viewport never bounces to the top (the planner's
+  swapMain pattern, in capability.js); cross-page links navigate
+  natively.
 
 **Scope**
 

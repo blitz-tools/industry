@@ -76,17 +76,19 @@
         {% for row in rows %}
         {% if loop.first or row.buildability != loop.previtem.buildability %}
         <tr class="group-row"><td colspan="5">{{ group_captions[row.buildability] }}
-          <span class="muted">({{ counts[row.buildability] }})</span></td></tr>
+          <a href="/capability?{{ ('group=' + row.buildability + ('&' + view_qs if view_qs else '')) if row.buildability != group else (view_qs if view_qs else '') }}">{{ counts[row.buildability] }}</a>
+        </td></tr>
         {% endif %}
         <tr>
           <td><img class="type-icon" src="{{ type_icon_url(row.type_id) }}" alt=""> {{ row.name }}</td>
-          <td><span class="stage-state {{ group_badges[row.buildability] }}">{{ row.buildability }}</span></td>
+          <td><span class="stage-state {{ group_badges[row.buildability] }}">{{ row.buildability }}</span>{% if row.via_invention %} <span class="muted">· via invention</span>{% endif %}</td>
           <td>
             {% for label, count in row.gaps %}{{ label }} <span class="gap-count">{{ count }}</span>{{ ' ·' if not loop.last }}{% endfor %}{% if not row.gaps %}<span class="muted">—</span>{% endif %}
           </td>
           <td class="num muted"><span class="badge missing">not yet present</span></td>
           <td style="text-align: right;">
             {% if row.plan_url %}<a class="chip-button" href="{{ row.plan_url }}">Plan →</a>{% endif %}
+            {% if row.report_url %}<a class="chip-button" href="{{ row.report_url }}{{ '?' + pool_qs if pool_qs else '' }}">Report →</a>{% endif %}
           </td>
         </tr>
         {% endfor %}
@@ -96,19 +98,27 @@
     <p class="muted">No buildable products in the catalog.</p>
     {% endif %}
 
-    {% if pages > 1 %}
-    <nav class="pager" aria-label="Ranked products pages" style="margin-top: 0.75rem;">
-      {% set base = '/capability?' + (pool_qs + '&' if pool_qs else '') + 'page=' %}
-      {% if page > 1 %}<a class="chip-button" href="{{ base }}{{ page - 1 }}">‹ Prev</a>{% endif %}
+    <nav class="pager" aria-label="Ranked products pages" style="margin-top: 0.75rem; flex-wrap: wrap;">
+      {% if group %}<a class="chip-button" href="/capability{{ '?' + view_qs if view_qs else '' }}">All groups</a>{% endif %}
+      {% if pages > 1 %}
+      {% set base = '/capability?' + (view_qs + '&' if view_qs else '') + 'page=' %}
+      {% if page > 1 %}<a class="chip-button" href="{{ base }}{{ page - 1 }}">‹</a>{% endif %}
       <span class="meta-line">page {{ page }} of {{ pages }}</span>
-      {% if page < pages %}<a class="chip-button" href="{{ base }}{{ page + 1 }}">Next ›</a>{% endif %}
+      {% for number in page_numbers %}
+        {% if number == "…" %}<span class="meta-line">…</span>
+        {% elif number == page %}<span class="chip-button selected">{{ number }}</span>
+        {% else %}<a class="chip-button" href="{{ base }}{{ number }}">{{ number }}</a>{% endif %}
+      {% endfor %}
+      {% if page < pages %}<a class="chip-button" href="{{ base }}{{ page + 1 }}">›</a>{% endif %}
+      {% endif %}
     </nav>
-    {% endif %}
 
     <p class="meta-line" style="margin: 0.75rem 0 0;">
       <span class="muted">{{ snapshot.product_count if snapshot else 0 }} buildable products ·
-      {{ counts['producible'] }} producible · {{ counts['partial'] }} partial ·
-      {{ counts['blocked'] }} blocked · ranked within buildability groups by
+      {% for group_key in ['producible', 'partial', 'blocked'] %}
+      <a href="/capability?group={{ group_key }}{{ '&' + pool_qs if pool_qs else '' }}">{{ counts[group_key] }} {{ group_key }}</a> ·
+      {% endfor %}
+      ranked within buildability groups by
       fewest gaps · snapshot computed {{ format_age(snapshot.created_at) if snapshot else 'never' }}</span>
     </p>
   </div>

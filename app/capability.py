@@ -40,9 +40,14 @@ import asyncio
 import json
 from dataclasses import asdict, dataclass
 
-from sqlalchemy import case, func, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .esi.world import (
+    KIND_PUBLIC_CONTRACTS,
+    PUBLIC_OWNER_ID,
+    PUBLIC_OWNER_TYPE,
+)
 from .facilities import registration_rows
 from .industry import (
     RecipeSkill,
@@ -64,8 +69,13 @@ from .models import (
     CapabilitySnapshot,
     Character,
     CharacterLoyalty,
+    Contract,
+    ContractItem,
+    DataSync,
     LpOffer,
+    MarketOrder,
     UniverseCorporation,
+    UniverseRegion,
 )
 from .planner import (
     SDE_ACTIVITY_KEYS,
@@ -110,12 +120,14 @@ class LpOfferVariant:
 
 
 @dataclass(frozen=True)
-class SkillGap:
-    """One skill the pool holds nobody at the required level for, at
-    the max level any chain node requires. `best_holder_*` carries the
-    underleveled-holder state (the Hel's Capital Ship Construction 1→4:
-    a holder below the requirement still names who could train); None
-    and 0 mean no holder at all."""
+class SkillState:
+    """One required skill at the max level any chain node requires,
+    with the pool's best holder — the report's full skill surface
+    (`is_gap` False rows are the held states, rendered beside the gaps
+    so a covered target's report still reads). `best_holder_*` carries
+    the underleveled-holder state (the Hel's Capital Ship Construction
+    1→4: a holder below the requirement still names who could train);
+    None and 0 mean no holder at all."""
 
     skill_id: int
     name: str
@@ -123,6 +135,7 @@ class SkillGap:
     best_holder_name: str | None
     best_holder_level: int
     node_names: tuple[str, ...]
+    is_gap: bool
 
 
 @dataclass(frozen=True)
@@ -196,19 +209,28 @@ class PoolFacts:
 
 @dataclass
 class CapabilityMatch:
-    """One target's match result: the buildability class, the typed
-    gap lists (deduped by type, the pool-level facts), and the resolved
-    chain the per-node gap report will render against (a later slice —
-    the engine carries it so the surface never re-walks)."""
+    """One target's match result: the buildability class, whether any
+    chain node builds from an invention-sourced blueprint (the settled
+    in-pool path — a producible match may hold no blueprint at all),
+    the typed gap lists (deduped by type, the pool-level facts), the
+    FULL skill surface (held states beside gaps — the report renders
+    both), and the resolved chain (the report's node view)."""
 
     target_type_id: int
     target_name: str
     buildability: str
-    skill_gaps: list[SkillGap]
+    via_invention: bool
+    skill_states: list[SkillState]
     blueprint_gaps: list[BlueprintGap]
     lp_gaps: list[LpGap]
     facility_gaps: list[FacilityGap]
     chain: ChainResult
+
+    @property
+    def skill_gaps(self) -> list[SkillState]:
+        """The gap subset of the skill surface — the ranked table's
+        count and the class rule read this."""
+        return [state for state in self.skill_states if state.is_gap]
 
     @property
     def gap_counts(self) -> dict[str, int]:
@@ -244,6 +266,7 @@ def classify_target(
     blueprint_gaps: list[BlueprintGap] = []
     lp_gaps: list[LpGap] = []
     facility_gaps: list[FacilityGap] = []
+    invention_pathed = False
 
     for type_id in sorted(occurrences):
         nodes = occurrences[type_id]
@@ -256,8 +279,21 @@ def classify_target(
         if bp_type_id not in facts.owned_blueprint_types:
             if bp_type_id in facts.invention_recipes:
                 invention_taken = True
+                invention_pathed = True
             else:
-                offers = facts.lp_offers.get(bp_type_id, ())
+                # Only LP-priced offers count as the LP path: the
+                # dataset's zero-LP rows are item/ISK-priced trades
+                # (pirate-ship BPCs against nexus chips and the like)
+                # — not currency-gated, and the pool's item stock is
+                # not an existence-level fact, so those types fall
+                # back to blueprint gaps with the offers visible in
+                # the report's acquisition panel (owner direction
+                # 2026-12-03).
+                offers = tuple(
+                    offer
+                    for offer in facts.lp_offers.get(bp_type_id, ())
+                    if offer.lp_cost >= 1
+                )
                 if offers and not any(
                     facts.lp_balances.get(offer.corporation_id, 0)
                     >= offer.lp_cost
@@ -337,7 +373,7 @@ def classify_target(
                     )
                 )
 
-    skill_gaps: list[SkillGap] = []
+    skill_states: list[SkillState] = []
     for skill_id in sorted(skill_required):
         required_level = skill_required[skill_id]
         best_level = 0
@@ -349,22 +385,23 @@ def classify_target(
                 best_name = facts.participant_names.get(
                     character_id, f"#{character_id}"
                 )
-        if best_level >= required_level:
-            continue  # a holder at level — not a gap
-        skill_gaps.append(
-            SkillGap(
+        skill_states.append(
+            SkillState(
                 skill_id=skill_id,
                 name=skill_names[skill_id],
                 required_level=required_level,
                 best_holder_name=best_name,
                 best_holder_level=best_level,
                 node_names=tuple(sorted(skill_nodes[skill_id])),
+                is_gap=best_level < required_level,
             )
         )
 
     if facility_gaps:
         buildability = BLOCKED
-    elif skill_gaps or blueprint_gaps or lp_gaps:
+    elif any(state.is_gap for state in skill_states) or (
+        blueprint_gaps or lp_gaps
+    ):
         buildability = PARTIAL
     else:
         buildability = PRODUCIBLE
@@ -375,7 +412,8 @@ def classify_target(
             chain.target_type_id, f"#{chain.target_type_id}"
         ),
         buildability=buildability,
-        skill_gaps=skill_gaps,
+        via_invention=invention_pathed,
+        skill_states=skill_states,
         blueprint_gaps=blueprint_gaps,
         lp_gaps=lp_gaps,
         facility_gaps=facility_gaps,
@@ -715,6 +753,7 @@ async def refresh_capability_snapshot(
                 None,
             ),
             buildability=match.buildability,
+            via_invention=match.via_invention,
             skill_gaps=match.gap_counts[GAP_SKILL],
             blueprint_gaps=match.gap_counts[GAP_BLUEPRINT],
             lp_gaps=match.gap_counts[GAP_LP],
@@ -775,15 +814,21 @@ async def paged_matches(
     *,
     page: int,
     page_size: int,
+    buildability: str | None = None,
 ) -> tuple[list[CapabilityMatchRow], int, int]:
     """One page of the ranked table: the rows in (group, total gaps,
-    name) order plus the clamped page number and page count. The
+    name) order plus the clamped page number and page count —
+    optionally narrowed to one buildability group (the footer's count
+    links filter the table; the grouping itself stays fixed). The
     caller renders; the order is the whole sort story."""
+    conditions = [CapabilityMatchRow.snapshot_id == snapshot.id]
+    if buildability is not None:
+        conditions.append(CapabilityMatchRow.buildability == buildability)
     total = (
         await db.execute(
             select(func.count())
             .select_from(CapabilityMatchRow)
-            .where(CapabilityMatchRow.snapshot_id == snapshot.id)
+            .where(and_(*conditions))
         )
     ).scalar_one()
     pages = max(1, -(-total // page_size))
@@ -792,7 +837,7 @@ async def paged_matches(
         (
             await db.execute(
                 select(CapabilityMatchRow)
-                .where(CapabilityMatchRow.snapshot_id == snapshot.id)
+                .where(and_(*conditions))
                 .order_by(
                     _BUILDABILITY_RANK,
                     CapabilityMatchRow.total_gaps,
@@ -806,3 +851,164 @@ async def paged_matches(
         .all()
     )
     return rows, used_page, pages
+
+
+# --- The gap report's acquisition reads (M12 slice 3) ----------------------------
+#
+# The report re-matches its target live (match_target — always current,
+# and the full skill surface is not in the snapshot); these reads feed
+# the acquisition-detail panel from the synced tables. The panel is an
+# availability drill-down, never a transaction: matched listings,
+# orders, and offers, with one action (Open in planner) — the
+# 2026-11-18 no-pre-calculation-purchase-intent rule.
+
+
+@dataclass(frozen=True)
+class ContractListing:
+    """One exact-contents public contract for a wanted blueprint type
+    (the contract_backfill matching rules: every line is the wanted
+    included type — a pack mixing types is a bundle, never a match),
+    with the per-line BPC facts the panel renders."""
+
+    contract_id: int
+    price: int
+    region_name: str
+    # (type name, quantity, is BPC, runs, ME, TE) per line
+    lines: tuple[tuple[str, int, bool, int | None, int | None, int | None], ...]
+
+
+async def contracts_synced(db: AsyncSession) -> bool:
+    """Whether the contracts family has ever synced — an unscanned
+    market makes no availability claim (the honest empty state)."""
+    return (
+        await db.get(
+            DataSync, (KIND_PUBLIC_CONTRACTS, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID)
+        )
+        is not None
+    )
+
+
+async def contract_listings(
+    db: AsyncSession, blueprint_type_id: int
+) -> list[ContractListing]:
+    """The exact-contents contract matches for one blueprint type with
+    per-listing detail — the panel's contract path. DB-pure: contracts,
+    contract_items, region names, type names."""
+    candidate_ids = set(
+        (
+            await db.execute(
+                select(ContractItem.contract_id).where(
+                    ContractItem.type_id == blueprint_type_id,
+                    ContractItem.is_included,
+                )
+            )
+        ).scalars()
+    )
+    if not candidate_ids:
+        return []
+    lines = (
+        await db.execute(
+            select(
+                ContractItem.contract_id,
+                ContractItem.type_id,
+                ContractItem.quantity,
+                ContractItem.is_blueprint_copy,
+                ContractItem.runs,
+                ContractItem.material_efficiency,
+                ContractItem.time_efficiency,
+                ContractItem.is_included,
+            ).where(ContractItem.contract_id.in_(candidate_ids))
+        )
+    ).all()
+    uniform: dict[int, bool] = {}
+    by_contract: dict[int, list[tuple]] = {}
+    for row in lines:
+        (contract_id, type_id, quantity, is_bpc, runs, me, te,
+         is_included) = row
+        if (
+            not is_included
+            or type_id != blueprint_type_id
+            or uniform.get(contract_id) is False
+        ):
+            uniform[contract_id] = False  # bundle or exchange line
+            continue
+        uniform[contract_id] = True
+        by_contract.setdefault(contract_id, []).append(
+            (type_id, quantity, is_bpc, runs, me, te)
+        )
+    exact_ids = {
+        contract_id for contract_id, ok in uniform.items() if ok
+    }
+    if not exact_ids:
+        return []
+    contracts = (
+        await db.execute(
+            select(
+                Contract.contract_id,
+                Contract.price,
+                Contract.region_id,
+            ).where(Contract.contract_id.in_(exact_ids))
+        )
+    ).all()
+    region_names = dict(
+        (
+            await db.execute(
+                select(
+                    UniverseRegion.region_id, UniverseRegion.name
+                ).where(
+                    UniverseRegion.region_id.in_(
+                        {row.region_id for row in contracts}
+                    )
+                )
+            )
+        ).all()
+    )
+    type_name = await type_names(db, [blueprint_type_id])
+    wanted_name = type_name.get(blueprint_type_id, f"#{blueprint_type_id}")
+    return [
+        ContractListing(
+            contract_id=row.contract_id,
+            price=row.price,
+            region_name=region_names.get(
+                row.region_id, f"region {row.region_id}"
+            ),
+            lines=tuple(
+                (wanted_name, quantity, is_bpc, runs, me, te)
+                for (_type_id, quantity, is_bpc, runs, me, te)
+                in by_contract[row.contract_id]
+            ),
+        )
+        for row in sorted(contracts, key=lambda row: row.price)
+    ]
+
+
+@dataclass(frozen=True)
+class SellSummary:
+    """The sell-side availability of one type from the synced order
+    books — the NPC-seeded formulas' market path (a real read, not a
+    curated pin: seeded originals carry standing sell orders at the
+    synced hubs)."""
+
+    order_count: int
+    lowest_price: float | None
+
+
+async def type_sell_summary(
+    db: AsyncSession, type_id: int
+) -> SellSummary:
+    rows = (
+        (
+            await db.execute(
+                select(MarketOrder.price).where(
+                    MarketOrder.type_id == type_id,
+                    MarketOrder.is_buy_order.is_(False),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return SellSummary(
+        order_count=len(rows),
+        lowest_price=min(rows) if rows else None,
+    )

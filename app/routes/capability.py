@@ -27,12 +27,17 @@ from ..capability import (
     BLOCKED,
     PARTIAL,
     PRODUCIBLE,
+    contract_listings,
+    contracts_synced,
     ensure_capability_snapshot,
+    match_target,
     paged_matches,
     refresh_capability_snapshot,
+    type_sell_summary,
 )
 from ..deps import DbDep, is_authenticated
 from ..models import Character, UniverseCorporation
+from ..plans import lp_acquisition
 from ..templates import templates
 
 router = APIRouter()
@@ -92,14 +97,39 @@ async def _participants(
     return None
 
 
-def _pool_qs(pool: str, chars: str | None) -> str:
-    """The pool's query string, carried by paging links and the
-    refresh redirect."""
-    if pool == POOL_CUSTOM and chars:
+def _pool_qs(pool: str, participants: list[int] | None) -> str:
+    """The pool's query string, carried by paging links, the report
+    links, and the refresh redirect — built from the RESOLVED
+    participant ids (validated against the tracked roster), never the
+    raw `chars` param: every URL the surface emits or redirects to
+    carries server-derived values only (the PR #19 taint-break rule;
+    code-scanning alert #6)."""
+    if pool == POOL_CUSTOM:
+        chars = ",".join(str(i) for i in sorted(participants or []))
         return f"pool={POOL_CUSTOM}&chars={chars}"
     if pool == POOL_ROSTER:
         return f"pool={POOL_ROSTER}"
     return ""
+
+
+def _pager_window(page: int, pages: int, span: int = 2) -> list:
+    """The numbered pager's page set: the current page with `span`
+    neighbours, anchored by first and last, "…" markers for the gaps.
+    The jump-between-pages control (owner direction 2026-12-03)."""
+    if pages <= 9:
+        return list(range(1, pages + 1))
+    numbers = {1, pages, page}
+    for offset in range(1, span + 1):
+        numbers.add(min(pages, page + offset))
+        numbers.add(max(1, page - offset))
+    window: list = []
+    previous = 0
+    for number in sorted(numbers):
+        if number - previous > 1:
+            window.append("…")
+        window.append(number)
+        previous = number
+    return window
 
 
 @router.get("/capability")
@@ -108,14 +138,19 @@ async def capability_page(
     db: DbDep,
     pool: str = POOL_CORP,
     chars: str | None = None,
+    group: str | None = None,
     page: int = 1,
 ):
     """The ranked end-products page. The snapshot read is the pool's
-    own (keyed by composition); a first visit computes it."""
+    own (keyed by composition); a first visit computes it. `group`
+    narrows the table to one buildability group (the footer's count
+    links — the grouping itself stays fixed; None is the full table)."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
         pool = POOL_CORP
+    if group not in (None, PRODUCIBLE, PARTIAL, BLOCKED):
+        group = None
     participants = await _participants(db, pool, chars)
 
     snapshot = await ensure_capability_snapshot(
@@ -175,6 +210,7 @@ async def capability_page(
             snapshot,
             page=page,
             page_size=request.app.state.settings.capability_page_size,
+            buildability=group,
         )
         for row in match_rows:
             gaps = []
@@ -197,10 +233,21 @@ async def capability_page(
                         if row.buildability == PRODUCIBLE
                         else None
                     ),
+                    "report_url": (
+                        f"/capability/report/{row.target_type_id}"
+                        if row.buildability != PRODUCIBLE
+                        else None
+                    ),
+                    "via_invention": row.via_invention,
                 }
             )
 
-    pool_qs = _pool_qs(pool, chars)
+    pool_qs = _pool_qs(pool, participants)
+    group_qs = f"&group={group}" if group else ""
+    view_qs = f"{pool_qs}{group_qs}".lstrip("&")
+    # The pager's windowed page numbers: the current page with two
+    # neighbours either side, anchored by first and last with ellipses.
+    page_numbers = _pager_window(used_page, pages)
     return templates.TemplateResponse(
         request,
         "capability.html",
@@ -211,12 +258,19 @@ async def capability_page(
             "rows": rows,
             "page": used_page,
             "pages": pages,
+            "page_numbers": page_numbers,
+            "group": group,
+            "view_qs": view_qs,
             "counts": counts,
             "group_captions": GROUP_CAPTIONS,
             "group_badges": GROUP_BADGES,
             "pool_mode": pool,
             "pool_qs": pool_qs,
-            "chars_param": chars or "",
+            "chars_param": (
+                ",".join(str(i) for i in sorted(participants or []))
+                if pool == POOL_CUSTOM
+                else ""
+            ),
             "chips": chips,
             "corp_name": corp_name,
         },
@@ -241,7 +295,184 @@ async def capability_refresh(
     participants = await _participants(db, pool, chars)
     await refresh_capability_snapshot(db, participants=participants)
     target = "/capability"
-    qs = _pool_qs(pool, chars)
+    qs = _pool_qs(pool, participants)
     return RedirectResponse(
         f"{target}?{qs}" if qs else target, status_code=303
+    )
+
+
+FACILITY_REASONS = {
+    "reactions": "reactions are structure-only — no registered refinery",
+    "supercapital": (
+        "supercapital assembly — no registered facility carries it"
+    ),
+}
+
+
+@router.get("/capability/report/{target_type_id}")
+async def capability_report(
+    request: Request,
+    db: DbDep,
+    target_type_id: int,
+    pool: str = POOL_CORP,
+    chars: str | None = None,
+    acquire: int | None = None,
+):
+    """The per-target gap report: the fork substrate both M13 (train)
+    and M14 (farm out) respond to. The match re-runs LIVE (always
+    current — an acquisition since the last snapshot refresh shows
+    closed) and renders the full skill surface (held states beside
+    gaps). The acquisition-detail panel opens per row via ?acquire=
+    (URL state, one at a time — the no-JS path) and reads the synced
+    tables: exact-contents contract listings, the type's sell orders
+    (the NPC-seeded formulas' market path), and the LP store's offer
+    variants against the pooled balance. One action: Open in planner —
+    acquisition decisions are plan-time."""
+    if not is_authenticated(request):
+        return _login()
+    if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
+        pool = POOL_CORP
+    participants = await _participants(db, pool, chars)
+    match = await match_target(db, target_type_id, participants=participants)
+    if match is None:
+        return RedirectResponse("/capability", status_code=302)
+
+    synced = await contracts_synced(db)
+
+    async def _acquire_rows(gaps, *, group_label):
+        """One acquisition group's view rows: the summary line plus the
+        panel payload when ?acquire= names this row."""
+        view = []
+        for gap in gaps:
+            listings = (
+                await contract_listings(db, gap.blueprint_type_id)
+                if synced
+                else []
+            )
+            sell = await type_sell_summary(db, gap.blueprint_type_id)
+            open_panel = acquire == gap.blueprint_type_id
+            # LP offers surface in a blueprint gap's panel too (the
+            # zero-LP item trades' visibility — the type is not
+            # currency-gated, but the store is an acquisition path).
+            lp_view = (
+                await lp_acquisition(
+                    db, gap.blueprint_type_id, participants or [], 1
+                )
+                if open_panel
+                else None
+            )
+            if not synced:
+                summary = "contract market not scanned"
+            elif listings:
+                lowest = listings[0].price
+                summary = (
+                    f"{len(listings)} listing{'s' if len(listings) != 1 else ''}"
+                    f" · from {lowest:,} Ƶ"
+                )
+            else:
+                summary = "no exact-contents contracts in the scanned hubs"
+            if sell.order_count:
+                plural = (
+                    "s" if sell.order_count != 1 else ""
+                )
+                summary += (
+                    f" · {sell.order_count} sell order{plural}"
+                    f" from {sell.lowest_price:,.0f} Ƶ"
+                )
+            view.append(
+                {
+                    "blueprint_type_id": gap.blueprint_type_id,
+                    "name": gap.name,
+                    "node_names": gap.node_names,
+                    "summary": summary,
+                    "group_label": group_label,
+                    "open": open_panel,
+                    "listings": listings if open_panel else [],
+                    "sell": sell if open_panel else None,
+                    "lp": lp_view,
+                }
+            )
+        return view
+
+    blueprint_rows = await _acquire_rows(
+        [gap for gap in match.blueprint_gaps if gap.activity_id == 1],
+        group_label="blueprint",
+    )
+    formula_rows = await _acquire_rows(
+        [gap for gap in match.blueprint_gaps if gap.activity_id == 11],
+        group_label="formula",
+    )
+
+    lp_rows = []
+    for gap in match.lp_gaps:
+        open_panel = acquire == gap.blueprint_type_id
+        lp_view = (
+            await lp_acquisition(
+                db, gap.blueprint_type_id, participants or [], 1
+            )
+            if open_panel
+            else None
+        )
+        lp_rows.append(
+            {
+                "blueprint_type_id": gap.blueprint_type_id,
+                "name": gap.name,
+                "node_names": gap.node_names,
+                "detail": (
+                    f"{gap.lp_cost:,} LP at {gap.corporation_name}"
+                    f" · balance {gap.balance:,}"
+                ),
+                "open": open_panel,
+                "lp": lp_view,
+            }
+        )
+
+    facility_rows = [
+        {
+            "name": gap.name,
+            "node_names": gap.node_names,
+            "detail": FACILITY_REASONS.get(
+                gap.requirement, gap.requirement
+            ),
+        }
+        for gap in match.facility_gaps
+    ]
+
+    skill_rows = [
+        {
+            "name": state.name,
+            "required_level": state.required_level,
+            "held": (
+                f"held: {state.best_holder_name}"
+                f" (level {state.best_holder_level})"
+                if state.best_holder_name
+                else "no holder"
+            ),
+            "is_gap": state.is_gap,
+        }
+        for state in match.skill_states
+    ]
+
+    pool_qs = _pool_qs(pool, participants)
+    return templates.TemplateResponse(
+        request,
+        "capability_report.html",
+        {
+            "authenticated": True,
+            "active": "capability",
+            "match": match,
+            "pool_mode": pool,
+            "pool_qs": pool_qs,
+            "chars_param": (
+                ",".join(str(i) for i in sorted(participants or []))
+                if pool == POOL_CUSTOM
+                else ""
+            ),
+            "blueprint_rows": blueprint_rows,
+            "formula_rows": formula_rows,
+            "lp_rows": lp_rows,
+            "facility_rows": facility_rows,
+            "skill_rows": skill_rows,
+            "contracts_synced": synced,
+        },
     )

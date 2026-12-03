@@ -1,0 +1,56 @@
+{# One blueprint/formula gap row + its acquisition-detail panel (the
+   shared shape for the Blueprints and Formulas groups). The panel
+   opens via ?acquire=<type> (URL state — one at a time, no-JS path). #}
+<tr>
+  <td><img class="type-icon" src="{{ type_icon_url(row.blueprint_type_id, 32, 'bp') }}" alt=""> {{ row.name }}</td>
+  <td><span class="badge missing">{{ row.group_label }}</span></td>
+  <td class="muted">{{ row.summary }}</td>
+  <td style="text-align: right;">
+    {% if row.open %}
+      <a class="chip-button selected" href="/capability/report/{{ match.target_type_id }}{{ '?' + pool_qs if pool_qs else '' }}">Acquire ▴</a>
+    {% else %}
+      <a class="chip-button" href="/capability/report/{{ match.target_type_id }}?acquire={{ row.blueprint_type_id }}{{ '&' + pool_qs if pool_qs else '' }}">Acquire ▾</a>
+    {% endif %}
+  </td>
+</tr>
+{% if row.open %}
+<tr>
+  <td colspan="4" style="padding: 0 0.5rem;">
+    <div class="residue-card" style="margin: 0.4rem 0;">
+      <div style="font-weight: 650; margin-bottom: 0.5rem;">Acquisition detail — {{ row.name }} <span class="badge plan-state" style="margin-left: 0.5rem;">path: contract / market</span></div>
+      {% if row.listings %}
+      <div class="residue-group">Matched listings — exact-contents contracts · synced regions</div>
+      <ul>
+        {% for listing in row.listings %}
+        <li>{{ listing.lines | length }} line{{ 's' if listing.lines | length != 1 }} ·
+          {% for line in listing.lines %}{{ line[1] }} × {% if line[2] %}{{ line[3] }}-run BPC · ME {{ line[4] }} / TE {{ line[5] }}{% else %}original{% endif %}{{ ' + ' if not loop.last }}{% endfor %}
+          · {{ format_isk(listing.price) }} total — {{ listing.region_name }}</li>
+        {% endfor %}
+      </ul>
+      {% elif contracts_synced %}
+      <div class="residue-group">Matched listings — none in the scanned hubs</div>
+      <ul><li class="muted">no exact-contents contracts for this type</li></ul>
+      {% else %}
+      <div class="residue-group">Matched listings</div>
+      <ul><li class="muted">contract market not scanned</li></ul>
+      {% endif %}
+      {% if row.sell and row.sell.order_count %}
+      <div class="residue-group">Market — sell orders at the synced hubs</div>
+      <ul><li>{{ row.sell.order_count }} sell order{{ 's' if row.sell.order_count != 1 }} · lowest {{ format_isk(row.sell.lowest_price) }}</li></ul>
+      {% endif %}
+      {% if row.lp %}
+      <div class="residue-group">LP store — offer variants against the pooled balance</div>
+      <ul>
+        {% for store in row.lp.rows %}
+        <li>{{ store.name }} · {{ store.offer.label }} — {{ '{:,}'.format(store.offer.lp_cost) }} LP + {{ '{:,}'.format(store.offer.isk_cost) }} Ƶ{% if store.offer.items %} + {{ store.offer.items | map(attribute='2') | join(' + ') }} {{ store.offer.items[0][1] }}{% endif %} · balance {{ '{:,}'.format(store.balance) }} · short {{ '{:,}'.format(store.short) }} LP</li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <div style="display: flex; gap: 0.75rem; align-items: center; margin-top: 0.6rem;">
+        <a href="/planner?target={{ match.target_type_id }}"><button type="button">Open in planner →</button></a>
+        <span class="muted" style="font-size: 0.75rem;">the only action — acquisition decisions are plan-time</span>
+      </div>
+    </div>
+  </td>
+</tr>
+{% endif %}

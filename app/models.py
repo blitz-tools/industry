@@ -932,6 +932,11 @@ class CapabilityMatchRow(Base, TimestampMixin):
     target_name: Mapped[str] = mapped_column(String(200), nullable=False)
     group_name: Mapped[str | None] = mapped_column(String(100))
     buildability: Mapped[str] = mapped_column(String(16), nullable=False)
+    # True when any chain node builds from an invention-sourced
+    # blueprint (the settled in-pool path) — a producible row may hold
+    # no blueprint at all, and the ranked table says so.
+    via_invention: Mapped[bool] = mapped_column(Boolean, nullable=False,
+                                                default=False)
     skill_gaps: Mapped[int] = mapped_column(nullable=False)
     blueprint_gaps: Mapped[int] = mapped_column(nullable=False)
     lp_gaps: Mapped[int] = mapped_column(nullable=False)
