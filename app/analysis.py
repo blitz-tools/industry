@@ -21,14 +21,28 @@ Pins (decisions of record — MILESTONES.md M10, settled at pickup
   2026-11-22 record — a verdict never flips a chip).
 - The plan's input cost follows the recommended strategy recursively:
   a buy verdict spends its buy cost and cuts its subtree; a build
-  verdict spends its inputs and its install; raw terminators cost
-  only their GAP over pool stock (stock is sunk). Quotes weight at
+  verdict spends its inputs and its install. The TARGET is the
+  one exception (the owner's 2026-12-02 direction): it always builds
+  — its buy verdict is a cheaper-to-buy FLAG, never spend
+  in the walk, so the readout is build economics rather than an
+  end-product flip. STOCK splits by surface (the same direction): the
+  calculated page prices raw terminators at their FULL walked need —
+  from zero, answering "at what rates can we build this within a
+  profit" — while the rendered plan's running estimate counts only
+  the GAP over materialized stock (the plan of record acquiring
+  against its own rows; true reconciliation is M16's ledger).
+  Quotes weight at
   full-chain quantities (the read's basis) — a documented v1
   simplification when verdicts shrink a raw's actual need below the
   walked total.
 - Missing prices degrade (None with counters, the install-cost
   convention) — never a guessed number. Cycle-cut demands price as
   acquired raws (the walk treats them as terminal).
+- The COST BASIS (the M10 open item) re-prices every buy side —
+  verdict comparisons, raw gaps, invention inputs — at the hub's
+  bid/ask split or a custom percentage of the walk; the sell side
+  stays the lowest-ask pin regardless. A view state on both plan
+  surfaces, never pinned at export.
 
 Everything here is pure: the chain arrives resolved and enriched
 (chain_plan's ChainResult), prices arrive as quotes, stock arrives
@@ -42,9 +56,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .invention import InventionPlan
 from .markets import (
     BuyQuote,
+    CostBasis,
     HubRow,
+    apply_cost_basis,
     history_percentile_range,
     hub_ask_prices,
+    hub_bid_prices,
     hub_buy_quotes,
 )
 from .planner import ChainPlan, ChainResult
@@ -214,7 +231,15 @@ def chain_economics(
     # The verdict-following walk from the target: buy verdicts spend
     # their buy cost and cut their subtree; build verdicts spend their
     # inputs, their invention inputs, and their install; raw demands
-    # tally per type and price only their gap over pool stock.
+    # tally per type and price only their gap over pool stock. The
+    # TARGET always builds (the owner's 2026-12-02 direction, the
+    # Caracal review catch): the readout is build economics — inputs
+    # at the cost basis against the finished product's sell value — so
+    # the target's own buy verdict stays a displayed flag (buying the
+    # finished product cheaper than building it), never an
+    # end-product flip in the math. Intermediates keep the full
+    # semantics: buying a component instead of building it is a real
+    # sourcing decision inside the plan.
     node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
     raw_tally: dict[int, int] = {}
     buy_verdict_cost = 0.0
@@ -233,7 +258,7 @@ def chain_economics(
             return
         visited.add(key)
         decision = (sourcing or {}).get(key) or verdict_by_key[key].verdict
-        if decision in ("buy", "purchase"):
+        if not node.is_target and decision in ("buy", "purchase"):
             buy_cost = verdict_by_key[key].buy_cost
             if buy_cost is None:
                 # A purchase-marked node with no book at the hub: the
@@ -356,15 +381,17 @@ async def economics_at_hub(
     hub: HubRow | None,
     raw_demand_qty: dict[int, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
+    basis: CostBasis | None = None,
 ) -> ChainEconomics | None:
     """A chain's economics at one market hub: reads the hub's book (a
     region hub's rows, or a player market's location-scoped book with
     no history bracket) and runs the verdict engine. `raw_demand_qty`
     carries the raw terminators' walked quantities into the quote
     basis (the calculated page's raw totals; the rendered plan's
-    acquisition rows); `sourcing` is the rendered plan's chip states.
-    None when no hub is given: the panel renders its no-market
-    state."""
+    acquisition rows); `sourcing` is the rendered plan's chip states;
+    `basis` re-prices the buy side (the M10 open item — the sell side
+    stays the lowest ask). None when no hub is given: the panel renders
+    its no-market state."""
     if hub is None:
         return None
     target_type_id = chain.target_type_id
@@ -387,6 +414,26 @@ async def economics_at_hub(
         sell_range = await history_percentile_range(
             db, hub.region_id, target_type_id
         )
+    if basis is not None and basis.mode != "ask":
+        # The split needs the hub's bid and floor-ask sides over every
+        # priced type, not just the target; the custom percentage is a
+        # pure rescale of the walk.
+        if basis.mode == "split":
+            if hub.kind == "structure":
+                bids = await hub_bid_prices(
+                    db, None, list(demands), location_id=hub.location_id
+                )
+                floor_asks = await hub_ask_prices(
+                    db, None, list(demands), location_id=hub.location_id
+                )
+            else:
+                bids = await hub_bid_prices(db, hub.region_id, list(demands))
+                floor_asks = await hub_ask_prices(
+                    db, hub.region_id, list(demands)
+                )
+            quotes = apply_cost_basis(quotes, basis, asks=floor_asks, bids=bids)
+        else:
+            quotes = apply_cost_basis(quotes, basis)
     return chain_economics(
         chain,
         quotes=quotes,
@@ -399,22 +446,30 @@ async def economics_at_hub(
 
 
 async def chain_plan_economics(
-    db: AsyncSession, plan: ChainPlan, hub: HubRow | None
+    db: AsyncSession,
+    plan: ChainPlan,
+    hub: HubRow | None,
+    basis: CostBasis | None = None,
 ) -> ChainEconomics | None:
-    """A calculated plan's economics at one market hub. None when no
-    hub is chosen (nothing enabled): the panel renders its no-market
-    state."""
+    """A calculated plan's economics at one market hub — FROM ZERO (the
+    owner's 2026-12-02 direction): the draft stage answers "at what
+    rates can we build this within a profit," so every raw
+    terminator's full walked need prices at the cost basis and pool
+    stock never credits the math (the acquisition table still SHOWS
+    the stock; the rendered plan's running estimate is the surface
+    that counts materialized stock, until M16's ledger can reconcile
+    materials against the books). None when no hub is chosen (nothing
+    enabled): the panel renders its no-market state."""
     if hub is None:
         return None
     return await economics_at_hub(
         db,
         plan.chain,
         overlays=plan.invention_overlays,
-        on_hand={
-            row.type_id: row.on_hand or 0 for row in plan.chain.raw_totals
-        },
+        on_hand={},  # from zero — stock shows elsewhere, never credits
         hub=hub,
         raw_demand_qty={
             row.type_id: row.qty for row in plan.chain.raw_totals
         },
+        basis=basis,
     )

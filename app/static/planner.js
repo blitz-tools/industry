@@ -550,6 +550,25 @@ if (!window.initPlannerPageWired) {
     swapMain(window.location.pathname + (query ? "?" + query : ""), true, true);
   });
 
+  // The cost-basis control's percentage apply (the Market panel, both
+  // plan pages): typing a percentage and applying serializes
+  // basis=custom&pct=N — the plain Custom option alone lands at the
+  // server's 90 default.
+  document.addEventListener("click", (event) => {
+    const apply = event.target.closest(".basis-pct-apply");
+    if (!apply) return;
+    const drop = apply.closest(".drop-select");
+    const input = drop ? drop.querySelector(".basis-pct") : null;
+    const next = new URLSearchParams(window.location.search);
+    next.set("basis", "custom");
+    const value = parseFloat(input ? input.value : NaN);
+    if (!Number.isNaN(value) && value > 0 && value <= 100) {
+      next.set("pct", String(value));
+    }
+    const query = next.toString();
+    swapMain(window.location.pathname + (query ? "?" + query : ""), true, true);
+  });
+
   // In-main planner and plans links (Calculate, back to planner, plan
   // detail, list) swap in place; modified clicks keep their native
   // behavior. Cross-page links land at the top of the arriving page;
@@ -593,7 +612,10 @@ if (!window.initPlannerPageWired) {
   // flipping a chip deep in the tree doesn't collapse context. The
   // history entry is the FINAL detail URL from the redirect, never the
   // action URL (the /plans/{id}/{action} pin), with the no-JS landing
-  // anchor stripped — scripting already restored the state.
+  // anchor stripped — scripting already restored the state — but the
+  // redirect's QUERY survives: the cost basis rides the marking
+  // actions' redirects, so the panel the viewer acted from is the
+  // panel they land on.
   document.addEventListener("submit", (event) => {
     const form = event.target.closest("form[action$='/sourcing']");
     if (!form) return;
@@ -620,9 +642,8 @@ if (!window.initPlannerPageWired) {
         if (!current || !next) throw new Error("unexpected page shape");
         current.replaceChildren(...next.childNodes);
         const clean = new URL(url, window.location.origin);
-        clean.search = "";
         clean.hash = "";
-        history.pushState({}, "", clean.pathname);
+        history.pushState({}, "", clean.pathname + clean.search);
         refreshUnsavedPlan();
         window.initPlannerPage();
         window.initPlanPage();

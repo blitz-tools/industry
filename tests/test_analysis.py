@@ -9,11 +9,18 @@ from datetime import date, datetime
 
 import pytest
 
-from app.analysis import chain_economics
+from app.analysis import chain_economics, chain_plan_economics, economics_at_hub
 from app.markets import (
+    BuyQuote,
+    CostBasis,
+    HubRow,
+    apply_cost_basis,
+    cost_basis_label,
     history_percentile_range,
     hub_ask_prices,
+    hub_bid_prices,
     hub_buy_quotes,
+    parse_cost_basis,
 )
 from app.models import MarketHistory, MarketOrder
 from app.planner import chain_plan
@@ -358,3 +365,268 @@ async def test_structure_market_quotes_read_the_location_book(chain_db):  # noqa
     assert not quotes[TRITANIUM].short
     asks = await hub_ask_prices(chain_db, None, [TRITANIUM], location_id=9001)
     assert asks[TRITANIUM] == pytest.approx(2.6)
+
+
+# --- The cost-basis control (the M10 open item, M12 slice 0) --------------------
+
+
+async def test_hub_bid_prices_read_the_ceiling(chain_db):  # noqa: F811 (fixture)
+    """The split basis's bid side: the HIGHEST buy order per type at
+    the hub — sell orders never count; absent types key nothing."""
+    chain_db.add_all(
+        [
+            _order(41, TRITANIUM, 2.0, 1_000_000, buy=True),
+            _order(42, TRITANIUM, 2.2, 1_000_000, buy=True),
+            _order(43, TRITANIUM, 2.5, 10_000_000),
+            _order(44, CPG, 80.0, 1_000, buy=True),
+        ]
+    )
+    await chain_db.commit()
+    bids = await hub_bid_prices(chain_db, FORGE, [TRITANIUM, CPG, 999])
+    assert bids[TRITANIUM] == pytest.approx(2.2)
+    assert bids[CPG] == pytest.approx(80.0)
+    assert 999 not in bids
+
+
+def test_apply_cost_basis_modes():
+    """The pure basis application over walked quotes: the ask walk
+    passes through unchanged; custom scales the walked unit by the
+    percentage; split prices at the midpoint of the hub's top bid and
+    floor ask — a type with no bid side keeps the walk (nothing to
+    split against), and totals re-derive from the new unit."""
+    quotes = {
+        TRITANIUM: BuyQuote(
+            unit_price=2.6, total=2_600_000.0,
+            covered_volume=1_000_000, short=False,
+        ),
+        CPG: BuyQuote(
+            unit_price=100.0, total=100_000.0, covered_volume=1_000, short=False,
+        ),
+    }
+    asks = {TRITANIUM: 2.5, CPG: 100.0}
+    bids = {TRITANIUM: 2.1}  # CPG has no bid side at the hub
+
+    walked = apply_cost_basis(quotes, CostBasis(mode="ask"))
+    assert walked[TRITANIUM].unit_price == pytest.approx(2.6)
+
+    custom = apply_cost_basis(quotes, CostBasis(mode="custom", percent=90.0))
+    assert custom[TRITANIUM].unit_price == pytest.approx(2.6 * 0.9)
+    assert custom[TRITANIUM].total == pytest.approx(2.6 * 0.9 * 1_000_000)
+
+    split = apply_cost_basis(quotes, CostBasis(mode="split"), asks=asks, bids=bids)
+    assert split[TRITANIUM].unit_price == pytest.approx((2.1 + 2.5) / 2)
+    assert split[TRITANIUM].total == pytest.approx((2.1 + 2.5) / 2 * 1_000_000)
+    assert split[CPG].unit_price == pytest.approx(100.0)  # no bid: the walk stands
+
+
+def test_parse_cost_basis_params():
+    """`basis`/`pct` semantics: absent or unknown means the ask walk (a
+    stale link re-resolves, never errors — the market_state rule);
+    custom reads `pct` with the 90 default, and an out-of-range or
+    unparseable value resets to it — never a guessed basis."""
+    assert parse_cost_basis({}) == CostBasis(mode="ask")
+    assert parse_cost_basis({"basis": "ask"}) == CostBasis(mode="ask")
+    assert parse_cost_basis({"basis": "split"}) == CostBasis(mode="split")
+    assert parse_cost_basis({"basis": "nonsense"}) == CostBasis(mode="ask")
+    assert parse_cost_basis({"basis": "custom"}) == CostBasis(
+        mode="custom", percent=90.0
+    )
+    assert parse_cost_basis({"basis": "custom", "pct": "80"}) == CostBasis(
+        mode="custom", percent=80.0
+    )
+    assert parse_cost_basis({"basis": "custom", "pct": "150"}) == CostBasis(
+        mode="custom", percent=90.0
+    )
+    assert parse_cost_basis({"basis": "custom", "pct": "zero"}) == CostBasis(
+        mode="custom", percent=90.0
+    )
+
+
+def test_cost_basis_labels():
+    assert cost_basis_label(CostBasis(mode="ask")) == "Ask walk"
+    assert cost_basis_label(CostBasis(mode="split")) == "Bid/ask split"
+    assert cost_basis_label(CostBasis(mode="custom", percent=90.0)) == (
+        "90% of the ask walk"
+    )
+    assert cost_basis_label(CostBasis(mode="custom", percent=82.5)) == (
+        "82.5% of the ask walk"
+    )
+
+
+async def test_economics_at_hub_applies_the_basis(chain_db):  # noqa: F811 (fixture)
+    """The threading: economics_at_hub prices every buy side — verdict
+    comparisons, raw gaps — at the chosen basis, while the SELL side
+    stays the hub's lowest ask (the patient-seller pin is its own
+    decision). A type with no bid side keeps its walked quote (CPG
+    here; the fixture's economics buys CPG, so its buy side walks)."""
+    chain_db.add_all(
+        [
+            _order(501, TRITANIUM, 2.5, 10_000_000),
+            _order(502, TRITANIUM, 2.7, 500_000_000),
+            _order(503, CPG, 100.0, 10_000),
+            _order(504, CARBIDE, 20.0, 1_000_000),
+            _order(505, FUEL, 2.0, 1_000_000),
+            _order(506, ICE, 0.5, 1_000_000),
+            _order(507, TYPHOON, 240_000_000, 100),
+            # The bid sides: Tritanium and the target split; CPG has
+            # none (its buy side keeps the walk).
+            _order(508, TRITANIUM, 2.0, 1_000_000, buy=True),
+            _order(510, TYPHOON, 200_000_000, 10, buy=True),
+        ]
+    )
+    await chain_db.commit()
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=await _facilities(chain_db),
+    )
+    hub = HubRow(
+        id=1, kind="region", name="The Forge", region_id=FORGE,
+        location_id=None, enabled=True, is_seed=True, hub_system="Jita",
+        system_name=None,
+    )
+
+    async def _at(basis: CostBasis):
+        return await economics_at_hub(
+            chain_db,
+            plan.chain,
+            overlays=plan.invention_overlays,
+            on_hand={
+                row.type_id: row.on_hand or 0 for row in plan.chain.raw_totals
+            },
+            hub=hub,
+            raw_demand_qty={
+                row.type_id: row.qty for row in plan.chain.raw_totals
+            },
+            basis=basis,
+        )
+
+    split = await _at(CostBasis(mode="split"))
+    (trit_gap,) = [g for g in split.raw_gaps if g.type_id == TRITANIUM]
+    assert trit_gap.unit_price == pytest.approx((2.0 + 2.5) / 2)
+    assert split.target_ask == pytest.approx(240_000_000)  # sell side: the ask
+    assert split.sell_value == pytest.approx(2_400_000_000)
+    # The verdict rows follow the basis too (one acquisition
+    # assumption): the target's buy side prices at its split, and a
+    # type with no bid side (CPG) keeps its walked quote.
+    target_verdict = next(v for v in split.verdicts if v.type_id == TYPHOON)
+    assert target_verdict.buy_cost == pytest.approx(
+        (200_000_000 + 240_000_000) / 2 * 10
+    )
+    cpg_verdict = next(v for v in split.verdicts if v.type_id == CPG)
+    assert cpg_verdict.buy_cost == pytest.approx(100.0 * cpg_verdict.qty)
+
+    custom = await _at(CostBasis(mode="custom", percent=90.0))
+    demands = {node.type_id: node.qty for node in plan.chain.buildable_nodes}
+    for row in plan.chain.raw_totals:
+        demands[row.type_id] = row.qty
+    walked = await hub_buy_quotes(chain_db, FORGE, demands)
+    (trit_gap,) = [g for g in custom.raw_gaps if g.type_id == TRITANIUM]
+    assert trit_gap.unit_price == pytest.approx(
+        walked[TRITANIUM].unit_price * 0.9
+    )
+
+
+async def test_chain_economics_target_always_builds(chain_db):  # noqa: F811
+    """The owner's 2026-12-02 direction (the Caracal review catch): the
+    profit readout is BUILD ECONOMICS — inputs at the cost basis
+    against the finished product's sell value. The target's own verdict
+    (buying the finished product cheaper than building it) stays a
+    displayed flag; the walk never spends the target's buy cost, so the
+    readout can't degenerate into an end-product flip."""
+    chain_db.add_all(
+        [
+            _order(601, TRITANIUM, 2.5, 1_000_000_000),
+            _order(602, CPG, 100.0, 10_000),
+            _order(603, CARBIDE, 20.0, 1_000_000),
+            _order(604, FUEL, 2.0, 1_000_000),
+            _order(605, ICE, 0.5, 1_000_000),
+            # The Typhoon ask far below build cost: the target's own
+            # verdict reads Buy.
+            _order(606, TYPHOON, 10_000_000, 100),
+        ]
+    )
+    await chain_db.commit()
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=await _facilities(chain_db),
+    )
+    demands = {node.type_id: node.qty for node in plan.chain.buildable_nodes}
+    for row in plan.chain.raw_totals:
+        demands[row.type_id] = row.qty
+    quotes = await hub_buy_quotes(chain_db, FORGE, demands)
+    economics = chain_economics(
+        plan.chain,
+        quotes=quotes,
+        on_hand={row.type_id: row.on_hand or 0 for row in plan.chain.raw_totals},
+        target_ask=10_000_000.0,
+    )
+    verdict_by_type = {v.type_id: v for v in economics.verdicts}
+
+    # The flag still computes: buying 10 at the ask beats building.
+    assert verdict_by_type[TYPHOON].verdict == "buy"
+    assert verdict_by_type[TYPHOON].buy_cost == pytest.approx(100_000_000.0)
+
+    # But the readout follows the BUILD path: the input cost is the
+    # Tritanium gap plus the bought CPG (an intermediate's own verdict
+    # — a real sourcing decision inside the plan), never the target's
+    # buy cost.
+    (trit_gap,) = [g for g in economics.raw_gaps if g.type_id == TRITANIUM]
+    cpg = verdict_by_type[CPG]
+    assert economics.input_cost == pytest.approx(
+        trit_gap.unit_price * trit_gap.gap + cpg.buy_cost
+    )
+    assert economics.sell_value == pytest.approx(100_000_000.0)
+    assert economics.profit == pytest.approx(
+        economics.sell_value - economics.input_cost - economics.install_cost
+    )
+    # The flip number it must NOT be: sell minus the target's buy cost.
+    assert economics.profit != pytest.approx(
+        economics.sell_value - verdict_by_type[TYPHOON].buy_cost
+    )
+
+
+async def test_chain_plan_economics_prices_full_need(chain_db):  # noqa: F811
+    """The draft-stage readout is FROM ZERO (owner direction
+    2026-12-02): the calculated page's input cost prices every raw
+    terminator's FULL walked need at the cost basis — pool stock shows
+    in the acquisition table but never credits the market math. The
+    rendered plan's running estimate keeps the stock-adjusted gaps
+    (its own surface, `on_hand` from the materialized acquisition
+    rows)."""
+    chain_db.add_all(
+        [
+            _order(701, TRITANIUM, 2.5, 1_000_000_000),
+            _order(702, CPG, 100.0, 10_000),
+            _order(703, CARBIDE, 20.0, 1_000_000),
+            _order(704, FUEL, 2.0, 1_000_000),
+            _order(705, ICE, 0.5, 1_000_000),
+            _order(706, TYPHOON, 240_000_000, 100),
+        ]
+    )
+    await chain_db.commit()
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=await _facilities(chain_db),
+    )
+    hub = HubRow(
+        id=1, kind="region", name="The Forge", region_id=FORGE,
+        location_id=None, enabled=True, is_seed=True, hub_system="Jita",
+        system_name=None,
+    )
+    economics = await chain_plan_economics(chain_db, plan, hub)
+    assert economics is not None
+    # The fixture's office holds 2M Tritanium — from zero, the readout
+    # prices the whole walked need anyway.
+    (trit_gap,) = [g for g in economics.raw_gaps if g.type_id == TRITANIUM]
+    assert trit_gap.on_hand == 0
+    assert trit_gap.gap == trit_gap.need
+    assert trit_gap.cost == pytest.approx(trit_gap.unit_price * trit_gap.need)
+    assert economics.raw_gap_cost == pytest.approx(
+        trit_gap.unit_price * trit_gap.need
+    )
