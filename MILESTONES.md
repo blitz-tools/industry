@@ -2338,6 +2338,39 @@ beside the rig multipliers (the `HULL_BONUSES` pattern), golden-tested:
   three corporations; blitzrage at 1413715023 is the recorded
   out-of-corp distribution case) or a seeded test sheet.
 
+**Slice 1 — the slot-math data table + ceilings + live occupancy
+(built 2026-12-03 on the m9-slice1b-slot-table branch)**: the
+skill→slot mapping lands in `app/industry.py` as `SLOT_POOLS` (a
+frozen `SlotPool` per family — slot-bonus attribute, granting skill
+pair, remote-range skill, base 1 — the `HULL_BONUSES` pattern: a CCP
+balance pass is a table edit) with `ACTIVITY_SLOT_POOLS` mapping
+synced-job ESI activity ids to pools (both reaction ids 9 and 11;
+every id in `ACTIVITY_LABELS` covered, test-pinned so a new activity
+can never silently drop occupancy). The reads: `slot_ceilings`
+(pure, from active skill levels — base 1 plus one slot per granting
+level; sheetless characters read base, never error),
+`remote_range_jumps` (pure, 5/level capped 25, level 0 same-system),
+`slot_occupancy` (grouped by installer × pool over
+`ACTIVE_JOB_STATUSES` — active/paused/ready; job slots are always
+the installer's, so corp-owned jobs count against the installing
+character and no owner filter applies), and the `character_slots`
+orchestrator returning per-character × pool `SlotBudget`s (ceiling,
+occupied, `available` floored at 0 — the skill-extraction edge).
+Eleven golden tests (`tests/test_slot_math.py`): the verbatim
+dogma-pinned table, the live pool profile (10/10/10), base-1 and
+true-max-11, remote ranges, per-status activity grouping, the
+unmapped-activity and empty-roster edges, and the end-to-end budget
+including over-subscription. Live-validated on the dev roster:
+10/10/10 ceilings at zero occupancy, remote ranges Octavia 20/15/15
+· schlepzrage 20/20/20 · theblitzrage I 20/20/15 — exactly the
+pickup's hand-verified values. **Flagged for 9c (not this slice)**:
+`planner.py`'s M4 pin "reactions are absent (no skill reduces them)"
+is wrong — the Reactions skill (45746, dogma 2660
+`reactionTimeBonus` −4%/level, ×0.80 live) applies, proven by the
+1.368h/run live close; the correction changes schedule math and its
+goldens (chain-plan node times, the ladder's reference-mirroring
+basis), so it lands with 9c's golden re-derivation at live inputs.
+
 **Scope**
 
 - Job-slot math per character per activity, from synced skills

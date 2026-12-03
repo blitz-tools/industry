@@ -74,6 +74,77 @@ JOB_STATUS_CLASSES = {
 SKILL_LEVELS = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V"}
 
 
+# --- M9 slot math: skill → job-slot pools (dogma-pinned 2026-12-03) --------
+#
+# Industry jobs draw from three SEPARATE slot pools — manufacturing,
+# research (ME/TE research, copying, invention), and reaction — each
+# granted by its own skill pair over a base of 1 slot (live-proven:
+# the pool roster peaked at 10 concurrent manufacturing jobs
+# 2026-09-12 at Mass Production 5 + Advanced Mass Production 4; true
+# max is 11, not the reference model's 10). Pinned from live ESI
+# dogma (/universe/types + /dogma/attributes, cross-checked against
+# the mirror's skill descriptions — provenance and the worked live
+# closes in MILESTONES.md M9's pickup note): each granting skill
+# carries its pool's slot-bonus attribute at +1 slot per level.
+# Remote-install range is per family as well: 5 jumps per level of
+# the pool's remote skill, max 25; level 0 means same-system only.
+
+
+@dataclass(frozen=True)
+class SlotPool:
+    """One activity family's job-slot pool: which skills grant slots
+    and which grants remote-install range. A CCP balance pass is a
+    table edit, never a code change (the facilities.py rule)."""
+
+    key: str
+    # The dogma attribute that grants the pool's slots (provenance
+    # only — the mirror carries no dgmTypeAttributes table).
+    slot_attribute_id: int
+    # +1 slot per level of each, over the base.
+    slot_skills: tuple[int, ...]
+    # The remote-install range skill for the family.
+    remote_skill_id: int
+    base: int = 1
+
+
+SLOT_POOLS: dict[str, SlotPool] = {
+    "manufacturing": SlotPool(
+        "manufacturing",
+        450,  # manufacturingSlotBonus
+        (3387, 24625),  # Mass Production, Advanced Mass Production
+        24268,  # Supply Chain Management
+    ),
+    "research": SlotPool(
+        "research",
+        471,  # laboratorySlotsBonus
+        (3406, 24624),  # Laboratory Operation, Advanced Laboratory Operation
+        24270,  # Scientific Networking
+    ),
+    "reaction": SlotPool(
+        "reaction",
+        2661,  # reactionSlotBonus
+        (45748, 45749),  # Mass Reactions, Advanced Mass Reactions
+        45750,  # Remote Reactions
+    ),
+}
+
+# Which slot pool a synced job's ESI activity id draws from (the same
+# id domain as ACTIVITY_LABELS; reactions report as 9 or 11 — see
+# plans.ACTIVITY_RECONCILE). Ids outside the map hold no slot today
+# (ramActivities is fully enumerated here).
+ACTIVITY_SLOT_POOLS: dict[int, str] = {
+    1: "manufacturing",
+    2: "research",
+    3: "research",
+    4: "research",
+    5: "research",
+    7: "research",
+    8: "research",
+    9: "reaction",
+    11: "reaction",
+}
+
+
 @dataclass
 class BlueprintRow:
     item_id: int
@@ -1207,6 +1278,95 @@ async def active_skill_levels(
     for owner_id, skill_id, level in rows:
         levels[owner_id][skill_id] = level
     return levels
+
+
+def slot_ceilings(levels: dict[int, int]) -> dict[str, int]:
+    """One character's job-slot ceiling per pool from their active
+    skill levels ({skill_id: level}; a missing skill is level 0): base
+    1 plus one slot per level of each granting skill. A character with
+    no slot skills still runs one job of each family — and so does a
+    character with no synced sheet (empty levels)."""
+    return {
+        key: pool.base + sum(levels.get(skill_id, 0) for skill_id in pool.slot_skills)
+        for key, pool in SLOT_POOLS.items()
+    }
+
+
+def remote_range_jumps(pool_key: str, levels: dict[int, int]) -> int:
+    """One character's remote-install range in jumps for a slot pool:
+    5 jumps per level of the pool's remote skill, capped at 25. Level
+    0 reads 0 — without the skill, jobs install only in the system the
+    character sits in (the M9 flag-don't-silently-assign input)."""
+    level = levels.get(SLOT_POOLS[pool_key].remote_skill_id, 0)
+    return min(5 * level, 25)
+
+
+@dataclass
+class SlotBudget:
+    """One character × pool slot position: the ceiling skills grant,
+    the occupancy live jobs hold, and their difference (floored at 0 —
+    occupancy exceeding a shrunken ceiling is the skill-extraction
+    edge, never a negative assignment budget)."""
+
+    ceiling: int
+    occupied: int
+
+    @property
+    def available(self) -> int:
+        return max(0, self.ceiling - self.occupied)
+
+
+async def slot_occupancy(
+    db: AsyncSession, character_ids: list[int]
+) -> dict[int, dict[str, int]]:
+    """Live slot occupancy per character per pool: synced industry jobs
+    in a slot-holding status (ACTIVE_JOB_STATUSES — active, paused, or
+    awaiting delivery), grouped by installer and pool. Job slots are
+    always the INSTALLER's, so corporation-owned jobs count against
+    the installing character and no owner filter applies. Jobs with an
+    activity id outside ACTIVITY_SLOT_POOLS hold no slot and are not
+    counted."""
+    if not character_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(
+                IndustryJob.installer_id,
+                IndustryJob.activity_id,
+                func.count(),
+            )
+            .where(
+                IndustryJob.installer_id.in_(character_ids),
+                IndustryJob.status.in_(ACTIVE_JOB_STATUSES),
+            )
+            .group_by(IndustryJob.installer_id, IndustryJob.activity_id)
+        )
+    ).all()
+    occupancy: dict[int, dict[str, int]] = {
+        cid: {key: 0 for key in SLOT_POOLS} for cid in character_ids
+    }
+    for installer_id, activity_id, count in rows:
+        pool_key = ACTIVITY_SLOT_POOLS.get(activity_id)
+        if pool_key is not None:
+            occupancy[installer_id][pool_key] += count
+    return occupancy
+
+
+async def character_slots(
+    db: AsyncSession, character_ids: list[int]
+) -> dict[int, dict[str, SlotBudget]]:
+    """The M9 slot read for a roster slice: per character per pool, the
+    skill ceiling minus live occupancy (ceilings from ACTIVE skill
+    levels — the deliberate M4 pick, what gameplay math sees)."""
+    levels = await active_skill_levels(db, character_ids)
+    occupancy = await slot_occupancy(db, character_ids)
+    return {
+        cid: {
+            key: SlotBudget(ceiling=ceiling, occupied=occupancy[cid][key])
+            for key, ceiling in slot_ceilings(levels.get(cid, {})).items()
+        }
+        for cid in character_ids
+    }
 
 
 async def adjusted_prices(
