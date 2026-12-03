@@ -50,7 +50,13 @@ from .industry import (
     type_names,
 )
 from .invention import INVENTION_CONFIDENCE_DEFAULT, InventionPlan
-from .markets import HubRow, hub_label, hub_rows, market_state
+from .markets import (
+    CostBasis,
+    HubRow,
+    hub_label,
+    hub_rows,
+    market_state,
+)
 from .models import (
     AssetSync,
     BuildPlan,
@@ -647,18 +653,35 @@ async def _resolve_pinned_market(db: AsyncSession, pin_json: str | None):
 
 
 def market_panel_view(
-    chain: ChainResult, economics: ChainEconomics, phase_names: dict[int, str]
+    chain: ChainResult,
+    economics: ChainEconomics,
+    phase_names: dict[int, str],
+    from_zero: bool = False,
 ) -> dict:
     """The Market panel's view model (both the calculated page and the
     rendered plan render it): the four tiles' numbers, the verdict rows
-    joined to their nodes and grouped by phase, and the raw-gap rows —
+    joined to their nodes and grouped by phase, and the raw rows —
     only rows with a gap, the acquisition table's gaps-only convention.
-    None costs render as em-dashes — the degrade convention, never a
-    guessed number."""
+    `from_zero` marks the calculated page's readout (the owner's
+    2026-12-02 direction: the draft stage prices the full walked need;
+    the rendered plan counts gaps over materialized stock). The TARGET
+    is not a verdict row: it is what the plan produces, not a sourcing
+    decision, so its build economics are the readout's tiles and its
+    cheaper-to-buy comparison renders as the labeled flag line — never
+    a chip that reads as buy-and-flip advice. None costs render as
+    em-dashes — the degrade convention, never a guessed number."""
     node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
     by_phase: dict[int, list[dict]] = {}
+    target_flag: dict | None = None
     for verdict in economics.verdicts:
         node = node_by_key[(verdict.type_id, verdict.phase)]
+        if node.is_target:
+            if verdict.verdict == "buy":
+                target_flag = {
+                    "buy_cost": verdict.buy_cost,
+                    "savings": verdict.savings_percent,
+                }
+            continue
         by_phase.setdefault(verdict.phase, []).append(
             {
                 "type_id": verdict.type_id,
@@ -678,6 +701,7 @@ def market_panel_view(
             "rows": by_phase[phase],
         }
         for phase in sorted(by_phase)
+        if by_phase[phase]
     ]
     raw_rows = [
         {
@@ -711,15 +735,19 @@ def market_panel_view(
         "margin": economics.margin_percent,
         "profit_low": economics.profit_low,
         "profit_high": economics.profit_high,
+        "target_flag": target_flag,
+        "from_zero": from_zero,
     }
 
 
 async def _plan_economics(
     db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
+    basis: CostBasis | None = None,
 ) -> tuple[ChainResult, ChainEconomics, HubRow] | None:
     """The snapshot chain, its economics, and the resolved market —
-    chip states authoritative in the walk. None when no market
+    chip states authoritative in the walk; `basis` re-prices the buy
+    side (a view state, never pinned at export). None when no market
     resolves."""
     hub = await _resolve_pinned_market(db, plan.market_json)
     if hub is None:
@@ -738,6 +766,7 @@ async def _plan_economics(
             for node in nodes
             if node.sourcing == "purchase"
         },
+        basis=basis,
     )
     if economics is None:
         return None
@@ -750,12 +779,14 @@ async def plan_market_view(
     nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
     phase_names: dict[int, str],
+    basis: CostBasis | None = None,
 ) -> dict | None:
     """The rendered plan's Market panel: the snapshot chain walked at
     the pinned market with the chip states authoritative, raw gaps
-    measured against the acquisition rows' materialized stock. None
+    measured against the acquisition rows' materialized stock — buy
+    sides priced at `basis` (the view control, never pinned). None
     when no market resolves."""
-    computed = await _plan_economics(db, plan, nodes, materials)
+    computed = await _plan_economics(db, plan, nodes, materials, basis)
     if computed is None:
         return None
     chain, economics, hub = computed
@@ -772,12 +803,18 @@ async def plan_market_view(
 async def plan_verdict_purchases(
     db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
+    basis: CostBasis | None = None,
 ) -> list[BuildPlanNode]:
     """The nodes a bulk 'apply buy verdicts' flips: still-build-marked
     nodes whose price verdict says Buy (building costs more at the
-    plan's market). Purchase markings always land — the fresh-gate
-    lock only guards Build markings."""
-    computed = await _plan_economics(db, plan, nodes, materials)
+    plan's market, priced at the viewer's `basis` — the form carries
+    the viewed state so the action flips what the viewer sees). The
+    TARGET never flips (the owner's 2026-12-02 direction): its buy
+    verdict is a cheaper-to-buy flag, and the plan is a build plan —
+    the profit readout is build economics either way. Purchase
+    markings always land — the fresh-gate lock only guards Build
+    markings."""
+    computed = await _plan_economics(db, plan, nodes, materials, basis)
     if computed is None:
         return []
     _chain, economics, _hub = computed
@@ -789,7 +826,9 @@ async def plan_verdict_purchases(
     return [
         node
         for node in nodes
-        if (node.type_id, node.phase) in buy_keys and node.sourcing != "purchase"
+        if (node.type_id, node.phase) in buy_keys
+        and node.sourcing != "purchase"
+        and not node.is_target
     ]
 
 

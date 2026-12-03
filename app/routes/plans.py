@@ -7,6 +7,7 @@ and the plan-shaping redirects. Conventions follow the structures
 routes (one form, 303 redirects, the server validates everything)."""
 
 import json
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
@@ -16,7 +17,12 @@ from ..db import utc_now
 from ..deps import DbDep, is_authenticated
 from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
-from ..markets import market_state
+from ..markets import (
+    cost_basis_label,
+    cost_basis_pairs,
+    market_state,
+    parse_cost_basis,
+)
 from ..models import BuildPlan, BuildPlanJob
 from ..planner import chain_plan
 from ..plans import (
@@ -110,7 +116,16 @@ async def plan_detail_page(
         1 for _label, rows in groups for row in rows if row["meter"] == "full"
     )
     base_href = f"/plans/{plan_id}"
-    toggle_href = base_href + ("?all=1" if not show_all else "")
+    # The viewed cost basis (a view state, never pinned at export)
+    # rides the detail's own view links and the marking actions'
+    # redirects — the panel a viewer acted from is the panel they
+    # land on.
+    cost_basis = parse_cost_basis(request.query_params)
+    toggle_params = (("all", "1"),) if not show_all else ()
+    toggle_params += tuple(cost_basis_pairs(cost_basis))
+    toggle_href = base_href + (
+        ("?" + urlencode(toggle_params)) if toggle_params else ""
+    )
     # Snapshot rollups (display-only JSON blobs parsed once per render).
     install_totals = [json.loads(node.install_json).get("total") for node in nodes]
     copy_facility = (
@@ -139,10 +154,11 @@ async def plan_detail_page(
     views = phase_views(nodes, needed)
     # The Market panel (M10): the snapshot chain walked at the pinned
     # market, chip states authoritative — prices are live reads (the
-    # running estimate).
+    # running estimate), buy sides at the viewed cost basis.
     market_panel = await plan_market_view(
         db, plan, nodes, materials,
         {view["phase"]: view["name"] for view in views},
+        basis=cost_basis,
     )
     if market_panel:
         # The chips ride the verdict rows: a purchase-marked commodity
@@ -201,6 +217,8 @@ async def plan_detail_page(
             "needed": needed,
             "phase_views": views,
             "market_panel": market_panel,
+            "cost_basis": cost_basis,
+            "cost_basis_label": cost_basis_label(cost_basis),
             "multibuy_text": multibuy_body(materials),
             "material_groups": groups,
             "covered_count": covered_count,
@@ -462,6 +480,14 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     target = (form.get("sourcing") or "").strip()
     if target not in ("build", "purchase"):
         return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+    # The viewed cost basis rides the redirects back to the detail —
+    # landing at the ask-walk default after acting at the split reads
+    # as the basis being ignored. Every marking form carries the viewed
+    # state; a form without the fields (a stale page) lands at the
+    # default, never errors.
+    basis = parse_cost_basis(form)
+    view_qs = urlencode(cost_basis_pairs(basis))
+    view_qs = f"?{view_qs}" if view_qs else ""
     read = await plan_read(db, plan.id)
     assert read is not None  # the row loaded above
     _plan, nodes, materials = read
@@ -470,9 +496,12 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         # The Market panel's bulk action: every still-build-marked node
         # whose price verdict says Buy flips to Purchase in one shot —
         # the chips stay individually flippable afterwards. Verdicts
-        # re-read the market at click time; Purchase markings always
-        # land (the fresh-gate lock only guards Build).
-        selected = await plan_verdict_purchases(db, plan, nodes, materials)
+        # re-read the market at click time, priced at the basis the
+        # viewer saw (the form carries the viewed state); Purchase
+        # markings always land (the fresh-gate lock only guards Build).
+        selected = await plan_verdict_purchases(
+            db, plan, nodes, materials, basis=basis
+        )
     elif apply_mode == "reset":
         # The panel's other direction: every purchase-marked node back
         # to Build — the fresh-gate filter below silently keeps locked
@@ -486,7 +515,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         phase = _int_field(form, "phase")
         selected = [node for node in nodes if node.phase == phase]
     if not selected:
-        return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+        return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
     if target == "build":
         # The lock consults the FRESH gate — pool blueprint existence
         # as the refresh computes it — so a node whose blueprint left
@@ -499,7 +528,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
             node for node in selected if owned.get(node.blueprint_type_id)
         ]
         if not selected:
-            return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+            return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
     for node in selected:
         node.sourcing = target
     await apply_sourcing_math(db, nodes, materials)
@@ -509,7 +538,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     # row is open by default, so the page reads in place.
     phase = selected[0].phase
     return RedirectResponse(
-        f"/plans/{plan.id}#phase-row-{phase}", status_code=303
+        f"/plans/{plan.id}{view_qs}#phase-row-{phase}", status_code=303
     )
 
 

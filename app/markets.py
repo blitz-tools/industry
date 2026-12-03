@@ -539,6 +539,151 @@ async def hub_ask_prices(
     return {type_id: price for type_id, price in rows}
 
 
+async def hub_bid_prices(
+    db: AsyncSession,
+    region_id: int | None,
+    type_ids: list[int],
+    *,
+    location_id: int | None = None,
+) -> dict[int, float]:
+    """The highest active buy order per type at a hub — the bid side the
+    split cost basis reads (the M10 open item). Region hubs read their
+    region's rows; player markets pass region_id None with the
+    structure's location_id. Absent types key nothing."""
+    if not type_ids:
+        return {}
+    if region_id is not None:
+        book = MarketOrder.region_id == region_id
+    else:
+        book = MarketOrder.region_id.is_(None) & (
+            MarketOrder.location_id == (location_id or 0)
+        )
+    rows = (
+        await db.execute(
+            select(
+                MarketOrder.type_id,
+                func.max(MarketOrder.price),
+            ).where(
+                book,
+                MarketOrder.is_buy_order.is_(True),
+                MarketOrder.type_id.in_(type_ids),
+            )
+            .group_by(MarketOrder.type_id)
+        )
+    ).all()
+    return {type_id: price for type_id, price in rows}
+
+
+# --- The cost-basis control (the M10 open item, landed as M12 slice 0) -----------
+
+
+# The buy-side pricing bases the Market panel's control selects among:
+# the walked ask (the default), the hub's bid/ask split, or a custom
+# percentage of the walk (corporation purchase programs — "we buy from
+# capsuleers at 90% of Jita sell"). Explicit per-type rates stay the
+# deferred half of the open item's wording.
+BASIS_ASK = "ask"
+BASIS_SPLIT = "split"
+BASIS_CUSTOM = "custom"
+
+# The custom percentage's default — the owner's corp-purchase example.
+BASIS_PERCENT_DEFAULT = 90.0
+
+
+@dataclass(frozen=True)
+class CostBasis:
+    """How a plan prices market ACQUISITION — every buy side: verdict
+    comparisons, raw gaps, invention inputs. The sell side is its own
+    pin (the hub's lowest ask) and never follows the basis."""
+
+    mode: str = BASIS_ASK
+    percent: float | None = None  # custom mode only
+
+
+def parse_cost_basis(params) -> CostBasis:
+    """`basis`/`pct` query or form semantics: absent or an unknown value
+    means the ask walk (a stale link re-resolves, never errors — the
+    market_state rule); `custom` reads `pct` with the 90 default, and
+    an out-of-range or unparseable percentage resets to that default —
+    never a guessed basis."""
+    mode = str(params.get("basis", "") or "").strip()
+    if mode == BASIS_SPLIT:
+        return CostBasis(mode=BASIS_SPLIT)
+    if mode != BASIS_CUSTOM:
+        return CostBasis(mode=BASIS_ASK)
+    percent = BASIS_PERCENT_DEFAULT
+    raw = str(params.get("pct", "") or "").strip()
+    if raw:
+        try:
+            value = float(raw)
+        except ValueError:
+            value = None
+        if value is not None and 0 < value <= 100:
+            percent = value
+    return CostBasis(mode=BASIS_CUSTOM, percent=percent)
+
+
+def cost_basis_label(basis: CostBasis) -> str:
+    """The control's chip and panel-prose label."""
+    if basis.mode == BASIS_SPLIT:
+        return "Bid/ask split"
+    if basis.mode == BASIS_CUSTOM:
+        return f"{(basis.percent or BASIS_PERCENT_DEFAULT):g}% of the ask walk"
+    return "Ask walk"
+
+
+def cost_basis_pairs(basis: CostBasis) -> list[tuple[str, str]]:
+    """The basis as URL param pairs — parse_cost_basis's inverse, with
+    the same absence-means-default rule (the ask walk serializes to
+    nothing, so links stay honest). The detail page's view links and
+    the marking actions' redirects ride these, so the panel a viewer
+    acted from is the panel they land on."""
+    if basis.mode == BASIS_SPLIT:
+        return [("basis", BASIS_SPLIT)]
+    if basis.mode == BASIS_CUSTOM:
+        return [
+            ("basis", BASIS_CUSTOM),
+            ("pct", f"{(basis.percent or BASIS_PERCENT_DEFAULT):g}"),
+        ]
+    return []
+
+
+def apply_cost_basis(
+    quotes: dict[int, BuyQuote],
+    basis: CostBasis,
+    *,
+    asks: dict[int, float] | None = None,
+    bids: dict[int, float] | None = None,
+) -> dict[int, BuyQuote]:
+    """Re-price walked buy quotes at a cost basis (pure): `ask` passes
+    through; `custom` scales each walked unit by the percentage;
+    `split` prices at the midpoint of the hub's top bid and floor ask —
+    a type with no bid side keeps its walk (nothing to split against),
+    and a type with no quote stays absent (the degrade convention).
+    Totals re-derive from the new unit over the walked volume."""
+    if basis.mode == BASIS_ASK:
+        return quotes
+    adjusted: dict[int, BuyQuote] = {}
+    for type_id, quote in quotes.items():
+        unit = quote.unit_price
+        if basis.mode == BASIS_CUSTOM:
+            unit = unit * (basis.percent or BASIS_PERCENT_DEFAULT) / 100
+        elif (
+            asks is not None
+            and bids is not None
+            and type_id in asks
+            and type_id in bids
+        ):
+            unit = (bids[type_id] + asks[type_id]) / 2
+        adjusted[type_id] = BuyQuote(
+            unit_price=unit,
+            total=unit * quote.covered_volume,
+            covered_volume=quote.covered_volume,
+            short=quote.short,
+        )
+    return adjusted
+
+
 async def history_percentile_range(
     db: AsyncSession,
     region_id: int,

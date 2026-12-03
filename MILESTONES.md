@@ -70,18 +70,22 @@ paid contracts), or **pick a better target**.
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
-| M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). Open item of record: material cost overrides (buy orders, the Jita split, corp purchase rates) before M12's ranking consumes the profitability function |
-| M11+ | Not started (M12 next per the 2026-12-01 re-order; M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late) |
+| M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
+| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; next: the capability match engine). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M10's core is complete** (2026-12-02, PRs #128–#129 —
+**Pick up at**: **M12 is underway** (picked up 2026-12-02 — the four
+pickup decisions settled and recorded in the M12 section's pickup
+note; slice 0, the M10 cost-basis control, landed with the pickup).
+Next slice: the capability match engine (pure, per-target lazy, the
+ten chain targets' live positions as golden values), then the
+catalog-scale pass + the ranked Capability surface, the per-target
+gap report with the acquisition-detail panel, and the BPO obtainment
+ladder. M10's core is complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
 prices live reads at the selected or pinned market; the active-plan
-lifecycle variant deferred as M9-adjacent, the material-cost-override
-input recorded as M10's open item). **M12 is next** (capability
-analysis — the catalog-wide match, recommended end products, the gap
-report, and the BPO obtainment ladder; its mockup surface landed with
-the capability set, 2026-11-22), then M9 after M12 is underway — see
+lifecycle variant deferred as M9-adjacent). M9 lands after M12 is
+underway — see
 the order-of-operations note below for the recorded rationale. The
 M15 band soaks on the dev deployment with The Forge alone enabled —
 hub expansion is the owner's toggle call against Admin >
@@ -2346,8 +2350,8 @@ M9-adjacent**: the active-plan lifecycle variant — input cost
 tracking only cleared purchases, sell re-checks at wave boundaries,
 the settled-verdicts ledger (the mockup program's full spec lives on
 the chain sets' active pages). The material-cost-override open item
-below is the gate before M12's ranking consumes the profitability
-function.
+resolved as M12's slice 0 (the cost-basis control, below) — the gate
+before M12's ranking consumes the profitability function is clear.
 
 **Pickup note (2026-12-02, decisions settled at pickup)**: built in
 three slices — the market reads + pure verdict math, the calculated
@@ -2361,9 +2365,32 @@ patient seller lists against); buy-side prices are **volume-weighted**
 whole book weighted and flagged short when its depth can't cover (a
 bulk need at the floor order's volume is fiction). The input cost
 follows the recommended strategy recursively (a buy verdict spends
-its buy cost and cuts its subtree; raw terminators cost only their gap
-over pool stock — stock is sunk), with quotes read at full-chain
-quantities as a documented v1 simplification. The profitability
+its buy cost and cuts its subtree), with quotes read at full-chain
+quantities as a documented v1 simplification. **Stock splits by
+surface (owner direction 2026-12-02, the draft-stage review): the
+calculated page prices raw terminators at their FULL walked need —
+from zero, answering "at what rates can we expect to build this
+within a profit" — pool stock shows in the acquisition table but
+never credits the market math; the rendered plan's running estimate
+counts only the gap over MATERIALIZED stock (the plan of record
+acquiring against its own rows). True reconciliation of held
+materials against the books is M16's ledger — until then the draft
+rates stay from-zero and the sourcing of materials stays out of the
+profit question. M12's catalog ranking consumes the from-zero basis.**
+**The target is the one
+exception (owner direction 2026-12-02, the Caracal review catch): it
+always builds** — its own buy verdict is a cheaper-to-buy FLAG, never
+spend in the walk, so the profit readout is build economics
+(inputs + install against the finished product's sell value) and can
+never degenerate into an end-product flip (buy the product, sell the
+product). The flag's presentation settled the same day (the follow-up
+review): **the target never renders as a verdict-table row** — the
+table holds sourcing decisions, and the target is what the plan
+produces — and the cheaper-to-buy fact renders as a labeled flag line
+under the tiles that carries its own reconciliation (a full-market
+build vs buying, against a readout that counts only the stock gap —
+pool stock is sunk). The rendered plan's bulk apply-buy-verdicts
+correspondingly never marks the target Purchase. The profitability
 function is per-target reusable (M12's catalog ranking calls it;
 catalog-scale lazy resolution stays M12's slice).
 
@@ -2378,14 +2405,23 @@ catalog-scale lazy resolution stays M12's slice).
   cost against market buy; mark nodes where buying beats building.
 - Target profitability: product sale value (market sell) vs. full
   chain cost.
-- **Open input — material cost overrides (owner, 2026-12-02)**: the
-  verdict math prices buys at the hub's walked sell orders, but real
-  acquisition often differs — buy orders placed below the ask and
-  waited on, the Jita buy/sell split, or corporation purchase
-  programs (e.g. buying from capsuleers at 90% of Jita sell). A
-  plan-level cost-basis control (ask walk / split / a custom
-  percentage or explicit rates) belongs on the Market panel before
-  M12's ranking consumes the profitability function.
+- **Material cost overrides — resolved (2026-12-02, landed as M12's
+  slice 0)**: the verdict math priced buys at the hub's walked sell
+  orders, but real acquisition often differs — buy orders placed
+  below the ask and waited on, the Jita buy/sell split, or
+  corporation purchase programs (e.g. buying from capsuleers at 90%
+  of Jita sell). The Market panel now carries a **cost-basis
+  control** on both plan surfaces: ask walk (the default), the
+  hub's bid/ask split (top bid and floor ask, midpoint — a type
+  with no bid side keeps its walk), or a custom percentage of the
+  walk (90 default). It re-prices every buy side — verdict
+  comparisons, raw gaps, invention inputs — while the sell side
+  stays the lowest-ask pin; it is a **view state** on both surfaces
+  (query param, never pinned at export — the rendered plan's
+  bulk-apply form carries the viewed basis so the action flips what
+  the viewer sees). Explicit per-type rates stay deferred (the
+  open item's "or explicit rates" half). The gate before M12's
+  ranking consumption is now clear.
 
 ## M11 — Interactive chain DAG
 
@@ -2408,6 +2444,43 @@ M10's market pricing is a dependency of M14 only.
 
 *The fork-point substrate: what this corporation is actually
 positioned to build, and what it's missing.*
+
+**Pickup note (2026-12-02, decisions settled at pickup)**: the
+build order is **slice 0 — the M10 cost-basis control** (landed: ask
+walk / bid-ask split / custom percentage of the walk, a view state on
+both plan surfaces — see M10's resolved open item), then the
+capability match engine (pure, per-target lazy: per-node blueprint /
+skill / LP / facility checks → buildability class + typed gap list,
+golden values the ten chain targets' live positions), then the
+catalog-scale pass + the ranked surface (the Capability page with
+pool and market pickers, the fixed buildability grouping, the
+Fewest-gaps sort), then the per-target gap report with the
+acquisition-detail panel, then the BPO obtainment ladder with the LP
+portfolio card. The four settled decisions:
+
+- **Margin ranking consumes the profitability function through the
+  cost-basis control** (overrides first — the recorded gate honored);
+  the mockup's staged-disabled Est. margin chip retires when the
+  ranking lands, priced at the capability page's chosen basis.
+- **Invention counts as an in-pool path**: a T2/T3 blueprint with no
+  owned copy but a valid invention recipe is buildable in-pool
+  (chain_plan already overlays it); blueprint gaps cover only types
+  with neither owned blueprints nor an invention path, and invention
+  science skills count under the skills gap. The mocked pre-M8 gap
+  counts (Panther 33, Hel 35) re-derive from the live match — the
+  golden values are the live positions, not the mockup figures.
+- **Full-catalog batch from day one**: one shared catalog walk over
+  all 5,014 buildable products (the census-proven shape;
+  resolve_chain's precomputed-cyclic parameter exists for exactly
+  this), bulk blueprint/skill reads, results cached in a DB snapshot
+  refreshed on demand; the ranked table pages over it.
+- **Existence-level matching**: the match evaluates at 1 unit — a
+  gap means the pool holds no path at all (no blueprint of any kind,
+  no holder at level, no LP balance, no facility). Counts are
+  quantity-independent, so the golden values are stable; BPC-run
+  sufficiency stays plan-time. The ladder's days-saved renders per
+  selected target at a chosen count (default: the target's last plan
+  quantity, else 10).
 
 **Scope**
 

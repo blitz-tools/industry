@@ -9,10 +9,10 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
 import respx
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.esi.assets import OWNER_CORPORATION
-from app.models import Asset, MarketOrder, SyncHub
+from app.models import Asset, BuildPlanNode, MarketOrder, SyncHub
 from tests.conftest import token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     chain_db,
@@ -602,15 +602,19 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     # The tiles and their per-item forms.
     assert "Estimated sell price" in response.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in response.text
-    assert "Input cost — buy verdicts" in response.text
+    assert "Input cost (from zero) — buy verdicts" in response.text
     assert "Install cost — system index" in response.text
     assert "Estimated profit" in response.text
-    # The verdict rows: the chips render on both sides.
-    assert "— the target" in response.text
+    # The verdict table holds sourcing decisions only — the target is
+    # not one (its build economics are the readout), so it never
+    # renders as a row with a Buy chip.
+    assert '<span class="muted">— the target</span>' not in response.text
     assert 'class="stage-chip build">Build' in response.text
     assert 'class="stage-chip purchase">Buy' in response.text
-    # The raw-gap group with the floor note.
-    assert "Raw gaps — the market is the floor" in response.text
+    # The raw group with the floor note — from zero (the draft stage
+    # prices the full walked need; pool stock never credits it).
+    assert "Raw materials — the market is the floor" in response.text
+    assert '68,571,360 <span class="muted">of 68,571,360</span>' in response.text
     # The picker and the totals line.
     assert "Market: The Forge — Jita ▾" in response.text
     assert "Totals: input" in response.text
@@ -657,6 +661,93 @@ async def test_plan_page_market_panel_at_a_player_market(client, chain_db):  # n
     assert "(250,000,000.00 Ƶ per Typhoon)" in response.text
     # No history bracket for a player market's book.
     assert "30-day price history" not in response.text
+
+
+@respx.mock
+async def test_plan_page_cost_basis_control(client, chain_db):  # noqa: F811
+    """The cost-basis control (the M10 open item): the Market panel's
+    buy-side prices follow the selector — the split basis prices gaps
+    at the bid/ask midpoint, the custom percentage at a fraction of the
+    walk — while the sell side stays the lowest ask. The default page
+    renders the ask-walk chip."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=430, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=431, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.7,
+                volume_remain=500_000_000, volume_total=500_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=432, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=100.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=433, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=434, region_id=10000002, type_id=4100, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=435, region_id=10000002, type_id=4102, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=0.5,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=436, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # The Tritanium bid side: 2.0 against the 2.5 floor ask.
+            MarketOrder(
+                order_id=437, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=True, price=2.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    default = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert default.status_code == 200
+    assert "Cost basis: Ask walk ▾" in default.text
+
+    split = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "basis": "split"}
+    )
+    assert split.status_code == 200
+    assert "Cost basis: Bid/ask split ▾" in split.text
+    # The Tritanium raw gap prices at the bid/ask midpoint.
+    assert "(2.25 Ƶ each)" in split.text
+    # The sell side stays the ask pin.
+    assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
+
+    custom = await client.get(
+        "/planner/plan",
+        params={"target": 644, "qty": 10, "basis": "custom", "pct": 80},
+    )
+    assert custom.status_code == 200
+    assert "Cost basis: 80% of the ask walk ▾" in custom.text
 
 
 @respx.mock
@@ -734,6 +825,10 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     assert "Estimated sell price" in detail.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
     assert "Apply buy verdicts" in detail.text
+    # The rendered plan keeps the stock-adjusted gaps (the running
+    # estimate counts only the materialized stock's shortfall).
+    assert "Raw gaps — the market is the floor" in detail.text
+    assert '66,571,360 <span class="muted">of 68,571,360</span>' in detail.text
 
     # The bulk flip: the buy-verdict commodity (CPG, cheap on the
     # book) turns Purchase in one shot.
@@ -760,6 +855,292 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     assert restored.status_code == 200
     assert "marked Purchase" not in restored.text
     assert "Reset to Build" in restored.text
+
+
+@respx.mock
+async def test_plan_detail_cost_basis_control(client, chain_db):  # noqa: F811
+    """The rendered plan's Market panel carries the cost-basis control
+    too — a view state, never pinned at export: the detail re-prices
+    its live reads at the chosen basis, and the bulk-apply form carries
+    the viewed basis so Apply-buy-verdicts flips what the viewer sees."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=621, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=622, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.7,
+                volume_remain=500_000_000, volume_total=500_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=623, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=100.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=624, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=625, region_id=10000002, type_id=4100,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=2.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=626, region_id=10000002, type_id=4102,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=0.5, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=627, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # The Tritanium bid side: 2.0 against the 2.5 floor ask.
+            MarketOrder(
+                order_id=628, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=True, price=2.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "name": "Cost Basis Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1])
+
+    default = await client.get(f"/plans/{plan_id}")
+    assert default.status_code == 200
+    assert "Cost basis: Ask walk ▾" in default.text
+
+    split = await client.get(f"/plans/{plan_id}", params={"basis": "split"})
+    assert split.status_code == 200
+    assert "Cost basis: Bid/ask split ▾" in split.text
+    # The Tritanium raw gap prices at the bid/ask midpoint; the sell
+    # side stays the ask pin.
+    assert "(2.25 Ƶ each)" in split.text
+    assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
+    # The bulk-apply form carries the viewed basis.
+    assert 'name="basis" value="split"' in split.text
+
+    custom = await client.get(
+        f"/plans/{plan_id}", params={"basis": "custom", "pct": 80}
+    )
+    assert custom.status_code == 200
+    assert "Cost basis: 80% of the ask walk ▾" in custom.text
+    assert 'name="basis" value="custom"' in custom.text
+    assert 'name="pct" value="80"' in custom.text
+
+    # The view toggle keeps the basis (the acquisition table's
+    # show-all link rides beside it).
+    assert f'href="/plans/{plan_id}?all=1&amp;basis=split"' in split.text
+
+    # Every marking form carries the basis: verdicts, reset, the
+    # phase-bulk toggles, and the per-node chips.
+    assert split.text.count('name="basis" value="split"') >= 4
+
+    # The action preserves the viewed basis: the 303 lands back on the
+    # detail at the same basis — a reset to the ask-walk default after
+    # applying split-basis verdicts reads as the basis being ignored.
+    applied = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={
+            "apply": "verdicts", "sourcing": "purchase", "basis": "split",
+        },
+        follow_redirects=False,
+    )
+    assert applied.status_code == 303
+    assert applied.headers["location"].startswith(
+        f"/plans/{plan_id}?basis=split#phase-row-"
+    )
+
+    # A plain action (no basis fields) redirects without the param —
+    # absence-means-default keeps links honest.
+    plain = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"apply": "reset", "sourcing": "build"},
+        follow_redirects=False,
+    )
+    assert plain.status_code == 303
+    assert "?" not in plain.headers["location"]
+
+
+@respx.mock
+async def test_plan_detail_bulk_flip_skips_the_target(client, chain_db):  # noqa: F811
+    """The bulk action never marks the end product Purchase (the
+    owner's 2026-12-02 direction, the Caracal review catch): the
+    target's buy verdict is a cheaper-to-buy flag on its row, not a
+    sourcing decision the bulk apply makes — the plan is a build plan,
+    and the profit readout is build economics. An intermediate's buy
+    verdict (CPG, cheap on the book) still flips."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=641, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            # CPG cheap on the book: its verdict reads Buy.
+            MarketOrder(
+                order_id=642, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=1.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=643, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=644, region_id=10000002, type_id=4100,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=2.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=645, region_id=10000002, type_id=4102,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=0.5, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            # The Typhoon ask far below build cost: the target's own
+            # verdict reads Buy too — the flag the bulk apply must not
+            # act on.
+            MarketOrder(
+                order_id=646, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=10_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "name": "Target Skips Bulk"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1])
+
+    bulk = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"apply": "verdicts", "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    assert bulk.status_code == 303
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode)
+                .where(BuildPlanNode.plan_id == plan_id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    target = next(node for node in nodes if node.is_target)
+    cpg = next(node for node in nodes if node.type_id == 20410)
+    assert target.sourcing == "build"  # the flag, never a bulk flip
+    assert cpg.sourcing == "purchase"  # an intermediate's verdict lands
+
+
+@respx.mock
+async def test_target_cheaper_to_buy_renders_as_a_flag(client, chain_db):  # noqa: F811
+    """The Caracal review follow-up (owner, 2026-12-02): when buying the
+    finished product beats a full-market build, the fact renders as a
+    labeled flag line — with the reconciliation the panel was missing
+    (the readout counts only the stock gap; pool stock is sunk) — and
+    the verdict table carries no target row at all, so nothing reads as
+    buy-and-flip advice."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=661, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=662, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=100.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=663, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=664, region_id=10000002, type_id=4100,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=2.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=665, region_id=10000002, type_id=4102,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=0.5, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            # The Typhoon ask far below build cost: buying the finished
+            # product beats a full-market build.
+            MarketOrder(
+                order_id=666, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=10_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert page.status_code == 200
+    # The flag line: labeled, reconciled, never a verdict chip.
+    assert "Cheaper to buy than build — the finished Typhoon" in page.text
+    assert "builds from zero" in page.text
+    # The verdict table carries no target row.
+    assert '<span class="muted">— the target</span>' not in page.text
 
 
 @respx.mock

@@ -68,7 +68,7 @@ from ..invention import (
     effective_probability,
     invented_blueprint,
 )
-from ..markets import hub_label, market_state
+from ..markets import cost_basis_label, hub_label, market_state, parse_cost_basis
 from ..models import Character, UniverseCorporation, UniverseLocation
 from ..planner import (
     ChainPlan,
@@ -728,6 +728,7 @@ async def planner_plan_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
+    cost_basis = parse_cost_basis(request.query_params)
     _market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
@@ -887,12 +888,13 @@ async def planner_plan_page(
         plan.t1_inputs,
         plan.t1_input_types,
     )
-    economics = await chain_plan_economics(db, plan, market_chosen)
+    economics = await chain_plan_economics(db, plan, market_chosen, basis=cost_basis)
     market_panel = (
         market_panel_view(
             plan.chain,
             economics,
             {view["phase"].phase: view["name"] for view in views},
+            from_zero=True,
         )
         if economics is not None
         else None
@@ -925,6 +927,8 @@ async def planner_plan_page(
                 hub_label(market_chosen) if market_chosen else None
             ),
             "market_default_id": market_default.id if market_default else "",
+            "cost_basis": cost_basis,
+            "cost_basis_label": cost_basis_label(cost_basis),
             "show_all": show_all,
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,
