@@ -8,7 +8,18 @@ slot ceilings.
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from sqlalchemy import String, and_, bindparam, cast, func, literal, select, text
+from sqlalchemy import (
+    String,
+    and_,
+    bindparam,
+    cast,
+    false,
+    func,
+    literal,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -1027,6 +1038,60 @@ async def owned_blueprints_for_types(
             )
         )
     return grouped
+
+
+async def usable_blueprint_types(
+    db: AsyncSession,
+    blueprint_type_ids: list[int],
+    *,
+    corporation_id: int | None = None,
+    participant_ids: list[int] | None = None,
+) -> set[int]:
+    """The existence-level blueprint overlay (M12 capability): which of
+    these blueprint types the pool holds a usable path for — an original
+    (runs −1/null) or a copy with at least one remaining run; a spent
+    0-run copy is not a path. Owner scope: with `corporation_id` and/or
+    `participant_ids` given, only those owners' rows count (the
+    capability match is pool-relative — an out-of-pool owner's blueprint
+    is not a path); both None reads the whole synced pool, the
+    owned_blueprints_for_types convention. Whether the pool's runs cover
+    a target count is plan-time, never this read's question."""
+    if not blueprint_type_ids:
+        return set()
+    conditions = [
+        Blueprint.type_id.in_(blueprint_type_ids),
+        or_(
+            Blueprint.runs.is_(None),
+            Blueprint.runs == -1,
+            Blueprint.runs >= 1,
+        ),
+    ]
+    if corporation_id is not None or participant_ids is not None:
+        scope = []
+        if corporation_id is not None:
+            scope.append(
+                and_(
+                    Blueprint.owner_type == OWNER_CORPORATION,
+                    Blueprint.owner_id == corporation_id,
+                )
+            )
+        if participant_ids:
+            scope.append(
+                and_(
+                    Blueprint.owner_type == OWNER_CHARACTER,
+                    Blueprint.owner_id.in_(participant_ids),
+                )
+            )
+        # An explicitly-empty scope (no main corporation, no roster)
+        # holds nothing — it must not degrade to the unscoped read.
+        conditions.append(or_(*scope) if scope else false())
+    return set(
+        (
+            await db.execute(
+                select(Blueprint.type_id).where(and_(*conditions))
+            )
+        ).scalars()
+    )
 
 
 # ---------------------------------------------------------------------------
