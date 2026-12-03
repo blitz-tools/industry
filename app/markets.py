@@ -578,16 +578,22 @@ async def hub_bid_prices(
 
 
 # The buy-side pricing bases the Market panel's control selects among:
-# the walked ask (the default), the hub's bid/ask split, or a custom
+# the walked ask (the default), the hub's bid/ask split, a custom
 # percentage of the walk (corporation purchase programs — "we buy from
-# capsuleers at 90% of Jita sell"). Explicit per-type rates stay the
+# capsuleers at 90% of Jita sell"), or a FILED BUY ORDER — the top bid
+# plus the margin it takes to head the queue, capped at the floor ask
+# (owner direction 2026-12-02). Explicit per-type rates stay the
 # deferred half of the open item's wording.
 BASIS_ASK = "ask"
 BASIS_SPLIT = "split"
 BASIS_CUSTOM = "custom"
+BASIS_BID = "bid"
 
 # The custom percentage's default — the owner's corp-purchase example.
 BASIS_PERCENT_DEFAULT = 90.0
+
+# The buy-order margin's default — the outbid-to-fill headroom.
+BID_MARGIN_DEFAULT = 5.0
 
 
 @dataclass(frozen=True)
@@ -603,15 +609,16 @@ class CostBasis:
 def parse_cost_basis(params) -> CostBasis:
     """`basis`/`pct` query or form semantics: absent or an unknown value
     means the ask walk (a stale link re-resolves, never errors — the
-    market_state rule); `custom` reads `pct` with the 90 default, and
-    an out-of-range or unparseable percentage resets to that default —
-    never a guessed basis."""
+    market_state rule); `custom` reads `pct` as a percentage of the
+    walk (90 default) and `bid` as the margin over the top bid (5
+    default), and an out-of-range or unparseable value resets to the
+    mode's default — never a guessed basis."""
     mode = str(params.get("basis", "") or "").strip()
     if mode == BASIS_SPLIT:
         return CostBasis(mode=BASIS_SPLIT)
-    if mode != BASIS_CUSTOM:
+    if mode not in (BASIS_CUSTOM, BASIS_BID):
         return CostBasis(mode=BASIS_ASK)
-    percent = BASIS_PERCENT_DEFAULT
+    percent = BASIS_PERCENT_DEFAULT if mode == BASIS_CUSTOM else BID_MARGIN_DEFAULT
     raw = str(params.get("pct", "") or "").strip()
     if raw:
         try:
@@ -620,7 +627,7 @@ def parse_cost_basis(params) -> CostBasis:
             value = None
         if value is not None and 0 < value <= 100:
             percent = value
-    return CostBasis(mode=BASIS_CUSTOM, percent=percent)
+    return CostBasis(mode=mode, percent=percent)
 
 
 def cost_basis_label(basis: CostBasis) -> str:
@@ -629,6 +636,11 @@ def cost_basis_label(basis: CostBasis) -> str:
         return "Bid/ask split"
     if basis.mode == BASIS_CUSTOM:
         return f"{(basis.percent or BASIS_PERCENT_DEFAULT):g}% of the ask walk"
+    if basis.mode == BASIS_BID:
+        return (
+            f"Buy order (+{(basis.percent or BID_MARGIN_DEFAULT):g}%"
+            " over the top bid)"
+        )
     return "Ask walk"
 
 
@@ -640,9 +652,9 @@ def cost_basis_pairs(basis: CostBasis) -> list[tuple[str, str]]:
     acted from is the panel they land on."""
     if basis.mode == BASIS_SPLIT:
         return [("basis", BASIS_SPLIT)]
-    if basis.mode == BASIS_CUSTOM:
+    if basis.mode in (BASIS_CUSTOM, BASIS_BID):
         return [
-            ("basis", BASIS_CUSTOM),
+            ("basis", basis.mode),
             ("pct", f"{(basis.percent or BASIS_PERCENT_DEFAULT):g}"),
         ]
     return []
@@ -657,10 +669,13 @@ def apply_cost_basis(
 ) -> dict[int, BuyQuote]:
     """Re-price walked buy quotes at a cost basis (pure): `ask` passes
     through; `custom` scales each walked unit by the percentage;
-    `split` prices at the midpoint of the hub's top bid and floor ask —
-    a type with no bid side keeps its walk (nothing to split against),
-    and a type with no quote stays absent (the degrade convention).
-    Totals re-derive from the new unit over the walked volume."""
+    `split` prices at the midpoint of the hub's top bid and floor ask;
+    `bid` prices a FILED BUY ORDER — the top bid plus the margin, the
+    rate that heads the queue, capped at the floor ask (never above
+    instant fill). A type with no bid side keeps its walk (nothing to
+    outbid or split against), and a type with no quote stays absent
+    (the degrade convention). Totals re-derive from the new unit over
+    the walked volume."""
     if basis.mode == BASIS_ASK:
         return quotes
     adjusted: dict[int, BuyQuote] = {}
@@ -668,13 +683,17 @@ def apply_cost_basis(
         unit = quote.unit_price
         if basis.mode == BASIS_CUSTOM:
             unit = unit * (basis.percent or BASIS_PERCENT_DEFAULT) / 100
-        elif (
-            asks is not None
-            and bids is not None
-            and type_id in asks
-            and type_id in bids
-        ):
-            unit = (bids[type_id] + asks[type_id]) / 2
+        elif bids is not None and type_id in bids:
+            if basis.mode == BASIS_SPLIT:
+                if asks is not None and type_id in asks:
+                    unit = (bids[type_id] + asks[type_id]) / 2
+                # a bid with no ask side: the walk stands
+            else:  # the filed buy order
+                unit = bids[type_id] * (
+                    1 + (basis.percent or BID_MARGIN_DEFAULT) / 100
+                )
+                if asks is not None and type_id in asks:
+                    unit = min(unit, asks[type_id])
         adjusted[type_id] = BuyQuote(
             unit_price=unit,
             total=unit * quote.covered_volume,

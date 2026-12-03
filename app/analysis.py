@@ -40,7 +40,9 @@ Pins (decisions of record — MILESTONES.md M10, settled at pickup
   acquired raws (the walk treats them as terminal).
 - The COST BASIS (the M10 open item) re-prices every buy side —
   verdict comparisons, raw gaps, invention inputs — at the hub's
-  bid/ask split or a custom percentage of the walk; the sell side
+  bid/ask split, a custom percentage of the walk, or a filed buy
+  order (the top bid plus the margin it takes to head the queue,
+  capped at the floor ask); the sell side
   stays the lowest-ask pin regardless. A view state on both plan
   surfaces, never pinned at export.
 
@@ -415,10 +417,10 @@ async def economics_at_hub(
             db, hub.region_id, target_type_id
         )
     if basis is not None and basis.mode != "ask":
-        # The split needs the hub's bid and floor-ask sides over every
-        # priced type, not just the target; the custom percentage is a
-        # pure rescale of the walk.
-        if basis.mode == "split":
+        # The split and the filed-buy-order bases need the hub's bid
+        # and floor-ask sides over every priced type, not just the
+        # target; the custom percentage is a pure rescale of the walk.
+        if basis.mode in ("split", "bid"):
             if hub.kind == "structure":
                 bids = await hub_bid_prices(
                     db, None, list(demands), location_id=hub.location_id

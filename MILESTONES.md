@@ -2413,8 +2413,12 @@ catalog-scale lazy resolution stays M12's slice).
   of Jita sell). The Market panel now carries a **cost-basis
   control** on both plan surfaces: ask walk (the default), the
   hub's bid/ask split (top bid and floor ask, midpoint — a type
-  with no bid side keeps its walk), or a custom percentage of the
-  walk (90 default). It re-prices every buy side — verdict
+  with no bid side keeps its walk), a custom percentage of the
+  walk (90 default), or a **filed buy order** (owner addition
+  2026-12-02: the top bid plus the margin it takes to head the
+  queue — the rate a placed buy order needs to fill, 5% default —
+  capped at the floor ask so a filed order never prices above
+  instant fill). It re-prices every buy side — verdict
   comparisons, raw gaps, invention inputs — while the sell side
   stays the lowest-ask pin; it is a **view state** on both surfaces
   (query param, never pinned at export — the rendered plan's
@@ -2700,7 +2704,8 @@ tagged expense; a recorded sale shows the realized return.
 
 ## Later tracks (from TODO, not re-planned here)
 
-- **Reprocessing & acquisition efficiency** (noted 2026-11-16):
+- **Reprocessing & acquisition efficiency** (noted 2026-11-16;
+  direction extended 2026-12-02):
   extends M5's raw-material acquisition table from "what to obtain"
   into "how much ore/ice to process for it" — yield math for
   reprocessing compressed veldspar et al. from character skills,
@@ -2708,7 +2713,19 @@ tagged expense; a recorded sale shows the realized return.
   bonus, security status). Deliberately out of the chain planner,
   which stops at the raw material input; this is a standalone
   calculator against the acquisition table. Natural pairing with
-  M13's skill recommendations (Reprocessing skill family).
+  M13's skill recommendations (Reprocessing skill family). **The
+  2026-12-02 extension (owner, from the cost-basis review): an ORE
+  PURCHASE CALCULATOR** — buy compressed ore at market, refine with
+  the roster's skills, and source the minerals that way instead of
+  mineral buy orders, "which should give better overhead values."
+  Reference code exists — **a tool at triff.tools to review before
+  building** (the owner's prior ore calculator; review its code at
+  pickup). Integration point now concrete: the Market panel's
+  cost-basis control is where an ore-refine basis would slot —
+  mineral terminators priced at the cheaper of the market basis and
+  the compressed-ore path (ore cost ÷ character yield), feeding the
+  from-zero readout and M12's ranking the same way the other bases
+  do.
 - **Platform / administration**: local user accounts, admin menu,
   observability. Becomes a prerequisite once more than one human uses
   the app (and a hard one for M14's bidding). The sync-observability

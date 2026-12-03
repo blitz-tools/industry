@@ -550,17 +550,20 @@ if (!window.initPlannerPageWired) {
     swapMain(window.location.pathname + (query ? "?" + query : ""), true, true);
   });
 
-  // The cost-basis control's percentage apply (the Market panel, both
-  // plan pages): typing a percentage and applying serializes
-  // basis=custom&pct=N — the plain Custom option alone lands at the
-  // server's 90 default.
+  // The cost-basis control's percentage applies (the Market panel,
+  // both plan pages): each input row serializes its mode with its
+  // value — basis=custom&pct=N for the ask-walk percentage,
+  // basis=bid&pct=N for the buy-order margin. The plain options alone
+  // land at the server's defaults (90 / 5).
   document.addEventListener("click", (event) => {
-    const apply = event.target.closest(".basis-pct-apply");
+    const apply = event.target.closest(".basis-apply");
     if (!apply) return;
     const drop = apply.closest(".drop-select");
-    const input = drop ? drop.querySelector(".basis-pct") : null;
+    const input = drop
+      ? drop.querySelector(apply.dataset.input || ".basis-pct")
+      : null;
     const next = new URLSearchParams(window.location.search);
-    next.set("basis", "custom");
+    next.set("basis", apply.dataset.basis || "custom");
     const value = parseFloat(input ? input.value : NaN);
     if (!Number.isNaN(value) && value > 0 && value <= 100) {
       next.set("pct", String(value));
