@@ -888,8 +888,11 @@ class CapabilitySnapshot(Base, TimestampMixin):
     never incrementally updated. The match rows hang off it and are
     replaced wholesale together with it. `pool_key` is the canonical
     pool composition (the main's corporation plus the sorted
-    participant character ids), so each pool keeps its own snapshot
-    and switching pools reads (or computes) that pool's."""
+    participant character ids) PLUS the margin pricing identity (the
+    hub row id and the cost-basis slug — the M12 margin slice's
+    compute-site decision: market and basis are view state that
+    selects the key, so each combination keeps its own snapshot and
+    margins always ride the match they were priced with)."""
 
     __tablename__ = "capability_snapshots"
 
@@ -903,6 +906,12 @@ class CapabilitySnapshot(Base, TimestampMixin):
     # {"producible": n, "partial": n, "blocked": n} — the footer's
     # counts, read without walking the rows.
     class_counts_json: Mapped[str] = mapped_column(Text, nullable=False)
+    # The margins' pricing identity: the hub row the book was read at
+    # (None = no market chosen — margins all None, the match stands)
+    # and the cost basis as JSON ({"mode": ...} — what the margins were
+    # computed at, for the page's freshness story).
+    market_id: Mapped[int | None] = mapped_column()
+    basis_json: Mapped[str] = mapped_column(Text, nullable=True)
 
 
 class CapabilityMatchRow(Base, TimestampMixin):
@@ -943,4 +952,20 @@ class CapabilityMatchRow(Base, TimestampMixin):
     facility_gaps: Mapped[int] = mapped_column(nullable=False)
     total_gaps: Mapped[int] = mapped_column(nullable=False)
     gap_json: Mapped[str] = mapped_column(Text, nullable=False)
+    # The margin slice (M12): the percent return on one run of the
+    # target's blueprint at the snapshot's market + basis — None with
+    # `margin_unpriced` counting the unpriceable components whenever a
+    # side degrades (the install-cost convention; never a guessed
+    # number). `margin_output` is the run's output count (the target's
+    # products per run — materialized like target_name, an as-of value).
+    # `margin_stub` marks a sell-side-only margin: the mirror
+    # publishes no real bill for the target's blueprint (an empty or
+    # ≤2-unit placeholder list — CCP's 1× Tritanium stub on
+    # special-edition/event hulls), so the run prices the sell side
+    # alone; rendered distinctly, never as a buildable return.
+    margin_percent: Mapped[float | None] = mapped_column(nullable=True)
+    margin_unpriced: Mapped[int] = mapped_column(nullable=False, default=0)
+    margin_output: Mapped[int | None] = mapped_column(nullable=True)
+    margin_stub: Mapped[bool] = mapped_column(Boolean, nullable=False,
+                                              default=False)
 

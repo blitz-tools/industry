@@ -440,6 +440,42 @@ class BuyQuote:
     short: bool
 
 
+def walk_buy_quotes(
+    book: dict[int, list[tuple[float, int]]],
+    demands: dict[int, int],
+) -> dict[int, BuyQuote]:
+    """The volume-weighted walk over an in-memory book — hub_buy_quotes'
+    pure core, shared with the catalog-scale margin batch (app/margins.py)
+    so both surfaces walk identically. `book` keys each type's sell rows
+    as (price, volume) lists in ascending price order (volume-0 rows
+    already dropped); types with no list key nothing — the consumer
+    degrades, never guesses."""
+    quotes: dict[int, BuyQuote] = {}
+    for type_id, need in demands.items():
+        rows = book.get(type_id)
+        if not rows:
+            continue
+        taken = 0
+        spend = 0.0
+        for price, volume in rows:
+            if taken >= need:
+                break
+            take = min(volume, need - taken)
+            spend += price * take
+            taken += take
+        short = taken < need
+        if short:  # weight the whole book — the need exceeds its depth
+            taken = sum(volume for _price, volume in rows)
+            spend = sum(price * volume for price, volume in rows)
+        quotes[type_id] = BuyQuote(
+            unit_price=spend / taken if taken else 0.0,
+            total=spend,
+            covered_volume=taken,
+            short=short,
+        )
+    return quotes
+
+
 async def hub_buy_quotes(
     db: AsyncSession,
     region_id: int | None,
@@ -477,30 +513,7 @@ async def hub_buy_quotes(
     for type_id, price, volume in rows:
         if volume:
             book_by_type.setdefault(type_id, []).append((price, volume))
-    quotes: dict[int, BuyQuote] = {}
-    for type_id, need in demands.items():
-        book = book_by_type.get(type_id)
-        if not book:
-            continue
-        taken = 0
-        spend = 0.0
-        for price, volume in book:
-            if taken >= need:
-                break
-            take = min(volume, need - taken)
-            spend += price * take
-            taken += take
-        short = taken < need
-        if short:  # weight the whole book — the need exceeds its depth
-            taken = sum(volume for _price, volume in book)
-            spend = sum(price * volume for price, volume in book)
-        quotes[type_id] = BuyQuote(
-            unit_price=spend / taken if taken else 0.0,
-            total=spend,
-            covered_volume=taken,
-            short=short,
-        )
-    return quotes
+    return walk_buy_quotes(book_by_type, demands)
 
 
 async def hub_ask_prices(
@@ -572,6 +585,55 @@ async def hub_bid_prices(
         )
     ).all()
     return {type_id: price for type_id, price in rows}
+
+
+async def hub_order_book(
+    db: AsyncSession,
+    region_id: int | None,
+    *,
+    location_id: int | None = None,
+) -> tuple[dict[int, list[tuple[float, int]]], dict[int, float], dict[int, float]]:
+    """The hub's whole order book in one read, shaped for the
+    catalog-scale margin batch (app/margins.py): per-type sell rows as
+    (price, volume) lists in ascending price order (the walk's input —
+    volume-0 rows dropped), the floor ask per type (the sell side's
+    lowest order, hub_ask_prices' equal), and the top bid per type
+    (hub_bid_prices' equal — the split and filed-buy-order bases). A
+    region hub reads its region's rows; a player market its location's
+    book. Region-keyed rows at other locations never leak in, and the
+    batch never re-reads the book per chain — every quote walks these
+    lists in memory, so a margin and a plan panel price identically."""
+    if region_id is not None:
+        where = MarketOrder.region_id == region_id
+    else:
+        where = MarketOrder.region_id.is_(None) & (
+            MarketOrder.location_id == (location_id or 0)
+        )
+    rows = (
+        await db.execute(
+            select(
+                MarketOrder.type_id,
+                MarketOrder.is_buy_order,
+                MarketOrder.price,
+                MarketOrder.volume_remain,
+            ).where(where).order_by(MarketOrder.type_id, MarketOrder.price)
+        )
+    ).all()
+    sells: dict[int, list[tuple[float, int]]] = {}
+    asks: dict[int, float] = {}
+    bids: dict[int, float] = {}
+    for type_id, is_buy, price, volume in rows:
+        if is_buy:
+            if type_id not in bids or price > bids[type_id]:
+                bids[type_id] = price
+            continue
+        # The floor ask spans every sell row (hub_ask_prices' min),
+        # while the walk's lists drop volume-0 rows — parity with both.
+        if type_id not in asks or price < asks[type_id]:
+            asks[type_id] = price
+        if volume:
+            sells.setdefault(type_id, []).append((price, volume))
+    return sells, asks, bids
 
 
 # --- The cost-basis control (the M10 open item, landed as M12 slice 0) -----------
@@ -658,6 +720,19 @@ def cost_basis_pairs(basis: CostBasis) -> list[tuple[str, str]]:
             ("pct", f"{(basis.percent or BASIS_PERCENT_DEFAULT):g}"),
         ]
     return []
+
+
+def basis_slug(basis: CostBasis) -> str:
+    """The basis's compact key form — the capability snapshot's margin
+    pricing identity beside the market id: `ask` (the default),
+    `split`, or `custom:90` / `bid:5` carrying the percentage. Two
+    views at the same slug price identically; parse_cost_basis's
+    absence-means-default rule keeps the ask slug the common one."""
+    if basis.mode == BASIS_ASK:
+        return BASIS_ASK
+    if basis.mode == BASIS_SPLIT:
+        return BASIS_SPLIT
+    return f"{basis.mode}:{(basis.percent or 0):g}"
 
 
 def apply_cost_basis(

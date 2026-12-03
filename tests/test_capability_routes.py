@@ -285,9 +285,12 @@ async def test_report_producible_target_renders_held_skills(client, planner_db):
     assert "held: Test Pilot (level 3)" in response.text
     assert "Skills — 2 required" in response.text
     assert "Blueprints — " not in response.text
-    # The skill rows carry the staged fork chips.
-    assert "Train" in response.text and "M13" in response.text
-    assert "Farm" in response.text and "M14" in response.text
+    # The skill rows carry the staged fork chips — disabled with a
+    # not-yet-implemented hover note, no milestone badges (the
+    # 2026-12-03 review direction).
+    assert "Train" in response.text and "Farm" in response.text
+    assert "Not yet implemented" in response.text
+    assert ">M13<" not in response.text and ">M14<" not in response.text
     # The report links from EVERY row (the 2026-12-03 direction): the
     # BPO ladder is an efficiency surface for producible targets too.
     ranked = await client.get("/capability")
@@ -709,3 +712,342 @@ async def test_report_renders_invention_tree(client, planner_db):  # noqa: F811
     assert "per expected run" in response.text
     # Base values stated on the line.
     assert "base values" in response.text
+
+
+# --- The pager's decade jumps (M12 slice 5's final direction) --------------------
+
+
+def test_pager_window_decade_jumps():
+    """The numbered pager's jump ladder (owner direction 2026-12-03):
+    every 10th page of the half the viewer is in — the first half's
+    decades up to the middle (50 of 100), the back half's once the
+    middle is reached — beside the current page's fine steps, so any
+    page sits within five steps of a chip and the middle jump swaps in
+    the back half's ladder rather than re-showing the front's."""
+    from app.routes.capability import _pager_window
+
+    # The front: every 10th page up to 50, anchored by first and last.
+    assert _pager_window(1, 100) == [
+        1, 2, 3, "…", 10, "…", 20, "…", 30, "…", 40, "…", 50, "…", 100,
+    ]
+    # Mid-front: the fine steps stay around the current page with the
+    # decade chips flanking it on either side.
+    assert _pager_window(23, 100) == [
+        1, "…", 10, "…", 20, 21, 22, 23, 24, 25,
+        "…", 30, "…", 40, "…", 50, "…", 100,
+    ]
+    # Reaching the middle swaps in the BACK half's ladder.
+    assert _pager_window(50, 100) == [
+        1, "…", 48, 49, 50, 51, 52, "…", 60, "…", 70, "…", 80, "…", 90,
+        "…", 100,
+    ]
+    assert _pager_window(73, 100) == [
+        1, "…", 60, "…", 70, 71, 72, 73, 74, 75, "…", 80, "…", 90, "…", 100,
+    ]
+    # Short tables list every page, no ladder.
+    assert _pager_window(1, 9) == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    # Very long tables widen the decade step (10 → 20 → 40) rather
+    # than the chip count.
+    assert _pager_window(1, 500) == [
+        1, 2, 3, "…", 10, "…", 50, "…", 90, "…", 130, "…", 170, "…", 210,
+        "…", 250, "…", 500,
+    ]
+
+
+# --- The margin slice (M12 slice 5) ---------------------------------------------
+
+
+async def _seed_margin_products(db, specs):
+    """Pad products with real material bills and books, for the margin
+    sort: each spec is (product id, 'Name', trit per run, ask or None,
+    bid or None) — a one-node manufacturing chain off Tritanium with a
+    Forge ask, so margins compute and differ."""
+    from datetime import datetime
+
+    from app.models import MarketOrder
+
+    for type_id, name, trit_qty, ask, bid in specs:
+        bp_id = 50000 + type_id
+        await db.execute(text(
+            f"INSERT INTO sde_invTypes (typeID, typeName, volume,"
+            f" packagedVolume, groupID, published) VALUES"
+            f" ({type_id}, '{name}', 1.0, 1.0, 26, 1)"
+        ))
+        await db.execute(text(
+            f"INSERT INTO sde_industryBlueprints VALUES ({bp_id}, 10)"
+        ))
+        await db.execute(text(
+            f"INSERT INTO sde_industryActivity VALUES ({bp_id}, 1, 600)"
+        ))
+        await db.execute(text(
+            f"INSERT INTO sde_industryActivityProducts VALUES"
+            f" ({bp_id}, 1, {type_id}, 1)"
+        ))
+        if trit_qty:
+            await db.execute(text(
+                f"INSERT INTO sde_industryActivityMaterials VALUES"
+                f" ({bp_id}, 1, 34, {trit_qty})"
+            ))
+        orders = []
+        if ask is not None:
+            orders.append(
+                MarketOrder(order_id=60000 + type_id, type_id=type_id,
+                            is_buy_order=False, price=ask, volume_total=10,
+                            volume_remain=10, min_volume=1, range="region",
+                            location_id=60003760, region_id=10000002,
+                            duration=90, issued=datetime(2026, 12, 1))
+            )
+        if bid is not None:
+            orders.append(
+                MarketOrder(order_id=60001 + type_id, type_id=type_id,
+                            is_buy_order=True, price=bid, volume_total=10,
+                            volume_remain=10, min_volume=1, range="region",
+                            location_id=60003760, region_id=10000002,
+                            duration=90, issued=datetime(2026, 12, 1))
+            )
+        db.add_all(orders)
+    await db.commit()
+
+
+def _trit_book(db, price=2.5, order_id=61000):
+    """A deep Forge Tritanium book (the pads' only input)."""
+    from datetime import datetime
+
+    from app.models import MarketOrder
+
+    db.add(
+        MarketOrder(order_id=order_id, type_id=34, is_buy_order=False,
+                    price=price, volume_total=1_000_000_000,
+                    volume_remain=1_000_000_000, min_volume=1,
+                    range="region", location_id=60003760,
+                    region_id=10000002, duration=90,
+                    issued=datetime(2026, 12, 1))
+    )
+
+
+@respx.mock
+async def test_margin_sort_ranks_within_groups(client, planner_db):  # noqa: F811 (fixture)
+    """The Est. margin chip's retirement: both sorts are live links,
+    the staged-disabled badge and the 'not yet present' placeholders
+    are gone, the column carries real margins with the per-run output
+    count where the target's ppr exceeds 1, and the margin sort orders
+    within the buildability group by margin descending with unpriced
+    rows last (the degrade convention)."""
+    await _login(client)
+    _trit_book(planner_db)
+    # Three partial pads: a healthy margin, a negative one, and an
+    # unpriceable one (no ask — never a guessed number).
+    await _seed_margin_products(
+        planner_db,
+        [
+            (31001, "Pad Margin High", 100, 1_000.0, None),
+            (31002, "Pad Margin Low", 400, 1_000.0, None),
+            (31003, "Pad Margin None", 100, None, None),
+        ],
+    )
+    # A special-edition shape: no bill at all, a real ask — the
+    # sell-side-only stub (owner review 2026-12-03).
+    await _seed_margin_products(
+        planner_db, [(31004, "Pad Event Hull", None, 1_000_000.0, None)]
+    )
+    await planner_db.commit()
+
+    response = await client.get("/capability")
+    assert response.status_code == 200
+    # The staged-disabled treatment retired: both chips render as
+    # controls, no placeholder badges anywhere.
+    assert "not yet present" not in response.text
+    assert "Fewest gaps" in response.text
+    assert 'href="/capability?sort=margin"' in response.text
+    # The market picker beside the pool picker (The Forge enabled).
+    assert "The Forge — Jita" in response.text
+
+    response = await client.get("/capability?sort=margin")
+    assert response.status_code == 200
+    # Est. margin selected; Fewest gaps the link back.
+    assert '<a class="chip-button" href="/capability">Fewest gaps</a>' in (
+        response.text
+    )
+    assert "<span class=\"chip-button selected\">Est. margin</span>" in (
+        response.text
+    )
+    # The within-group order (the 2026-12-03 demotion call): real
+    # margins first — high, then the negative — then the sell-side-only
+    # stub below every real margin, the unpriced row last.
+    high = response.text.index("Pad Margin High")
+    low = response.text.index("Pad Margin Low")
+    stub = response.text.index("Pad Event Hull")
+    none = response.text.index("Pad Margin None")
+    assert high < low < stub < none
+    assert "+7" in response.text[high:high + 400]  # ~+74.x%
+    assert "-" in response.text[low:low + 400]  # negative
+    # The stub renders distinctly with its why, and the legend names it.
+    assert 'class="margin-stub"' in response.text[stub:stub + 500]
+    assert "sell-side only" in response.text[stub:stub + 500]
+    assert "rank below every real margin" in response.text
+    # A real-bill row never carries the stub class.
+    assert 'class="margin-stub"' not in response.text[high:high + 500]
+
+
+@respx.mock
+async def test_margin_output_count_renders_for_multi_ppr(client, planner_db):  # noqa: F811 (fixture)
+    """A target whose blueprint produces several units per run carries
+    its output count beside the margin — one run of the target's
+    blueprint, the count explicit (the settled pricing basis)."""
+    from datetime import datetime
+
+    from app.models import MarketOrder
+
+    await _login(client)
+    _trit_book(planner_db)
+    # The pad's blueprint produces 3 per run.
+    await planner_db.execute(text(
+        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
+        " packagedVolume, groupID, published) VALUES"
+        " (31011, 'Pad Triple', 1.0, 1.0, 26, 1)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryBlueprints VALUES (51000, 10)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivity VALUES (51000, 1, 600)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivityProducts VALUES (51000, 1, 31011, 3)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivityMaterials VALUES (51000, 1, 34, 100)"
+    ))
+    planner_db.add(
+        MarketOrder(order_id=62000, type_id=31011, is_buy_order=False,
+                    price=1_000.0, volume_total=10, volume_remain=10,
+                    min_volume=1, range="region", location_id=60003760,
+                    region_id=10000002, duration=90,
+                    issued=datetime(2026, 12, 1))
+    )
+    await planner_db.commit()
+
+    response = await client.get("/capability?sort=margin")
+    row = response.text.index("Pad Triple")
+    window = response.text[row:row + 500]
+    assert "%" in window
+    assert "3/run" in window
+
+
+@respx.mock
+async def test_snapshot_rekeys_per_market_and_basis(client, planner_db):  # noqa: F811 (fixture)
+    """The compute-site decision: the snapshot keys on pool + market +
+    basis — a basis change computes (and keeps) its own snapshot, and
+    the two views carry different margins (the split basis re-prices
+    the buy side against the bid)."""
+    from sqlalchemy import select
+
+    from app.models import CapabilityMatchRow, CapabilitySnapshot
+
+    await _login(client)
+    _trit_book(planner_db)
+    # A Tritanium bid: the split basis prices the input at the
+    # bid/ask midpoint, cheaper than the ask walk.
+    from datetime import datetime
+
+    from app.models import MarketOrder
+
+    planner_db.add(
+        MarketOrder(order_id=63000, type_id=34, is_buy_order=True,
+                    price=2.0, volume_total=1_000_000_000,
+                    volume_remain=1_000_000_000, min_volume=1,
+                    range="region", location_id=60003760,
+                    region_id=10000002, duration=90,
+                    issued=datetime(2026, 12, 1))
+    )
+    await _seed_margin_products(
+        planner_db, [(31021, "Pad Rekey", 100, 1_000.0, None)]
+    )
+    await planner_db.commit()
+
+    first = await client.get("/capability")
+    assert first.status_code == 200
+    second = await client.get("/capability?basis=split")
+    assert second.status_code == 200
+
+    snapshots = (
+        (
+            await planner_db.execute(
+                select(CapabilitySnapshot).order_by(CapabilitySnapshot.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(snapshots) == 2
+    assert snapshots[0].pool_key != snapshots[1].pool_key
+    assert "basis:split" in snapshots[1].pool_key
+    assert snapshots[0].market_id == snapshots[1].market_id  # The Forge
+
+    margins = {}
+    for snapshot in snapshots:
+        row = (
+            (
+                await planner_db.execute(
+                    select(CapabilityMatchRow).where(
+                        CapabilityMatchRow.snapshot_id == snapshot.id,
+                        CapabilityMatchRow.target_name == "Pad Rekey",
+                    )
+                )
+            )
+            .scalars()
+            .one()
+        )
+        margins[snapshot.id] = row.margin_percent
+    ask_margin = margins[snapshots[0].id]
+    split_margin = margins[snapshots[1].id]
+    ask_margin = margins[snapshots[0].id]
+    split_margin = margins[snapshots[1].id]
+    assert ask_margin is not None and split_margin is not None
+    assert split_margin > ask_margin  # cheaper inputs at the split
+
+    # The ask view reads its own cached snapshot (no third compute).
+    again = await client.get("/capability")
+    assert again.status_code == 200
+    count = len(
+        (
+            await planner_db.execute(select(CapabilitySnapshot.id))
+        )
+        .scalars()
+        .all()
+    )
+    assert count == 2
+
+
+@respx.mock
+async def test_refresh_carries_the_view_state(client, planner_db):  # noqa: F811 (fixture)
+    """The refresh POST re-runs the match AND margins at the viewed
+    market and basis, and the redirect restores the exact view."""
+    await _login(client)
+    _trit_book(planner_db)
+    await _seed_margin_products(
+        planner_db, [(31031, "Pad Refresh", 100, 1_000.0, None)]
+    )
+    await planner_db.commit()
+    await client.get("/capability?basis=split&sort=margin")
+
+    response = await client.post(
+        "/capability/refresh?basis=split&sort=margin",
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "basis=split" in response.headers["location"]
+    assert "sort=margin" in response.headers["location"]
+
+
+@respx.mock
+async def test_custom_basis_input_renders(client, planner_db):  # noqa: F811 (fixture)
+    """The custom and filed-order bases carry their percentage input —
+    the plan surfaces' basis control shape, on the ranked page."""
+    await _login(client)
+    response = await client.get("/capability?basis=custom")
+    assert response.status_code == 200
+    assert 'name="pct"' in response.text
+    response = await client.get("/capability?basis=bid")
+    assert response.status_code == 200
+    assert 'name="pct"' in response.text

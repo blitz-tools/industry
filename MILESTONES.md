@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine, slice 2 — the catalog-scale pass + the ranked Capability surface, slice 3 — the per-target gap report with the acquisition-detail panel — all landed 2026-12-02, and slice 4 — the BPO obtainment ladder with the LP portfolio card — landed 2026-12-03, see the M12 section; next: the margin slice). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine, slice 2 — the catalog-scale pass + the ranked Capability surface, slice 3 — the per-target gap report with the acquisition-detail panel — all landed 2026-12-02, and slice 4 — the BPO obtainment ladder with the LP portfolio card — landed 2026-12-03; slice 5 — the Est. margin ranking with the market + cost-basis pickers — built 2026-12-03 on the m12-slice5-margin-ranking branch awaiting owner review, see the M12 section). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M12 is underway** (picked up 2026-12-02 — the four
@@ -84,9 +84,11 @@ surface, landed 2026-12-02; slice 3, the per-target gap report with
 the acquisition-detail panel, landed 2026-12-02 with its review round;
 slice 4, the BPO obtainment ladder with the LP portfolio card, landed
 2026-12-03 — see the M12 section).
-Next slice: the margin slice (the cost-basis control on the
-Capability page + batch-scale pricing, which activates the Est. margin
-chip and lands the market picker). M10's core is complete (2026-12-02, PRs #128–#129 —
+Slice 5, the Est. margin ranking, is **built on the
+m12-slice5-margin-ranking branch awaiting owner review (2026-12-03)** —
+the three settle decisions (snapshot re-key, one-run pricing basis,
+the degrade convention) and the golden values are recorded in the
+M12 section's slice 5 entry. M10's core is complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
 prices live reads at the selected or pinned market; the active-plan
 lifecycle variant deferred as M9-adjacent). M9 lands after M12 is
@@ -2775,6 +2777,120 @@ market. Live: the Sabre report's Thrasher row (8.73M Ƶ) carries
 "→ invents Sabre Blueprint — 4× Minmatar Starship Engineering + 4×
 High Energy Physics per attempt · 30% × 1 run · ≈2.39M Ƶ per
 expected run."
+
+**Slice 5 — the Est. margin ranking (built 2026-12-03 on the
+m12-slice5-margin-ranking branch, awaiting owner review)**: the
+mockup's staged-disabled chip retires — Est. margin becomes the active
+within-group sort beside Fewest gaps, the market picker and the
+cost-basis control land on the Capability page (nothing else there
+consumes a market), and the "not yet present" badges are gone. Three
+decisions settled with the owner at slice start:
+
+- **Where margin computes — snapshot columns, the key re-extended**:
+  margins land as columns on the snapshot's match rows, and the
+  snapshot key grows from pool composition to **pool + market +
+  basis** (migration 0023; the old snapshots are cleared — a cache
+  re-key, the first visit per pool recomputes). Market and basis are
+  view state that SELECTS the key: changing either reads (or, on a
+  first visit, computes) that key's snapshot — the same
+  synchronous-first-visit + loading-state design pool changes already
+  use — and the sort is DB-side (margin DESC, unpriced last, then
+  name) within the fixed buildability grouping. The alternatives
+  (per-view recompute of all ~5,000 margins on every page turn; live
+  pricing of only the rendered 50 rows, which cannot rank beyond the
+  visible page) were rejected at settle: a ranking needs global
+  margins.
+- **The pricing basis — ONE RUN of the target's blueprint**: every
+  target prices at exactly one run of its own blueprint (units = its
+  products per run — a ship 1, a 3/run component 3, a 100/run ammo
+  type 100), the output count rendered beside the margin ("3/run")
+  wherever it exceeds 1. A per-unit × count shortcut does not exist
+  in this math (runs round per blueprint, install amortizes per job,
+  quotes walk the book's depth, verdicts flip with quantity), and a
+  fixed target count understates every products-per-run > 1 type —
+  the 10-unit batch settled first was revised to the run basis on the
+  owner's catch. The chain BELOW the target keeps the resolver's real
+  per-blueprint run rounding (8 needed at 3/run → 3 runs, the residue
+  billed honestly) — pinned by an explicit run-count golden and by
+  the agreement anchor itself.
+- **The degrade — the install-cost convention**: margin None with an
+  unpriced count whenever any side is unpriceable (no ask for the
+  target at the hub, a demand type with no book, a degraded install)
+  — never a guessed number, sorted last within the group. The history
+  bracket stays off the ranking (the point estimate only; the bracket
+  is the Market panel's story).
+
+**The acceptance anchor — the two surfaces agree**: the batch
+(`app/margins.py`'s `catalog_margins`, run inside the snapshot
+refresh) prices each target through chain_plan's exact default
+semantics (best owned blueprint's ME, decryptor-free invention
+overlays at the default confidence, the registry's default
+facilities, install at their system indices, from zero) and the
+SHARED pure quote walk (`walk_buy_quotes`, extracted from
+hub_buy_quotes so both surfaces walk identically; the hub's whole
+book read once — `hub_order_book` — then walked per chain in
+memory), so a capability margin equals `chain_plan_economics` at the
+same target, count (units = ppr), market, and basis bit-for-bit —
+pinned by tests/test_margins.py's agreement goldens (the Typhoon at
+ppr 1 and the CPG as a target at ppr 3, ask and split bases), and
+verified live (2026-12-03, default pool, The Forge, ask basis):
+**the Typhoon +9.82%** (sell 149.9M Ƶ, inputs 125.4M, install 9.7M)
+and **the TFI +30.43%** (sell 400M Ƶ, inputs 260.2M, install 18.1M)
+— both equal to the calculated planner page's number at units=1 to
+delta 0.0, 4,057 of 4,994 rows priced (the rest degrade honestly on
+missing books). The pass is pool-independent by design (the
+economics reads mirror chain_plan's unscoped owned-blueprint read —
+agreement rules; the match itself stays pool-scoped and at 1 unit,
+its landed goldens untouched).
+
+Live observations for the review round: (a) the whole refresh
+measures **~12s** today — ~8s of it the shared catalog build (a
+pre-existing drift from slice 2's recorded ~1.7s, not this slice's
+pass, which adds ~4s; the SCC precompute MUST thread through —
+without it each resolve recomputes the catalog-wide pass and the
+refresh runs 65s), covered by the swap-in-place loading state per
+the recorded synchronous-first-visit design; (b) the top of the
+margin sort reads **+100% on the special-edition hulls** (Gnosis,
+Sunesis, Praxis, Immolator…) — real mirror data, not an artifact:
+CCP publishes those blueprints with empty or 1×-Tritanium material
+lists, so one run genuinely prices at ~zero input against a real
+Forge ask.
+
+**The review round (2026-12-03, owner directions, all landed in the
+slice)**: (1) **the special-edition rows are color-coded, explained,
+and demoted** — a `margin_stub` flag marks a **sell-side-only
+margin**: the mirror publishes no real bill for the target's
+blueprint (an empty or ≤2-unit placeholder list — CCP's 1×
+Tritanium stub; 263 catalog products, 91 with Forge asks), rendered
+dimmed and dotted with the why in the tooltip and a legend line in
+the footer, and the Est. margin sort ranks them **below every real
+margin** (the owner's call: a ranking of buildable products leads
+with buildable products; a three-tier order — real margins
+descending, stubs, unpriced last — because a stub-flag-first key
+would rank unpriced rows above stubs). The detection is the BILL's
+shape, deliberately not a price fraction: a real tiny bill at a
+collector price (the faction shuttles at ~+99.9%) is NOT a stub —
+the bill and the margin are real, only the BPC is rare — and a
+price threshold would flip with the market. (2) The refresh cost
+and the dev-DB migration steps were acknowledged as recorded. (3)
+**The gap report's Train/Farm chips dropped their M13/M14 badges**
+(owner direction: the boxes read as clutter once the hover explains)
+— disabled with a "Not yet implemented" hover note carrying what
+each will do: Train = a per-character training plan closing the
+skill gap, ranked by impact on the target build; Farm = farming the
+node out as a paid contract slice of the plan another capsuleer
+bids on and delivers. (4) **The numbered pager became a decade-jump
+ladder** (the session's final direction): beside the current page's
+fine steps (±2) and the first/last anchors, every 10th page of the
+HALF the viewer is in — the first half's decades up to the middle
+(10…50 of 100) while browsing the front, the back half's (60…90) once
+the middle is reached, so any page sits within five steps of a chip
+and the middle jump swaps in the back half's ladder rather than
+re-showing the front's; the decade chips flank the current window on
+either side mid-half. The step doubles on very long tables (10 → 20 →
+40 …) to cap the chip count; tables of ≤ 9 pages still list every
+page. Pinned by direct `_pager_window` unit goldens at pages 1/23/50/
+73 of 100, verified live at the same positions.
 
 **Scope**
 

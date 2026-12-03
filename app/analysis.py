@@ -66,7 +66,7 @@ from .markets import (
     hub_bid_prices,
     hub_buy_quotes,
 )
-from .planner import ChainPlan, ChainResult
+from .planner import ChainPlan, ChainResult, InstallCost
 
 
 @dataclass(frozen=True)
@@ -138,6 +138,7 @@ def chain_economics(
     target_ask: float | None = None,
     sell_range: tuple[float, float] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
+    installs: dict[tuple[int, int], InstallCost] | None = None,
 ) -> ChainEconomics:
     """Compute a resolved chain's build-vs-buy verdicts and
     profitability. `quotes` keys every type the walk may price (node
@@ -150,8 +151,17 @@ def chain_economics(
     OVERRIDES the price verdicts in the walk (the chips are
     authoritative, the 2026-11-22 record): a purchase-marked node
     spends its buy cost and cuts its subtree regardless of what the
-    prices say; the verdict rows still show the comparison."""
+    prices say; the verdict rows still show the comparison.
+    `installs` — keyed (type, phase) — supplies each node's install
+    cost when the chain arrives WITHOUT chain_plan's enrichment (calc
+    None, the catalog-scale margin batch's shape); a node missing from
+    both degrades by the install convention, never a guessed number."""
     overlays = overlays or {}
+
+    def _install(node) -> InstallCost | None:
+        if node.calc is not None:
+            return node.calc.install
+        return (installs or {}).get((node.type_id, node.phase))
 
     def _unit(type_id: int) -> float | None:
         quote = quotes.get(type_id)
@@ -192,8 +202,8 @@ def chain_economics(
         buy_cost: float | None = None
         verdict = None
         savings: float | None = None
-        calc = node.calc
-        if calc is not None:
+        install = _install(node)
+        if install is not None:
             priced = True
             build_cost = 0.0
             for demand in node.demands:
@@ -206,10 +216,10 @@ def chain_economics(
             if invention_cost is not None:
                 build_cost += invention_cost
             priced = priced and invention_priced
-            if calc.install.total is None:
+            if install.total is None:
                 build_cost = None  # no guessed install — degrade the side
             elif priced:
-                build_cost += calc.install.total
+                build_cost += install.total
             else:
                 build_cost = None
         buy_unit = _unit(node.type_id)
@@ -269,11 +279,11 @@ def chain_economics(
             else:
                 buy_verdict_cost += buy_cost
             return
-        calc = node.calc
-        if calc is None or calc.install.total is None:
+        calc = _install(node)
+        if calc is None or calc.total is None:
             install_missing += 1
         else:
-            install_total += calc.install.total
+            install_total += calc.total
         for demand in node.demands:
             # A demand's node sits exactly one phase below its
             # consumer (the walk's level structure); a miss means a
