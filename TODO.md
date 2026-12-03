@@ -80,6 +80,27 @@ Groundwork that already exists and applies broadly:
   states that **all required skills are already held** — the
   eligibility check the planner's skill gate already computes, surfaced
   per blueprint.
+- **Ore purchase calculator — compressed ore → refined minerals**
+  (owner direction 2026-12-02, from the cost-basis review; the full
+  record lives in MILESTONES' Later tracks — reprocessing &
+  acquisition efficiency): source minerals by buying COMPRESSED ore
+  at market and refining with the roster's skills, instead of mineral
+  buy orders — "should give better overhead values." **Start from the
+  reference tool at triff.tools** (the owner's prior ore calculator —
+  review its code before building; pickup item). **Data gap found
+  2026-12-02**: the SDE mirror's curated slice carries NO
+  `invTypeMaterials` (ore reprocessing yields) — the import
+  (`app/sde.py`) must grow the table from the fuzzwork dump, which
+  carries it. **Integration point**: the Market panel's cost-basis
+  control (`CostBasis` in `app/markets.py`) — a fifth basis pricing
+  mineral terminators at the cheaper of the selected market basis and
+  the ore path (compressed-ore cost ÷ character-adjusted yield),
+  feeding the from-zero readout and M12's ranking like the other
+  bases. Yield math inputs: the Reprocessing skill family + implants
+  per character (the synced `skills` table), structure bonuses (rigs,
+  faction-warfare system bonus, security status — M3's registry holds
+  the facility facts). Natural pairing: M13's Reprocessing skill
+  recommendations. Not scheduled — the owner sorts it later.
 
 *(Documentation site landed 2026-11-17: mkdocs-material under `docs/`,
 deployed to GitHub Pages by the `Docs` workflow; README links to the
