@@ -66,9 +66,9 @@
           <td class="muted">{{ row.detail }}</td>
           <td style="text-align: right;">
             {% if row.open %}
-              <a class="chip-button selected" href="/capability/report/{{ match.target_type_id }}{{ '?' + pool_qs if pool_qs else '' }}">Acquire ▴</a>
+              <a class="chip-button selected" href="/capability/report/{{ match.target_type_id }}{{ '?' + report_qs if report_qs else '' }}">Acquire ▴</a>
             {% else %}
-              <a class="chip-button" href="/capability/report/{{ match.target_type_id }}?acquire={{ row.blueprint_type_id }}{{ '&' + pool_qs if pool_qs else '' }}">Acquire ▾</a>
+              <a class="chip-button" href="/capability/report/{{ match.target_type_id }}?acquire={{ row.blueprint_type_id }}{{ '&' + report_qs if report_qs else '' }}">Acquire ▾</a>
             {% endif %}
           </td>
         </tr>
@@ -83,10 +83,7 @@
                 <li>{{ store.name }} · {{ store.offer.label }} — {{ '{:,}'.format(store.offer.lp_cost) }} LP + {{ '{:,}'.format(store.offer.isk_cost) }} Ƶ{% if store.offer.items %} + {{ store.offer.items | map(attribute='2') | join(' + ') }} {{ store.offer.items[0][1] }}{% endif %} · balance {{ '{:,}'.format(store.balance) }} · short {{ '{:,}'.format(store.short) }} LP</li>
                 {% endfor %}
               </ul>
-              <div style="display: flex; gap: 0.75rem; align-items: center; margin-top: 0.6rem;">
-                <a href="/planner?target={{ match.target_type_id }}"><button type="button">Open in planner →</button></a>
-                <span class="muted" style="font-size: 0.75rem;">the only action — acquisition decisions are plan-time</span>
-              </div>
+              <p class="muted" style="font-size: 0.75rem; margin: 0.6rem 0 0;">Pure availability — the plan is where acquisition decisions land (the page header's Open in planner).</p>
             </div>
           </td>
         </tr>
@@ -116,14 +113,20 @@
           <td>{% if row.is_gap %}<span class="badge missing">skill</span>{% else %}<span class="badge owned">held</span>{% endif %}</td>
           <td class="muted">{{ row.held }} · required: {{ row.required_level }}</td>
           <td style="text-align: right;">
-            <button class="chip-button" type="button" disabled
-                    style="opacity: 0.5; cursor: not-allowed;"
-                    title="Training recommendations arrive with the skill-analysis branch">Train →</button>
-            <span class="badge missing">M13</span>
-            <button class="chip-button" type="button" disabled
-                    style="opacity: 0.5; cursor: not-allowed;"
-                    title="Farming recommendations arrive with the capsuleer-bidding branch">Farm →</button>
-            <span class="badge missing">M14</span>
+            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem;">
+              <span style="white-space: nowrap;">
+                <button class="chip-button" type="button" disabled
+                        style="opacity: 0.5; cursor: not-allowed;"
+                        title="Training recommendations arrive with the skill-analysis branch">Train →</button>
+                <span class="badge missing">M13</span>
+              </span>
+              <span style="white-space: nowrap;">
+                <button class="chip-button" type="button" disabled
+                        style="opacity: 0.5; cursor: not-allowed;"
+                        title="Farming recommendations arrive with the capsuleer-bidding branch">Farm →</button>
+                <span class="badge missing">M14</span>
+              </span>
+            </div>
           </td>
         </tr>
         {% endfor %}
@@ -137,9 +140,79 @@
   </div>
 </section>
 
+{% if ladder %}
+<section class="card">
+  <div class="card-body">
+    <div style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+      <h2>BPO obtainment ladder</h2>
+      <form method="get" action="/capability/report/{{ match.target_type_id }}" class="pool-form" data-swap>
+        {% if pool_mode == 'custom' %}
+        <input type="hidden" name="pool" value="custom">
+        <input type="hidden" name="chars" value="{{ chars_param }}">
+        {% elif pool_mode == 'roster' %}
+        <input type="hidden" name="pool" value="roster">
+        {% endif %}
+        <label class="pool-label" for="ladder-count">Target count</label>
+        <input class="form-select" id="ladder-count" type="number" name="count"
+               min="1" value="{{ count }}" style="width: 6rem;"
+               aria-label="Target count for days-saved">
+        <button type="submit" class="chip-button">Apply</button>
+      </form>
+    </div>
+    <p class="card-sub">"This BPO buys N days" — minimum useful BPOs from the chain resolver's phase math, days-saved per rung at the chosen count, cost-checked against the synced market (SDE base price where no book exists). Reactions never rung — formulas are originals throughout.</p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>BPO</th>
+          <th class="num">Held → min useful</th>
+          <th>One BPO covers</th>
+          <th class="num">Cost</th>
+          <th class="num">Saves</th>
+          <th>Priority</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for rung in ladder.rungs %}
+        <tr>
+          <td>{% if rung.source_only %}{{ rung.name }} <span class="muted">· invention source</span>{% else %}{{ rung.name }} <span class="muted">· ceiling {{ rung.slot_ceiling }}</span>{% endif %}</td>
+          <td class="num">{% if rung.source_only %}{{ rung.owned_originals }} held{% else %}{{ rung.owned_originals }} → {{ rung.min_useful if rung.min_useful is not none else 'lead only' }}{% endif %}</td>
+          <td class="muted">{% if rung.source_only %}copy source for invention — not a chain input{% elif rung.one_bpo_max_units is none %}every count{% elif rung.one_bpo_max_units < 1 %}no count — overflows at every N{% else %}≈ {{ '%.0f' | format(rung.one_bpo_max_units) }} units{% endif %}</td>
+          <td class="num">{% if rung.unit_cost is none %}<span class="muted">—</span>{% else %}<span title="{{ '{:,.0f}'.format(rung.unit_cost) }} Ƶ">{{ format_isk_compact(rung.unit_cost) }}</span>{% if rung.to_acquire > 1 %} <span class="muted">× {{ rung.to_acquire }}</span>{% endif %}{% endif %}</td>
+          <td class="num">{% if rung.days_saved > 0 %}{{ '%.1f' | format(rung.days_saved) }} d{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td><span class="stage-state {{ {'high': 'missing', 'medium': 'deliver', 'low': 'complete'}[rung.priority] }}">{{ rung.priority }}</span></td>
+        </tr>
+        {% if rung.inventions %}
+        <tr>
+          <td colspan="6" style="padding: 0.15rem 0.5rem 0.4rem 2.5rem;">
+            {% for child in rung.inventions %}
+            <div class="muted" style="font-size: 0.85rem;">
+              ↳ invents {{ child.name }} —
+              {% for dc in child.datacores %}{{ dc[2] }} × {{ dc[1] }}{{ ' + ' if not loop.last }}{% endfor %}
+              per attempt · {{ '%.0f' | format(child.probability * 100) }}% × {{ child.runs_per_success }} run{{ 's' if child.runs_per_success != 1 }} per success ·
+              {% if child.cost_per_run is not none %}≈ {{ format_isk_compact(child.cost_per_run) }} per expected run (base values — decryptor choice is plan-time){% else %}datacore prices missing{% endif %}
+            </div>
+            {% endfor %}
+          </td>
+        </tr>
+        {% endif %}
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <p class="meta-line" style="margin: 0.75rem 0 0;">
+      <span class="muted">Chain end {{ '%.1f' | format(ladder.chain_end_days) }} d at the pool's held originals · count {{ count }}{% if count_is_default %} — the default{% if count_from_plan %}: the target's last plan quantity{% else %}: no plan for this target, 10{% endif %}{% endif %} · days-saved is the value of one BPO past the held count (the second BPO for an unheld type) · the ceiling is the slot-saturation count</span>
+    </p>
+  </div>
+</section>
+{% endif %}
+
 <p class="meta-line" style="margin-top: 1rem;">
   The gap report is the fork substrate → train (M13) · farm (M14) ·
   the ranked list feeds the planner →
   <a href="/planner?target={{ match.target_type_id }}">/planner?target={{ match.target_type_id }}</a>
 </p>
+{% endblock %}
+{% block page_scripts %}
+<script src="/static/capability.js?v={{ static_version }}"></script>
 {% endblock %}

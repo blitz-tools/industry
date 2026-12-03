@@ -33,6 +33,7 @@
     <a class="icon-button branch" href="/plans/{{ plan.id }}/branch" title="Branch plan — the same planning setup back on the planner entry; adjust anything (target, count, participants, facilities, sources) and save as a new sibling plan. This plan is untouched — a branch diverges, it never replaces its origin." aria-label="Branch plan">⎇</a>
     <a class="icon-button replan" href="/plans/{{ plan.id }}/rerun" title="Re-plan — back to the planner entry, where the target is adjustable. Targets are a planning-phase input: the calculated chain is never edited in place, because spreading a build across multiple jobs offsets material inputs against a single-run plan (the waves and alignment model, M9). Rendering from a re-plan supersedes this plan." aria-label="Re-plan">⟳</a>
     <a class="icon-button export" id="export-plan" href="/plans/{{ plan.id }}/multibuy" title="Export plan — the multibuy shopping list in a copyable text box: item name and quantity, one line per short acquisition row (raw gaps plus purchase lines), for the in-game multibuy window." aria-label="Export plan">↗</a>
+    <a class="icon-button" href="/capability/report/{{ plan.target_type_id }}" title="Capability report — this target's BPO obtainment ladder (days-saved per blueprint at this plan's count) and gap report, against the current pool." aria-label="Capability report">◱</a>
   </div>
 </div>
 

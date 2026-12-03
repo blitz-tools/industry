@@ -7,9 +7,9 @@
   <td class="muted">{{ row.summary }}</td>
   <td style="text-align: right;">
     {% if row.open %}
-      <a class="chip-button selected" href="/capability/report/{{ match.target_type_id }}{{ '?' + pool_qs if pool_qs else '' }}">Acquire ▴</a>
+      <a class="chip-button selected" href="/capability/report/{{ match.target_type_id }}{{ '?' + report_qs if report_qs else '' }}">Acquire ▴</a>
     {% else %}
-      <a class="chip-button" href="/capability/report/{{ match.target_type_id }}?acquire={{ row.blueprint_type_id }}{{ '&' + pool_qs if pool_qs else '' }}">Acquire ▾</a>
+      <a class="chip-button" href="/capability/report/{{ match.target_type_id }}?acquire={{ row.blueprint_type_id }}{{ '&' + report_qs if report_qs else '' }}">Acquire ▾</a>
     {% endif %}
   </td>
 </tr>
@@ -22,8 +22,7 @@
       <div class="residue-group">Matched listings — exact-contents contracts · synced regions</div>
       <ul>
         {% for listing in row.listings %}
-        <li>{{ listing.lines | length }} line{{ 's' if listing.lines | length != 1 }} ·
-          {% for line in listing.lines %}{{ line[1] }} × {% if line[2] %}{{ line[3] }}-run BPC · ME {{ line[4] }} / TE {{ line[5] }}{% else %}original{% endif %}{{ ' + ' if not loop.last }}{% endfor %}
+        <li>{% for line in listing.lines %}{{ line[1] }} × {% if line[2] %}{{ line[3] }}-run BPC · ME {{ line[4] }} / TE {{ line[5] }}{% else %}original{% endif %}{{ ' + ' if not loop.last }}{% endfor %}
           · {{ format_isk(listing.price) }} total — {{ listing.region_name }}</li>
         {% endfor %}
       </ul>
@@ -46,10 +45,7 @@
         {% endfor %}
       </ul>
       {% endif %}
-      <div style="display: flex; gap: 0.75rem; align-items: center; margin-top: 0.6rem;">
-        <a href="/planner?target={{ match.target_type_id }}"><button type="button">Open in planner →</button></a>
-        <span class="muted" style="font-size: 0.75rem;">the only action — acquisition decisions are plan-time</span>
-      </div>
+      <p class="muted" style="font-size: 0.75rem; margin: 0.6rem 0 0;">Pure availability — the plan is where acquisition decisions land (the page header's Open in planner).</p>
     </div>
   </td>
 </tr>

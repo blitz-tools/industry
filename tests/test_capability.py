@@ -526,8 +526,9 @@ async def test_match_target_supercapital_assembly(planner_db):  # noqa: F811 (fi
         "INSERT INTO sde_invGroups VALUES (600, 'Supercarrier', 6)"
     ))
     await planner_db.execute(text(
-        "INSERT INTO sde_invTypes VALUES (9001, 'Test Hel', 1000.0,"
-        " 1000.0, 600, 1)"
+        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
+        " packagedVolume, groupID, published) VALUES"
+        " (9001, 'Test Hel', 1000.0, 1000.0, 600, 1)"
     ))
     await planner_db.execute(text(
         "INSERT INTO sde_industryActivity VALUES (9002, 1, 3600)"
@@ -562,8 +563,9 @@ async def test_match_target_invention_skills_count_under_skills(planner_db):  # 
     no blueprint gap), and the recipe's science gates — held by nobody
     in the default pool — read as skill gaps on the hull node."""
     await planner_db.execute(text(
-        "INSERT INTO sde_invTypes VALUES (22440, 'Panther', 400000.0,"
-        " 400000.0, 26, 1)"
+        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
+        " packagedVolume, groupID, published) VALUES"
+        " (22440, 'Panther', 400000.0, 400000.0, 26, 1)"
     ))
     await planner_db.execute(text(
         "INSERT INTO sde_industryActivityProducts VALUES (22441, 1, 22440, 1)"

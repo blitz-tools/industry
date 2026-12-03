@@ -51,8 +51,9 @@ async def _seed_pad_products(db, count=60):
     blueprint gap each, name-sorted within the partial group)."""
     for i in range(count):
         await db.execute(
-            text(f"INSERT INTO sde_invTypes VALUES ({30000 + i},"
-                 f" 'Pad Product {i}', 1.0, 1.0, 26, 1)")
+            text(f"INSERT INTO sde_invTypes (typeID, typeName, volume,"
+                 f" packagedVolume, groupID, published) VALUES"
+                 f" ({30000 + i}, 'Pad Product {i}', 1.0, 1.0, 26, 1)")
         )
         await db.execute(
             text(f"INSERT INTO sde_industryActivityProducts VALUES"
@@ -287,9 +288,10 @@ async def test_report_producible_target_renders_held_skills(client, planner_db):
     # The skill rows carry the staged fork chips.
     assert "Train" in response.text and "M13" in response.text
     assert "Farm" in response.text and "M14" in response.text
-    # The report link rides the ranked table's gapped rows only.
+    # The report links from EVERY row (the 2026-12-03 direction): the
+    # BPO ladder is an efficiency surface for producible targets too.
     ranked = await client.get("/capability")
-    assert 'href="/capability/report/644' not in ranked.text
+    assert 'href="/capability/report/644' in ranked.text
 
 
 @respx.mock
@@ -452,8 +454,9 @@ async def test_ranked_table_marks_via_invention(client, planner_db):  # noqa: F8
         ]
     )
     await planner_db.execute(text(
-        "INSERT INTO sde_invTypes VALUES (22440, 'Panther', 400000.0,"
-        " 400000.0, 26, 1)"
+        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
+        " packagedVolume, groupID, published) VALUES"
+        " (22440, 'Panther', 400000.0, 400000.0, 26, 1)"
     ))
     await planner_db.execute(text(
         "INSERT INTO sde_industryActivityProducts VALUES (22441, 1, 22440, 1)"
@@ -492,3 +495,217 @@ async def test_group_filter_and_numbered_pager(client, planner_db):  # noqa: F81
 
     response = await client.get("/capability", params={"group": "partial"})
     assert "Pad Product 0" in response.text
+
+
+# --- M12 slice 4: the BPO ladder card + the LP portfolio card ----------------------
+
+
+async def _seed_tfi_lp_gap(db):
+    """The TFI as an LP-gapped partial: the unowned blueprint 32312
+    with a TLF offer the pool's balance cannot cover — the snapshot's
+    LP-gap row the portfolio card's wanted set reads."""
+    from app.models import LpOffer, UniverseCorporation
+
+    db.add_all(
+        [
+            LpOffer(offer_id=1, corporation_id=1000182, type_id=32312,
+                    quantity=1, lp_cost=100_000, ak_cost=0, isk_cost=0),
+            UniverseCorporation(corporation_id=1000182,
+                                name="Tribal Liberation Force"),
+        ]
+    )
+    await db.commit()
+
+
+@respx.mock
+async def test_report_renders_bpo_ladder(client, planner_db):  # noqa: F811
+    """The gap report carries the BPO obtainment ladder: one rung per
+    copyable manufacturing blueprint, the count default footnoted (no
+    plan for the target → 10), and the count form riding the pool
+    state."""
+    await _login(client)
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    response = await client.get("/capability/report/644")
+    assert response.status_code == 200
+    assert "BPO obtainment ladder" in response.text
+    assert "Typhoon Blueprint" in response.text
+    assert "no plan for this target, 10" in response.text
+    assert 'name="count"' in response.text
+
+
+@respx.mock
+async def test_report_count_param_overrides_default(client, planner_db):  # noqa: F811
+    """?count= is the card's chosen input — the footnote names the
+    applied count and drops the default wording. Count 1 (the small-
+    count degenerate case that crashed the Sabre report live) renders:
+    every rung at its floor, no parallelism claims."""
+    await _login(client)
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    response = await client.get("/capability/report/644",
+                                params={"count": 5})
+    assert response.status_code == 200
+    assert "count 5" in response.text
+    assert "the default" not in response.text
+
+    response = await client.get("/capability/report/644",
+                                params={"count": 1})
+    assert response.status_code == 200
+    assert "BPO obtainment ladder" in response.text
+
+
+@respx.mock
+async def test_report_count_defaults_from_last_plan(client, planner_db):  # noqa: F811
+    """The target's most recent exported plan supplies the default
+    count — any status, the latest id wins."""
+    from app.models import BuildPlan
+
+    await _login(client)
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    planner_db.add(
+        BuildPlan(name="Typhoon ×7", target_type_id=644,
+                  target_name="Typhoon", units=7, status="abandoned",
+                  corporation_id=98000001, participants_json="[]",
+                  facilities_json="{}", source_query="", cycles_json="[]")
+    )
+    await planner_db.commit()
+    response = await client.get("/capability/report/644")
+    assert "the target's last plan quantity" in response.text
+    assert "count 7" in response.text
+
+
+@respx.mock
+async def test_lp_portfolio_card(client, planner_db):  # noqa: F811
+    """The LP portfolio card: the wanted corporation renders its pooled
+    balance against the snapshot's LP-gated types; wrong-currency
+    wealth renders as its own state; a zero-balance corporation
+    nothing wants stays hidden."""
+    from app.models import CharacterLoyalty, UniverseCorporation
+
+    await _login(client)
+    await _seed_tfi_lp_gap(planner_db)
+    planner_db.add_all(
+        [
+            # The pooled TLF balance: two pool members, short of the
+            # 100k offer — the wanted row.
+            CharacterLoyalty(character_id=MAIN, corporation_id=1000182,
+                             points=500),
+            CharacterLoyalty(character_id=CORP_MEMBER,
+                             corporation_id=1000182, points=400),
+            # Wrong-currency wealth: a balance no gap wants.
+            CharacterLoyalty(character_id=MAIN, corporation_id=1000009,
+                             points=632_000),
+            UniverseCorporation(corporation_id=1000009, name="Paragon"),
+            # A zero-balance corporation nothing wants — noise, hidden.
+            CharacterLoyalty(character_id=MAIN, corporation_id=1000051,
+                             points=0),
+            UniverseCorporation(corporation_id=1000051,
+                                name="Republic Fleet"),
+        ]
+    )
+    await planner_db.commit()
+
+    response = await client.get("/capability")
+    assert response.status_code == 200
+    assert "LP portfolio — input" in response.text
+    assert "Tribal Liberation Force" in response.text
+    assert "900 LP" in response.text
+    assert "wanted — 1 LP-gated type" in response.text
+    # The holder breakdown names who holds the pooled currency.
+    assert "Test Pilot 500" in response.text
+    assert "Corp Mate 400" in response.text
+    assert "Paragon" in response.text
+    assert "632,000 LP" in response.text
+    assert "wrong-currency" in response.text
+    assert "Republic Fleet" not in response.text
+
+
+@respx.mock
+async def test_lp_portfolio_pool_scoped(client, planner_db):  # noqa: F811
+    """The card reads the PICKER POOL's balances: the out-of-corp
+    outsider's loyalty is not pool wealth until they're chipped in —
+    pooled with the in-pool holder when they are."""
+    from app.models import CharacterLoyalty
+
+    await _login(client)
+    await _seed_tfi_lp_gap(planner_db)  # seeds the TLF corporation name
+    planner_db.add_all(
+        [
+            CharacterLoyalty(character_id=MAIN, corporation_id=1000182,
+                             points=100),
+            CharacterLoyalty(character_id=OUT_OF_CORP,
+                             corporation_id=1000182, points=250_000),
+        ]
+    )
+    await planner_db.commit()
+
+    # Default corp pool: the outsider's balance is out — the pooled
+    # TLF row reads the in-pool holder's 100 alone.
+    response = await client.get("/capability")
+    assert "100 LP" in response.text
+    assert "250,100 LP" not in response.text
+
+    # The custom pool chipping the outsider in: the balance pools.
+    response = await client.get(
+        "/capability",
+        params={"pool": "custom", "chars": f"{MAIN},{OUT_OF_CORP}"},
+    )
+    assert "250,100 LP" in response.text
+
+
+@respx.mock
+async def test_report_renders_invention_tree(client, planner_db):  # noqa: F811
+    """The ladder's invention tree: the invented blueprint renders as
+    an indented child under its source BPO's rung, with the datacore
+    bill per attempt and the base-value estimate per expected run."""
+    from datetime import datetime
+
+    from app.models import MarketOrder
+
+    await _login(client)
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    # The Panther chain over the fixture's invention recipe (22440 ←
+    # the invented 22441 ← the Typhoon chain).
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivity VALUES (22441, 5, 14400)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryBlueprints VALUES (22441, 10)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivity VALUES (22441, 1, 18000)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivityProducts VALUES (22441, 1, 22440, 1)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_industryActivityMaterials VALUES (22441, 1, 644, 1)"
+    ))
+    await planner_db.execute(text(
+        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
+        " packagedVolume, groupID, published) VALUES"
+        " (22440, 'Panther', 400000.0, 400000.0, 26, 1)"
+    ))
+    planner_db.add_all(
+        [
+            MarketOrder(order_id=10, type_id=20172, is_buy_order=False,
+                        price=100.0, volume_total=1, volume_remain=1,
+                        min_volume=1, range="station",
+                        location_id=60003743, region_id=10000002,
+                        duration=90, issued=datetime(2026, 12, 1)),
+            MarketOrder(order_id=11, type_id=20416, is_buy_order=False,
+                        price=50.0, volume_total=1, volume_remain=1,
+                        min_volume=1, range="station",
+                        location_id=60003743, region_id=10000002,
+                        duration=90, issued=datetime(2026, 12, 1)),
+        ]
+    )
+    await planner_db.commit()
+
+    response = await client.get("/capability/report/22440")
+    assert response.status_code == 200
+    assert "BPO obtainment ladder" in response.text
+    assert "invents Panther Blueprint" in response.text
+    assert "per attempt" in response.text
+    assert "per expected run" in response.text
+    # Base values stated on the line.
+    assert "base values" in response.text

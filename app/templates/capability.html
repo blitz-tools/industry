@@ -123,6 +123,34 @@
     </p>
   </div>
 </section>
+
+<section class="card">
+  <div class="card-body">
+    <h2>LP portfolio — input</h2>
+    <p class="card-sub">Faction commodities unlock through LP stores; the portfolio reads as its own gap type — wrong-currency wealth is a real state, not an error. Balances are this pool's, live from the loyalty sync; the wanted count reads the snapshot's LP-gated types.</p>
+
+    {% if lp_rows %}
+    <table class="asset-table">
+      <tbody>
+        {% for row in lp_rows %}
+        <tr>
+          <td>
+            <b>{{ row.name }}</b>
+            {% if row.holders and row.balance > 0 %}<br>
+            <span class="muted" style="font-size: 0.8rem;">{% for name, points in row.holders %}{{ name }} {{ '{:,}'.format(points) }}{{ ' · ' if not loop.last }}{% endfor %}</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ '{:,}'.format(row.balance) }} LP</td>
+          <td class="muted">{% if row.wanted_types %}wanted — {{ row.wanted_types }} LP-gated type{{ 's' if row.wanted_types != 1 }} run through this store{% else %}wrong-currency — no cross-corp conversion; nothing this pool's gaps want{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">No loyalty balances and no LP-gated types for this pool.</p>
+    {% endif %}
+  </div>
+</section>
 {% endblock %}
 {% block page_scripts %}
 <script src="/static/capability.js?v={{ static_version }}"></script>

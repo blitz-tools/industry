@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine, slice 2 — the catalog-scale pass + the ranked Capability surface, and slice 3 — the per-target gap report with the acquisition-detail panel — all landed 2026-12-02, see the M12 section; next: the BPO obtainment ladder with the LP portfolio card, then the margin slice). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **in progress** (picked up 2026-12-02; slice 0 — the M10 cost-basis control — landed, see the M12 pickup note; slice 1 — the capability match engine, slice 2 — the catalog-scale pass + the ranked Capability surface, slice 3 — the per-target gap report with the acquisition-detail panel — all landed 2026-12-02, and slice 4 — the BPO obtainment ladder with the LP portfolio card — landed 2026-12-03, see the M12 section; next: the margin slice). M9 after M12 is underway; M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M12 is underway** (picked up 2026-12-02 — the four
@@ -80,11 +80,11 @@ note; slice 0, the M10 cost-basis control, landed with the pickup;
 slice 1, the capability match engine, landed 2026-12-02 with the
 gap-type definitions of record and the ten targets' live positions as
 golden values; slice 2, the catalog-scale pass + the ranked Capability
-surface, landed 2026-12-02 — see the M12 section).
-Next slice: the BPO obtainment ladder with the LP portfolio card
-("this BPO buys N days" — the closed-form math recorded in
-TYPHOON-CHAIN.md; days-saved renders per selected target at a chosen
-count), then the margin slice (the cost-basis control on the
+surface, landed 2026-12-02; slice 3, the per-target gap report with
+the acquisition-detail panel, landed 2026-12-02 with its review round;
+slice 4, the BPO obtainment ladder with the LP portfolio card, landed
+2026-12-03 — see the M12 section).
+Next slice: the margin slice (the cost-basis control on the
 Capability page + batch-scale pricing, which activates the Est. margin
 chip and lands the market picker). M10's core is complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
@@ -2628,6 +2628,153 @@ five directions from the live review —
   place — the viewport never bounces to the top (the planner's
   swapMain pattern, in capability.js); cross-page links navigate
   natively.
+
+**Slice 4 landed (2026-12-03)**: the BPO obtainment ladder with the
+LP portfolio card. **The ladder** (`app/bpo_ladder.py` — the
+print_bpo math graduated from reference/timeline_model.py): a card on
+the per-target gap report at `?count=` (default: the target's last
+plan quantity, else 10 — `default_target_count`), one rung per
+copyable manufacturing blueprint in the chain. Per rung: minimum
+useful BPOs (⌈copy-queue rate ÷ input-ready rate⌉, the rates fitted
+linearly from serial-phase schedules at N and 2N — scale-invariant,
+so the golden values are stable), the one-BPO target-count trigger,
+the slot-saturation ceiling (⌈pool slots × copy time ÷ run time⌉),
+days-saved (the full-schedule chain-end delta from ONE more BPO at
+the chosen count — the count-dependent field, hence the count input;
+an explicit count rides the acquire links so a panel doesn't reset
+it), and a priority badge (days-saved per cost, tiered in thirds).
+Reactions never rung (no copy activity — originals throughout), and
+recurring commodities merge per blueprint type taking the binding
+occurrence. Three definitions settled with the owner at slice start:
+**cost basis** — the synced market's lowest sell order degrading to
+the SDE mirror's invTypes.basePrice, then None (contracts stay in
+the acquisition panel; the mockup's "BPO original: not seeded for
+this type" on the Charon Blueprint was wrong — the live Forge books
+carry six standing orders at exactly the 2B basePrice); **placement**
+— the report card per the pickup note (the snapshot carries no chain
+data, so a pool-wide ladder would re-resolve every gapped target's
+chain); **days-saved semantics** — the value of the BPO after the
+baseline count max(1, owned originals): the SECOND BPO's value for an
+unowned type (the first is the min-useful acquisition itself; BPC-run
+sufficiency stays plan-time, so a held BPC pool never suppresses a
+rung), rungs to acquire = min useful − owned originals. The time
+basis is the reference model's, kept aligned so the chain docs'
+goldens reproduce: manufacturing × the pool's best skill multiplier
+(0.68 live — all three corp members at max skills), reaction and
+copy times unadjusted (the flagged-open dogma pin). Goldens: the
+Typhoon ×10 chain end **8.85d** with the +1 AIPS BPO rung (min
+useful 2, one BPO covers no count, saves **3.0d**, cost **150M Ƶ**
+— six sell orders at exactly basePrice, ceiling 36), beside CTR/
+LSBU/Typhoon-BP rungs at min useful 1 and fuel blocks lead-only —
+byte-for-byte the reference model's output; the Charon ×10 chain end
+**150.69d** with the Charon Blueprint rung (min useful 2, acquire 2,
+saves **42.3d** at **2.0B Ƶ** each). **The LP portfolio card** on
+/capability (`lp_portfolio`): the picker pool's LIVE balances per
+corporation (settled over roster-wide — the same pooled-balance scope
+the match's LP gate and lp_acquisition read), annotated **wanted**
+(the snapshot's LP-gapped types whose cheapest path runs through the
+store — the wanted set reads the snapshot, the balances read live)
+vs **wrong-currency** (wealth at a store nothing wants — its own
+state per the TFI set's story, never an error); zero-balance
+corporations nothing wants stay hidden (the lp_acquisition v1 noise
+rule). Live today the card reads one row — Caldari Navy at 0,
+wanted by 10 LP-gated types: the roster's LP (the mockup's 632k
+Paragon wrong-currency demo among it) sits in CORPORATION wallets
+ESI cannot read (issue #1350 — corp LP un-fetchable; the curated
+corp balance + distribution workflow is the M16-adjacent note), so
+every character-held balance syncs 0 as of 2026-12-03 and the
+wrong-currency state is live-latent until LP moves to a character
+the loyalty sync sees. The fixture's
+sde_invTypes slice gained the basePrice column (real dump values)
+for the cost fallback's tests.
+
+**Slice 4's owner-review round (2026-12-03, all landed in the
+slice)**: six directions from the live review —
+
+- **The report links from every ranked row** (producible included):
+  the ladder is an efficiency surface for covered targets too, and
+  its report was reachable only by direct URL for them. The plan
+  detail gains a capability-report icon link beside the export
+  button (the report's count default already reads the target's last
+  plan); flagging efficiency gains proactively on the plans LIST is
+  recorded in TODO (needs a cheap per-plan summary).
+- **Small-count degeneracy fixed** (the count-1 direction + the
+  Sabre report's 500): a single copy run never splits across BPOs —
+  the copy stream is ⌈runs ÷ BPOs⌉ per BPO, min useful caps at the
+  occurrence's run count, and the trigger floors at the largest
+  count demanding one run — so the Charon at count 1 reads its floor
+  (min 1, nothing to acquire, no days-saved claim) instead of
+  recommending a second BPO for a one-off. The crash's root: a
+  SATURATED input-ready line (the deeper phase pinned on its
+  job-lock — rate 0, fixed positive, common at small counts) hit a
+  zero division in the rate form; it now reads against the constant.
+  The ×10 goldens are unchanged; the Charon ×1 chain end 25.69d
+  corroborates CHARON-CHAIN's 25.7d pure-copy figure.
+- **The report page joins the swap-in-place surface** (capability.js
+  now loads there): Acquire panels, the count form, and the pool
+  picker all swap `<main>` in place instead of reloading — the pool
+  select's native form submit was the "screen redraws" — and an
+  opened panel scrolls into view (centered) instead of leaving the
+  viewport wherever the clicked row sat.
+- **A loading state for in-place swaps**: while a swap's fetch is
+  pending the main dims under a "Loading…" chip — the pool-change
+  first-visit catalog match takes seconds, and the wait must read
+  as loading, not a dead page (the efficiency alternative —
+  backgrounding the first compute — stays open; the recorded
+  synchronous-first-visit design is unchanged).
+- **Column hygiene**: numeric table cells never wrap
+  (`.asset-table .num` nowrap), the ladder's costs render compact
+  (2.00 B Ƶ, exact figure in the tooltip), the skill rows' Train/
+  Farm + M13/M14 chips stack vertically, and the gap rows' detail
+  wording tightened (compact ISK, shorter phrases).
+- **The LP portfolio names its holders**: each row breaks the pooled
+  balance down per participant (largest first) — with the
+  roster-wide picker spanning corporations, who holds the currency
+  is part of the story (hidden at zero balances).
+
+**Slice 4's second review pass (2026-12-03, all landed in the
+slice)**: four more directions —
+
+- **The acquisition panel drops its "Open in planner" button**: it
+  opened the TARGET's planner (the header chip's job), which read as
+  if it planned the clicked blueprint's line — the panel is now pure
+  availability disclosure, no action. The matched-listing rows drop
+  their "N line(s)" prefix (the count referenced the contract's item
+  lines — meaningless for exact-contents matches).
+- **Invention- and LP-path blueprints never rung** (the Sabre BPO's
+  50B Ƶ catch — a real player-listed sell order and a nonsense
+  recommendation): a blueprint whose recorded acquisition path is a
+  valid invention recipe or a synced LP offer is excluded from the
+  ladder entirely; the BPO market only prices types it actually
+  acquires. The TFI Blueprint's 750M basePrice rung (fictional — the
+  LP store is its path) fell to the same rule.
+- **Capability slots under Structures** in the Industry nav group
+  (Structure setup → find capabilities → open in planner → plans —
+  the natural setup progression), fanned to the capability mockup's
+  sidebar.
+
+**Slice 4's invention tree (2026-12-03, settled with the owner over
+the Sabre's excluded 50B rung)**: invention-path blueprints don't
+vanish from the ladder — they render as INDENTED CHILDREN under their
+source BPO's row: the datacore bill per attempt (named, at the
+settled cost basis), the base probability × runs per success, and the
+closed-form **cost per expected invented-BPC run** (datacore bill ÷
+probability × runs — count-independent, like the card's other
+closed-form fields). Estimates are BASE values throughout (the
+owner's call): decryptor-free probability, because the decryptor
+choice is plan-time (M8's rule) — the child line says so. Two shapes,
+visually distinct (the owner's second call): a source that is ALSO a
+chain input (the Sabre's Thrasher hull — the source BPO rungs
+normally and carries the child) vs a source the chain never touches
+(the T2-ammo shape — the T1 BPC is consumed by invention, not built
+from), which gets its own `source_only` row reading "copy source for
+invention — not a chain input", priced at the settled basis with NO
+dead-zone claims. Relic sources (T3 — the relic item itself carries
+activity 8, no source blueprint) don't tree; their path is the relic
+market. Live: the Sabre report's Thrasher row (8.73M Ƶ) carries
+"→ invents Sabre Blueprint — 4× Minmatar Starship Engineering + 4×
+High Energy Physics per attempt · 30% × 1 run · ≈2.39M Ƶ per
+expected run."
 
 **Scope**
 

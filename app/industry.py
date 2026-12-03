@@ -1122,6 +1122,52 @@ async def usable_blueprint_types(
     )
 
 
+async def owned_original_counts(
+    db: AsyncSession,
+    blueprint_type_ids: list[int],
+    *,
+    corporation_id: int | None = None,
+    participant_ids: list[int] | None = None,
+) -> dict[int, int]:
+    """How many ORIGINALS of each blueprint type the pool holds (M12's
+    BPO ladder: originals are the copy-capable asset; a BPC cannot copy
+    itself). Same owner scoping as usable_blueprint_types — pool-relative
+    by design. Types the pool holds no original of key 0."""
+    if not blueprint_type_ids:
+        return {}
+    conditions = [
+        Blueprint.type_id.in_(blueprint_type_ids),
+        or_(Blueprint.runs.is_(None), Blueprint.runs == -1),
+    ]
+    if corporation_id is not None or participant_ids is not None:
+        scope = []
+        if corporation_id is not None:
+            scope.append(
+                and_(
+                    Blueprint.owner_type == OWNER_CORPORATION,
+                    Blueprint.owner_id == corporation_id,
+                )
+            )
+        if participant_ids:
+            scope.append(
+                and_(
+                    Blueprint.owner_type == OWNER_CHARACTER,
+                    Blueprint.owner_id.in_(participant_ids),
+                )
+            )
+        conditions.append(or_(*scope) if scope else false())
+    rows = (
+        await db.execute(
+            select(Blueprint.type_id, func.count())
+            .where(and_(*conditions))
+            .group_by(Blueprint.type_id)
+        )
+    ).all()
+    counts = {type_id: 0 for type_id in blueprint_type_ids}
+    counts.update(dict(rows))
+    return counts
+
+
 # ---------------------------------------------------------------------------
 # Planner read helpers (M4) — skills, world data, and raw-material
 # classification. Same layer rules as the catalog section: pure DB reads,
@@ -1410,6 +1456,24 @@ async def type_names(db: AsyncSession, type_ids: list[int]) -> dict[int, str]:
             name = universe.get(type_id)
         names[type_id] = name if name is not None else f"#{type_id}"
     return names
+
+
+async def type_base_prices(db: AsyncSession, type_ids: list[int]) -> dict[int, float]:
+    """invTypes.basePrice for an id set — the NPC reference price (M12's
+    BPO ladder cost fallback when the synced books carry no sell order).
+    Types the dump prices null key nothing; the caller degrades."""
+    if not type_ids:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                "SELECT typeID, basePrice FROM sde_invTypes"
+                " WHERE typeID IN :type_ids AND basePrice IS NOT NULL"
+            ).bindparams(bindparam("type_ids", expanding=True)),
+            {"type_ids": list(type_ids)},
+        )
+    ).all()
+    return {type_id: price for type_id, price in rows}
 
 
 async def pool_on_hand(
