@@ -27,9 +27,9 @@
         </button>
         <div class="nav-group-items" id="nav-planner"{% if not planner_active %} hidden{% endif %}>
           <a href="/structures"{% if active == 'structures' %} class="active" aria-current="page"{% endif %}>Structures</a>
+          <a href="/capability"{% if active == 'capability' %} class="active" aria-current="page"{% endif %}>Capability</a>
           <a href="/planner"{% if active == 'planner' %} class="active" aria-current="page"{% endif %}>Planner</a>
           <a href="/plans"{% if active == 'plans' %} class="active" aria-current="page"{% endif %}>Plans</a>
-          <a href="/capability"{% if active == 'capability' %} class="active" aria-current="page"{% endif %}>Capability</a>
         </div>
       </div>
       {% set market_active = active is defined and active == 'markets' %}

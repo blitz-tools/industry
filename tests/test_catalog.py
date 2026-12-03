@@ -29,10 +29,13 @@ from app.models import (
 )
 
 # The dump's own column shapes (tests/test_sde_import.py keeps the full
-# list; these are the tables the catalog layer reads).
+# list; these are the tables the catalog layer reads). basePrice rides
+# the slice for the BPO ladder's cost fallback (the ladder reads the
+# column from the verbatim mirror; None is the dump's own null).
 SDE_DDL = (
     "CREATE TABLE sde_invTypes (typeID INTEGER PRIMARY KEY, typeName TEXT,"
-    " volume REAL, packagedVolume REAL, groupID INTEGER, published INTEGER)",
+    " volume REAL, packagedVolume REAL, groupID INTEGER, published INTEGER,"
+    " basePrice REAL)",
     "CREATE TABLE sde_invGroups (groupID INTEGER PRIMARY KEY, groupName TEXT,"
     " categoryID INTEGER)",
     "CREATE TABLE sde_invCategories (categoryID INTEGER PRIMARY KEY,"
@@ -53,68 +56,71 @@ SDE_DDL = (
 
 SDE_ROWS = {
     "sde_invTypes": [
-        (998, "Typhoon Blueprint", 0.01, 0.01, 176, 1),
-        (644, "Typhoon", 245000.0, 245000.0, 26, 1),
-        (32312, "Typhoon Fleet Issue Blueprint", 0.01, 0.01, 176, 1),
-        (32311, "Typhoon Fleet Issue", 245000.0, 245000.0, 26, 1),
-        (20186, "Charon Blueprint", 0.01, 0.01, 176, 1),
-        (20185, "Charon", 900000.0, 900000.0, 26, 1),
-        (34, "Tritanium", 0.01, 0.01, 18, 1),
-        (20411, "Capital Power Generator Blueprint", 0.01, 0.01, 176, 1),
-        (20410, "Capital Power Generator", 100.0, 100.0, 33, 1),
-        (3380, "Industry", 0.01, 0.01, 269, 1),
-        (22242, "Advanced Industry", 0.01, 0.01, 269, 1),
-        (22441, "Panther Blueprint", 0.01, 0.01, 176, 1),
+        (998, "Typhoon Blueprint", 0.01, 0.01, 176, 1, 975000000),
+        (644, "Typhoon", 245000.0, 245000.0, 26, 1, 153900000),
+        (32312, "Typhoon Fleet Issue Blueprint", 0.01, 0.01, 176, 1, 750000000),
+        (32311, "Typhoon Fleet Issue", 245000.0, 245000.0, 26, 1, 219800000),
+        (20186, "Charon Blueprint", 0.01, 0.01, 176, 1, 2000000000),
+        (20185, "Charon", 900000.0, 900000.0, 26, 1, 1723000000),
+        (34, "Tritanium", 0.01, 0.01, 18, 1, 2),
+        (20411, "Capital Power Generator Blueprint", 0.01, 0.01, 176, 1, None),
+        (20410, "Capital Power Generator", 100.0, 100.0, 33, 1, None),
+        (3380, "Industry", 0.01, 0.01, 269, 1, 30000),
+        (22242, "Advanced Industry", 0.01, 0.01, 269, 1, 75000000),
+        (22441, "Panther Blueprint", 0.01, 0.01, 176, 1, None),
         # The real dump's test artifact: unpublished, and its product row
         # sits first by rowid (insertion order below mirrors that).
-        (45732, "Test Reaction Blueprint", 0.01, 0.01, 176, 0),
-        (46207, "Tungsten Carbide Reaction Formula", 0.01, 0.01, 176, 1),
-        (16672, "Tungsten Carbide", 0.1, 0.1, 28, 1),
-        (88888, "Orphan Producer Blueprint", 0.01, 0.01, 176, 1),
+        (45732, "Test Reaction Blueprint", 0.01, 0.01, 176, 0, 10000000),
+        (46207, "Tungsten Carbide Reaction Formula", 0.01, 0.01, 176, 1, 20000000),
+        (16672, "Tungsten Carbide", 0.1, 0.1, 28, 1, 10),
+        (88888, "Orphan Producer Blueprint", 0.01, 0.01, 176, 1, None),
         # typeID 99999 is deliberately absent: the orphan product row
         # references it, and only universe_types names it.
         # --- The M8 invention slice (real ids and values from the live
         # mirror and the four chain references; see tests/test_invention.py).
         # Panther (T2): source BPC 998 invents 22441.
-        (20172, "Datacore - Minmatar Starship Engineering", 0.1, 0.1, 711, 1),
+        (20172, "Datacore - Minmatar Starship Engineering", 0.1, 0.1, 711, 1, None),
         # The real second datacore is 20411 (High Energy Physics); the
         # miniature already spends that id on the CPG blueprint, so
         # Nanite Engineering's 20416 stands in.
-        (20416, "Datacore - Nanite Engineering", 0.1, 0.1, 711, 1),
-        (11433, "High Energy Physics", 0.1, 0.1, 269, 1),
-        (11445, "Minmatar Starship Engineering", 0.1, 0.1, 269, 1),
-        (21791, "Minmatar Encryption Methods", 0.1, 0.1, 269, 1),
+        (20416, "Datacore - Nanite Engineering", 0.1, 0.1, 711, 1, None),
+        (11433, "High Energy Physics", 0.1, 0.1, 269, 1, 15000000),
+        (11445, "Minmatar Starship Engineering", 0.1, 0.1, 269, 1, 15000000),
+        (21791, "Minmatar Encryption Methods", 0.1, 0.1, 269, 1, None),
         # Trimark (T2 rig): source BPC 25895 invents 26303.
-        (25895, "Large Trimark Armor Pump I Blueprint", 0.01, 0.01, 176, 1),
-        (26303, "Large Trimark Armor Pump II Blueprint", 0.01, 0.01, 176, 1),
-        (20171, "Datacore - Hydromagnetic Physics", 0.1, 0.1, 711, 1),
-        (11443, "Hydromagnetic Physics", 0.1, 0.1, 269, 1),
-        (11442, "Nanite Engineering", 0.1, 0.1, 269, 1),
-        (23087, "Amarr Encryption Methods", 0.1, 0.1, 269, 1),
+        (25895, "Large Trimark Armor Pump I Blueprint", 0.01, 0.01, 176, 1, 1250000),
+        (26303, "Large Trimark Armor Pump II Blueprint", 0.01, 0.01, 176, 1, 1250000),
+        (20171, "Datacore - Hydromagnetic Physics", 0.1, 0.1, 711, 1, None),
+        (11443, "Hydromagnetic Physics", 0.1, 0.1, 269, 1, 15000000),
+        (11442, "Nanite Engineering", 0.1, 0.1, 269, 1, 15000000),
+        (23087, "Amarr Encryption Methods", 0.1, 0.1, 269, 1, None),
         # Rage (T2 ammo): source BPC 26762 invents 2680 with the Javelin
         # sibling 24614 on the same recipe.
-        (26762, "Scourge Heavy Assault Missile Blueprint", 0.01, 0.01, 176, 1),
-        (2680, "Scourge Rage Heavy Assault Missile Blueprint", 0.01, 0.01, 176, 1),
-        (24614, "Scourge Javelin Heavy Assault Missile Blueprint", 0.01, 0.01, 176, 1),
-        (20418, "Datacore - Electronic Engineering", 0.1, 0.1, 711, 1),
-        (20420, "Datacore - Rocket Science", 0.1, 0.1, 711, 1),
-        (11453, "Electronic Engineering", 0.1, 0.1, 269, 1),
-        (11449, "Rocket Science", 0.1, 0.1, 269, 1),
-        (21790, "Caldari Encryption Methods", 0.1, 0.1, 269, 1),
+        (26762, "Scourge Heavy Assault Missile Blueprint", 0.01, 0.01,
+         176, 1, 600000),
+        (2680, "Scourge Rage Heavy Assault Missile Blueprint", 0.01, 0.01,
+         176, 1, 10000000000),
+        (24614, "Scourge Javelin Heavy Assault Missile Blueprint", 0.01,
+         0.01, 176, 1, 10000000000),
+        (20418, "Datacore - Electronic Engineering", 0.1, 0.1, 711, 1, None),
+        (20420, "Datacore - Rocket Science", 0.1, 0.1, 711, 1, None),
+        (11453, "Electronic Engineering", 0.1, 0.1, 269, 1, 15000000),
+        (11449, "Rocket Science", 0.1, 0.1, 269, 1, 15000000),
+        (21790, "Caldari Encryption Methods", 0.1, 0.1, 269, 1, None),
         # Jackdaw (T3): the relic items themselves carry activity 8; the
         # recipe is shared across all four racial tactical destroyers.
-        (34829, "Jackdaw Blueprint", 0.01, 0.01, 176, 1),
-        (34318, "Confessor Blueprint", 0.01, 0.01, 176, 1),
-        (34563, "Svipul Blueprint", 0.01, 0.01, 176, 1),
-        (35684, "Hecate Blueprint", 0.01, 0.01, 176, 1),
-        (34412, "Small Intact Hull Section", 10.0, 10.0, 500, 1),
-        (34414, "Small Malfunctioning Hull Section", 10.0, 10.0, 500, 1),
-        (34416, "Small Wrecked Hull Section", 10.0, 10.0, 500, 1),
-        (20412, "Datacore - Plasma Physics", 0.1, 0.1, 711, 1),
-        (20424, "Datacore - Mechanical Engineering", 0.1, 0.1, 711, 1),
-        (3408, "Sleeper Encryption Methods", 0.1, 0.1, 269, 1),
-        (11441, "Plasma Physics", 0.1, 0.1, 269, 1),
-        (11452, "Mechanical Engineering", 0.1, 0.1, 269, 1),
+        (34829, "Jackdaw Blueprint", 0.01, 0.01, 176, 1, 40000000),
+        (34318, "Confessor Blueprint", 0.01, 0.01, 176, 1, 40000000),
+        (34563, "Svipul Blueprint", 0.01, 0.01, 176, 1, 40000000),
+        (35684, "Hecate Blueprint", 0.01, 0.01, 176, 1, 40000000),
+        (34412, "Small Intact Hull Section", 10.0, 10.0, 500, 1, None),
+        (34414, "Small Malfunctioning Hull Section", 10.0, 10.0, 500, 1, None),
+        (34416, "Small Wrecked Hull Section", 10.0, 10.0, 500, 1, None),
+        (20412, "Datacore - Plasma Physics", 0.1, 0.1, 711, 1, None),
+        (20424, "Datacore - Mechanical Engineering", 0.1, 0.1, 711, 1, None),
+        (3408, "Sleeper Encryption Methods", 0.1, 0.1, 269, 1, 15000000),
+        (11441, "Plasma Physics", 0.1, 0.1, 269, 1, 15000000),
+        (11452, "Mechanical Engineering", 0.1, 0.1, 269, 1, 15000000),
     ],
     "sde_invGroups": [
         (176, "Blueprint", 9),

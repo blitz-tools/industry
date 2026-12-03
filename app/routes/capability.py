@@ -23,6 +23,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
+from ..bpo_ladder import bpo_ladder_for_target, default_target_count
 from ..capability import (
     BLOCKED,
     PARTIAL,
@@ -30,6 +31,7 @@ from ..capability import (
     contract_listings,
     contracts_synced,
     ensure_capability_snapshot,
+    lp_portfolio,
     match_target,
     paged_matches,
     refresh_capability_snapshot,
@@ -38,7 +40,7 @@ from ..capability import (
 from ..deps import DbDep, is_authenticated
 from ..models import Character, UniverseCorporation
 from ..plans import lp_acquisition
-from ..templates import templates
+from ..templates import format_isk_compact, templates
 
 router = APIRouter()
 
@@ -233,11 +235,11 @@ async def capability_page(
                         if row.buildability == PRODUCIBLE
                         else None
                     ),
-                    "report_url": (
-                        f"/capability/report/{row.target_type_id}"
-                        if row.buildability != PRODUCIBLE
-                        else None
-                    ),
+                    # The report links from EVERY row (2026-12-03
+                    # direction): the BPO ladder is an efficiency
+                    # surface for producible targets too — hiding it
+                    # behind a direct URL wastes the gain.
+                    "report_url": f"/capability/report/{row.target_type_id}",
                     "via_invention": row.via_invention,
                 }
             )
@@ -248,6 +250,7 @@ async def capability_page(
     # The pager's windowed page numbers: the current page with two
     # neighbours either side, anchored by first and last with ellipses.
     page_numbers = _pager_window(used_page, pages)
+    lp_rows = await lp_portfolio(db, snapshot, participants=participants)
     return templates.TemplateResponse(
         request,
         "capability.html",
@@ -266,6 +269,7 @@ async def capability_page(
             "group_badges": GROUP_BADGES,
             "pool_mode": pool,
             "pool_qs": pool_qs,
+            "lp_rows": lp_rows,
             "chars_param": (
                 ",".join(str(i) for i in sorted(participants or []))
                 if pool == POOL_CUSTOM
@@ -302,10 +306,8 @@ async def capability_refresh(
 
 
 FACILITY_REASONS = {
-    "reactions": "reactions are structure-only — no registered refinery",
-    "supercapital": (
-        "supercapital assembly — no registered facility carries it"
-    ),
+    "reactions": "no registered refinery — reactions are structure-only",
+    "supercapital": "no registered supercapital assembly facility",
 }
 
 
@@ -317,6 +319,7 @@ async def capability_report(
     pool: str = POOL_CORP,
     chars: str | None = None,
     acquire: int | None = None,
+    count: int | None = None,
 ):
     """The per-target gap report: the fork substrate both M13 (train)
     and M14 (farm out) respond to. The match re-runs LIVE (always
@@ -327,7 +330,10 @@ async def capability_report(
     tables: exact-contents contract listings, the type's sell orders
     (the NPC-seeded formulas' market path), and the LP store's offer
     variants against the pooled balance. One action: Open in planner —
-    acquisition decisions are plan-time."""
+    acquisition decisions are plan-time. The BPO obtainment ladder
+    rides `?count=` (default: the target's last plan quantity, else 10)
+    — days-saved is the one count-dependent field, so the count is the
+    card's chosen input."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
@@ -336,6 +342,15 @@ async def capability_report(
     match = await match_target(db, target_type_id, participants=participants)
     if match is None:
         return RedirectResponse("/capability", status_code=302)
+    default_count, from_plan = await default_target_count(
+        db, target_type_id
+    )
+    ladder = await bpo_ladder_for_target(
+        db,
+        target_type_id,
+        count=count if count is not None else default_count,
+        participants=participants,
+    )
 
     synced = await contracts_synced(db)
 
@@ -366,18 +381,17 @@ async def capability_report(
             elif listings:
                 lowest = listings[0].price
                 summary = (
-                    f"{len(listings)} listing{'s' if len(listings) != 1 else ''}"
-                    f" · from {lowest:,} Ƶ"
+                    f"{len(listings)} listing"
+                    f"{'s' if len(listings) != 1 else ''}"
+                    f" · from {format_isk_compact(lowest)}"
                 )
             else:
-                summary = "no exact-contents contracts in the scanned hubs"
+                summary = "no exact-contents contracts"
             if sell.order_count:
-                plural = (
-                    "s" if sell.order_count != 1 else ""
-                )
+                plural = "s" if sell.order_count != 1 else ""
                 summary += (
                     f" · {sell.order_count} sell order{plural}"
-                    f" from {sell.lowest_price:,.0f} Ƶ"
+                    f" from {format_isk_compact(sell.lowest_price)}"
                 )
             view.append(
                 {
@@ -454,6 +468,13 @@ async def capability_report(
     ]
 
     pool_qs = _pool_qs(pool, participants)
+    # The acquire links' param set: the pool state plus an explicit
+    # count, so opening a panel doesn't reset the ladder to the default
+    # count.
+    report_parts = [pool_qs] if pool_qs else []
+    if count is not None:
+        report_parts.append(f"count={count}")
+    report_qs = "&".join(report_parts)
     return templates.TemplateResponse(
         request,
         "capability_report.html",
@@ -463,6 +484,7 @@ async def capability_report(
             "match": match,
             "pool_mode": pool,
             "pool_qs": pool_qs,
+            "report_qs": report_qs,
             "chars_param": (
                 ",".join(str(i) for i in sorted(participants or []))
                 if pool == POOL_CUSTOM
@@ -474,5 +496,9 @@ async def capability_report(
             "facility_rows": facility_rows,
             "skill_rows": skill_rows,
             "contracts_synced": synced,
+            "ladder": ladder,
+            "count": ladder.units if ladder is not None else default_count,
+            "count_is_default": count is None,
+            "count_from_plan": from_plan,
         },
     )

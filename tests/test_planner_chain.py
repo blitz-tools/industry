@@ -385,11 +385,11 @@ TRITANIUM = 34
 async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level import exposes it, this parameter consumes it)
     rows = {
         "sde_invTypes": [
-            (4100, "Test Fuel Block", 5.0, 5.0, 104, 1),
-            (4101, "Test Fuel Block Blueprint", 0.01, 0.01, 176, 1),
-            (4102, "Test Ice Product", 0.01, 0.01, 19, 1),
-            (4200, "Test Assembly Array", 1000.0, 1000.0, 4, 1),
-            (4201, "Test Assembly Array Blueprint", 0.01, 0.01, 176, 1),
+            (4100, "Test Fuel Block", 5.0, 5.0, 104, 1, None),
+            (4101, "Test Fuel Block Blueprint", 0.01, 0.01, 176, 1, None),
+            (4102, "Test Ice Product", 0.01, 0.01, 19, 1, None),
+            (4200, "Test Assembly Array", 1000.0, 1000.0, 4, 1, None),
+            (4201, "Test Assembly Array Blueprint", 0.01, 0.01, 176, 1, None),
         ],
         "sde_invGroups": [(104, "Fuel Block", 4), (19, "Ice Product", 4)],
         "sde_industryBlueprints": [(4101, 40), (4201, 10)],
@@ -824,8 +824,8 @@ JACKDAW_BP = 34829
 async def invention_chain_db(planner_db):  # noqa: F811 (layered fixture, like chain_db above)
     rows = {
         "sde_invTypes": [
-            (PANTHER, "Panther", 245000.0, 245000.0, 26, 1),
-            (JACKDAW, "Jackdaw", 245000.0, 245000.0, 26, 1),
+            (PANTHER, "Panther", 245000.0, 245000.0, 26, 1, None),
+            (JACKDAW, "Jackdaw", 245000.0, 245000.0, 26, 1, None),
         ],
         # 34829's maxProductionLimit 1 already rides the shared seed.
         "sde_industryBlueprints": [(PANTHER_BP, 10)],

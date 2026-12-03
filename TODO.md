@@ -381,3 +381,14 @@ LICENSE**; this item aligns everything around it.
   in place (`characters.corporation_id`, `universe_corporations` for
   names, and the assets page's corp-row picker in `corp-rows.js` is a
   UI precedent worth reusing).
+
+- **Proactive ladder surfacing on the plans surfaces** (owner idea,
+  2026-12-03, at M12 slice 4's review): the plan detail now links the
+  target's capability report (the BPO ladder at the plan's count), but
+  the inverse — flagging a plan whose chain has a days-saved rung
+  (an efficiency gain identified) on the plans LIST, not just the
+  detail — needs a cheap per-plan ladder summary (the full re-schedule
+  per plan row is too heavy for the list; a candidate is caching the
+  top rung's days-saved on the snapshot rows or computing it at
+  refresh). Revisit when the margin slice lands (both consume the
+  batch-scale pricing decision).

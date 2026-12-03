@@ -1012,3 +1012,126 @@ async def type_sell_summary(
         order_count=len(rows),
         lowest_price=min(rows) if rows else None,
     )
+
+
+# --- The LP portfolio card (M12 slice 4) ------------------------------------------
+#
+# The TFI set's persisted view promoted to an input on the ranked page:
+# the pool's loyalty balances per corporation, with the wrong-currency
+# state as its own computed thing (LP does not convert between
+# corporations — wealth at a store no gap wants is a real state, not an
+# error). Scoping settled 2026-12-03: the PICKER POOL's balances, the
+# same scope the match and lp_acquisition read. Corporations the pool's
+# LP-gated types want render even at zero (the shortfall from nothing
+# is the acquisition front's story); zero-balance corporations nothing
+# wants stay hidden (the lp_acquisition v1 noise rule).
+
+
+@dataclass(frozen=True)
+class LpPortfolioRow:
+    """One corporation's row: the pooled balance and why it matters —
+    `wanted_types` counts the pool's LP-gated types whose cheapest path
+    runs through this store (0 = wrong-currency wealth). `holders`
+    breaks the balance down per participant (the roster-wide picker
+    spans corporations, so WHO holds the currency is part of the
+    story), largest first."""
+
+    corporation_id: int
+    name: str
+    balance: int
+    wanted_types: int
+    holders: tuple[tuple[str, int], ...]
+
+
+async def lp_portfolio(
+    db: AsyncSession,
+    snapshot: CapabilitySnapshot | None,
+    *,
+    participants: list[int] | None = None,
+) -> list[LpPortfolioRow]:
+    """The pool's loyalty portfolio: pooled character_loyalty balances
+    per corporation, annotated with the snapshot's LP-gap demand. The
+    wanted set reads the SNAPSHOT (the page's own cached match — the
+    card is an input to its ranking, not a live re-match); the balances
+    are live reads. Rows order wanted-first (demand descending), then
+    balance descending."""
+    pool = await resolve_pool(db, participants)
+
+    wanted: dict[int, int] = {}  # corporation id → LP-gated type count
+    if snapshot is not None:
+        for (gap_json,) in (
+            await db.execute(
+                select(CapabilityMatchRow.gap_json).where(
+                    CapabilityMatchRow.snapshot_id == snapshot.id,
+                    CapabilityMatchRow.lp_gaps > 0,
+                )
+            )
+        ).all():
+            for gap in json.loads(gap_json)[GAP_LP]:
+                wanted[gap["corporation_id"]] = (
+                    wanted.get(gap["corporation_id"], 0) + 1
+                )
+
+    balances: dict[int, int] = {}
+    holders: dict[int, list[tuple[str, int]]] = {}
+    if pool.ids:
+        for row in (
+            (
+                await db.execute(
+                    select(CharacterLoyalty).where(
+                        CharacterLoyalty.character_id.in_(pool.ids)
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            balances[row.corporation_id] = (
+                balances.get(row.corporation_id, 0) + row.points
+            )
+            holders.setdefault(row.corporation_id, []).append(
+                (pool.names.get(row.character_id,
+                                f"#{row.character_id}"), row.points)
+            )
+
+    # The portfolio's rows are the corporations the pool HOLDS loyalty
+    # at (any balance) — wanted stores nobody has ever earned at are
+    # the report's per-target story, not this card's. Zero-balance
+    # rows stay only when something wants the currency.
+    corporations = {
+        corporation_id
+        for corporation_id, balance in balances.items()
+        if balance > 0 or corporation_id in wanted
+    }
+    names: dict[int, str] = {}
+    if corporations:
+        names = dict(
+            (
+                await db.execute(
+                    select(
+                        UniverseCorporation.corporation_id,
+                        UniverseCorporation.name,
+                    ).where(
+                        UniverseCorporation.corporation_id.in_(corporations)
+                    )
+                )
+            ).all()
+        )
+    return sorted(
+        (
+            LpPortfolioRow(
+                corporation_id=corporation_id,
+                name=names.get(corporation_id, f"#{corporation_id}"),
+                balance=balances.get(corporation_id, 0),
+                wanted_types=wanted.get(corporation_id, 0),
+                holders=tuple(
+                    sorted(
+                        holders.get(corporation_id, []),
+                        key=lambda holder: (-holder[1], holder[0]),
+                    )
+                ),
+            )
+            for corporation_id in corporations
+        ),
+        key=lambda row: (-row.wanted_types, -row.balance, row.name),
+    )
