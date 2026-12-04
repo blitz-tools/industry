@@ -43,7 +43,7 @@ from pathlib import Path
 
 import httpx
 
-from .config import get_settings
+from .config import get_settings, maintenance_mode
 
 logger = logging.getLogger(__name__)
 
@@ -115,8 +115,10 @@ def fetch_upstream_md5(dump_url: str, *, user_agent: str) -> str | None:
     unavailable — the import then just proceeds."""
     try:
         response = httpx.get(
-            f"{dump_url}.md5sum", headers={"User-Agent": user_agent},
-            follow_redirects=True, timeout=30.0,
+            f"{dump_url}.md5sum",
+            headers={"User-Agent": user_agent},
+            follow_redirects=True,
+            timeout=30.0,
         )
         response.raise_for_status()
     except httpx.HTTPError:
@@ -234,9 +236,9 @@ def load_dump(
                     source_url,
                     dump_sha256,
                     upstream_md5,
-                    datetime.now(UTC).replace(tzinfo=None).isoformat(
-                        sep=" ", timespec="seconds"
-                    ),
+                    datetime.now(UTC)
+                    .replace(tzinfo=None)
+                    .isoformat(sep=" ", timespec="seconds"),
                     1 if paused else 0,
                 ),
             )
@@ -395,9 +397,9 @@ def record_check(db_path: Path, *, status: str, detail: str | None = None) -> No
             f"UPDATE {META_TABLE} SET last_checked_at = ?, check_status = ?, "
             "check_detail = ? WHERE id = 1",
             (
-                datetime.now(UTC).replace(tzinfo=None).isoformat(
-                    sep=" ", timespec="seconds"
-                ),
+                datetime.now(UTC)
+                .replace(tzinfo=None)
+                .isoformat(sep=" ", timespec="seconds"),
                 status,
                 detail,
             ),
@@ -467,9 +469,7 @@ def check_and_import(
             record_check(db_path, status="cancelled")
             return "cancelled"
         if md5 is None:
-            record_check(
-                db_path, status="failed", detail="Published MD5 unavailable"
-            )
+            record_check(db_path, status="failed", detail="Published MD5 unavailable")
             return "failed"
         if not force and is_current(db_path, md5):
             record_check(db_path, status="up-to-date")
@@ -477,13 +477,14 @@ def check_and_import(
         with tempfile.TemporaryDirectory(prefix="sde-check-") as tmp:
             tmp_dir = Path(tmp)
             gz_path, sha256, downloaded_md5, last_modified = download_dump(
-                dump_url, tmp_dir, user_agent=user_agent,
+                dump_url,
+                tmp_dir,
+                user_agent=user_agent,
                 cancel_check=_cancel_pending,
             )
             if downloaded_md5 != md5:
                 raise RuntimeError(
-                    "downloaded dump failed its MD5 check "
-                    "(release changed mid-download?)"
+                    "downloaded dump failed its MD5 check (release changed mid-download?)"
                 )
             if _cancel_pending():
                 raise ImportCancelled
@@ -499,9 +500,7 @@ def check_and_import(
         record_check(db_path, status="completed")
         return "completed"
     except ImportCancelled:
-        record_check(
-            db_path, status="cancelled", detail="stopped by administrator"
-        )
+        record_check(db_path, status="cancelled", detail="stopped by administrator")
         return "cancelled"
     except Exception as exc:  # the loop must survive anything
         record_check(db_path, status="failed", detail=str(exc)[:500])
@@ -551,6 +550,7 @@ async def sde_check_loop(settings) -> None:
             if (
                 import_exists(db_path)
                 and not is_paused(db_path)
+                and not maintenance_mode()
                 and check_due(db_path, settings.sde_check_interval_hours)
             ):
                 status = await asyncio.to_thread(
@@ -585,9 +585,11 @@ def _run_import(args: argparse.Namespace) -> int:
             upstream_md5 = fetch_upstream_md5(url, user_agent=settings.esi_user_agent)
             if not args.force and is_current(db_path, upstream_md5):
                 meta, _ = sde_info(db_path)
-                print(f"Already up to date (release {meta['version'] or 'unknown'}, "
-                      "imported "
-                      f"{meta['imported_at']}) — use --force to re-import.")
+                print(
+                    f"Already up to date (release {meta['version'] or 'unknown'}, "
+                    "imported "
+                    f"{meta['imported_at']}) — use --force to re-import."
+                )
                 return 0
             print(f"downloading {url} …")
             gz_path, sha256, md5, last_modified = download_dump(
@@ -599,15 +601,21 @@ def _run_import(args: argparse.Namespace) -> int:
                     "may have changed mid-download. Try again."
                 )
             version = _release_date(last_modified)
-            print(f"downloaded ({gz_path.stat().st_size >> 20} MiB, "
-                  f"release {version or 'unknown date'}) — decompressing …")
+            print(
+                f"downloaded ({gz_path.stat().st_size >> 20} MiB, "
+                f"release {version or 'unknown date'}) — decompressing …"
+            )
             dump_path = _decompress(gz_path, tmp_dir)
             source_url = url
 
         print(f"loading into {db_path} …")
         counts = load_dump(
-            db_path, dump_path, source_url=source_url, dump_sha256=sha256,
-            upstream_md5=upstream_md5, version=version,
+            db_path,
+            dump_path,
+            source_url=source_url,
+            dump_sha256=sha256,
+            upstream_md5=upstream_md5,
+            version=version,
         )
     for table, count in counts.items():
         print(f"  {table}: {count:,}")
@@ -644,7 +652,8 @@ def main(argv: list[str] | None = None) -> int:
         "--file", default=None, help="load a local SDE SQLite file instead"
     )
     p_import.add_argument(
-        "--force", action="store_true",
+        "--force",
+        action="store_true",
         help="re-import even when the published MD5 is unchanged",
     )
     sub.add_parser("info", help="show the loaded SDE set")

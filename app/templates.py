@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
 
+from .config import maintenance_mode
 from .db import utc_now
 
 _package_dir = Path(__file__).parent
@@ -34,6 +35,10 @@ def type_icon_url(type_id: int, size: int = 32, kind: str = "icon") -> str:
 templates.env.globals["portrait_url"] = portrait_url
 templates.env.globals["corporation_logo_url"] = corporation_logo_url
 templates.env.globals["type_icon_url"] = type_icon_url
+
+# Read-only maintenance banner: checked at render time (the marker
+# toggles without a restart), like the lazy static version below.
+templates.env.globals["maintenance_mode"] = maintenance_mode
 
 
 def format_duration(seconds: int) -> str:

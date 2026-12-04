@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
 from .assignment import chain_assignment_nodes, suggest_allocation
+from .config import maintenance_mode
 from .db import utc_now
 from .esi.world import (
     KIND_PUBLIC_CONTRACTS,
@@ -2074,7 +2075,11 @@ async def refresh_plans_tick(
     a plan the pass cannot refresh records refresh_error on its own
     session and the pass moves on (the world_sync_tick guarantee).
     Each plan refreshes in its OWN session — a mid-plan failure rolls
-    back cleanly without poisoning the others."""
+    back cleanly without poisoning the others. Skips entirely in
+    read-only maintenance mode (the marker file) — the materializing
+    writes are exactly what a held database must not see."""
+    if maintenance_mode():
+        return
     try:
         async with session_factory() as db:
             await refresh_job_claims(db)

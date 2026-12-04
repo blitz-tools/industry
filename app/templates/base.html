@@ -88,6 +88,11 @@
   </aside>
 {% endif %}
   <main class="{{ 'content' if authenticated else 'bare' }}{% block main_class %}{% endblock %}">
+    {% if maintenance_mode() %}
+    <div class="maintenance-banner" role="status">
+      <p>Database maintenance in progress — running read-only. Pages render from synced data; syncs and changes are paused until the maintenance marker is removed.</p>
+    </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
   <script src="/static/app.js?v={{ static_version }}"></script>

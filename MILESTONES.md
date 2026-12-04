@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete in the working tree 2026-12-04** — slice 1 the pure allocation engine merged as PR #143, slice 2 the user-editable assignment surface built on the m9-9b-surface branch awaiting review; the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; the 2026-12-04 operational hardening — SQLite WAL + busy_timeout, read-only maintenance mode, the corp-jobs station_id fix — recorded in M15's operational-hardening note; the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -90,13 +90,16 @@ re-derived at live inputs and reproduced live) and slice 2 the
 user-editable assignment surface (built on the m9-9b-surface branch:
 per-node character chips + the mode control on the calculated page,
 the fetch-fragment re-deal, assignments persisted at export via
-migration 0025, the plan detail's pinned read-only section).
-**Next up: 9c waves** — the scheduler core, then the real wave
-surfaces (the plan_detail wave bar stops being illustrative, wave
-paging goes real, the per-character install lists reading the pinned
-assignments; the golden re-derivation at live inputs carries the
-Reactions-skill time correction — the planner pin, the node times,
-and the bpo_ladder's reference-mirroring basis all move together).
+migration 0025, the plan detail's pinned read-only section; both
+review rounds merged as PRs #143–#144, with the collapsible-sections
+and market-cadence retunes following as #145–#146). The 2026-12-04 operational fixes — the SQLite WAL
+hardening after a live roster crash, read-only maintenance mode, and
+the corp-jobs station_id mapping — landed as their own PR (see the
+M15 section's operational-hardening note). **Next up: 9c waves** —
+the scheduler core, then the real wave surfaces (the plan_detail
+wave bar stops being illustrative, wave paging goes real, the
+per-character install lists reading the pinned assignments, inside
+the collapsible-section layout and the chip vocabulary).
 M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
@@ -1177,6 +1180,49 @@ retry never reads stale. Deferred (owner decision): a
 character-orders family at 20 minutes (the cross-reference-own-orders
 trick from the findings) — a trading-tool pattern with no consumer in
 the planner; revisit if own-order surfaces ever land.
+
+**Operational hardening (2026-12-04, three fixes after a live roster
+crash)**: (1) **SQLite WAL + busy_timeout** — `/characters` 500ed
+with `database is locked` (the roster's per-card ESI-cache writes
+colliding with the world sync's snapshot replaces: the orders book's
+~100k-row delete+insert pass holds the write lock for seconds, and in
+rollback-journal mode a hot journal blocks reads too, with writers
+failing past sqlite3's 5s default — the M12 slice-3 operational
+lesson, amplified by this band's 5-minute tick). `make_engine`'s
+connect hook now sets `journal_mode=WAL` (readers never block on the
+sync's writes) and `busy_timeout=30000` (writers queue instead of
+raising) beside `foreign_keys=ON`; the app and the test fixtures
+share the factory, so both carry the pragmas. Pinned by
+`tests/test_db.py` including the collision itself (a second
+connection's write blocks on a held write transaction and succeeds
+once the holder commits). Deliberately NOT applied to the three
+non-factory connection paths (alembic's engine, the SDE import's raw
+sqlite3, the reference scripts): WAL is a database-file property so
+they get the reader-blocking fix automatically, while the busy-timeout
+half stays off the admin paths whose discipline is "run them against a
+quiet app" (the release runbook). (2) **Read-only maintenance mode** —
+a `.db-maintenance` marker file (the `.dev-reload-paused` shape:
+touch to enable, remove to resume, checked live with no restart)
+holds the database for administrative work while the app keeps
+serving: every background tick (character sync, world sync, plans
+refresh, the SDE check) skips, the ESI layer serves whatever the
+cache holds — expired entries included; expired data beats a locked
+database — with zero HTTP and zero cache/telemetry writes (a cache
+miss degrades to the caller's no-data path), and mutating requests
+answer 503 from an HTTP middleware (reads pass; WAL keeps them
+lock-free). Every page carries a fixed banner explaining the state.
+Pinned by `tests/test_maintenance.py` (the live toggle, the banner,
+the 503 gate, the forced world/character ticks touching nothing, and
+stale cache serving through a real page render). (3) **The
+corporation-jobs `station_id` NULLs closed** (verified live against
+the endpoint): the corporation jobs endpoint returns `facility_id`,
+never `station_id` — the character endpoint returns `station_id` — so
+every corp-synced job row read NULL while the character rows carried
+the structure id. `_job_values` maps both keys; the corp-jobs test
+payload carries the real corporation shape (its old fake `station_id`
+key is exactly why the drift went unnoticed); the live rows backfill
+on the next corp sync (corp jobs ride the corp page's sync routes,
+not the world tick).
 
 *Numbered out of sequence on purpose: M-numbers are stable references
 across the docs, mockups, and merged history, so this late number sits

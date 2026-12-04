@@ -1,6 +1,7 @@
 """Application settings loaded from environment / .env."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import field_validator
@@ -9,6 +10,24 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # EVE SSO v2 endpoints (overridable for tests).
 SSO_BASE_URL = "https://login.eveonline.com"
 ESI_BASE_URL = "https://esi.evetech.net/latest"
+
+# Read-only maintenance mode: while this marker exists the app serves
+# pages but stops writing — the background loops skip their ticks, ESI
+# reads serve whatever the cache holds (expired data beats a locked
+# database), and mutating requests (POSTs) answer 503 — so the database
+# can be held exclusively for administrative work (backups, migrations,
+# the SDE import) without stopping the app. Touch the file to enable,
+# remove it to resume (checked live, no restart). Same shape as main's
+# DEV_PAUSE_MARKER; lives here because the ESI layer, the loops, and
+# the templates all read it and must not import the app factory.
+MAINTENANCE_MARKER = Path(__file__).resolve().parent.parent / ".db-maintenance"
+
+
+def maintenance_mode() -> bool:
+    """True while the maintenance marker exists. Cheap (one stat) and
+    checked live per call — render-time for the banner, per tick for
+    the loops, per request for the write gate."""
+    return MAINTENANCE_MARKER.exists()
 
 
 class Settings(BaseSettings):

@@ -24,7 +24,7 @@ from typing import Any
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..config import Settings
+from ..config import Settings, maintenance_mode
 from ..db import utc_now
 from ..models import (
     Asset,
@@ -370,7 +370,11 @@ def _job_values(
     owner_type: str, owner_id: int, rows: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
     """ESI industry-job rows to owner-keyed table values (character and
-    corporation endpoints share the shape)."""
+    corporation endpoints share the shape but NOT the facility key:
+    the character endpoint returns `station_id`, the corporation
+    endpoint only `facility_id` — the same structure id under the
+    other name, verified live 2026-12-04 after every corp-synced row
+    read NULL)."""
     return [
         {
             "owner_type": owner_type,
@@ -385,7 +389,7 @@ def _job_values(
             "start_date": _parse_esi_datetime(row.get("start_date")),
             "end_date": _parse_esi_datetime(row.get("end_date")),
             "completed_date": _parse_esi_datetime(row.get("completed_date")),
-            "station_id": row.get("station_id"),
+            "station_id": row.get("station_id", row.get("facility_id")),
         }
         for row in rows
     ]
@@ -1246,7 +1250,12 @@ async def sync_tick(
     settings: Settings,
 ) -> None:
     """One background sync pass with its own session. Never raises: the
-    loop must survive ESI outages."""
+    loop must survive ESI outages. Skips entirely in read-only
+    maintenance mode (the marker file) — the database is being held
+    for administrative work; pages keep rendering from the synced
+    tables."""
+    if maintenance_mode():
+        return
     try:
         async with session_factory() as db:
             characters = (

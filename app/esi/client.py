@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..config import Settings
+from ..config import Settings, maintenance_mode
 from ..db import utc_now
 from ..models import Character
 from .clock import Clock, RealClock
@@ -314,6 +314,20 @@ class ESIClient:
                 cached.body if raw else json.loads(cached.body),
                 stored_headers(cached),
             )
+
+        if maintenance_mode():
+            # Read-only maintenance: the database is held for
+            # administrative work. Serve whatever the cache holds —
+            # expired data beats a locked database — and touch nothing
+            # else: no HTTP, no cache write, no telemetry row, no token
+            # refresh (each of those writes). A miss degrades to the
+            # caller's no-data path (the established ESIError contract).
+            if cached is not None:
+                return (
+                    cached.body if raw else json.loads(cached.body),
+                    stored_headers(cached),
+                )
+            raise ESIError(f"no cached data for {path} in maintenance mode")
 
         token = await self.ensure_access_token(character) if character else None
         etag = cached.etag if cached is not None else None
