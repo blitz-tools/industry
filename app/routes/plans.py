@@ -11,11 +11,12 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
+from ..assignment import size_mix
 from ..db import utc_now
 from ..deps import DbDep, is_authenticated
-from ..industry import owned_blueprints_for_types
+from ..industry import ACTIVITY_SLOT_POOLS, owned_blueprints_for_types
 from ..invention import DECRYPTORS
 from ..markets import (
     cost_basis_label,
@@ -23,7 +24,7 @@ from ..markets import (
     market_state,
     parse_cost_basis,
 )
-from ..models import BuildPlan, BuildPlanJob
+from ..models import BuildPlan, BuildPlanAssignment, BuildPlanJob, BuildPlanNode
 from ..planner import chain_plan
 from ..plans import (
     apply_sourcing_math,
@@ -35,6 +36,7 @@ from ..plans import (
     material_groups,
     multibuy_body,
     necessary_nodes,
+    parse_assignment_state,
     parse_material_sources,
     phase_views,
     plan_job_views,
@@ -123,9 +125,7 @@ async def plan_detail_page(
     cost_basis = parse_cost_basis(request.query_params)
     toggle_params = (("all", "1"),) if not show_all else ()
     toggle_params += tuple(cost_basis_pairs(cost_basis))
-    toggle_href = base_href + (
-        ("?" + urlencode(toggle_params)) if toggle_params else ""
-    )
+    toggle_href = base_href + (("?" + urlencode(toggle_params)) if toggle_params else "")
     # Snapshot rollups (display-only JSON blobs parsed once per render).
     install_totals = [json.loads(node.install_json).get("total") for node in nodes]
     copy_facility = (
@@ -140,6 +140,78 @@ async def plan_detail_page(
         if facility
     )
     job_views = await plan_job_views(db, plan_id)
+    # The pinned assignment snapshot (M9 9b): the suggestion as tuned
+    # on the calculated page, read back per node — names from the
+    # pinned participants (the plan of record never moves with roster
+    # changes), the run-size mix parsed from its JSON.
+    assignment_rows = (
+        (
+            await db.execute(
+                select(BuildPlanAssignment)
+                .join(BuildPlanNode, BuildPlanNode.id == BuildPlanAssignment.node_id)
+                .where(BuildPlanAssignment.plan_id == plan_id)
+                .order_by(BuildPlanNode.phase, BuildPlanNode.type_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    participant_names = {
+        row["character_id"]: row["name"] for row in json.loads(plan.participants_json)
+    }
+    nodes_by_id = {node.id: node for node in nodes}
+    assignment_phases: list[dict] = []
+    for row in assignment_rows:
+        node = nodes_by_id.get(row.node_id)
+        if node is None:
+            continue
+        group = next((g for g in assignment_phases if g["phase"] == node.phase), None)
+        if group is None:
+            group = {"phase": node.phase, "rows": {}}
+            assignment_phases.append(group)
+        node_row = group["rows"].setdefault(
+            node.id,
+            {
+                "name": node.name,
+                "type_id": node.type_id,
+                "phase": node.phase,
+                "basis": (
+                    "blueprints"
+                    if ACTIVITY_SLOT_POOLS.get(node.activity_id) == "reaction"
+                    else "slots"
+                ),
+                "lines": [],
+            },
+        )
+        node_row["lines"].append(
+            {
+                "name": participant_names.get(row.character_id, f"#{row.character_id}"),
+                "jobs": row.jobs,
+                "runs": row.runs,
+                "sizes": size_mix(json.loads(row.run_sizes_json)),
+            }
+        )
+    # Nodes without assignment rows surface unassigned (purchased or
+    # nobody eligible at export), never silently dropped.
+    assigned_ids = {row.node_id for row in assignment_rows}
+    for node in nodes:
+        if node.id in assigned_ids:
+            continue
+        group = next((g for g in assignment_phases if g["phase"] == node.phase), None)
+        if group is None:
+            group = {"phase": node.phase, "rows": {}}
+            assignment_phases.append(group)
+        group["rows"][node.id] = {
+            "name": node.name,
+            "type_id": node.type_id,
+            "phase": node.phase,
+            "basis": "unassigned",
+            "lines": [],
+        }
+    assignment_view = [
+        {"phase": group["phase"], "rows": list(group["rows"].values())}
+        for group in assignment_phases
+    ]
     # The fresh-gate lock (pool blueprint existence, never the
     # export-time calc snapshot) and the stock-gap meters — both DB
     # reads, so page-render purity holds. The necessity set (what the
@@ -147,16 +219,17 @@ async def plan_detail_page(
     owned = await owned_blueprints_for_types(
         db, list({node.blueprint_type_id for node in nodes})
     )
-    locked_nodes = {
-        node.id for node in nodes if not owned.get(node.blueprint_type_id)
-    }
+    locked_nodes = {node.id for node in nodes if not owned.get(node.blueprint_type_id)}
     needed = necessary_nodes(nodes)
     views = phase_views(nodes, needed)
     # The Market panel (M10): the snapshot chain walked at the pinned
     # market, chip states authoritative — prices are live reads (the
     # running estimate), buy sides at the viewed cost basis.
     market_panel = await plan_market_view(
-        db, plan, nodes, materials,
+        db,
+        plan,
+        nodes,
+        materials,
         {view["phase"]: view["name"] for view in views},
         basis=cost_basis,
     )
@@ -169,9 +242,7 @@ async def plan_detail_page(
             for row in group["rows"]:
                 row["marked"] = marked.get((row["type_id"], row["phase"]))
     build_nodes = [
-        node
-        for node in nodes
-        if node.id in needed and node.sourcing != "purchase"
+        node for node in nodes if node.id in needed and node.sourcing != "purchase"
     ]
     delivered_nodes = sum(
         1 for node in build_nodes if node.qty and node.delivered_qty >= node.qty
@@ -193,9 +264,7 @@ async def plan_detail_page(
     # fallback, draft section): per missing blueprint, the synced
     # contract market's exact-contents matches. lp_types carries the
     # synced offer catalog's types for the LP-front gating flavor.
-    lp_types = await lp_offer_types(
-        db, list({node.blueprint_type_id for node in nodes})
-    )
+    lp_types = await lp_offer_types(db, list({node.blueprint_type_id for node in nodes}))
     backfill = await contract_backfill(
         db,
         [
@@ -232,9 +301,7 @@ async def plan_detail_page(
             "job_views": job_views,
             "locked_nodes": locked_nodes,
             "stock_meters": stock_gap_meters(nodes, materials),
-            "correlated_jobs": sum(
-                len(view["jobs"]) for view in job_views.values()
-            ),
+            "correlated_jobs": sum(len(view["jobs"]) for view in job_views.values()),
             "build_count": len(build_nodes),
             "delivered_nodes": delivered_nodes,
             "assets_synced": await assets_synced_at(db),
@@ -245,12 +312,12 @@ async def plan_detail_page(
                 "install_total": sum(
                     value for value in install_totals if value is not None
                 ),
-                "install_missing": sum(
-                    1 for value in install_totals if value is None
-                ),
+                "install_missing": sum(1 for value in install_totals if value is None),
                 "phases": len({node.phase for node in nodes}),
             },
             "participants": participants,
+            "assignment_mode": plan.assignment_mode,
+            "assignment_phases": assignment_view,
             "lp_view": lp_view,
             "backfill": backfill,
             "facilities_line": facilities_line,
@@ -292,6 +359,7 @@ async def plans_export(request: Request, db: DbDep):
 
     participants, _registrations, chosen, defaults = await planner_state(db, form)
     material_sources = parse_material_sources(form)
+    assignment_mode, exclusions = parse_assignment_state(form)
     _market_hubs, market_chosen, market_default = await market_state(db, form)
 
     resolved = await chain_plan(
@@ -318,16 +386,28 @@ async def plans_export(request: Request, db: DbDep):
         facilities=chosen,
         name=name,
         source_query=state_qs(
-            target, qty, participants, chosen, defaults, me, te,
+            target,
+            qty,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
             material_sources=material_sources,
-            market=market_chosen, market_default=market_default,
-            decryptor=decryptor, conf=conf,
+            market=market_chosen,
+            market_default=market_default,
+            decryptor=decryptor,
+            conf=conf,
+            assignment_mode=assignment_mode,
+            exclusions=exclusions,
         ),
         sources=material_sources,
         market=market_chosen,
         me_override=me,
         te_override=te,
         from_plan_id=_int_field(form, "from_plan"),
+        assignment_mode=assignment_mode,
+        exclusions=exclusions,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays
@@ -399,9 +479,7 @@ async def plan_abandon(request: Request, db: DbDep, plan_id: int):
     if plan.status in ("draft", "active"):
         plan.status = "abandoned"
         plan.abandoned_at = utc_now()
-        await db.execute(
-            delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan_id)
-        )
+        await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan_id))
         await db.commit()
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
@@ -426,9 +504,7 @@ async def plans_bulk(request: Request, db: DbDep):
     if action not in ("activate", "deactivate", "abandon", "delete"):
         return RedirectResponse("/plans", status_code=303)
     plan_ids = [
-        int(value)
-        for value in form.getlist("plan_id")
-        if value.strip().isdigit()
+        int(value) for value in form.getlist("plan_id") if value.strip().isdigit()
     ]
     activated: list[BuildPlan] = []
     for plan_id in plan_ids:
@@ -444,9 +520,7 @@ async def plans_bulk(request: Request, db: DbDep):
         elif action == "abandon" and plan.status in ("draft", "active"):
             plan.status = "abandoned"
             plan.abandoned_at = utc_now()
-            await db.execute(
-                delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id)
-            )
+            await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id))
         elif action == "delete" and plan.status == "abandoned":
             await db.delete(plan)
     if activated:
@@ -499,9 +573,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         # re-read the market at click time, priced at the basis the
         # viewer saw (the form carries the viewed state); Purchase
         # markings always land (the fresh-gate lock only guards Build).
-        selected = await plan_verdict_purchases(
-            db, plan, nodes, materials, basis=basis
-        )
+        selected = await plan_verdict_purchases(db, plan, nodes, materials, basis=basis)
     elif apply_mode == "reset":
         # The panel's other direction: every purchase-marked node back
         # to Build — the fresh-gate filter below silently keeps locked
@@ -524,9 +596,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         owned = await owned_blueprints_for_types(
             db, list({node.blueprint_type_id for node in selected})
         )
-        selected = [
-            node for node in selected if owned.get(node.blueprint_type_id)
-        ]
+        selected = [node for node in selected if owned.get(node.blueprint_type_id)]
         if not selected:
             return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
     for node in selected:
@@ -559,9 +629,7 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
         multibuy_body(materials),
         media_type="text/plain",
         headers={
-            "Content-Disposition": (
-                f'attachment; filename="plan-{plan.id}-multibuy.txt"'
-            )
+            "Content-Disposition": (f'attachment; filename="plan-{plan.id}-multibuy.txt"')
         },
     )
 
@@ -598,9 +666,7 @@ async def plan_copy(request: Request, db: DbDep, plan_id: int):
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=302)
-    return RedirectResponse(
-        f"/planner/plan{plan.source_query or ''}", status_code=303
-    )
+    return RedirectResponse(f"/planner/plan{plan.source_query or ''}", status_code=303)
 
 
 @router.get("/plans/{plan_id}/branch")

@@ -2552,3 +2552,29 @@ main.is-loading::after {
   align-items: center;
   gap: 0.75rem;
 }
+
+/* M9 9b: the job-allocation section — per-node character chips (the
+   excluded state is the un-selected chip; ineligible characters are
+   inert spans), the flag marker riding a chip (out-of-corp and the
+   remote verdicts — flags, never gates), and the assignment lines. */
+.deal-chips {
+  display: flex;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
+.deal-chip.ineligible {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chip-flag {
+  color: var(--pink);
+  font-size: 0.7rem;
+}
+
+.assignment-row {
+  font-size: 0.85rem;
+  padding: 0.1rem 0;
+}

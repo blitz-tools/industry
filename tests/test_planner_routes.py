@@ -222,8 +222,13 @@ async def test_plan_page_acquisition_toggle(client, chain_db):  # noqa: F811
     await _login(client)
     gaps = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert gaps.status_code == 200
-    # The covered ice product hides; the footer counts it.
-    assert "Test Ice Product" not in gaps.text
+    # The covered ice product hides from the ACQUISITION table; the
+    # footer counts it. (The Market panel legitimately names it — its
+    # raw rows price the full walked need from zero, names joined from
+    # the chain's terminators.)
+    acquisition = gaps.text.split("Raw materials — acquisition", 1)[1]
+    acquisition = acquisition.split("Market — build vs buy", 1)[0]
+    assert "Test Ice Product" not in acquisition
     assert "1 type fully covered — hidden in this view" in gaps.text
     assert "Show all 2 types" in gaps.text
 
@@ -612,9 +617,14 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     assert 'class="stage-chip build">Build' in response.text
     assert 'class="stage-chip purchase">Buy' in response.text
     # The raw group with the floor note — from zero (the draft stage
-    # prices the full walked need; pool stock never credits it).
+    # prices the full walked need; pool stock never credits it). The
+    # raw rows carry their names (joined from the chain's terminators,
+    # never the #<id> placeholder — the live-caught gap, 2026-12-04).
     assert "Raw materials — the market is the floor" in response.text
     assert '68,571,360 <span class="muted">of 68,571,360</span>' in response.text
+    market = response.text.split("Market — build vs buy", 1)[1]
+    assert "Tritanium" in market
+    assert ">#34<" not in market
     # The picker and the totals line.
     assert "Market: The Forge — Jita ▾" in response.text
     assert "Totals: input" in response.text

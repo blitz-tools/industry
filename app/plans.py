@@ -30,6 +30,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
+from .assignment import chain_assignment_nodes, suggest_allocation
 from .db import utc_now
 from .esi.world import (
     KIND_PUBLIC_CONTRACTS,
@@ -60,6 +61,7 @@ from .markets import (
 from .models import (
     AssetSync,
     BuildPlan,
+    BuildPlanAssignment,
     BuildPlanJob,
     BuildPlanMaterial,
     BuildPlanNode,
@@ -142,7 +144,11 @@ STAGE_TEXT: dict[str, str] = {
     "complete": "Stage complete",
 }
 STAGE_ORDER: tuple[str, ...] = (
-    "missing", "ready", "running", "deliver", "complete",
+    "missing",
+    "ready",
+    "running",
+    "deliver",
+    "complete",
 )
 
 
@@ -174,11 +180,7 @@ def parse_participants(params) -> list[int] | None:
     authoritative over link construction."""
     if "p" not in params:
         return None
-    return [
-        int(value)
-        for value in params.getlist("p")
-        if value.strip().isdigit()
-    ]
+    return [int(value) for value in params.getlist("p") if value.strip().isdigit()]
 
 
 def parse_material_sources(params) -> list[str] | None:
@@ -189,9 +191,32 @@ def parse_material_sources(params) -> list[str] | None:
     empty selection (nothing counts) is a real state."""
     if "src" not in params:
         return None
-    return [
-        value for value in params.getlist("src") if value.strip()
-    ]
+    return [value for value in params.getlist("src") if value.strip()]
+
+
+def parse_assignment_state(
+    params,
+) -> tuple[str, dict[tuple[int, int], set[int]]]:
+    """The assignment surface's state (M9 9b): `mode` names the
+    distribution mode (absence or anything unknown = the throughput
+    baseline) and each `deal` param is one per-node character
+    exclusion, `type_id.phase-character_id` — the per-node chips'
+    toggles. Malformed values drop silently (the server stays
+    authoritative over link construction); the exclusions key by the
+    node unit (type_id, phase) the way the engine does."""
+    mode = (
+        "efficiency" if params.get("mode", "").strip() == "efficiency" else "throughput"
+    )
+    exclusions: dict[tuple[int, int], set[int]] = {}
+    for raw in params.getlist("deal"):
+        node, separator, character = raw.strip().partition("-")
+        type_id, dot, phase = node.partition(".")
+        if not separator or not dot:
+            continue
+        if not (type_id.isdigit() and phase.isdigit() and character.isdigit()):
+            continue
+        exclusions.setdefault((int(type_id), int(phase)), set()).add(int(character))
+    return mode, exclusions
 
 
 async def planner_state(
@@ -205,8 +230,7 @@ async def planner_state(
     the same names either way."""
     participants = parse_participants(params)
     registrations = {
-        activity: await activity_registrations(db, activity)
-        for activity in ACTIVITIES
+        activity: await activity_registrations(db, activity) for activity in ACTIVITIES
     }
     defaults = await default_facilities(db)
     chosen: dict[str, object | None] = {}
@@ -216,11 +240,7 @@ async def planner_state(
         if raw.strip().isdigit():
             wanted = int(raw)
             chosen[activity] = next(
-                (
-                    row
-                    for row in registrations[activity]
-                    if row.registration_id == wanted
-                ),
+                (row for row in registrations[activity] if row.registration_id == wanted),
                 None,
             )
         if chosen[activity] is None:
@@ -242,6 +262,8 @@ def state_pairs(
     market_default: HubRow | None = None,
     decryptor: str | None = None,
     conf: float | None = None,
+    assignment_mode: str = "throughput",
+    exclusions: dict[tuple[int, int], set[int]] | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -250,8 +272,10 @@ def state_pairs(
     default — absence-means-default keeps links honest when the default
     changes), the sell-side market override (the same
     absence-means-default rule), ME/TE overrides, the invention
-    decryptor choice (named; absence means none), and the invention
-    confidence target (absence means the 0.80 default)."""
+    decryptor choice (named; absence means none), the invention
+    confidence target (absence means the 0.80 default), and the
+    assignment state (the mode only when efficiency; one deal param
+    per per-node character exclusion — absence means the full pool)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -275,9 +299,7 @@ def state_pairs(
             default_row is None or row.registration_id != default_row.registration_id
         ):
             params.append((activity, str(row.registration_id)))
-    if market is not None and (
-        market_default is None or market.id != market_default.id
-    ):
+    if market is not None and (market_default is None or market.id != market_default.id):
         params.append(("mkt", str(market.id)))
     if me is not None:
         params.append(("me", str(me)))
@@ -287,6 +309,11 @@ def state_pairs(
         params.append(("decryptor", decryptor))
     if conf is not None and conf != INVENTION_CONFIDENCE_DEFAULT:
         params.append(("conf", str(conf)))
+    if assignment_mode == "efficiency":
+        params.append(("mode", "efficiency"))
+    for (type_id, phase), characters in sorted((exclusions or {}).items()):
+        for character_id in sorted(characters):
+            params.append(("deal", f"{type_id}.{phase}-{character_id}"))
     return params
 
 
@@ -304,11 +331,26 @@ def state_qs(
     market_default: HubRow | None = None,
     decryptor: str | None = None,
     conf: float | None = None,
+    assignment_mode: str = "throughput",
+    exclusions: dict[tuple[int, int], set[int]] | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
-        target, qty, participants, chosen, defaults, me, te, owned,
-        material_sources, market, market_default, decryptor, conf,
+        target,
+        qty,
+        participants,
+        chosen,
+        defaults,
+        me,
+        te,
+        owned,
+        material_sources,
+        market,
+        market_default,
+        decryptor,
+        conf,
+        assignment_mode,
+        exclusions,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -362,10 +404,7 @@ def _invention_pin(overlays: dict) -> dict | None:
     and relics."""
     if not overlays:
         return None
-    return {
-        str(bp_type_id): asdict(overlay)
-        for bp_type_id, overlay in overlays.items()
-    }
+    return {str(bp_type_id): asdict(overlay) for bp_type_id, overlay in overlays.items()}
 
 
 async def snapshot_plan(
@@ -380,6 +419,8 @@ async def snapshot_plan(
     te_override: int | None = None,
     from_plan_id: int | None = None,
     market: HubRow | None = None,
+    assignment_mode: str = "throughput",
+    exclusions: dict[tuple[int, int], set[int]] | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -388,9 +429,12 @@ async def snapshot_plan(
     the cycle cuts, the sell-side market's identity, and the invention
     overlays — and initializes the materialized columns from the
     export-time measurement (the same values the planner page
-    showed; the refresh tick owns them from here on). `from_plan_id` is
-    the one auto-abandon path: the Re-run fork marks that plan abandoned
-    and superseded. Fresh exports never touch sibling plans."""
+    showed; the refresh tick owns them from here on). The tuned
+    assignment suggestion rides along: the mode and the per-node
+    splits (the calculated page's chips) snapshot into
+    build_plan_assignments. `from_plan_id` is the one auto-abandon
+    path: the Re-run fork marks that plan abandoned and superseded.
+    Fresh exports never touch sibling plans."""
     chain = resolved.chain
     target = chain.target_node
     assert target.calc is not None  # chain_plan enriches every buildable
@@ -412,12 +456,9 @@ async def snapshot_plan(
         status="draft",
         corporation_id=main.corporation_id if main is not None else None,
         participants_json=json.dumps([asdict(row) for row in resolved.participants]),
-        sources_json=(
-            json.dumps(sources) if sources is not None else None
-        ),
+        sources_json=(json.dumps(sources) if sources is not None else None),
         facilities_json=json.dumps(
-            {activity: _facility_pin(facilities.get(activity))
-             for activity in ACTIVITIES}
+            {activity: _facility_pin(facilities.get(activity)) for activity in ACTIVITIES}
         ),
         me_override=me_override,
         te_override=te_override,
@@ -430,14 +471,13 @@ async def snapshot_plan(
             else None
         ),
         cycles_json=json.dumps([asdict(cut) for cut in chain.cycles]),
-        market_json=(
-            json.dumps(_market_pin(market)) if market is not None else None
-        ),
+        market_json=(json.dumps(_market_pin(market)) if market is not None else None),
         invention_json=(
             json.dumps(_invention_pin(resolved.invention_overlays))
             if resolved.invention_overlays
             else None
         ),
+        assignment_mode=assignment_mode,
     )
     db.add(plan)
     await db.flush()  # plan.id for the node rows and the fork pointer
@@ -448,9 +488,7 @@ async def snapshot_plan(
         state, reason = fresh_node_state(node)
         skills = [
             {"skill_id": skill.skill_id, "name": skill.name, "level": skill.level}
-            for skill in skills_by_bp.get(
-                (node.blueprint_type_id, node.activity_id), []
-            )
+            for skill in skills_by_bp.get((node.blueprint_type_id, node.activity_id), [])
         ]
         db.add(
             BuildPlanNode(
@@ -492,6 +530,43 @@ async def snapshot_plan(
                 state_reason=reason,
             )
         )
+    await db.flush()  # node ids for the assignment rows
+
+    # The tuned assignment suggestion (M9 9b): the engine's splits over
+    # the resolved participants, snapshotted per node — the plan of
+    # record says who builds what; 9c's install lists read these rows.
+    assignment_nodes = await chain_assignment_nodes(db, chain)
+    allocation = await suggest_allocation(
+        db,
+        nodes=assignment_nodes,
+        character_ids=[row.character_id for row in resolved.participants],
+        mode=assignment_mode,
+        corporation_id=plan.corporation_id,
+        exclusions=exclusions,
+    )
+    node_ids = {
+        (node.phase, node.type_id): node.id
+        for node in (
+            await db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        ).scalars()
+    }
+    for split in allocation.splits:
+        node_id = node_ids.get((split.phase, split.type_id))
+        if node_id is None:
+            continue
+        for row in split.assignments:
+            db.add(
+                BuildPlanAssignment(
+                    plan_id=plan.id,
+                    node_id=node_id,
+                    character_id=row.character_id,
+                    jobs=row.jobs,
+                    runs=row.runs,
+                    run_sizes_json=json.dumps(list(row.run_sizes)),
+                )
+            )
 
     for row in chain.raw_totals:
         label = raw_label(row.category_name, row.group_name, row.name)
@@ -614,8 +689,7 @@ def _snapshot_chain(plan: BuildPlan, nodes: list[BuildPlanNode]) -> ChainResult:
                     on_hand=None,
                     coverage=None,
                     has_buildable_inputs=any(
-                        demand.type_id
-                        in {other.type_id for other in nodes}
+                        demand.type_id in {other.type_id for other in nodes}
                         for demand in demands
                     ),
                     inputs_ready=True,
@@ -629,8 +703,7 @@ def _snapshot_chain(plan: BuildPlan, nodes: list[BuildPlanNode]) -> ChainResult:
         target_type_id=plan.target_type_id,
         units=plan.units,
         phases=[
-            ChainPhase(phase=phase, nodes=by_phase[phase])
-            for phase in sorted(by_phase)
+            ChainPhase(phase=phase, nodes=by_phase[phase]) for phase in sorted(by_phase)
         ],
         raw_totals=[],
         cycles=[],
@@ -703,10 +776,11 @@ def market_panel_view(
         for phase in sorted(by_phase)
         if by_phase[phase]
     ]
+    raw_names = {row.type_id: row.name for row in chain.raw_totals}
     raw_rows = [
         {
             "type_id": gap.type_id,
-            "name": f"#{gap.type_id}",
+            "name": raw_names.get(gap.type_id, f"#{gap.type_id}"),
             "need": gap.need,
             "gap": gap.gap,
             "unit": gap.unit_price,
@@ -741,7 +815,9 @@ def market_panel_view(
 
 
 async def _plan_economics(
-    db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode],
+    db: AsyncSession,
+    plan: BuildPlan,
+    nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
     basis: CostBasis | None = None,
 ) -> tuple[ChainResult, ChainEconomics, HubRow] | None:
@@ -791,9 +867,7 @@ async def plan_market_view(
         return None
     chain, economics, hub = computed
     view = market_panel_view(chain, economics, phase_names)
-    raw_names = {
-        row.type_id: row.name for row in materials if not row.is_purchase_line
-    }
+    raw_names = {row.type_id: row.name for row in materials if not row.is_purchase_line}
     for row in view["raw_rows"]:
         row["name"] = raw_names.get(row["type_id"], row["name"])
     view["hub_label"] = hub_label(hub)
@@ -801,7 +875,9 @@ async def plan_market_view(
 
 
 async def plan_verdict_purchases(
-    db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode],
+    db: AsyncSession,
+    plan: BuildPlan,
+    nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
     basis: CostBasis | None = None,
 ) -> list[BuildPlanNode]:
@@ -870,8 +946,9 @@ async def plans_overview(db: AsyncSession) -> list[dict]:
         plan_id: count
         for plan_id, count in (
             await db.execute(
-                select(BuildPlanMaterial.plan_id, func.count())
-                .group_by(BuildPlanMaterial.plan_id)
+                select(BuildPlanMaterial.plan_id, func.count()).group_by(
+                    BuildPlanMaterial.plan_id
+                )
             )
         ).all()
     }
@@ -880,9 +957,7 @@ async def plans_overview(db: AsyncSession) -> list[dict]:
         nodes = nodes_by_plan.get(plan.id, [])
         needed = necessary_nodes(nodes)
         build = [
-            node
-            for node in nodes
-            if node.id in needed and node.sourcing != "purchase"
+            node for node in nodes if node.id in needed and node.sourcing != "purchase"
         ]
         rows.append(
             {
@@ -891,9 +966,7 @@ async def plans_overview(db: AsyncSession) -> list[dict]:
                 "phases": len({node.phase for node in nodes}),
                 "materials": material_counts.get(plan.id, 0),
                 "build": len(build),
-                "delivered": sum(
-                    1 for node in build if node.delivered_qty >= node.qty
-                ),
+                "delivered": sum(1 for node in build if node.delivered_qty >= node.qty),
             }
         )
     return rows
@@ -932,9 +1005,7 @@ async def plan_read(
     return plan, nodes, materials
 
 
-def phase_views(
-    nodes: list[BuildPlanNode], needed: set[int] | None = None
-) -> list[dict]:
+def phase_views(nodes: list[BuildPlanNode], needed: set[int] | None = None) -> list[dict]:
     """The detail page's phase tree: one entry per phase holding nodes,
     the modal invGroups display name (the planner's rule — ties break to
     the larger requirement, then the name; groupless phases fall back to
@@ -967,20 +1038,14 @@ def phase_views(
         if not any(node.group_name for node in phase_nodes):
             name = max(phase_nodes, key=lambda n: n.qty).name
         activity_ids = sorted({node.activity_id for node in phase_nodes})
-        marked_build = [
-            node for node in phase_nodes if node.sourcing != "purchase"
-        ]
-        needed_build = [
-            node for node in marked_build if node.id in needed
-        ]
+        marked_build = [node for node in phase_nodes if node.sourcing != "purchase"]
+        needed_build = [node for node in marked_build if node.id in needed]
         views.append(
             {
                 "phase": phase,
                 "nodes": phase_nodes,
                 "name": name,
-                "needed_count": sum(
-                    1 for node in phase_nodes if node.id in needed
-                ),
+                "needed_count": sum(1 for node in phase_nodes if node.id in needed),
                 "build_count": len(marked_build),
                 "build_runs": sum(node.runs for node in needed_build),
                 "purchased_count": len(phase_nodes) - len(marked_build),
@@ -990,9 +1055,7 @@ def phase_views(
                     min(
                         (node.state for node in needed_build),
                         key=lambda state: (
-                            STAGE_ORDER.index(state)
-                            if state in STAGE_ORDER
-                            else 0
+                            STAGE_ORDER.index(state) if state in STAGE_ORDER else 0
                         ),
                     )
                     if needed_build
@@ -1132,9 +1195,7 @@ async def apply_sourcing_math(
         if node.id not in needed:
             continue  # dead: a purchase upstream supplies its consumer
         if node.sourcing == "purchase":
-            purchase_qty[node.type_id] = (
-                purchase_qty.get(node.type_id, 0) + node.qty
-            )
+            purchase_qty[node.type_id] = purchase_qty.get(node.type_id, 0) + node.qty
             sample.setdefault(node.type_id, node)
             continue
         for demand in json.loads(node.materials_json):
@@ -1257,16 +1318,12 @@ async def lp_offer_types(db: AsyncSession, type_ids: list[int]) -> set[int]:
         return set()
     return set(
         (
-            await db.execute(
-                select(LpOffer.type_id).where(LpOffer.type_id.in_(wanted))
-            )
+            await db.execute(select(LpOffer.type_id).where(LpOffer.type_id.in_(wanted)))
         ).scalars()
     )
 
 
-async def lp_offers_for(
-    db: AsyncSession, blueprint_type_id: int
-) -> list[LPOffer]:
+async def lp_offers_for(db: AsyncSession, blueprint_type_id: int) -> list[LPOffer]:
     """The synced offer variants for one blueprint type (M6's curated
     pin's replacement): the dataset's quantity is BPCs per offer (the
     label derives from it), and the requirements join as the item
@@ -1288,18 +1345,14 @@ async def lp_offers_for(
         (
             await db.execute(
                 select(LpOfferRequirement).where(
-                    LpOfferRequirement.offer_id.in_(
-                        [row.offer_id for row in rows]
-                    )
+                    LpOfferRequirement.offer_id.in_([row.offer_id for row in rows])
                 )
             )
         )
         .scalars()
         .all()
     )
-    names = await type_names(
-        db, [row.type_id for row in requirements]
-    )
+    names = await type_names(db, [row.type_id for row in requirements])
     by_offer: dict[int, list[LpOfferRequirement]] = {}
     for row in requirements:
         by_offer.setdefault(row.offer_id, []).append(row)
@@ -1338,6 +1391,7 @@ def best_lp_offer(offers: list[LPOffer], needed_bpcs: int) -> LPOffer:
     fewer item requirements, then label. A display pin, not an
     optimization — variant selection stays the owner's decision (the
     decryptor-choice analog); only the best row renders."""
+
     def cost(offer: LPOffer) -> tuple[int, int, int, str]:
         purchases = -(-needed_bpcs // offer.bpcs_per_offer)
         return (
@@ -1381,24 +1435,17 @@ async def lp_acquisition(
             character.character_id: character.name
             for character in (
                 await db.execute(
-                    select(Character).where(
-                        Character.character_id.in_(participant_ids)
-                    )
+                    select(Character).where(Character.character_id.in_(participant_ids))
                 )
             ).scalars()
         }
         for row in (
-            (
-                await db.execute(
-                    select(CharacterLoyalty)
-                    .where(
-                        CharacterLoyalty.character_id.in_(participant_ids)
-                    )
-                    .order_by(CharacterLoyalty.points.desc())
-                )
+            await db.execute(
+                select(CharacterLoyalty)
+                .where(CharacterLoyalty.character_id.in_(participant_ids))
+                .order_by(CharacterLoyalty.points.desc())
             )
-            .scalars()
-        ):
+        ).scalars():
             balances[row.corporation_id] = (
                 balances.get(row.corporation_id, 0) + row.points
             )
@@ -1414,20 +1461,14 @@ async def lp_acquisition(
                     select(
                         UniverseCorporation.corporation_id,
                         UniverseCorporation.name,
-                    ).where(
-                        UniverseCorporation.corporation_id.in_(offer_corps)
-                    )
+                    ).where(UniverseCorporation.corporation_id.in_(offer_corps))
                 )
             ).all()
         )
 
     rows = []
     for corporation_id in sorted(offer_corps):
-        at_store = [
-            offer
-            for offer in offers
-            if offer.corporation_id == corporation_id
-        ]
+        at_store = [offer for offer in offers if offer.corporation_id == corporation_id]
         offer = best_lp_offer(at_store, needed_bpcs)
         purchases = -(-needed_bpcs // offer.bpcs_per_offer)
         lp_total = purchases * offer.lp_cost
@@ -1441,9 +1482,7 @@ async def lp_acquisition(
                 "purchases": purchases,
                 "lp_total": lp_total,
                 "isk_total": purchases * offer.isk_cost,
-                "short": max(
-                    0, lp_total - balances.get(corporation_id, 0)
-                ),
+                "short": max(0, lp_total - balances.get(corporation_id, 0)),
             }
         )
     return {"needed": needed_bpcs, "rows": rows}
@@ -1465,11 +1504,7 @@ async def roster_eligibility(
     pool); None when no active plans exist. DB-pure; no schema change
     (M6 PR 9)."""
     plans = (
-        (
-            await db.execute(
-                select(BuildPlan).where(BuildPlan.status == "active")
-            )
-        )
+        (await db.execute(select(BuildPlan).where(BuildPlan.status == "active")))
         .scalars()
         .all()
     )
@@ -1481,24 +1516,18 @@ async def roster_eligibility(
 
     def holds(character_id: int, skills: list[dict]) -> bool:
         sheet = levels.get(character_id, {})
-        return all(
-            sheet.get(skill["skill_id"], 0) >= skill["level"]
-            for skill in skills
-        )
+        return all(sheet.get(skill["skill_id"], 0) >= skill["level"] for skill in skills)
 
     for plan in plans:
         participants = {
-            row["character_id"]
-            for row in json.loads(plan.participants_json)
+            row["character_id"] for row in json.loads(plan.participants_json)
         } & wanted
         if not participants:
             continue
         nodes = (
             (
                 await db.execute(
-                    select(BuildPlanNode).where(
-                        BuildPlanNode.plan_id == plan.id
-                    )
+                    select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
                 )
             )
             .scalars()
@@ -1511,13 +1540,9 @@ async def roster_eligibility(
             "target_type_id": plan.target_type_id,
         }
         for character_id in participants:
-            view = views.setdefault(
-                character_id, {"holds": 0, "total": 0, "plans": []}
-            )
+            view = views.setdefault(character_id, {"holds": 0, "total": 0, "plans": []})
             view["plans"].append(entry)
-            view["holds"] += sum(
-                1 for skills in reqs if holds(character_id, skills)
-            )
+            view["holds"] += sum(1 for skills in reqs if holds(character_id, skills))
             view["total"] += len(reqs)
     return views
 
@@ -1542,9 +1567,7 @@ class ContractPeek:
     regions: tuple[str, ...]
 
 
-async def contract_backfill(
-    db: AsyncSession, blueprint_type_ids: list[int]
-) -> dict:
+async def contract_backfill(db: AsyncSession, blueprint_type_ids: list[int]) -> dict:
     """The contract-backfill view for a set of missing blueprint types
     (the M6-deferred acquisition fallback, now reading M15's synced
     contracts): per type the exact-contents matches with their lowest
@@ -1566,10 +1589,7 @@ async def contract_backfill(
     if wanted and synced:
         # Every consulted type keys an entry (zero when unmatched), so
         # templates distinguish "no matches" from "not scanned".
-        peeks = {
-            type_id: ContractPeek(type_id, 0, 0, None, ())
-            for type_id in wanted
-        }
+        peeks = {type_id: ContractPeek(type_id, 0, 0, None, ()) for type_id in wanted}
         # Candidates: any included line of a wanted type...
         candidate_ids = set(
             (
@@ -1609,9 +1629,7 @@ async def contract_backfill(
                 uniform[contract_id] = type_id
                 all_bpc[contract_id] = all_bpc.get(contract_id, True) and is_bpc
             exact_ids = {
-                contract_id
-                for contract_id, type_id in uniform.items()
-                if type_id != 0
+                contract_id for contract_id, type_id in uniform.items() if type_id != 0
             }
             if exact_ids:
                 contracts = (
@@ -1641,17 +1659,13 @@ async def contract_backfill(
                 for row in contracts:
                     by_type.setdefault(uniform[row.contract_id], []).append(row)
                 for type_id, rows in by_type.items():
-                    bpc_rows = [
-                        row for row in rows if all_bpc[row.contract_id]
-                    ]
+                    bpc_rows = [row for row in rows if all_bpc[row.contract_id]]
                     peeks[type_id] = ContractPeek(
                         type_id=type_id,
                         bpc_contracts=len(bpc_rows),
                         bpo_contracts=len(rows) - len(bpc_rows),
                         lowest_price=(
-                            min(row.price for row in bpc_rows)
-                            if bpc_rows
-                            else None
+                            min(row.price for row in bpc_rows) if bpc_rows else None
                         ),
                         regions=tuple(
                             sorted(
@@ -1743,8 +1757,7 @@ def correlate_jobs(plans: list[PlanRef], jobs: list[IndustryJob]) -> list[JobCla
     earliest phase. False positives are accepted by design; there is no
     un-match UI in v1."""
     candidates = {
-        blueprint_id: []
-        for blueprint_id in (job.blueprint_type_id for job in jobs)
+        blueprint_id: [] for blueprint_id in (job.blueprint_type_id for job in jobs)
     }
     for job in jobs:
         if job.status in CLAIMABLE_STATUSES and job.start_date is not None:
@@ -1815,9 +1828,7 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
             (
                 await db.execute(
                     select(BuildPlanNode)
-                    .where(
-                        BuildPlanNode.plan_id.in_([plan.id for plan in plans])
-                    )
+                    .where(BuildPlanNode.plan_id.in_([plan.id for plan in plans]))
                     .order_by(BuildPlanNode.phase, BuildPlanNode.id)
                 )
             )
@@ -1828,9 +1839,7 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
     # The pinned facilities' structure ids → sighting locations. A
     # structure without one (hand-entered, or since deleted) leaves its
     # nodes matching loosely.
-    facilities_by_plan = {
-        plan.id: json.loads(plan.facilities_json) for plan in plans
-    }
+    facilities_by_plan = {plan.id: json.loads(plan.facilities_json) for plan in plans}
     structure_ids = {
         pin["structure_id"]
         for pins in facilities_by_plan.values()
@@ -1908,12 +1917,8 @@ async def plan_pool_on_hand(
     plus the sources_json selection), re-run by the refresh tick
     against live assets. Reuses the M6 read rather than forking it;
     unheld types key zero, not absence."""
-    participant_ids = [
-        row["character_id"] for row in json.loads(plan.participants_json)
-    ]
-    measured = list(
-        {node.type_id for node in nodes} | {row.type_id for row in materials}
-    )
+    participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
+    measured = list({node.type_id for node in nodes} | {row.type_id for row in materials})
     sources = await material_source_stock(
         db,
         measured,
@@ -1958,9 +1963,7 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
     materials = (
         (
             await db.execute(
-                select(BuildPlanMaterial).where(
-                    BuildPlanMaterial.plan_id == plan.id
-                )
+                select(BuildPlanMaterial).where(BuildPlanMaterial.plan_id == plan.id)
             )
         )
         .scalars()
@@ -1987,24 +1990,16 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
     # the snapshotted requirements. The calc stays pinned: a mid-flight
     # acquisition with different ME/TE doesn't re-derive planned math.
     claims = (
-        (
-            await db.execute(
-                select(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id)
-            )
-        )
+        (await db.execute(select(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id)))
         .scalars()
         .all()
     )
     jobs_by_node: dict[int, list[IndustryJob]] = {}
     for claim in claims:
-        job = await db.get(
-            IndustryJob, (claim.owner_type, claim.owner_id, claim.job_id)
-        )
+        job = await db.get(IndustryJob, (claim.owner_type, claim.owner_id, claim.job_id))
         if job is not None:
             jobs_by_node.setdefault(claim.node_id, []).append(job)
-    participant_ids = [
-        row["character_id"] for row in json.loads(plan.participants_json)
-    ]
+    participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
     owned = await owned_blueprints_for_types(
         db, list({node.blueprint_type_id for node in nodes})
     )
@@ -2012,17 +2007,13 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
     for node in nodes:
         node_jobs = jobs_by_node.get(node.id, [])
         delivered = sum(
-            (job.successful_runs or 0)
-            for job in node_jobs
-            if job.status == "delivered"
+            (job.successful_runs or 0) for job in node_jobs if job.status == "delivered"
         )
         node.delivered_qty = max(
             node.delivered_qty, min(node.qty, delivered * node.products_per_run)
         )
         node.running_qty = sum(
-            job.runs
-            for job in node_jobs
-            if job.status in ("active", "paused")
+            job.runs for job in node_jobs if job.status in ("active", "paused")
         )
         requirements = json.loads(node.skills_json)
         state, reason = active_node_state(
@@ -2058,12 +2049,16 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
         plan.status = "active"
         plan.activated_at = now
     needed = necessary_nodes(nodes)
-    if plan.status == "active" and nodes and all(
-        node.available_qty >= node.qty
-        if node.sourcing == "purchase"
-        else node.delivered_qty >= node.qty
-        for node in nodes
-        if node.id in needed
+    if (
+        plan.status == "active"
+        and nodes
+        and all(
+            node.available_qty >= node.qty
+            if node.sourcing == "purchase"
+            else node.delivered_qty >= node.qty
+            for node in nodes
+            if node.id in needed
+        )
     ):
         plan.status = "complete"
         plan.completed_at = now
@@ -2088,9 +2083,7 @@ async def refresh_plans_tick(
                 plan_id
                 for (plan_id,) in (
                     await db.execute(
-                        select(BuildPlan.id).where(
-                            BuildPlan.status != "abandoned"
-                        )
+                        select(BuildPlan.id).where(BuildPlan.status != "abandoned")
                     )
                 ).all()
             ]
@@ -2103,9 +2096,7 @@ async def refresh_plans_tick(
                     await refresh_plan(db, plan)
                     await db.commit()
             except Exception as exc:
-                logger.warning(
-                    "plan %s refresh failed: %s", plan_id, exc
-                )
+                logger.warning("plan %s refresh failed: %s", plan_id, exc)
                 try:
                     async with session_factory() as db:
                         plan = await db.get(BuildPlan, plan_id)
@@ -2113,9 +2104,7 @@ async def refresh_plans_tick(
                             plan.refresh_error = str(exc)[:500]
                             await db.commit()
                 except Exception:
-                    logger.exception(
-                        "plan %s refresh-error write failed", plan_id
-                    )
+                    logger.exception("plan %s refresh-error write failed", plan_id)
     except Exception:
         logger.exception("plans refresh tick failed")
 
@@ -2140,14 +2129,10 @@ async def plans_refresh_loop(
 async def assets_synced_at(db: AsyncSession) -> datetime | None:
     """The most recent asset-sync completion, any owner — the freshness
     stamp on the plan detail's availability figures."""
-    return (
-        await db.execute(select(func.max(AssetSync.synced_at)))
-    ).scalar_one_or_none()
+    return (await db.execute(select(func.max(AssetSync.synced_at)))).scalar_one_or_none()
 
 
-async def plan_job_views(
-    db: AsyncSession, plan_id: int
-) -> dict[int, dict]:
+async def plan_job_views(db: AsyncSession, plan_id: int) -> dict[int, dict]:
     """The detail page's per-node matched-jobs summaries — the eyeball
     surface for the correlation heuristic: installer names, run counts,
     statuses, and time-to-delivery (the latest end date among the
@@ -2172,9 +2157,7 @@ async def plan_job_views(
             character.character_id: character.name
             for character in (
                 await db.execute(
-                    select(Character).where(
-                        Character.character_id.in_(installer_ids)
-                    )
+                    select(Character).where(Character.character_id.in_(installer_ids))
                 )
             ).scalars()
         }

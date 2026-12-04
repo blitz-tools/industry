@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices: the slot table, the eligibility layer, the asset_names companion; **9b slice 1, the pure allocation engine, built 2026-12-04** — the Typhoon ×100 golden re-derived at live inputs; the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete in the working tree 2026-12-04** — slice 1 the pure allocation engine merged as PR #143, slice 2 the user-editable assignment surface built on the m9-9b-surface branch awaiting review; the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -82,17 +82,22 @@ slice map approved as sketched; the first slot-math golden values
 verified from dogma + live — see the M9 section's pickup note. **9a is
 complete — all three slices landed** (slot table + ceilings +
 occupancy, the eligibility layer, and the asset_names companion
-closing it; M6's one loose end resolved). **9b is underway — slice 1
-(the pure allocation engine) built on the m9-9b-allocation branch**:
-job sizing owned by the engine (pool-fill for slot-bound, blueprint-
-count for the BPO-bound reaction pool), throughput round-robin and
-per-node efficiency weighting, the Typhoon ×100 golden re-derived at
-live inputs and reproduced live. **Next up: 9b slice 2 — the
-user-editable assignment surface** (the suggestion rendered and
-editable before export; picks its substrate — the calculated plan
-page and/or the persisted plan detail — and composes slice 2's
-eligibility flags: out-of-corp carries the distribution step,
-out-of-range names where the character would need to be). M12 is
+closing it; M6's one loose end resolved). **9b is complete in the
+working tree — both slices built**: slice 1 the pure allocation
+engine (PR #143, merged — job sizing owned by the engine, throughput
+round-robin + per-node efficiency weighting, the Typhoon ×100 golden
+re-derived at live inputs and reproduced live) and slice 2 the
+user-editable assignment surface (built on the m9-9b-surface branch:
+per-node character chips + the mode control on the calculated page,
+the fetch-fragment re-deal, assignments persisted at export via
+migration 0025, the plan detail's pinned read-only section).
+**Next up: 9c waves** — the scheduler core, then the real wave
+surfaces (the plan_detail wave bar stops being illustrative, wave
+paging goes real, the per-character install lists reading the pinned
+assignments; the golden re-derivation at live inputs carries the
+Reactions-skill time correction — the planner pin, the node times,
+and the bpo_ladder's reference-mirroring basis all move together).
+M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
@@ -2505,6 +2510,64 @@ inputs over the real pool (schlepzrage, Octavia Arbitrage,
 theblitzrage I) reproduce the golden exactly — live 10/10/10
 ceilings, 2 originals per formula and 1 Oxy-Organic Solvents read
 from the synced blueprints table.
+
+**9b slice 2 — the user-editable assignment surface (built 2026-12-04
+on the m9-9b-surface branch)**: the suggestion rendered and editable
+before export. **Two settle decisions at slice start, both as
+recommended**: the tuned assignments **persist at export** (migration
+0025: `build_plans.assignment_mode` + `build_plan_assignments` — one
+row per node × character with jobs, runs, and the run-size mix, so
+the plan of record says who builds what and 9c's install lists read
+it directly; the plan detail renders them pinned and read-only, a
+Re-run re-derives the whole set), and the edit mechanics are
+**per-node character chips** plus the plan-level mode control
+(Throughput / Efficiency) — toggling a chip re-deals that node's jobs
+among the included characters; pinning a node to one character =
+excluding the rest. The state is URL params (`mode`, one `deal` param
+per exclusion, `type_id.phase-character_id`) riding the established
+planner-state machinery: the chips' native hrefs are the no-JS
+fallback, `assignment.js` + the `GET /planner/allocation` fragment
+route swap the section in place (pushState + the export form's hidden
+mode/deal inputs updated), and the export POST carries the same pairs
+into the snapshot. The section sits on the calculated plan page after
+Time, and on the plan detail (both draft and active — a pinned fact,
+not a plan-time computation). Eligibility flags compose slice 2's
+vocabulary on the chips: an out-of-corp participant carries the
+distribution-step marker, an out-of-range or unlocated one their
+remote verdict — flags, never gates (the never-silently-assigned
+rule); ineligible characters render inert chips with their gap count.
+The engine grew `exclusions` (per-node, keyed by the (type, phase)
+node unit) and `chain_assignment_nodes` (a ChainResult → engine-nodes
+builder sharing chain_plan's activity-skills read). Eight tests in
+`tests/test_assignment_surface.py` (state parsing, the section, the
+native-link re-deal, the fragment JSON, the out-of-corp flag, the
+export snapshot, the pinned detail) plus two exclusion tests in
+`tests/test_allocation.py`; the planner fixtures gained the mirrored
+map tables (the eligibility read needs them on every plan-page
+render). **Fixture discovery of record**: the miniature chain's
+corp-mate fails the Typhoon's level-3 stand-in gate — the exclusion
+tests ride the CPG node, the one both pool members gate onto.
+
+**The review round (2026-12-04, owner-caught live, both fixed with
+regression tests)**: (1) **the export crashed** — migration 0025
+initially omitted the TimestampMixin's `created_at`/`updated_at`
+columns (and typed `plan_id` BigInteger where the model reads
+Integer): every hermetic test passed because the fixtures build
+their schema from the MODELS, never the migrations — the drift class
+only fires on the migration-built live DB. Fixed in the migration
+(the dev DB downgraded/re-upgraded; the crashed export's transaction
+had rolled back, so nothing was lost), and pinned by a new
+**migration-vs-model parity test** (`tests/test_migrations.py`:
+runs the real alembic chain against a scratch SQLite database and
+compares every table's columns at SQLite type affinity — it caught
+the BigInteger drift immediately; defaults compare loose, migrations
+carry server defaults for in-place adds). (2) **the Market panel's
+raw rows rendered `#<id>`** — a pre-existing M10 gap (RawGapCost
+carries no name; the panel hardcoded the placeholder), exposed while
+reviewing the new section: the raw rows now join the chain
+terminators' names (one stale test assumption corrected — the
+covered ice product was "hidden" on the gaps-only page only because
+its Market-panel row was nameless).
 
 **Scope**
 

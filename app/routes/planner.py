@@ -47,6 +47,13 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
 
 from ..analysis import chain_plan_economics
+from ..assignment import (
+    assignment_eligibility,
+    chain_assignment_nodes,
+    size_mix,
+    skill_gaps,
+    suggest_allocation,
+)
 from ..deps import DbDep, is_authenticated
 from ..facilities import (
     ACTIVITIES,
@@ -55,6 +62,8 @@ from ..facilities import (
     effective_rig_percent,
 )
 from ..industry import (
+    ACTIVITY_SLOT_POOLS,
+    active_skill_levels,
     adjusted_prices,
     catalog_size,
     search_catalog,
@@ -86,6 +95,7 @@ from ..plans import (
     lp_gate_text,
     lp_offer_types,
     market_panel_view,
+    parse_assignment_state,
     parse_material_sources,
     planner_state,
     raw_label,
@@ -116,9 +126,9 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
         location_names = dict(
             (
                 await db.execute(
-                    select(
-                        UniverseLocation.location_id, UniverseLocation.name
-                    ).where(UniverseLocation.location_id.in_(location_ids))
+                    select(UniverseLocation.location_id, UniverseLocation.name).where(
+                        UniverseLocation.location_id.in_(location_ids)
+                    )
                 )
             ).all()
         )
@@ -128,13 +138,9 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
         if source.container_type_id
     }
     container_names = (
-        await type_names(db, list(container_type_ids))
-        if container_type_ids
-        else {}
+        await type_names(db, list(container_type_ids)) if container_type_ids else {}
     )
-    participant_names = {
-        row.character_id: row.name for row in plan.participants
-    }
+    participant_names = {row.character_id: row.name for row in plan.participants}
     all_mode = plan.material_source_refs is None
     selected = set(plan.material_source_refs or [])
     # Default mode: corp-side sources (offices, containers) count;
@@ -143,9 +149,7 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
 
     labeled = []
     for source in plan.source_stock:
-        location = location_names.get(source.location_id) or str(
-            source.location_id
-        )
+        location = location_names.get(source.location_id) or str(source.location_id)
         if source.kind == "office":
             label = location
         elif source.kind == "container":
@@ -154,9 +158,7 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
             )
             label = f"{type_name} · {location}"
         else:
-            who = participant_names.get(
-                source.character_id, str(source.character_id)
-            )
+            who = participant_names.get(source.character_id, str(source.character_id))
             label = f"{who} · {location}"
         labeled.append(
             {
@@ -164,8 +166,7 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
                 "kind": source.kind,
                 "label": label,
                 "selected": (
-                    source.kind in default_counts if all_mode
-                    else source.ref in selected
+                    source.kind in default_counts if all_mode else source.ref in selected
                 ),
                 "quantities": source.quantities,
             }
@@ -244,9 +245,7 @@ def _phase_views(
             overlay = (overlays or {}).get(node.blueprint_type_id or 0)
             gating = None
             if overlay is not None and reason == "blueprint-missing":
-                gating = (
-                    "BPCs pending invention — the invention plan sizes the attempts"
-                )
+                gating = "BPCs pending invention — the invention plan sizes the attempts"
             elif reason == "waiting-upstream":
                 gating = REASON_TEXT[reason].format(phase=node.phase - 1)
             elif reason == "blueprint-missing" and lp_gate_text(
@@ -374,9 +373,7 @@ def _blueprint_views(
     market)."""
     nodes = sorted(chain.buildable_nodes, key=lambda n: n.name)
     owned = sum(1 for node in nodes if node.calc and node.calc.selected is not None)
-    with_originals = sum(
-        1 for node in nodes if node.calc and node.calc.has_original
-    )
+    with_originals = sum(1 for node in nodes if node.calc and node.calc.has_original)
     exceptions = []
     for node in nodes:
         calc = node.calc
@@ -386,8 +383,7 @@ def _blueprint_views(
             {
                 "node": node,
                 "status": "missing" if calc.selected is None else "bpc",
-                "invented": (overlays or {}).get(node.blueprint_type_id or 0)
-                is not None,
+                "invented": (overlays or {}).get(node.blueprint_type_id or 0) is not None,
                 "shortfall": (
                     None
                     if calc.bpc_pool_runs is None
@@ -416,9 +412,7 @@ async def _invention_views(db: DbDep, plan: ChainPlan) -> list[dict]:
     for overlay in plan.invention_overlays.values():
         name_ids.add(overlay.blueprint_type_id)
         name_ids.add(overlay.source.source_type_id)
-        name_ids.update(
-            sibling.product_type_id for sibling in overlay.source.siblings
-        )
+        name_ids.update(sibling.product_type_id for sibling in overlay.source.siblings)
         if overlay.facts is not None:
             name_ids.update(m.type_id for m in overlay.facts.materials)
     names = await type_names(db, sorted(name_ids))
@@ -442,8 +436,7 @@ async def _invention_views(db: DbDep, plan: ChainPlan) -> list[dict]:
                     for type_id, quantity in overlay.expected_materials
                 ],
                 "sibling_lines": [
-                    (_name(type_id), runs)
-                    for type_id, runs in overlay.expected_siblings
+                    (_name(type_id), runs) for type_id, runs in overlay.expected_siblings
                 ],
                 "is_t3": is_t3,
                 "grade_alternatives": [
@@ -472,9 +465,7 @@ def _missing_blueprint_types(chain) -> list[int]:
     ]
 
 
-def _multiplies_lines(
-    plan: ChainPlan, chosen: dict[str, object | None]
-) -> list[dict]:
+def _multiplies_lines(plan: ChainPlan, chosen: dict[str, object | None]) -> list[dict]:
     """The 'This plan multiplies' readout's computed slots, per walk
     activity with a chosen facility: the rig and hull numbers behind
     the material, time, and install-cost math."""
@@ -494,9 +485,7 @@ def _multiplies_lines(
                 "rig_te": effective_rig_percent(
                     activity, "te", facility.te_rig, facility.security_class or ""
                 ),
-                "hull_time": facility_time_multiplier(
-                    facility.structure_type, activity
-                ),
+                "hull_time": facility_time_multiplier(facility.structure_type, activity),
                 "security": facility.security_class,
                 "index": plan.chain.target_node.calc.install.system_index
                 if activity == "manufacturing"
@@ -531,9 +520,7 @@ async def planner_page(
     # participants decision of record); other-corporation characters
     # are listed per plan.
     characters = (
-        (await db.execute(select(Character).order_by(Character.name)))
-        .scalars()
-        .all()
+        (await db.execute(select(Character).order_by(Character.name))).scalars().all()
     )
     main = next((c for c in characters if c.is_main), None)
     corp_id = main.corporation_id if main else None
@@ -576,8 +563,17 @@ async def planner_page(
             return RedirectResponse("/planner", status_code=302)
 
     state_query = state_qs(
-        target, qty, participants, chosen, defaults, me, te, owned,
-        material_sources, market=market_chosen, market_default=market_default,
+        target,
+        qty,
+        participants,
+        chosen,
+        defaults,
+        me,
+        te,
+        owned,
+        material_sources,
+        market=market_chosen,
+        market_default=market_default,
     )
     labeled_sources = await _labeled_sources(db, plan)
     # The Tier-1 peek: per missing blueprint, the synced contract
@@ -590,9 +586,7 @@ async def planner_page(
         lp_types = await lp_offer_types(
             db, [node.blueprint_type_id for node in plan.chain.buildable_nodes]
         )
-        backfill = await contract_backfill(
-            db, _missing_blueprint_types(plan.chain)
-        )
+        backfill = await contract_backfill(db, _missing_blueprint_types(plan.chain))
     views = (
         _phase_views(
             plan.chain,
@@ -627,13 +621,9 @@ async def planner_page(
             "chain": plan.chain if plan else None,
             "phase_views": views,
             "intermediate_views": _intermediate_tier(views),
-            "raw_groups": (
-                _raw_groups(plan.chain, plan.t1_input_types) if plan else []
-            ),
+            "raw_groups": (_raw_groups(plan.chain, plan.t1_input_types) if plan else []),
             "blueprints": (
-                _blueprint_views(plan.chain, plan.invention_overlays)
-                if plan
-                else None
+                _blueprint_views(plan.chain, plan.invention_overlays) if plan else None
             ),
             "invention_overlays": plan.invention_overlays if plan else {},
             "multiplies": _multiplies_lines(plan, chosen) if plan else [],
@@ -665,9 +655,7 @@ async def planner_page(
 
 
 @router.get("/planner/search")
-async def planner_search(
-    request: Request, db: DbDep, q: str = "", owned: bool = False
-):
+async def planner_search(request: Request, db: DbDep, q: str = "", owned: bool = False):
     """The autocomplete's JSON feed: catalog entries with the owned
     overlay counts the rows badge against."""
     if not is_authenticated(request):
@@ -692,6 +680,167 @@ async def planner_search(
             ]
         }
     )
+
+
+def _assignment_flag(view, pool_key: str | None) -> str | None:
+    """One character's flag on one node's pool: out-of-corp carries the
+    distribution step; the remote verdicts name where they would need
+    to be. A flag, never a gate (the never-silently-assigned rule)."""
+    if view is None:
+        return None
+    if view.in_corp is False:
+        return "out-of-corp"
+    if pool_key is not None:
+        reach = view.remote.get(pool_key)
+        if reach is not None and reach.verdict != "same-system":
+            return reach.verdict
+    return None
+
+
+async def _allocation_view(
+    db: DbDep,
+    *,
+    resolved: ChainPlan,
+    chosen: dict,
+    mode: str,
+    exclusions: dict[tuple[int, int], set[int]],
+    href_for,
+) -> dict:
+    """The job-allocation section's render state (M9 9b): the engine's
+    suggestion over the resolved participants with the per-node
+    character chips (the edit mechanics — toggling re-deals the node),
+    the mode control, per-phase node rows, and the per-character
+    rollup. `href_for(mode, exclusions)` builds the /planner/plan query
+    string for a hypothetical assignment state, so every chip is a
+    working native link (the no-JS fallback) and the fetch path swaps
+    the section in place."""
+    pool = [row.character_id for row in resolved.participants]
+    names = {row.character_id: row.name for row in resolved.participants}
+    main = (
+        await db.execute(select(Character).where(Character.is_main))
+    ).scalar_one_or_none()
+    corporation_id = main.corporation_id if main is not None else None
+
+    nodes = await chain_assignment_nodes(db, resolved.chain)
+    allocation = await suggest_allocation(
+        db,
+        nodes=nodes,
+        character_ids=pool,
+        mode=mode,
+        corporation_id=corporation_id,
+        exclusions=exclusions,
+    )
+    levels = await active_skill_levels(db, pool)
+    # The flag vocabulary over the plan's facility systems (one BFS per
+    # distinct system, no gates — the engine already gated per node).
+    facility_systems: dict[str, int] = {}
+    for pool_key, activity in (
+        ("manufacturing", "manufacturing"),
+        ("reaction", "reactions"),
+    ):
+        registration = chosen.get(activity)
+        if registration is not None and registration.system_id is not None:
+            facility_systems[pool_key] = registration.system_id
+    eligibility = await assignment_eligibility(
+        db,
+        pool,
+        [],
+        plan_corporation_id=corporation_id,
+        facility_systems=facility_systems,
+    )
+
+    by_split = {(split.type_id, split.phase): split for split in allocation.splits}
+    phases: list[dict] = []
+    for node in sorted(nodes, key=lambda n: n.phase):
+        split = by_split[(node.type_id, node.phase)]
+        pool_key = ACTIVITY_SLOT_POOLS.get(node.activity_id)
+        current = exclusions.get((node.type_id, node.phase), set())
+        chips = []
+        for character_id in pool:
+            view = eligibility.get(character_id)
+            gaps = skill_gaps(levels.get(character_id, {}), list(node.requirements))
+            available = view.assignment_available if view else False
+            excluded = character_id in current
+            if excluded:
+                state = "excluded"
+            elif not available or gaps:
+                state = "ineligible"
+            else:
+                state = "included"
+            toggled = current ^ {character_id}
+            toggled_all = {key: set(value) for key, value in exclusions.items()}
+            if toggled:
+                toggled_all[(node.type_id, node.phase)] = toggled
+            else:
+                toggled_all.pop((node.type_id, node.phase), None)
+            chips.append(
+                {
+                    "character_id": character_id,
+                    "label": names.get(character_id, str(character_id)),
+                    "state": state,
+                    "flag": _assignment_flag(view, pool_key),
+                    "href": "/planner/plan" + href_for(mode, toggled_all),
+                    "title": (
+                        f"missing {len(gaps)} required skill level(s)"
+                        if gaps
+                        else (
+                            "Include in this node's split"
+                            if excluded
+                            else "Exclude from this node's split"
+                        )
+                    ),
+                }
+            )
+        group = next((g for g in phases if g["phase"] == node.phase), None)
+        if group is None:
+            group = {"phase": node.phase, "rows": []}
+            phases.append(group)
+        group["rows"].append(
+            {
+                "type_id": node.type_id,
+                "phase": node.phase,
+                "name": node.name,
+                "jobs": split.jobs,
+                "basis": split.basis,
+                "chips": chips,
+                "assignments": [
+                    {
+                        "name": names.get(row.character_id, str(row.character_id)),
+                        "jobs": row.jobs,
+                        "runs": row.runs,
+                        "sizes": size_mix(row.run_sizes),
+                    }
+                    for row in split.assignments
+                ],
+            }
+        )
+
+    rollup = []
+    for character_id in pool:
+        loads = allocation.per_character.get(character_id, {})
+        rollup.append(
+            {
+                "name": names.get(character_id, str(character_id)),
+                "mfg_jobs": loads["manufacturing"].jobs,
+                "mfg_runs": loads["manufacturing"].runs,
+                "rxn_jobs": loads["reaction"].jobs,
+                "rxn_runs": loads["reaction"].runs,
+            }
+        )
+    return {
+        "mode": mode,
+        "mode_links": [
+            {
+                "key": key,
+                "label": label,
+                "selected": mode == key,
+                "href": "/planner/plan" + href_for(key, exclusions),
+            }
+            for key, label in (("throughput", "Throughput"), ("efficiency", "Efficiency"))
+        ],
+        "phases": phases,
+        "rollup": rollup,
+    }
 
 
 @router.get("/planner/plan")
@@ -728,6 +877,7 @@ async def planner_plan_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
+    assignment_mode, exclusions = parse_assignment_state(request.query_params)
     cost_basis = parse_cost_basis(request.query_params)
     _market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
@@ -752,19 +902,60 @@ async def planner_plan_page(
 
     def _state(decryptor=None, conf=None) -> str:
         return state_qs(
-            target, qty, participants, chosen, defaults, me, te,
+            target,
+            qty,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
             material_sources=material_sources,
-            market=market_chosen, market_default=market_default,
-            decryptor=decryptor, conf=conf,
+            market=market_chosen,
+            market_default=market_default,
+            decryptor=decryptor,
+            conf=conf,
+            assignment_mode=assignment_mode,
+            exclusions=exclusions,
         )
 
-    state_query = _state(decryptor_name, confidence)
+    def _href_for(mode, node_exclusions) -> str:
+        query = state_qs(
+            target,
+            qty,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
+            material_sources=material_sources,
+            market=market_chosen,
+            market_default=market_default,
+            decryptor=decryptor_name,
+            conf=confidence,
+            assignment_mode=mode,
+            exclusions=node_exclusions,
+        )
+        # The fork context rides every link (a save from a Re-run visit
+        # keeps its source plan) — the assignment chips included.
+        if fork_id:
+            query += f"{'&' if query else '?'}from_plan={fork_id}"
+        return query
+
     # The fork context rides every link (the acquisition toggle, the
     # back-to-planner link, Calculate's round trips) so a save from a
     # Re-run visit keeps its source plan; a fresh visit never carries
     # it and never touches siblings.
     fork_id = int(from_plan) if from_plan.strip().isdigit() else None
+    state_query = _state(decryptor_name, confidence)
     fork_qs = f"{'&' if state_query else '?'}from_plan={fork_id}" if fork_id else ""
+    allocation_view = await _allocation_view(
+        db,
+        resolved=plan,
+        chosen=chosen,
+        mode=assignment_mode,
+        exclusions=exclusions,
+        href_for=_href_for,
+    )
     base_href = "/planner/plan" + state_query + fork_qs
     toggle_href = (
         base_href if show_all else base_href + ("&all=1" if state_query else "?all=1")
@@ -782,8 +973,7 @@ async def planner_plan_page(
         confidence if confidence is not None else INVENTION_CONFIDENCE_DEFAULT
     )
     has_t2 = any(
-        len(overlay.recipe.sources) == 1
-        for overlay in plan.invention_overlays.values()
+        len(overlay.recipe.sources) == 1 for overlay in plan.invention_overlays.values()
     )
     decryptor_chips = []
     if plan.invention_overlays and has_t2:
@@ -797,9 +987,10 @@ async def planner_plan_page(
             for overlay in plan.invention_overlays.values()
             if len(overlay.recipe.sources) == 1
         ]
-        reference = plan.invention_overlays.get(
-            plan.chain.target_node.blueprint_type_id or 0
-        ) or t2_overlays[0]
+        reference = (
+            plan.invention_overlays.get(plan.chain.target_node.blueprint_type_id or 0)
+            or t2_overlays[0]
+        )
         plain = invented_blueprint(reference.source.runs_per_success, None)
         decryptor_chips = [
             {
@@ -878,9 +1069,7 @@ async def planner_plan_page(
     lp_types = await lp_offer_types(
         db, [node.blueprint_type_id for node in plan.chain.buildable_nodes]
     )
-    backfill = await contract_backfill(
-        db, _missing_blueprint_types(plan.chain)
-    )
+    backfill = await contract_backfill(db, _missing_blueprint_types(plan.chain))
     views = _phase_views(
         plan.chain,
         lp_types,
@@ -899,9 +1088,7 @@ async def planner_plan_page(
         if economics is not None
         else None
     )
-    avg_prices = await adjusted_prices(
-        db, [row.type_id for row in plan.chain.raw_totals]
-    )
+    avg_prices = await adjusted_prices(db, [row.type_id for row in plan.chain.raw_totals])
     return templates.TemplateResponse(
         request,
         "plan.html",
@@ -923,9 +1110,7 @@ async def planner_plan_page(
             "market_hubs": [
                 {"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs
             ],
-            "market_chosen_label": (
-                hub_label(market_chosen) if market_chosen else None
-            ),
+            "market_chosen_label": (hub_label(market_chosen) if market_chosen else None),
             "market_default_id": market_default.id if market_default else "",
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
@@ -942,14 +1127,132 @@ async def planner_plan_page(
             # The export form: the URL state as hidden fields, the
             # prefilled default name, and the fork context.
             "export_pairs": state_pairs(
-                target, qty, participants, chosen, defaults, me, te,
+                target,
+                qty,
+                participants,
+                chosen,
+                defaults,
+                me,
+                te,
                 material_sources=material_sources,
-                market=market_chosen, market_default=market_default,
-                decryptor=decryptor_name, conf=confidence,
+                market=market_chosen,
+                market_default=market_default,
+                decryptor=decryptor_name,
+                conf=confidence,
+                assignment_mode=assignment_mode,
+                exclusions=exclusions,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,
+            "allocation": allocation_view,
             "lp_view": lp_view,
             "backfill": backfill,
         },
+    )
+
+
+@router.get("/planner/allocation")
+async def planner_allocation_fragment(
+    request: Request,
+    db: DbDep,
+    target: int | None = None,
+    qty: int = 1,
+    me: int | None = None,
+    te: int | None = None,
+    from_plan: str = "",
+    decryptor: str = "",
+    conf: float | None = None,
+):
+    """The job-allocation section's fetch path (M9 9b): the same state
+    the calculated page parses, re-resolved and re-dealt, returned as
+    JSON — the re-rendered section, the page's new query string (the
+    pushState target), and the state pairs (the export form's hidden
+    mode/deal inputs). The chips' native hrefs remain the no-JS
+    fallback; assignment.js swaps on this route when it can."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    if target is None:
+        return RedirectResponse("/planner", status_code=302)
+    qty = max(1, qty or 1)
+    participants, _registrations, chosen, defaults = await planner_state(
+        db, request.query_params
+    )
+    material_sources = parse_material_sources(request.query_params)
+    assignment_mode, exclusions = parse_assignment_state(request.query_params)
+    _market_hubs, market_chosen, market_default = await market_state(
+        db, request.query_params
+    )
+    decryptor_name = decryptor if decryptor in DECRYPTORS else None
+    confidence = conf if conf is not None and 0.0 < conf < 1.0 else None
+
+    resolved = await chain_plan(
+        db,
+        target_type_id=target,
+        units=qty,
+        participants=participants,
+        facilities=chosen,
+        me_override=me,
+        te_override=te,
+        material_sources=material_sources,
+        decryptor=decryptor_name,
+        invention_confidence=confidence,
+    )
+    if resolved is None:
+        return RedirectResponse("/planner", status_code=302)
+
+    fork_id = int(from_plan) if from_plan.strip().isdigit() else None
+
+    def _href_for(mode, node_exclusions) -> str:
+        query = state_qs(
+            target,
+            qty,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
+            material_sources=material_sources,
+            market=market_chosen,
+            market_default=market_default,
+            decryptor=decryptor_name,
+            conf=confidence,
+            assignment_mode=mode,
+            exclusions=node_exclusions,
+        )
+        if fork_id:
+            query += f"{'&' if query else '?'}from_plan={fork_id}"
+        return query
+
+    view = await _allocation_view(
+        db,
+        resolved=resolved,
+        chosen=chosen,
+        mode=assignment_mode,
+        exclusions=exclusions,
+        href_for=_href_for,
+    )
+    html = templates.env.get_template("_allocation_section.html").render(
+        {"allocation": view}
+    )
+    return JSONResponse(
+        {
+            "html": html,
+            "qs": "/planner/plan" + _href_for(assignment_mode, exclusions),
+            "pairs": state_pairs(
+                target,
+                qty,
+                participants,
+                chosen,
+                defaults,
+                me,
+                te,
+                material_sources=material_sources,
+                market=market_chosen,
+                market_default=market_default,
+                decryptor=decryptor_name,
+                conf=confidence,
+                assignment_mode=assignment_mode,
+                exclusions=exclusions,
+            ),
+        }
     )
