@@ -514,3 +514,78 @@ async def test_suggest_allocation_empty_roster(allocation_db):
         await suggest_allocation(
             allocation_db, nodes=nodes, character_ids=[CHAR_A], mode="nonsense"
         )
+
+
+# --- Per-node exclusions (the surface's edit mechanics) -------------------------
+
+
+def test_allocate_applies_per_node_exclusions():
+    """Exclusions key by (type_id, phase) — the surface's per-node
+    character toggles: an excluded character leaves that node's dealing
+    pool (the jobs re-deal among the rest), everything else untouched.
+    Excluding everyone surfaces the node unassigned, never dropped."""
+    nodes = [
+        _node(10, 1, 1, 100, mpl=10),
+        _node(10, 2, 1, 100, mpl=10),  # same type, other phase: unaffected
+        _node(11, 1, 1, 100, mpl=10),
+    ]
+    pair = [_assignee(CHAR_A), _assignee(CHAR_B)]
+
+    result = allocate(
+        nodes, pair, exclusions={(10, 1): {CHAR_B}, (11, 1): {CHAR_A, CHAR_B}}
+    )
+
+    by_key = {(split.type_id, split.phase): split for split in result.splits}
+    # Node (10, 1): one builder left — the pool is their 10 slots, so
+    # the 10 mpl-sized jobs all deal to A.
+    excluded = by_key[(10, 1)]
+    assert {a.character_id for a in excluded.assignments} == {CHAR_A}
+    assert excluded.assignments[0].jobs == 10
+    # The same type at another phase keeps both builders.
+    other_phase = by_key[(10, 2)]
+    assert {a.character_id for a in other_phase.assignments} == {CHAR_A, CHAR_B}
+    # Excluding everyone surfaces unassigned.
+    assert by_key[(11, 1)].jobs == 0
+    assert by_key[(11, 1)].basis == "unassigned"
+    # Excluding a character who is ineligible anyway is a no-op.
+    plain = allocate(
+        [_node(11, 1, 1, 100, mpl=10, requirements=({"skill_id": 3380, "level": 5},))],
+        [_assignee(CHAR_A), _assignee(CHAR_B, {3380: 3, 3388: 0})],
+        exclusions={(11, 1): {CHAR_B}},
+    )
+    assert {a.character_id for a in plain.splits[0].assignments} == {CHAR_A}
+
+
+async def test_suggest_allocation_threads_exclusions(allocation_db):
+    """The orchestrator applies exclusions after its own reads — the
+    surface passes the URL state straight through."""
+    nodes = [
+        _node(
+            203,
+            2,
+            11,
+            625,
+            name="Carbon Fiber",
+            blueprint_type_id=FORMULA_TYPE,
+            requirements=({"skill_id": 45746, "level": 1},),
+        )
+    ]
+    result = await suggest_allocation(
+        allocation_db,
+        nodes=nodes,
+        character_ids=[CHAR_A, CHAR_B],
+        corporation_id=CORP,
+    )
+    # Both BPO jobs deal to A (the only Reactions holder).
+    assert {a.character_id for a in result.splits[0].assignments} == {CHAR_A}
+
+    excluded = await suggest_allocation(
+        allocation_db,
+        nodes=nodes,
+        character_ids=[CHAR_A, CHAR_B],
+        corporation_id=CORP,
+        exclusions={(203, 2): {CHAR_A}},
+    )
+    # A excluded: nobody eligible — unassigned, never silently reassigned.
+    assert excluded.splits[0].jobs == 0
+    assert excluded.splits[0].basis == "unassigned"

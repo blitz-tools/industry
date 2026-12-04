@@ -62,6 +62,22 @@ async def planner_db(db_session):
         text("INSERT INTO sde_industryActivity VALUES (998, 5, 14400)")
     )
 
+    # The mirrored map tables (M9 slice 2's substrate) — the assignment
+    # surfaces read system names and jump distances through them; the
+    # fixtures' single facility system seeds the systems table.
+    for ddl in (
+        "CREATE TABLE sde_mapSolarSystems (solarSystemID INTEGER PRIMARY KEY,"
+        " solarSystemName TEXT)",
+        "CREATE TABLE sde_mapSolarSystemJumps (fromRegionID INTEGER,"
+        " fromConstellationID INTEGER, fromSolarSystemID INTEGER,"
+        " toSolarSystemID INTEGER, toConstellationID INTEGER,"
+        " toRegionID INTEGER)",
+    ):
+        await db_session.execute(text(ddl))
+    await db_session.execute(
+        text("INSERT INTO sde_mapSolarSystems VALUES (30002510, 'Amamake')")
+    )
+
     tokens = dict(
         owner_hash="owner-1",
         scopes="publicData",
@@ -155,9 +171,7 @@ async def planner_db(db_session):
         CostIndex(system_id=30002510, activity="manufacturing", cost_index=0.0046)
     )
     db_session.add(MarketPrice(type_id=34, adjusted_price=2.7, average_price=2.6))
-    db_session.add(
-        MarketPrice(type_id=20410, adjusted_price=100.0, average_price=99.0)
-    )
+    db_session.add(MarketPrice(type_id=20410, adjusted_price=100.0, average_price=99.0))
 
     await db_session.commit()
     return db_session

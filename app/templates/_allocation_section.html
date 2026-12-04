@@ -1,0 +1,73 @@
+{% if allocation %}
+<section id="job-allocation">
+  <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 1.75rem 0 0.5rem;">
+    <h2 style="margin: 0; font-size: 1.05rem; color: var(--cyan);">Job allocation</h2>
+    {% for chip in allocation.mode_links %}
+    <a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}">{{ chip.label }}</a>
+    {% endfor %}
+  </div>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">The suggested split of each node's jobs across the pool, from synced skills and slot ceilings — the mode sets the distribution rule, the per-node chips include or exclude a character (the node re-deals live; a flagged character stays assignable — out-of-corp carries the distribution step, out-of-range names where they would need to be). Reaction nodes are BPO-bound: one job per blueprint held, counts from the synced table.</p>
+
+  {% for group in allocation.phases %}
+  <h3 style="margin: 1rem 0 0.5rem; font-size: 0.9rem;">Phase {{ group.phase }}</h3>
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Node</th>
+        <th class="num">Jobs</th>
+        <th>Split</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in group.rows %}
+      <tr>
+        <td>{{ row.name }}{% if row.basis == 'blueprints' %} <span class="badge plan-state">BPO-bound</span>{% elif row.basis == 'unassigned' %} <span class="badge missing">unassigned</span>{% endif %}</td>
+        <td class="num">{{ '{:,}'.format(row.jobs) }} job{{ 's' if row.jobs != 1 }}</td>
+        <td>
+          <div class="deal-chips">
+            {% for chip in row.chips %}
+            {% if chip.state == 'ineligible' %}
+            <span class="chip-button deal-chip ineligible" title="{{ chip.title }}">{{ chip.label }}</span>
+            {% else %}
+            <a class="chip-button deal-chip{{ ' selected' if chip.state == 'included' }}" data-node="{{ row.type_id }}.{{ row.phase }}" data-char="{{ chip.character_id }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}{% if chip.flag %} <span class="chip-flag">{{ chip.flag }}</span>{% endif %}</a>
+            {% endif %}
+            {% endfor %}
+          </div>
+          {% for line in row.assignments %}
+          <div class="assignment-row">{{ line.name }} — {{ '{:,}'.format(line.jobs) }} job{{ 's' if line.jobs != 1 }} · {{ '{:,}'.format(line.runs) }} run{{ 's' if line.runs != 1 }}{% if line.sizes %} ({{ line.sizes }}){% endif %}</div>
+          {% else %}
+          {% if row.basis != 'unassigned' %}
+          <div class="assignment-row muted">no eligible builder in the pool</div>
+          {% endif %}
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+
+  <table class="asset-table" style="margin-top: 0.75rem;">
+    <thead>
+      <tr>
+        <th>Participant</th>
+        <th class="num">Mfg jobs</th>
+        <th class="num">Mfg runs</th>
+        <th class="num">Reaction jobs</th>
+        <th class="num">Reaction runs</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in allocation.rollup %}
+      <tr>
+        <td>{{ row.name }}</td>
+        <td class="num">{{ '{:,}'.format(row.mfg_jobs) }}</td>
+        <td class="num">{{ '{:,}'.format(row.mfg_runs) }}</td>
+        <td class="num">{{ '{:,}'.format(row.rxn_jobs) }}</td>
+        <td class="num">{{ '{:,}'.format(row.rxn_runs) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}

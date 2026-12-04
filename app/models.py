@@ -608,9 +608,7 @@ class MarketHistory(Base, TimestampMixin):
     query-layer concern, never a sync-shape decision."""
 
     __tablename__ = "market_history"
-    __table_args__ = (
-        Index("ix_market_history_region_type", "region_id", "type_id"),
-    )
+    __table_args__ = (Index("ix_market_history_region_type", "region_id", "type_id"),)
 
     region_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -702,6 +700,12 @@ class BuildPlan(Base, TimestampMixin):
     superseded_by_plan_id: Mapped[int | None] = mapped_column(
         ForeignKey("build_plans.id", ondelete="SET NULL"), nullable=True
     )
+    # The assignment engine's distribution mode at export (M9 9b):
+    # "throughput" | "efficiency" — the suggestion the per-node
+    # assignment rows below snapshot.
+    assignment_mode: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="throughput"
+    )
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     refresh_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
@@ -773,6 +777,34 @@ class BuildPlanNode(Base, TimestampMixin):
     state_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
+class BuildPlanAssignment(Base, TimestampMixin):
+    """One character's share of one plan node (M9 9b): the assignment
+    engine's suggestion as tuned on the calculated page and snapshotted
+    at export — jobs, total runs, and the run-size mix (the n×r BPC
+    notation) — so the plan of record says who builds what and 9c's
+    install lists read it directly. Never mutated after export; a
+    Re-run re-derives the whole set."""
+
+    __tablename__ = "build_plan_assignments"
+    __table_args__ = (
+        UniqueConstraint("node_id", "character_id", name="uq_plan_assignment_node_char"),
+        Index("ix_build_plan_assignments_plan", "plan_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    node_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plan_nodes.id", ondelete="CASCADE"), nullable=False
+    )
+    character_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    jobs: Mapped[int] = mapped_column(nullable=False)
+    runs: Mapped[int] = mapped_column(nullable=False)
+    # JSON list, descending (the even-split sizes the engine dealt).
+    run_sizes_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class BuildPlanMaterial(Base, TimestampMixin):
     """One acquisition line of an exported plan (M6): a raw terminator of
     the chain, or a purchase line added for a node marked Purchase.
@@ -791,9 +823,7 @@ class BuildPlanMaterial(Base, TimestampMixin):
     group_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     # True on rows added for purchase-marked nodes (the commodity being
     # bought, not built).
-    is_purchase_line: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    is_purchase_line: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     required_qty: Mapped[int] = mapped_column(nullable=False)
     # The curated acquire-via label, snapshotted at export.
     acquire_via: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -953,8 +983,7 @@ class CapabilityMatchRow(Base, TimestampMixin):
     # True when any chain node builds from an invention-sourced
     # blueprint (the settled in-pool path) — a producible row may hold
     # no blueprint at all, and the ranked table says so.
-    via_invention: Mapped[bool] = mapped_column(Boolean, nullable=False,
-                                                default=False)
+    via_invention: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     skill_gaps: Mapped[int] = mapped_column(nullable=False)
     blueprint_gaps: Mapped[int] = mapped_column(nullable=False)
     lp_gaps: Mapped[int] = mapped_column(nullable=False)
@@ -975,6 +1004,4 @@ class CapabilityMatchRow(Base, TimestampMixin):
     margin_percent: Mapped[float | None] = mapped_column(nullable=True)
     margin_unpriced: Mapped[int] = mapped_column(nullable=False, default=0)
     margin_output: Mapped[int | None] = mapped_column(nullable=True)
-    margin_stub: Mapped[bool] = mapped_column(Boolean, nullable=False,
-                                              default=False)
-
+    margin_stub: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

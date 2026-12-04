@@ -57,8 +57,9 @@ def mat(type_id, qty):
 
 
 def nodes_by_type(result, type_id):
-    return [node for phase in result.phases for node in phase.nodes
-            if node.type_id == type_id]
+    return [
+        node for phase in result.phases for node in phase.nodes if node.type_id == type_id
+    ]
 
 
 def raw_by_type(result):
@@ -77,8 +78,7 @@ CATALOG = ChainCatalog(
         110: [mat(120, 1)],
         120: [mat(2, 5)],
     },
-    names={100: "Target", 110: "Component", 120: "Intermediate",
-           1: "Raw A", 2: "Raw B"},
+    names={100: "Target", 110: "Component", 120: "Intermediate", 1: "Raw A", 2: "Raw B"},
 )
 
 
@@ -230,8 +230,9 @@ def test_self_referential_target_terminates():
 
     # The cut is surfaced with its consumer and phase, and the raw
     # totals exclude the self-reference.
-    assert [(c.consumer_type_id, c.material_type_id, c.phase, c.qty)
-            for c in result.cycles] == [(100, 100, 0, 1)]
+    assert [
+        (c.consumer_type_id, c.material_type_id, c.phase, c.qty) for c in result.cycles
+    ] == [(100, 100, 0, 1)]
     assert raw_by_type(result) == {1: 5}
 
 
@@ -250,8 +251,7 @@ def test_self_referential_intermediate_terminates():
         names={},
     )
     result = resolve_chain(100, 1, catalog)
-    (component,) = [node for node in nodes_by_type(result, 110)
-                    if not node.cycle]
+    (component,) = [node for node in nodes_by_type(result, 110) if not node.cycle]
     assert component.runs == 1 and component.cycle is False
     (cut,) = [node for node in nodes_by_type(result, 110) if node.cycle]
     assert cut.phase == 0 and cut.qty == 1
@@ -448,33 +448,59 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
             is_default=True,
         )
     )
-    planner_db.add(
-        CostIndex(system_id=30002510, activity="reaction", cost_index=0.007)
-    )
+    planner_db.add(CostIndex(system_id=30002510, activity="reaction", cost_index=0.007))
 
     # BPC-only CPG pool (5 + 6 runs, ME/TE 0); owned originals for the
     # fuel block and the reaction formula.
     planner_db.add_all(
         [
             Blueprint(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=3001,
-                type_id=20411, location_id=60003743, location_flag="CorpSAG2",
-                quantity=1, runs=5, material_efficiency=0, time_efficiency=0,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=3001,
+                type_id=20411,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=5,
+                material_efficiency=0,
+                time_efficiency=0,
             ),
             Blueprint(
-                owner_type=OWNER_CHARACTER, owner_id=MAIN, item_id=3002,
-                type_id=20411, location_id=60003743, location_flag="Hangar",
-                quantity=1, runs=6, material_efficiency=0, time_efficiency=0,
+                owner_type=OWNER_CHARACTER,
+                owner_id=MAIN,
+                item_id=3002,
+                type_id=20411,
+                location_id=60003743,
+                location_flag="Hangar",
+                quantity=1,
+                runs=6,
+                material_efficiency=0,
+                time_efficiency=0,
             ),
             Blueprint(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=3003,
-                type_id=4101, location_id=60003743, location_flag="CorpSAG2",
-                quantity=1, runs=-1, material_efficiency=0, time_efficiency=0,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=3003,
+                type_id=4101,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=-1,
+                material_efficiency=0,
+                time_efficiency=0,
             ),
             Blueprint(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=3004,
-                type_id=46207, location_id=60003743, location_flag="CorpSAG2",
-                quantity=1, runs=-1, material_efficiency=0, time_efficiency=0,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=3004,
+                type_id=46207,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=-1,
+                material_efficiency=0,
+                time_efficiency=0,
             ),
         ]
     )
@@ -495,47 +521,83 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
     planner_db.add_all(
         [
             Asset(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9100,
-                type_id=27, quantity=1, location_id=8000,
-                location_flag="OfficeFolder", location_type="item",
-                parent_location_id=8000, is_blueprint_copy=False,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9100,
+                type_id=27,
+                quantity=1,
+                location_id=8000,
+                location_flag="OfficeFolder",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
                 is_singleton=True,
             ),
             Asset(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9101,
-                type_id=4102, quantity=10, location_id=8000,
-                location_flag="CorpSAG1", location_type="item",
-                parent_location_id=8000, is_blueprint_copy=False,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9101,
+                type_id=4102,
+                quantity=10,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
                 is_singleton=False,
             ),
             Asset(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9102,
-                type_id=4100, quantity=40, location_id=8000,
-                location_flag="CorpSAG1", location_type="item",
-                parent_location_id=8000, is_blueprint_copy=False,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9102,
+                type_id=4100,
+                quantity=40,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
                 is_singleton=False,
             ),
             Asset(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9104,
-                type_id=34, quantity=2_000_000, location_id=8000,
-                location_flag="CorpSAG1", location_type="item",
-                parent_location_id=8000, is_blueprint_copy=False,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9104,
+                type_id=34,
+                quantity=2_000_000,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
                 is_singleton=False,
             ),
             Asset(
-                owner_type=OWNER_CHARACTER, owner_id=MAIN, item_id=9103,
-                type_id=34, quantity=1_000_000, location_id=60003743,
-                location_flag="Hangar", location_type="station",
-                parent_location_id=60003743, is_blueprint_copy=False,
+                owner_type=OWNER_CHARACTER,
+                owner_id=MAIN,
+                item_id=9103,
+                type_id=34,
+                quantity=1_000_000,
+                location_id=60003743,
+                location_flag="Hangar",
+                location_type="station",
+                parent_location_id=60003743,
+                is_blueprint_copy=False,
                 is_singleton=False,
             ),
             # The corp mate's personal Tritanium — per-character opt-in
             # means this counts only when their chip is on.
             Asset(
-                owner_type=OWNER_CHARACTER, owner_id=CORP_MEMBER, item_id=9105,
-                type_id=34, quantity=500_000, location_id=60003743,
-                location_flag="Hangar", location_type="station",
-                parent_location_id=60003743, is_blueprint_copy=False,
+                owner_type=OWNER_CHARACTER,
+                owner_id=CORP_MEMBER,
+                item_id=9105,
+                type_id=34,
+                quantity=500_000,
+                location_id=60003743,
+                location_flag="Hangar",
+                location_type="station",
+                parent_location_id=60003743,
+                is_blueprint_copy=False,
                 is_singleton=False,
             ),
         ]
@@ -551,9 +613,12 @@ async def _facilities(db):
 
 
 def _node(result, type_id, phase=None):
-    matches = [node for phase_ in result.phases for node in phase_.nodes
-               if node.type_id == type_id
-               and (phase is None or node.phase == phase)]
+    matches = [
+        node
+        for phase_ in result.phases
+        for node in phase_.nodes
+        if node.type_id == type_id and (phase is None or node.phase == phase)
+    ]
     assert matches, f"no node for {type_id} at phase {phase}"
     return matches[0]
 
@@ -563,7 +628,9 @@ async def test_chain_plan_resolves_miniature_chain(chain_db):
     carrying over to the target node and per-node adjusted demands
     hand-checked down the phases."""
     plan = await chain_plan(
-        chain_db, target_type_id=TYPHOON, units=10,
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
         facilities=await _facilities(chain_db),
     )
     assert plan is not None
@@ -616,7 +683,9 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
     shortfall, the skill gate nobody holds, per-node install cost at
     each node's own facility, and time at the best gate-holder."""
     plan = await chain_plan(
-        chain_db, target_type_id=TYPHOON, units=10,
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
         facilities=await _facilities(chain_db),
     )
     chain = plan.chain
@@ -665,7 +734,9 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
     dependencies, and stock) and the pool-stock coverage of nodes and
     terminators."""
     plan = await chain_plan(
-        chain_db, target_type_id=TYPHOON, units=10,
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
         facilities=await _facilities(chain_db),
     )
     chain = plan.chain
@@ -678,8 +749,7 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
     assert fresh_node_state(cpg) == ("missing", "waiting-upstream")
     # The carbide: blueprint owned, gate unheld — skill-gated, not
     # blueprint-gated (the distinct marking of record).
-    assert fresh_node_state(_node(chain, CARBIDE, phase=2)) == (
-        "missing", "skill-gated")
+    assert fresh_node_state(_node(chain, CARBIDE, phase=2)) == ("missing", "skill-gated")
     # The fuel block: owned, gated, raw inputs stock-covered → ready.
     assert fresh_node_state(_node(chain, FUEL, phase=1)) == ("ready", None)
 
@@ -712,7 +782,10 @@ async def test_chain_plan_material_source_selection(chain_db):
 
     async def on_hand(**kwargs):
         plan = await chain_plan(
-            chain_db, target_type_id=TYPHOON, units=10, facilities=facilities,
+            chain_db,
+            target_type_id=TYPHOON,
+            units=10,
+            facilities=facilities,
             **kwargs,
         )
         by_type = {row.type_id: row for row in plan.chain.raw_totals}
@@ -727,9 +800,7 @@ async def test_chain_plan_material_source_selection(chain_db):
     # Office + the main's hangar.
     assert await on_hand(material_sources=[office, main_hangar]) == 3_000_000
     # Both personal hangars, no office.
-    assert await on_hand(
-        material_sources=[main_hangar, mate_hangar]
-    ) == 1_500_000
+    assert await on_hand(material_sources=[main_hangar, mate_hangar]) == 1_500_000
     # Unknown refs are ignored (stale links degrade, never 500).
     assert await on_hand(material_sources=[office, "hangar:0:0"]) == 2_000_000
     # An explicitly empty selection counts nothing.
@@ -740,7 +811,9 @@ async def test_chain_plan_material_source_selection(chain_db):
         source.ref
         for source in (
             await chain_plan(
-                chain_db, target_type_id=TYPHOON, units=10,
+                chain_db,
+                target_type_id=TYPHOON,
+                units=10,
                 facilities=facilities,
             )
         ).source_stock
@@ -755,7 +828,9 @@ async def test_chain_plan_participants_and_copy_time(chain_db):
     applied the manufacturing multiplier (0.68) against its own
     docstring."""
     plan = await chain_plan(
-        chain_db, target_type_id=TYPHOON, units=10,
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
         facilities=await _facilities(chain_db),
     )
     by_name = {row.name: row for row in plan.participants}
@@ -788,7 +863,9 @@ async def test_chain_plan_surfaces_self_reference_cycle(chain_db):
     """A structure-array target: the walk terminates, the back-edge is
     flagged and recorded, and the array's real input still resolves."""
     plan = await chain_plan(
-        chain_db, target_type_id=4200, units=1,
+        chain_db,
+        target_type_id=4200,
+        units=1,
         facilities=await _facilities(chain_db),
     )
     assert plan is not None
@@ -922,14 +999,28 @@ async def test_chain_plan_t2_owned_pool_top_up(invention_chain_db):
     invention_chain_db.add_all(
         [
             Blueprint(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5001,
-                type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
-                quantity=1, runs=3, material_efficiency=0, time_efficiency=0,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=5001,
+                type_id=PANTHER_BP,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=3,
+                material_efficiency=0,
+                time_efficiency=0,
             ),
             Blueprint(
-                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5002,
-                type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
-                quantity=1, runs=3, material_efficiency=0, time_efficiency=0,
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=5002,
+                type_id=PANTHER_BP,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=3,
+                material_efficiency=0,
+                time_efficiency=0,
             ),
         ]
     )
@@ -954,9 +1045,16 @@ async def test_chain_plan_covering_pool_zeroes_the_overlay(invention_chain_db):
     # stock is the live shortcut, no invention layer at all.
     invention_chain_db.add(
         Blueprint(
-            owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5003,
-            type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
-            quantity=1, runs=2, material_efficiency=0, time_efficiency=0,
+            owner_type=OWNER_CORPORATION,
+            owner_id=98000001,
+            item_id=5003,
+            type_id=PANTHER_BP,
+            location_id=60003743,
+            location_flag="CorpSAG2",
+            quantity=1,
+            runs=2,
+            material_efficiency=0,
+            time_efficiency=0,
         )
     )
     await invention_chain_db.commit()
@@ -970,9 +1068,16 @@ async def test_chain_plan_owned_original_needs_no_invention(invention_chain_db):
     # overlay, and the original's ME wins.
     invention_chain_db.add(
         Blueprint(
-            owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=5004,
-            type_id=PANTHER_BP, location_id=60003743, location_flag="CorpSAG2",
-            quantity=1, runs=-1, material_efficiency=5, time_efficiency=0,
+            owner_type=OWNER_CORPORATION,
+            owner_id=98000001,
+            item_id=5004,
+            type_id=PANTHER_BP,
+            location_id=60003743,
+            location_flag="CorpSAG2",
+            quantity=1,
+            runs=-1,
+            material_efficiency=5,
+            time_efficiency=0,
         )
     )
     await invention_chain_db.commit()
@@ -1013,7 +1118,9 @@ async def test_chain_plan_t1_chain_has_no_invention_overlays(chain_db):
     # The Typhoon miniature: every blueprint is NPC-seeded T1 — the
     # overlay set is empty and nothing about the walk changes.
     plan = await chain_plan(
-        chain_db, target_type_id=TYPHOON, units=10,
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
         facilities=await _facilities(chain_db),
     )
     assert plan is not None

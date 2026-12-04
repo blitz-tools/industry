@@ -32,6 +32,7 @@ multiplier correction rides its golden re-derivation).
 
 import math
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 
 from sqlalchemy import func, or_, select
@@ -42,6 +43,7 @@ from .industry import (
     SLOT_POOLS,
     SlotBudget,
     active_skill_levels,
+    activity_skills,
     character_slots,
     jump_distances,
     remote_range_jumps,
@@ -369,6 +371,17 @@ def job_sizes(runs: int, jobs: int) -> list[int]:
     return [base + 1] * extra + [base] * (jobs - extra)
 
 
+def size_mix(sizes: Sequence[int]) -> str:
+    """A dealt run-size tuple as the n×r BPC notation: (167, 167, 166)
+    → '2×167 · 1×166', largest first — the surfaces' display form."""
+    counts: dict[int, int] = {}
+    for size in sizes:
+        counts[size] = counts.get(size, 0) + 1
+    return " · ".join(
+        f"{count}×{size}" for size, count in sorted(counts.items(), reverse=True)
+    )
+
+
 def _apportion(total: int, weights: dict[int, float]) -> dict[int, int]:
     """Largest-remainder (Hamilton) apportionment of `total` over the
     weights, keyed by the weight's owner. Deterministic: ties break by
@@ -482,23 +495,29 @@ def allocate(
     assignees: Sequence[Assignee],
     *,
     mode: str = "throughput",
+    exclusions: Mapping[tuple[int, int], AbstractSet[int]] | None = None,
 ) -> ChainAllocation:
     """The pure engine: size and split every node over the assignees
     it gates onto. Nodes sort stably by phase (input order within a
     phase); the throughput dealing cursor runs through the whole
     chain. Per-node eligibility is skills + the roster flag — corp
     membership and remote reach stay flags the surface renders
-    (slice 2's never-silently-assigned rule)."""
+    (slice 2's never-silently-assigned rule). `exclusions` keys by
+    (type_id, phase) — the surface's per-node character toggles; an
+    excluded character leaves that node's dealing pool and the jobs
+    re-deal among the rest."""
     if mode not in ASSIGNMENT_MODES:
         raise ValueError(f"unknown assignment mode: {mode}")
 
     splits: list[NodeSplit] = []
     cursor = 0
     for node in sorted(nodes, key=lambda n: n.phase):
+        excluded = (exclusions or {}).get((node.type_id, node.phase), frozenset())
         eligible = [
             assignee
             for assignee in assignees
             if assignee.assignment_available
+            and assignee.character_id not in excluded
             and not skill_gaps(assignee.levels, list(node.requirements))
         ]
         split, cursor = _split_node(node, eligible, mode=mode, cursor=cursor)
@@ -527,16 +546,19 @@ async def suggest_allocation(
     character_ids: list[int],
     mode: str = "throughput",
     corporation_id: int | None = None,
+    exclusions: Mapping[tuple[int, int], AbstractSet[int]] | None = None,
 ) -> ChainAllocation:
     """The orchestrator: read everything the pure engine needs from
     the synced tables — active skill levels (weights and gates), slot
     ceilings (the pool), the roster flag — and the blueprint counts
     for BPO-bound nodes (the plan corporation's and the participants'
-    holdings; explicit counts on a node are honored as overrides)."""
+    holdings; explicit counts on a node are honored as overrides).
+    `exclusions` threads the surface's per-node toggles straight
+    through to the engine."""
     if mode not in ASSIGNMENT_MODES:
         raise ValueError(f"unknown assignment mode: {mode}")
     if not character_ids:
-        return allocate(nodes, [], mode=mode)
+        return allocate(nodes, [], mode=mode, exclusions=exclusions)
 
     levels = await active_skill_levels(db, character_ids)
     characters = (
@@ -604,4 +626,35 @@ async def suggest_allocation(
         else replace(node, blueprint_count=counts.get(node.blueprint_type_id, 0))
         for node in nodes
     ]
-    return allocate(resolved, assignees, mode=mode)
+    return allocate(resolved, assignees, mode=mode, exclusions=exclusions)
+
+
+async def chain_assignment_nodes(db: AsyncSession, chain) -> list[AssignmentNode]:
+    """Build the engine's node list from a resolved ChainResult: every
+    buildable node's identity, runs, and sizing inputs, with the skill
+    gates read from the activity-skills mirror (the same
+    skills_by_bp read chain_plan uses). The calculated page and the
+    export both feed the engine through this."""
+    buildable = [node for node in chain.buildable_nodes if node.buildable]
+    bp_types = list(
+        {node.blueprint_type_id for node in buildable if node.blueprint_type_id}
+    )
+    skills_by_bp = await activity_skills(db, bp_types) if bp_types else {}
+    return [
+        AssignmentNode(
+            type_id=node.type_id,
+            phase=node.phase,
+            activity_id=node.activity_id or 0,
+            runs=node.runs or 0,
+            max_production_limit=node.max_production_limit,
+            blueprint_type_id=node.blueprint_type_id,
+            name=node.name,
+            requirements=tuple(
+                ({"skill_id": skill.skill_id, "level": skill.level})
+                for skill in skills_by_bp.get(
+                    (node.blueprint_type_id, node.activity_id), []
+                )
+            ),
+        )
+        for node in buildable
+    ]

@@ -267,6 +267,38 @@
 </p>
 {% endif %}
 
+<!-- Job allocation (M9 9b): the suggestion as tuned on the calculated
+     page, pinned at export — who builds what, read-only (a Re-run
+     re-derives the whole set). 9c's install lists read these rows. -->
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Job allocation</h2>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Pinned at export under the {{ assignment_mode }} distribution — reaction nodes are BPO-bound (one job per blueprint held at export). Read-only: Re-plan re-derives the suggestion.</p>
+
+{% for group in assignment_phases %}
+<h3 style="margin: 1rem 0 0.5rem; font-size: 0.9rem;">Phase {{ group.phase }}</h3>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Node</th>
+      <th class="num">Jobs</th>
+      <th>Split</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in group.rows %}
+    <tr>
+      <td>{{ row.name }}{% if row.basis == 'blueprints' %} <span class="badge plan-state">BPO-bound</span>{% elif row.basis == 'unassigned' %} <span class="badge missing">unassigned</span>{% endif %}</td>
+      <td class="num">{% set job_count = row.lines | map(attribute='jobs') | sum %}{{ '{:,}'.format(job_count) }} job{{ 's' if job_count != 1 }}</td>
+      <td>
+        {% for line in row.lines %}
+        <div class="assignment-row">{{ line.name }} — {{ '{:,}'.format(line.jobs) }} job{{ 's' if line.jobs != 1 }} · {{ '{:,}'.format(line.runs) }} run{{ 's' if line.runs != 1 }}{% if line.sizes %} ({{ line.sizes }}){% endif %}</div>
+        {% endfor %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endfor %}
+
 <!-- Raw materials — acquisition -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Raw materials — acquisition</h2>
 <p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {{ pool_badge | lower }} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>

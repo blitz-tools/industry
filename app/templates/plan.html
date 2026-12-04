@@ -234,6 +234,8 @@
   Copy time for {{ target.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target.runs) }} runs at the {{ plan.copy_facility.structure_name if plan.copy_facility else 'station baseline' }}{% if not target.calc.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration in the SDE for this blueprint.{% endif %}
 </p>
 
+{% include "_allocation_section.html" %}
+
 <!-- Raw materials — acquisition -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Raw materials — acquisition</h2>
 <p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources is none %}the corp office hangars (personal hangars not counted){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
@@ -434,4 +436,5 @@
 {% endblock %}
 {% block page_scripts %}
 <script src="/static/planner.js?v={{ static_version }}"></script>
+<script src="/static/assignment.js?v={{ static_version }}"></script>
 {% endblock %}
