@@ -52,6 +52,7 @@ CHAR_BLUEPRINTS_SCOPE = "esi-characters.read_blueprints.v1"
 SKILLS_SCOPE = "esi-skills.read_skills.v1"
 CHAR_JOBS_SCOPE = "esi-industry.read_character_jobs.v1"
 LOYALTY_SCOPE = "esi-characters.read_loyalty.v1"
+LOCATION_SCOPE = "esi-location.read_location.v1"
 
 # data_syncs kinds for the data this module syncs.
 KIND_CORP_BLUEPRINTS = "corp-blueprints"
@@ -60,6 +61,7 @@ KIND_CHAR_BLUEPRINTS = "char-blueprints"
 KIND_CHAR_SKILLS = "char-skills"
 KIND_CHAR_JOBS = "char-jobs"
 KIND_CHAR_LOYALTY = "char-loyalty"
+KIND_CHAR_LOCATION = "char-location"
 # The asset kinds record into asset_syncs (owner-keyed, no kind column),
 # so these exist only for the sync_runs history — the one dataset every
 # kind joins (M15's observability slice).
@@ -141,6 +143,7 @@ async def _sync_one_character(
         (KIND_CHAR_SKILLS, _sync_character_skills),
         (KIND_CHAR_LOYALTY, _sync_character_loyalty),
         (KIND_CHAR_JOBS, _sync_character_jobs),
+        (KIND_CHAR_LOCATION, _sync_character_location),
     ):
         if dead_token:
             # Near-zero duration is honest: the kind was skipped, not run.
@@ -539,6 +542,35 @@ async def _sync_character_loyalty(
         for row in balances:
             await corporation_name(db, esi, row["corporation_id"])
     return outcome
+
+
+async def _sync_character_location(
+    db: AsyncSession,
+    esi: ESIClient,
+    resolver: UniverseResolver,
+    character: Character,
+) -> SyncOutcome:
+    """Character current solar system — a scalar on the character row,
+    not a snapshot table: M9's remote-install range check reads it
+    against a plan's pinned facility systems over the mirrored map
+    tables. One unpaginated GET; the trailing data-sync record's commit
+    persists the write (a failure leaves the previous location)."""
+
+    async def replace() -> int:
+        body = await esi.get(character, "/characters/{character_id}/location/")
+        character.current_system_id = body.get("solar_system_id")
+        return 1 if character.current_system_id else 0
+
+    return await _sync_data_kind(
+        db,
+        kind=KIND_CHAR_LOCATION,
+        holder=character,
+        owner_type=OWNER_CHARACTER,
+        owner_id=character.character_id,
+        owner_name=character.name,
+        scope=LOCATION_SCOPE,
+        replace=replace,
+    )
 
 
 async def _sync_character_jobs(

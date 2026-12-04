@@ -60,6 +60,12 @@ MIRROR_TABLES: tuple[str, ...] = (
     "industryActivityProducts",
     "industryActivitySkills",
     "industryActivityProbabilities",
+    # The map tables (M9's remote-install range math): systems and
+    # their gate connections, for BFS distances between a facility's
+    # system and a character's synced location. mapSolarSystemJumps
+    # (not mapJumps — that one pairs stargates, not systems).
+    "mapSolarSystems",
+    "mapSolarSystemJumps",
 )
 
 META_TABLE = "sde_meta"

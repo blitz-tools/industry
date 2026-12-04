@@ -2371,6 +2371,55 @@ is wrong — the Reactions skill (45746, dogma 2660
 goldens (chain-plan node times, the ladder's reference-mirroring
 basis), so it lands with 9c's golden re-derivation at live inputs.
 
+**Slice 2 — the eligibility layer (built 2026-12-03 on the
+m9-slice2-eligibility branch)**: who can install what, and from
+where. Two data-layer decisions settled at slice start: the
+remote-range substrate is built in full now (**the SDE mirror gains
+`mapSolarSystems` + `mapSolarSystemJumps`** — verbatim mirror rule,
+re-imported at the current release: 8,490 systems, 13,982 symmetric
+system-pair edges; NOT `mapJumps`, which pairs stargates, not
+systems — the dump-shape discovery of the slice — and each
+character's current system persists via a new scope-gated
+`char-location` sync kind on the per-character pass, the
+esi-location scope already registered and held), and the roster flag
+is an **opt-out defaulting on** (today every rostered character is
+offered; the toggle is the exclusion for alts — migration 0024 adds
+`characters.available_for_assignment` + `current_system_id`). The
+engine, `app/assignment.py` (the module 9b's assignment engine
+grows in): `skill_gaps` (pure — the skills_json gate shape against
+active levels, the underleveled-holder state distinct from
+no-holder), `RemoteReach` (same-system / in-range / out-of-range /
+location-unknown / unreachable — the flag vocabulary), and the
+`assignment_eligibility` orchestrator (per character: gaps, slot
+budgets from slice 1, the roster flag, corp membership against the
+plan's corporation, and remote reach per facility system keyed by
+slot pool — one BFS per distinct facility system). **The
+never-silently-assigned pin is test-enforced**: corp membership and
+remote reach carry flags, never gates — `qualifies()` checks skills,
+the roster flag, and a free slot in the named pool; an
+out-of-range character still qualifies, the surface decides. Map
+reads in `app/industry.py`: `system_names`, `jump_distances` (BFS,
+undirected over the system-jump edges, None = unreachable — wormhole
+space is absent from the table). The roster surface: an Assignment
+meta line + a toggle icon button per card (the set-main pattern).
+Thirteen new tests (9 in `tests/test_assignment.py`, the
+location-sync and toggle routes extending the character-data and
+main-character files, the fake dump gaining the map tables).
+Dev DB: migration 0024 applied; mirror re-imported with the map
+tables. **The review round (2026-12-04, owner directions)**: the
+toggle icon names the STATE (revised after seeing the action-named
+glyph live) — green check while available, red slash while excluded,
+colored at rest (`.assignment-toggle[data-available]`; the title
+still names the click's action); and **the sluggish toggle was
+diagnosed and fixed**: the flip itself is a ~15ms write, but the
+native POST's 303 re-renders the whole roster, whose per-card live
+ESI metadata (wallet/location/training, ETag fresh-windows) costs
+seconds once the window expires (measured: 3.4s cold render, 49ms
+warm, 15ms POST with redirects off) — the fetch path
+(`roster.js` + `X-Requested-With`) now returns JSON and updates the
+card in place, the native POST staying as the no-JS fallback.
+Fetch toggles measure 15–22ms after idle.
+
 **Scope**
 
 - Job-slot math per character per activity, from synced skills

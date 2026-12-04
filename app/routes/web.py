@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -345,4 +345,32 @@ async def set_main(character_id: int, request: Request, db: DbDep):
         character.is_main = True
         await db.commit()
     # Set-main lives on the roster; stay there.
+    return RedirectResponse("/characters", status_code=303)
+
+
+@router.post("/characters/{character_id}/assignment")
+async def toggle_assignment(character_id: int, request: Request, db: DbDep):
+    """Toggle the roster's available-for-assignment flag (M9's
+    eligibility opt-out — default on, so the toggle is the exclusion
+    for alts). The flip itself is a ~15ms write; the redirect's full
+    roster re-render carries the live per-card ESI metadata (seconds
+    once the ETag fresh-window expires), so the fetch path
+    (roster.js, X-Requested-With) gets JSON and updates the card in
+    place — the native POST stays as the no-JS fallback."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    is_fetch = request.headers.get("x-requested-with") == "fetch"
+    character = await db.get(Character, character_id)
+    if character is None:
+        if is_fetch:
+            return JSONResponse({"error": "unknown character"}, status_code=404)
+        return RedirectResponse("/characters", status_code=303)
+    character.available_for_assignment = not character.available_for_assignment
+    await db.commit()
+    if is_fetch:
+        return {
+            "character_id": character_id,
+            "available": character.available_for_assignment,
+        }
     return RedirectResponse("/characters", status_code=303)

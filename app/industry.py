@@ -1369,6 +1369,76 @@ async def character_slots(
     }
 
 
+async def system_names(db: AsyncSession, system_ids: list[int]) -> dict[int, str]:
+    """Solar-system names from the mirrored mapSolarSystems (the map
+    tables ride the SDE import — M9's remote-range math). Missing ids
+    (never-named, or a mirror without the map tables) key nothing; the
+    caller's fallback renders the bare id."""
+    wanted = {sid for sid in system_ids if sid is not None}
+    if not wanted:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT solarSystemID, solarSystemName
+                FROM sde_mapSolarSystems
+                WHERE solarSystemID IN :system_ids
+                """
+            ).bindparams(bindparam("system_ids", expanding=True)),
+            {"system_ids": sorted(wanted)},
+        )
+    ).all()
+    return {system_id: name for system_id, name in rows}
+
+
+async def jump_distances(
+    db: AsyncSession, origin_system_id: int, target_system_ids: list[int]
+) -> dict[int, int | None]:
+    """Gate-jump counts from one system to each target, BFS over the
+    mirrored mapSolarSystemJumps edges (built undirected — the table
+    lists each connection both ways, but the build never depends on
+    that). None: no gate path (wormhole space is absent from the
+    table) — reads unreachable, never infinitely far. The whole graph
+    loads per call (~8.5k systems); the eligibility layer calls once
+    per distinct facility system."""
+    targets = {sid for sid in target_system_ids if sid is not None}
+    if not targets or origin_system_id is None:
+        return {sid: None for sid in targets}
+    edges = (
+        await db.execute(
+            text(
+                "SELECT fromSolarSystemID, toSolarSystemID"
+                " FROM sde_mapSolarSystemJumps"
+            )
+        )
+    ).all()
+    adjacency: dict[int, set[int]] = {}
+    for origin, dest in edges:
+        adjacency.setdefault(origin, set()).add(dest)
+        adjacency.setdefault(dest, set()).add(origin)
+    distances: dict[int, int | None] = {sid: None for sid in targets}
+    if origin_system_id in distances:
+        distances[origin_system_id] = 0
+    if origin_system_id not in adjacency:
+        return distances
+    frontier = [origin_system_id]
+    seen = {origin_system_id}
+    depth = 0
+    while frontier and targets - seen:
+        depth += 1
+        nxt: list[int] = []
+        for system_id in frontier:
+            for neighbor in adjacency.get(system_id, ()):
+                if neighbor not in seen:
+                    seen.add(neighbor)
+                    nxt.append(neighbor)
+                    if neighbor in distances:
+                        distances[neighbor] = depth
+        frontier = nxt
+    return distances
+
+
 async def adjusted_prices(
     db: AsyncSession, type_ids: list[int]
 ) -> dict[int, float | None]:

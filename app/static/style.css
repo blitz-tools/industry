@@ -710,6 +710,41 @@ a:hover {
   color: var(--text);
 }
 
+/* The roster's assignment toggle (M9, owner direction 2026-12-04,
+   revised after seeing it live): the icon names the STATE — green
+   check while available, red slash while excluded — colored at rest,
+   not just on hover. The other state's glyph hides via the data
+   attribute; the title still names the action the click performs. */
+.icon-button.assignment-toggle[data-available="1"] {
+  border-color: var(--faint);
+  color: var(--green);
+}
+
+.icon-button.assignment-toggle[data-available="1"]:hover {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--text);
+}
+
+.icon-button.assignment-toggle[data-available="0"] {
+  border-color: var(--faint);
+  color: var(--pink);
+}
+
+.icon-button.assignment-toggle[data-available="0"]:hover {
+  border-color: var(--pink);
+  background: var(--pink);
+  color: var(--text);
+}
+
+.icon-button.assignment-toggle[data-available="1"] .icon-exclude {
+  display: none;
+}
+
+.icon-button.assignment-toggle[data-available="0"] .icon-include {
+  display: none;
+}
+
 /* --- Buttons ------------------------------------------------------------ */
 
 /* One control height: boxed action buttons match the glyph tiles'
