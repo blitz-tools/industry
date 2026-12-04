@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}soliton — build plan{% endblock %}
+{% import "_plan_section.html" as plan_section %}
 {% block content %}
 {% set target = chain.target_node %}
 <div class="page-header">
@@ -39,8 +40,7 @@
   </div>
 </div>
 
-<!-- Reverse chain -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Reverse chain</h2>
+{% call plan_section.section("Reverse chain", count=(phase_views | length | string) ~ " phases · " ~ (chain.node_count | string) ~ " nodes", open=true) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">The full chain from raw terminators to the target, resolved at the selected facilities and blueprints — runs and quantities are computed per node (ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target). Purchase⇄Build marking and the active-plan states land with M6.</p>
 
 <div class="chain-flow">
@@ -65,6 +65,10 @@
 {% if t1_inputs %}
 <p class="meta-line" style="margin: 0 0 0.75rem;"><span class="badge bpc">T1 input</span> <span class="muted">Purple-tinted rows feed the T1 build that {% for consumer in t1_inputs.values() | unique %}{{ consumer }}{% if not loop.last %} / {% endif %}{% endfor %} consumes — everything untinted is the T2 output's own chain. A tinted row the T2 build also demands (shared minerals, for example) shrinks rather than vanishes if the T1 input is purchased instead.</span></p>
 {% endif %}
+
+<div class="phase-tools">
+  <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
+</div>
 
 {% for view in phase_views %}
 <details class="phase-row" open>
@@ -98,10 +102,10 @@
   </div>
 </details>
 {% endfor %}
+{% endcall %}
 
 {% if invention_views %}
-<!-- Invention plan -->
-<h2 style="margin: 1.75rem 0 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Invention plan</h2>
+{% call plan_section.section("Invention plan", count=(invention_views | length | string) ~ " invented blueprint" ~ ("s" if invention_views | length != 1)) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Blueprints this chain builds from with no owned original, acquired by invention: the run need minus the owned copy pool, the successes covering the shortfall, and attempts bought to the confidence target. The target never silently shrinks — under-delivery is an owner decision (extend, escalate decryptor, buy BPCs, descope) — and surplus BPC runs bank for future plans. Expected quantities stay out of the deterministic acquisition table below.</p>
 
 {% if decryptor_chips %}
@@ -146,10 +150,10 @@
     {% endfor %}
   </tbody>
 </table>
+{% endcall %}
 {% endif %}
 
-<!-- Required blueprints -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Required blueprints</h2>
+{% call plan_section.section("Required blueprints", count=(blueprints.owned | string) ~ " / " ~ (blueprints.total | string) ~ " owned") %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">{% if blueprints.owned == blueprints.total %}<span style="color: var(--green);">✓ {{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
 {% if blueprints.exceptions %}
@@ -198,9 +202,9 @@
   </tbody>
 </table>
 {% endif %}
+{% endcall %}
 
-<!-- Time -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Time</h2>
+{% call plan_section.section("Time", count=(plan.participants | length | string) ~ " participant" ~ ("s" if plan.participants | length != 1)) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Per-participant eligibility across the chain: time multipliers by activity, the nodes their skills gate them onto, and their solo serial time over those nodes — assignment is M9's.</p>
 
 <table class="asset-table">
@@ -233,11 +237,11 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">
   Copy time for {{ target.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target.runs) }} runs at the {{ plan.copy_facility.structure_name if plan.copy_facility else 'station baseline' }}{% if not target.calc.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration in the SDE for this blueprint.{% endif %}
 </p>
+{% endcall %}
 
 {% include "_allocation_section.html" %}
 
-<!-- Raw materials — acquisition -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Raw materials — acquisition</h2>
+{% call plan_section.section("Raw materials — acquisition", count=(chain.raw_totals | length | string) ~ " types", open=true) %}
 <p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources is none %}the corp office hangars (personal hangars not counted){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
 
 <div style="margin-bottom: 0.75rem;">
@@ -285,10 +289,10 @@
 {% if not show_all and covered_count %}
 <p class="meta-line" style="margin: 0.5rem 0 0;">{{ covered_count }} type{{ 's' if covered_count != 1 }} fully covered — hidden in this view.</p>
 {% endif %}
+{% endcall %}
 
 {% if lp_view %}
-<!-- LP acquisition (the target's blueprint is LP-store only and none is owned) -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">LP acquisition — {{ target.blueprint_name }}</h2>
+{% call plan_section.section("LP acquisition — " ~ target.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
 
 <table class="asset-table">
@@ -314,11 +318,11 @@
     {% endfor %}
   </tbody>
 </table>
+{% endcall %}
 {% endif %}
 
 {% if market_panel %}
-<!-- Market — build vs buy -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Market — build vs buy</h2>
+{% call plan_section.section("Market — build vs buy", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>, the estimated sell price, and the plan's profit readout — buy-side verdicts read the same market's prices at the cost basis ({{ cost_basis_label }}). The readout is build economics from zero: every input's full requirement priced at the basis — pool stock shows in the acquisition table but never credits this math (what we hold reconciles against the books only as M16's ledger). The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations: on a rendered plan the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
 
 {% if market_hubs %}
@@ -392,9 +396,9 @@
       <td class="num qty">{{ '{:,}'.format(row.qty) }}</td>
       <td class="num">{% if row.build is not none %}{{ format_isk(row.build) }}{% else %}—{% endif %}</td>
       <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% else %}—{% endif %}</td>
-      <td>{% if row.verdict == 'build' %}<span class="stage-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
-        {% elif row.verdict == 'buy' %}<span class="stage-chip purchase">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}% — building costs more</span>
-        {% else %}<span class="muted">— no book at this market</span>{% endif %}</td>
+      <td class="market-verdict">{% if row.verdict == 'build' %}<span class="verdict-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
+        {% elif row.verdict == 'buy' %}<span class="verdict-chip purchase" title="building costs more at this market">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
+        {% else %}<span class="muted" title="no book at this market">—</span>{% endif %}</td>
     </tr>
     {% endfor %}
     {% endfor %}
@@ -406,7 +410,7 @@
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
       <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
-      <td><span class="stage-chip purchase">Buy</span></td>
+      <td><span class="verdict-chip purchase">Buy</span></td>
     </tr>
     {% endfor %}
     {% endif %}
@@ -414,6 +418,7 @@
 </table>
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_cost) }} + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. Verdicts re-run with every market change{% if market_panel.profit_low is not none %}; the range spans the 5th–95th percentile of the 30-day price history{% endif %}.</p>
+{% endcall %}
 {% endif %}
 
 <p class="meta-line" style="margin-top: 1.25rem;">
@@ -436,5 +441,6 @@
 {% endblock %}
 {% block page_scripts %}
 <script src="/static/planner.js?v={{ static_version }}"></script>
+<script src="/static/plan-sections.js?v={{ static_version }}"></script>
 <script src="/static/assignment.js?v={{ static_version }}"></script>
 {% endblock %}

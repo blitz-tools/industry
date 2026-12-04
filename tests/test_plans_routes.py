@@ -438,7 +438,7 @@ async def test_locked_chip_on_blueprint_missing(client, chain_db):  # noqa: F811
     await chain_db.commit()
 
     html = (await client.get(f"/plans/{plan_id}")).text
-    assert 'class="stage-chip purchase" disabled' in html
+    assert 'class="verdict-chip purchase" disabled' in html
     assert "Purchase is forced" in html
 
     cpg = await _reload_node(chain_db, plan_id, CPG)

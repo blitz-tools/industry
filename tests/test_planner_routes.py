@@ -614,8 +614,8 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     # not one (its build economics are the readout), so it never
     # renders as a row with a Buy chip.
     assert '<span class="muted">— the target</span>' not in response.text
-    assert 'class="stage-chip build">Build' in response.text
-    assert 'class="stage-chip purchase">Buy' in response.text
+    assert 'class="verdict-chip build">Build' in response.text
+    assert 'class="verdict-chip purchase">Buy' in response.text
     # The raw group with the floor note — from zero (the draft stage
     # prices the full walked need; pool stock never credits it). The
     # raw rows carry their names (joined from the chain's terminators,
@@ -846,6 +846,9 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     assert "Estimated sell price" in detail.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
     assert "Apply buy verdicts" in detail.text
+    # The single chip carries the state-appropriate action: no purchase
+    # markings yet, so the reset direction is absent.
+    assert "Reset to Build" not in detail.text
     # The rendered plan keeps the stock-adjusted gaps (the running
     # estimate counts only the materialized stock's shortfall).
     assert "Raw gaps — the market is the floor" in detail.text
@@ -861,9 +864,18 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     assert bulk.status_code == 303
     after = await client.get(f"/plans/{plan_id}")
     assert after.status_code == 200
-    assert "marked Purchase" in after.text
-    # The Typhoon target still builds — only the buy verdict flipped.
-    assert 'class="stage-chip build">Build' in after.text
+    # The marked commodity leads its state (a visual-only Purchase
+    # chip, the price verdict riding as text); the Typhoon target
+    # still builds — only the buy verdict flipped.
+    assert ">Purchase</span>" in after.text
+    assert (
+        'title="prices say Buy — building costs more;'
+        ' the marking follows the verdict"' in after.text
+    )
+    assert 'class="verdict-chip build">Build' in after.text
+    # The chip flipped direction with the state.
+    assert "Reset to Build" in after.text
+    assert "Apply buy verdicts" not in after.text
 
     # And back: the reset chip flips every purchase marking to Build.
     reset = await client.post(
@@ -874,8 +886,50 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     assert reset.status_code == 303
     restored = await client.get(f"/plans/{plan_id}")
     assert restored.status_code == 200
-    assert "marked Purchase" not in restored.text
-    assert "Reset to Build" in restored.text
+    assert "prices say" not in restored.text
+    # And the chip flips back.
+    assert "Apply buy verdicts" in restored.text
+    assert "Reset to Build" not in restored.text
+
+
+@respx.mock
+async def test_sourcing_fetch_path_renders_directly(client, chain_db):  # noqa: F811
+    """The marking actions' fetch path: one round trip instead of a
+    303 the fetch would follow — the detail renders directly (200,
+    the full page), with the final URL named in a header so the
+    history entry is never the action URL. The no-script path keeps
+    the redirect."""
+    from sqlalchemy import select
+
+    from app.models import BuildPlanNode
+
+    await _login(client)
+    export = await client.post(
+        "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
+    )
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1])
+    node = (
+        await chain_db.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id, BuildPlanNode.type_id == 20410
+            )
+        )
+    ).scalar_one()
+
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": node.id, "sourcing": "purchase"},
+        headers={"X-Requested-With": "fetch"},
+        follow_redirects=False,
+    )
+
+    # Direct render: 200 with the full detail page, the final URL in
+    # the header, and the marked state already visible in the body.
+    assert response.status_code == 200
+    assert response.headers["X-Final-Url"] == f"/plans/{plan_id}"
+    assert "Market — running estimate" in response.text
+    assert ">Purchase</span>" in response.text
+    assert 'class="market-verdict"' in response.text
 
 
 @respx.mock

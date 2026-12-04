@@ -27,6 +27,10 @@ window.initJobAllocation = () => {
       const replacement = holder.querySelector("#job-allocation");
       if (!replacement) throw new Error("no section in fragment");
       section.replaceWith(replacement);
+      // The swapped-in section lands at the server default (closed) —
+      // re-apply the remembered state so editing never collapses the
+      // panel being edited.
+      window.applyPlanSectionStates?.();
       history.pushState({}, "", payload.qs);
       // The export form's hidden inputs carry the new assignment
       // state (only mode/deal move — every other pair is unchanged).

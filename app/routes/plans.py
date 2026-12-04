@@ -90,22 +90,18 @@ async def plans_page(request: Request, db: DbDep):
     )
 
 
-@router.get("/plans/{plan_id}")
-async def plan_detail_page(
+async def _plan_detail_response(
     request: Request,
     db: DbDep,
     plan_id: int,
-    show_all: bool = Query(False, alias="all"),
+    *,
+    show_all: bool = False,
+    basis=None,
 ):
-    """The plan of record: snapshot tiles, the chain-flow strip, the
-    phase tree with live stage states (materialized by the refresh
-    tick) and the Purchase⇄Build chips (locked where the FRESH
-    blueprint gate is missing — pool blueprint existence, the same read
-    the refresh runs), the matched-jobs summaries, the draft-only
-    blueprint and time sections, and the acquisition table (gaps-only
-    by default, availability as last materialized). Every phase row
-    renders expanded — the phases are the page's content, and the
-    scripted marking swap remembers collapses within a visit."""
+    """The detail page's full render (the GET route and the marking
+    actions' fetch path share it — one round trip instead of a 303 the
+    fetch would follow). None (a redirect) when unauthenticated or the
+    plan is unknown."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     read = await plan_read(db, plan_id)
@@ -122,7 +118,7 @@ async def plan_detail_page(
     # rides the detail's own view links and the marking actions'
     # redirects — the panel a viewer acted from is the panel they
     # land on.
-    cost_basis = parse_cost_basis(request.query_params)
+    cost_basis = basis if basis is not None else parse_cost_basis(request.query_params)
     toggle_params = (("all", "1"),) if not show_all else ()
     toggle_params += tuple(cost_basis_pairs(cost_basis))
     toggle_href = base_href + (("?" + urlencode(toggle_params)) if toggle_params else "")
@@ -212,6 +208,7 @@ async def plan_detail_page(
         {"phase": group["phase"], "rows": list(group["rows"].values())}
         for group in assignment_phases
     ]
+    assignment_total_jobs = sum(row.jobs for row in assignment_rows)
     # The fresh-gate lock (pool blueprint existence, never the
     # export-time calc snapshot) and the stock-gap meters — both DB
     # reads, so page-render purity holds. The necessity set (what the
@@ -317,6 +314,7 @@ async def plan_detail_page(
             },
             "participants": participants,
             "assignment_mode": plan.assignment_mode,
+            "assignment_total_jobs": assignment_total_jobs,
             "assignment_phases": assignment_view,
             "lp_view": lp_view,
             "backfill": backfill,
@@ -531,6 +529,25 @@ async def plans_bulk(request: Request, db: DbDep):
     return RedirectResponse("/plans", status_code=303)
 
 
+@router.get("/plans/{plan_id}")
+async def plan_detail_page(
+    request: Request,
+    db: DbDep,
+    plan_id: int,
+    show_all: bool = Query(False, alias="all"),
+):
+    """The plan of record: snapshot tiles, the chain-flow strip, the
+    phase tree with live stage states (materialized by the refresh
+    tick) and the Purchase⇄Build chips (locked where the FRESH
+    blueprint gate is missing — pool blueprint existence, the same read
+    the refresh runs), the matched-jobs summaries, the draft-only
+    blueprint and time sections, and the acquisition table (gaps-only
+    by default, availability as last materialized). Every phase row
+    renders expanded — the phases are the page's content, and the
+    scripted marking swap remembers collapses within a visit."""
+    return await _plan_detail_response(request, db, plan_id, show_all=show_all)
+
+
 @router.post("/plans/{plan_id}/sourcing")
 async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     """The Purchase⇄Build marking (per-node chips and phase-bulk
@@ -604,8 +621,15 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     await apply_sourcing_math(db, nodes, materials)
     await refresh_plan(db, plan)
     await db.commit()
-    # The anchor lands the no-script path at the changed phase; every
-    # row is open by default, so the page reads in place.
+    # The fetch path skips the 303-then-refetch round trip: render the
+    # detail directly and name the final URL in a header (the history
+    # entry must never be the action URL — the /plans/{id}/{action}
+    # pin). The no-script path keeps the anchor-landing redirect.
+    if request.headers.get("X-Requested-With") == "fetch":
+        response = await _plan_detail_response(request, db, plan.id, basis=basis)
+        if not isinstance(response, RedirectResponse):
+            response.headers["X-Final-Url"] = f"/plans/{plan.id}{view_qs}"
+            return response
     phase = selected[0].phase
     return RedirectResponse(
         f"/plans/{plan.id}{view_qs}#phase-row-{phase}", status_code=303
