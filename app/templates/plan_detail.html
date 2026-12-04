@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}soliton — {{ plan.name }}{% endblock %}
+{% import "_plan_section.html" as plan_section %}
 
 {# The viewed cost basis rides every marking form, so the action's
    redirect lands back on the panel the viewer acted from (the
@@ -101,8 +102,7 @@
 
 <p class="meta-line" style="margin: 0 0 0.75rem;">Facilities pinned at export: {{ facilities_line or '— station baselines' }}</p>
 
-<!-- Reverse chain -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Reverse chain</h2>
+{% call plan_section.section("Reverse chain", count=(totals.phases | string) ~ " phases · " ~ (nodes | length | string) ~ " nodes", open=true) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">The snapshotted chain from raw terminators to the target — runs and quantities frozen at export; ME {{ target_node.me }} / TE {{ target_node.te }} on the target.</p>
 
 <div class="chain-flow">
@@ -125,6 +125,10 @@
 {% endif %}
 
 <p class="meta-line" style="margin: 0 0 0.75rem;">Purchase⇄Build chips amend nodes in place: a purchased node drops out of phase progress and tracks the pool instead, and everything only it consumed turns unnecessary (greyed, its raw demands leave the acquisition table). Suppliers shared with still-built nodes keep their full planned quantities in v1 — quantities never shrink locally (full re-derivation is the waves model, M9).</p>
+
+<div class="phase-tools">
+  <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
+</div>
 
 {% for view in phase_views %}
 <details class="phase-row{{ ' unnecessary' if view.dead }}" id="phase-row-{{ view.phase }}" open>
@@ -176,7 +180,7 @@
         {% endif %}
         {% if plan.status in ('draft', 'active') %}
         {% if node.id in locked_nodes %}
-        <button type="button" class="stage-chip purchase" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">Purchase</button>
+        <button type="button" class="verdict-chip purchase" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">Purchase</button>
         {% else %}
         <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
           <input type="hidden" name="node" value="{{ node.id }}">
@@ -186,7 +190,7 @@
         </form>
         {% endif %}
         {% else %}
-        <button type="button" class="stage-chip {{ node.sourcing }}" disabled>{{ 'Purchase' if purchased else 'Build' }}</button>
+        <button type="button" class="verdict-chip {{ node.sourcing }}" disabled>{{ 'Purchase' if purchased else 'Build' }}</button>
         {% endif %}
       </span>
     </div>
@@ -194,12 +198,12 @@
   </div>
 </details>
 {% endfor %}
+{% endcall %}
 
 {% if plan.status == 'draft' %}
-<!-- Required blueprints (draft only — blueprint availability is plan-time) -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Required blueprints</h2>
 {% set owned = nodes | selectattr('has_original') | list | length %}
 {% set with_blueprints = nodes | rejectattr('has_original') | selectattr('bpc_pool_runs') | list | length %}
+{% call plan_section.section("Required blueprints", count=((owned + with_blueprints) | string) ~ " / " ~ (nodes | length | string) ~ " owned") %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">{% if owned + with_blueprints == nodes | length %}<span style="color: var(--green);">✓ {{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
 {% set exceptions = nodes | rejectattr('has_original') | list %}
@@ -231,8 +235,9 @@
 </table>
 {% endif %}
 
-<!-- Time (draft only — the active page omits plan-time sections) -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Time</h2>
+{% endcall %}
+
+{% call plan_section.section("Time", count=(participants | length | string) ~ " participant" ~ ("s" if participants | length != 1)) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Participants pinned at export: time multipliers by activity, the nodes their skills gate them onto, and their solo serial time over those nodes — assignment is M9's.</p>
 
 <table class="asset-table">
@@ -265,12 +270,10 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">
   Copy time for {{ target_node.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target_node.runs) }} runs at the {{ copy_facility.structure_name if copy_facility else 'station baseline' }}{% if not target_node.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration in the SDE for this blueprint.{% endif %}
 </p>
+{% endcall %}
 {% endif %}
 
-<!-- Job allocation (M9 9b): the suggestion as tuned on the calculated
-     page, pinned at export — who builds what, read-only (a Re-run
-     re-derives the whole set). 9c's install lists read these rows. -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Job allocation</h2>
+{% call plan_section.section("Job allocation", count=(assignment_total_jobs | string) ~ " job" ~ ("s" if assignment_total_jobs != 1) ~ " · " ~ assignment_mode) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Pinned at export under the {{ assignment_mode }} distribution — reaction nodes are BPO-bound (one job per blueprint held at export). Read-only: Re-plan re-derives the suggestion.</p>
 
 {% for group in assignment_phases %}
@@ -299,8 +302,9 @@
 </table>
 {% endfor %}
 
-<!-- Raw materials — acquisition -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Raw materials — acquisition</h2>
+{% endcall %}
+
+{% call plan_section.section("Raw materials — acquisition", count=(materials | length | string) ~ " types", open=true) %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {{ pool_badge | lower }} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
 
 <div style="margin-bottom: 0.75rem;">
@@ -347,9 +351,10 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">{{ covered_count }} type{{ 's' if covered_count != 1 }} fully covered — hidden in this view.</p>
 {% endif %}
 
+{% endcall %}
+
 {% if market_panel %}
-<!-- Market — running estimate (M10) -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Market — running estimate</h2>
+{% call plan_section.section("Market — running estimate", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>) — prices are live reads, so the numbers re-check with every sync, with buy sides at the cost basis ({{ cost_basis_label }}; a view state, never pinned). The readout is the running estimate: inputs and install against the finished product's sell value, counting only the shortfall against materialized stock (the draft stage's from-zero rates are the calculated page's numbers; reconciliation against the books is M16's ledger). The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. The plan's Purchase ⇄ Build chips are authoritative: the input cost and profit below follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot — never the target.{% endif %}</p>
 
 <div class="drop-select facility-drop" data-activity="basis" data-default-id="ask" style="margin-bottom: 0.75rem;">
@@ -371,19 +376,27 @@
 </div>
 
 {% if plan.status in ("draft", "active") %}
+{% set any_marked = nodes | selectattr('sourcing', 'equalto', 'purchase') | list %}
 <div style="margin-bottom: 0.75rem;">
+  {# One chip carrying the state-appropriate action (the owner's
+     2026-12-04 direction): purchase markings present → the reset;
+     none → the apply. The chips stay individually flippable either
+     way. #}
+  {% if any_marked %}
+  <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
+    <input type="hidden" name="apply" value="reset">
+    <input type="hidden" name="sourcing" value="build">
+    {{ basis_fields() }}
+    <button type="submit" class="chip-button" title="Mark every purchase-marked commodity back to Build — nodes whose blueprint the pool no longer holds stay Purchase (the fresh gate).">Reset to Build</button>
+  </form>
+  {% else %}
   <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
     <input type="hidden" name="apply" value="verdicts">
     <input type="hidden" name="sourcing" value="purchase">
     {{ basis_fields() }}
     <button type="submit" class="chip-button" title="Mark every still-Build commodity whose verdict says Buy for purchase — the chips stay individually flippable afterwards.">Apply buy verdicts</button>
   </form>
-  <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline; margin-left: 0.375rem;">
-    <input type="hidden" name="apply" value="reset">
-    <input type="hidden" name="sourcing" value="build">
-    {{ basis_fields() }}
-    <button type="submit" class="chip-button" title="Mark every purchase-marked commodity back to Build — nodes whose blueprint the pool no longer holds stay Purchase (the fresh gate).">Reset to Build</button>
-  </form>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -429,9 +442,10 @@
       <td class="num qty">{{ '{:,}'.format(row.qty) }}</td>
       <td class="num">{% if row.build is not none %}{{ format_isk(row.build) }}{% else %}—{% endif %}</td>
       <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% else %}—{% endif %}</td>
-      <td>{% if row.verdict == 'build' %}<span class="stage-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
-        {% elif row.verdict == 'buy' %}<span class="stage-chip purchase">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}% — building costs more</span>
-        {% else %}<span class="muted">— no book at this market</span>{% endif %}{% if row.marked == 'purchase' %} <span class="muted">— marked Purchase{% if row.verdict != 'buy' %} (an override){% endif %}</span>{% endif %}</td>
+      <td class="market-verdict">{% if row.marked == 'purchase' %}<span class="verdict-chip purchase" title="{% if row.verdict == 'buy' %}prices say Buy — building costs more; the marking follows the verdict{% elif row.verdict == 'build' %}building is cheaper at current prices — the Purchase marking overrides them{% else %}unpriced at this market{% endif %}">Purchase</span> {% if row.savings is not none %}<span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>{% endif %}
+        {% elif row.verdict == 'build' %}<span class="verdict-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
+        {% elif row.verdict == 'buy' %}<span class="verdict-chip purchase" title="building costs more at this market">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
+        {% else %}<span class="muted" title="no book at this market">—</span>{% endif %}</td>
     </tr>
     {% endfor %}
     {% endfor %}
@@ -443,7 +457,7 @@
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
       <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
-      <td><span class="stage-chip purchase">Buy</span></td>
+      <td><span class="verdict-chip purchase">Buy</span></td>
     </tr>
     {% endfor %}
     {% endif %}
@@ -451,11 +465,11 @@
 </table>
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_cost) }} + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
+{% endcall %}
 {% endif %}
 
 {% if lp_view %}
-<!-- LP acquisition (the target's blueprint is LP-store only and the pool holds none) -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">LP acquisition — {{ target_node.blueprint_name }}</h2>
+{% call plan_section.section("LP acquisition — " ~ target_node.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Pinned participants' live loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
 
 <table class="asset-table">
@@ -481,6 +495,7 @@
     {% endfor %}
   </tbody>
 </table>
+{% endcall %}
 {% endif %}
 
 <p class="meta-line" style="margin-top: 1.25rem;">
@@ -489,4 +504,5 @@
 {% endblock %}
 {% block page_scripts %}
 <script src="/static/planner.js?v={{ static_version }}"></script>
+<script src="/static/plan-sections.js?v={{ static_version }}"></script>
 {% endblock %}

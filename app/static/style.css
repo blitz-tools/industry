@@ -2578,3 +2578,80 @@ main.is-loading::after {
   font-size: 0.85rem;
   padding: 0.1rem 0;
 }
+
+/* The plan screens' collapsible sections (the M9-era length cleanup):
+   the summary carries the old h2 look plus a chevron and a one-line
+   count, so a closed section still informs; the bulk chips toggle a
+   panel's phase rows. */
+.plan-section {
+  margin: 1.75rem 0 0;
+}
+
+.plan-section > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75rem;
+  cursor: pointer;
+  list-style: none;
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+  color: var(--cyan);
+}
+
+.plan-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.plan-section > summary::before {
+  content: "▸";
+  font-size: 0.85rem;
+  transition: content 0.1s ease;
+}
+
+.plan-section[open] > summary::before {
+  content: "▾";
+}
+
+.plan-section-count {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.phase-tools {
+  display: flex;
+  gap: 0.375rem;
+  margin: 0 0 0.5rem;
+}
+
+/* The Market panels' verdict chips: visual-only, never selectable —
+   no fill and a squared-off rectangle against the selectable
+   stage-chip's tinted pill, so a recommendation never reads as a
+   control. Where a commodity is purchase-marked the state leads (the
+   chips-are-authoritative rule) and the price verdict rides as text. */
+.verdict-chip {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid;
+  border-radius: 3px;
+  background: transparent;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.verdict-chip.build {
+  border-color: var(--green);
+  color: var(--green);
+}
+
+.verdict-chip.purchase {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+/* The Market panels' Verdict column: a fixed width so flipping
+   markings never shifts the table — every state renders as one chip
+   plus a short percent, the verbose comparisons ride the tooltips. */
+.market-verdict {
+  width: 10rem;
+  white-space: nowrap;
+}

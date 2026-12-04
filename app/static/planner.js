@@ -483,6 +483,10 @@ function swapMain(url, push = true, keepScroll = true) {
       window.initPlannerPage();
       window.initPlanPage();
       window.initPlansPage();
+      // The collapsible sections restore the same way the phase rows
+      // do: fresh markup lands at the server defaults, the remembered
+      // per-browser state re-applies over it.
+      window.applyPlanSectionStates?.();
       if (keepScroll) {
         document.querySelectorAll("details.phase-row").forEach((row, i) => {
           if (i < openRows.length) row.open = openRows[i];
@@ -634,8 +638,10 @@ if (!window.initPlannerPageWired) {
     })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        // The fetch path renders the detail directly (no 303 to
+        // follow) and names the final URL in a header.
         return response.text().then(
-          (html) => ({ url: response.url, html })
+          (html) => ({ url: response.headers.get("X-Final-Url") || response.url, html })
         );
       })
       .then(({ url, html }) => {
@@ -651,6 +657,10 @@ if (!window.initPlannerPageWired) {
         window.initPlannerPage();
         window.initPlanPage();
         window.initPlansPage();
+        // The collapsible sections ride the marking swap too — an
+        // action inside an open panel (Apply buy verdicts) must never
+        // collapse the panel it acted from.
+        window.applyPlanSectionStates?.();
         document.querySelectorAll("details.phase-row").forEach((row) => {
           row.open = openRows.includes(row.id);
         });

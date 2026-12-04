@@ -1,0 +1,19 @@
+{# The plan screens' collapsible section (the M9-era length cleanup):
+   every h2 section wraps in a details whose summary carries the old
+   heading look plus a chevron and a one-line count, so a closed
+   section still informs. `key` overrides the remember-key (the
+   default — the title — is shared across the calculated page and the
+   plan detail, so one preference covers both). plan-sections.js
+   remembers the open state per browser; the server renders the
+   defaults. #}
+{% macro section(title, count=None, open=false, key=None, html_id=None) %}
+<details class="plan-section"{% if html_id %} id="{{ html_id }}"{% endif %} data-section="{{ key or title }}"{{ " open" if open }}>
+  <summary>
+    <span class="plan-section-title">{{ title }}</span>
+    {% if count %}<span class="plan-section-count">{{ count }}</span>{% endif %}
+  </summary>
+  <div class="plan-section-body">
+{{ caller() }}
+  </div>
+</details>
+{% endmacro %}

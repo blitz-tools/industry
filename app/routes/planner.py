@@ -829,6 +829,7 @@ async def _allocation_view(
         )
     return {
         "mode": mode,
+        "total_jobs": sum(split.jobs for split in allocation.splits),
         "mode_links": [
             {
                 "key": key,

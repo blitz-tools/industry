@@ -1,7 +1,7 @@
+{% import "_plan_section.html" as plan_section %}
 {% if allocation %}
-<section id="job-allocation">
-  <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 1.75rem 0 0.5rem;">
-    <h2 style="margin: 0; font-size: 1.05rem; color: var(--cyan);">Job allocation</h2>
+{% call plan_section.section("Job allocation", count=(allocation.total_jobs | string) ~ " job" ~ ("s" if allocation.total_jobs != 1) ~ " · " ~ allocation.mode, html_id="job-allocation") %}
+  <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 0 0 0.5rem;">
     {% for chip in allocation.mode_links %}
     <a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}">{{ chip.label }}</a>
     {% endfor %}
@@ -69,5 +69,5 @@
       {% endfor %}
     </tbody>
   </table>
-</section>
+{% endcall %}
 {% endif %}
