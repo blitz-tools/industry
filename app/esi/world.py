@@ -148,12 +148,15 @@ CONTRACT_CANDIDATE_MAX_VOLUME = 1.0
 
 # Per-family cadence (minutes between runs), checked by the tick
 # against each kind's data_syncs.synced_at. None = every tick. The
-# light families and contracts revalidate on ETags (near-free passes);
-# orders is deliberately conservative — the heaviest payload and row
-# rewrite in the app, tuned against the rate-limit panel (live
-# 2026-12-01: a full The Forge sweep is ~7% of one 12000/15m window,
-# so this is a churn/storage throttle, not a rate safety valve).
-ORDERS_CADENCE_MINUTES = 360
+# light families and contracts revalidate on ETags (near-free passes).
+# Orders sits at 3× the endpoint's 5-minute ESI cache timer (the
+# 2026-12-04 retune against the cache-timer findings): a full The
+# Forge sweep is ~7% of one 12000/15m window and ESI serves changed
+# data at every expiry in a hub, so polling AT the 5-minute timer
+# would sustain ~21% of the window plus a full snapshot rewrite every
+# pass — 15 minutes keeps the book at most ~20 minutes old for a
+# third of that.
+ORDERS_CADENCE_MINUTES = 15
 
 # The history family's batch shape: every pass fetches at most this
 # many due types per region (oldest marker first, never-synced ahead
@@ -180,8 +183,11 @@ FAMILY_CADENCE_MINUTES: dict[str, int | None] = {
     KIND_MARKET_PRICES: None,
     KIND_PUBLIC_CONTRACTS: None,
     KIND_ORDERS: ORDERS_CADENCE_MINUTES,
-    # History rides every tick: the batch bound is its pacing.
-    KIND_HISTORY: None,
+    # History holds an explicit hourly cadence (the 2026-12-04 retune:
+    # at the 5-minute tick, every-tick batching would hammer 304
+    # revalidations pointlessly) — the 750-type batch bound plus the
+    # 20h type-due keeps the full traded set cycling roughly daily.
+    KIND_HISTORY: 60,
     # The LP store catalog changes slowly; the dataset carries ETags,
     # so a weekly revalidation is near-free.
     KIND_LP_OFFERS: 10_080,
@@ -203,6 +209,7 @@ async def _family_due(db: AsyncSession, kind: str) -> bool:
     if sync.status == "error":
         cadence = FAMILY_ERROR_RETRY_MINUTES
     return utc_now() - sync.synced_at >= timedelta(minutes=cadence)
+
 
 PUBLIC_OWNER_TYPE = "public"
 PUBLIC_OWNER_ID = 0
@@ -229,9 +236,7 @@ async def _record_data_sync(
     tables."""
     sync = await db.get(DataSync, (kind, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID))
     if sync is None:
-        sync = DataSync(
-            kind=kind, owner_type=PUBLIC_OWNER_TYPE, owner_id=PUBLIC_OWNER_ID
-        )
+        sync = DataSync(kind=kind, owner_type=PUBLIC_OWNER_TYPE, owner_id=PUBLIC_OWNER_ID)
         db.add(sync)
     sync.status = status
     sync.detail = detail
@@ -269,9 +274,7 @@ async def _sync_public_kind(
         item_count = await fetch()
     except Exception as exc:  # noqa: BLE001 — recorded, never raised
         detail = f"{type(exc).__name__}: {exc}"
-        await _record_data_sync(
-            db, kind, "error", detail, duration_ms=elapsed_ms(start)
-        )
+        await _record_data_sync(db, kind, "error", detail, duration_ms=elapsed_ms(start))
         return SyncOutcome(PUBLIC_OWNER_ID, label, "error", detail=detail)
     await _record_data_sync(
         db, kind, "ok", duration_ms=elapsed_ms(start), item_count=item_count
@@ -373,9 +376,7 @@ async def _upsert_region_contracts(
     existing = {
         contract.contract_id: contract
         for contract in (
-            await db.execute(
-                select(Contract).where(Contract.region_id == region_id)
-            )
+            await db.execute(select(Contract).where(Contract.region_id == region_id))
         ).scalars()
     }
     seen: set[int] = set()
@@ -389,10 +390,7 @@ async def _upsert_region_contracts(
             # rows stay clean so the steady-state pass writes nothing.
             new_price = float(row["price"])
             new_expired = _parse_esi_datetime(row["date_expired"])
-            if (
-                contract.price != new_price
-                or contract.date_expired != new_expired
-            ):
+            if contract.price != new_price or contract.date_expired != new_expired:
                 contract.price = new_price
                 contract.date_expired = new_expired
             continue
@@ -418,18 +416,14 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
     async def fetch() -> int:
         regions = sorted(await enabled_regions(db))
         for region_id in regions:
-            listings = await esi.get_public_paginated(
-                f"/contracts/public/{region_id}/"
-            )
+            listings = await esi.get_public_paginated(f"/contracts/public/{region_id}/")
             await _upsert_region_contracts(db, region_id, listings)
 
         # Regions that left the enabled set drop entirely (their data
         # would never revalidate); with no enabled hub the table empties.
         # The enabled set is a handful of regions — one statement.
         if regions:
-            await db.execute(
-                delete(Contract).where(Contract.region_id.not_in(regions))
-            )
+            await db.execute(delete(Contract).where(Contract.region_id.not_in(regions)))
         else:
             await db.execute(delete(Contract))
 
@@ -469,23 +463,17 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
                     ContractItem.contract_id == contract.contract_id
                 )
             )
-            db.add_all(
-                _item_row(contract.contract_id, line) for line in lines
-            )
+            db.add_all(_item_row(contract.contract_id, line) for line in lines)
             contract.items_fetched = True
 
         # Orphaned contents rows (contract pruned above) drop with
         # their contract — the tables describe the live market.
         await db.execute(
             delete(ContractItem).where(
-                ContractItem.contract_id.not_in(
-                    select(Contract.contract_id)
-                )
+                ContractItem.contract_id.not_in(select(Contract.contract_id))
             )
         )
-        return (
-            await db.execute(select(func.count()).select_from(Contract))
-        ).scalar_one()
+        return (await db.execute(select(func.count()).select_from(Contract))).scalar_one()
 
     return await _sync_public_kind(db, kind=KIND_PUBLIC_CONTRACTS, fetch=fetch)
 
@@ -528,24 +516,18 @@ async def sync_market_orders(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
         total = 0
         for region_id in regions:
             values: list[dict[str, Any]] = []
-            async for page in esi.iter_public_paginated(
-                f"/markets/{region_id}/orders/"
-            ):
+            async for page in esi.iter_public_paginated(f"/markets/{region_id}/orders/"):
                 values.extend(_order_row(region_id, row) for row in page)
             await db.execute(
                 delete(MarketOrder).where(MarketOrder.region_id == region_id)
             )
             for start in range(0, len(values), 1000):
-                await db.execute(
-                    insert(MarketOrder), values[start : start + 1000]
-                )
+                await db.execute(insert(MarketOrder), values[start : start + 1000])
             total += len(values)
         # Regions that left the enabled set drop entirely.
         if regions:
             await db.execute(
-                delete(MarketOrder).where(
-                    MarketOrder.region_id.not_in(regions)
-                )
+                delete(MarketOrder).where(MarketOrder.region_id.not_in(regions))
             )
         else:
             await db.execute(delete(MarketOrder))
@@ -591,8 +573,7 @@ async def sync_market_history(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
             due = [
                 type_id
                 for type_id in traded
-                if type_id not in markers
-                or now - markers[type_id] >= HISTORY_TYPE_DUE
+                if type_id not in markers or now - markers[type_id] >= HISTORY_TYPE_DUE
             ]
             # Never-synced types first, then oldest marker.
             due.sort(key=lambda type_id: markers.get(type_id, datetime.min))
@@ -701,9 +682,7 @@ async def sync_structure_markets(
         # No enabled structure hubs: whatever rows remain drop entirely
         # (the region prune's twin — the delete matches nothing on a
         # Forge-only deployment, and the region index carries it).
-        await db.execute(
-            delete(MarketOrder).where(MarketOrder.region_id.is_(None))
-        )
+        await db.execute(delete(MarketOrder).where(MarketOrder.region_id.is_(None)))
         return []
     # Scope-holding characters, the main first (its grant is the one
     # the app manages most actively), then name order.
@@ -728,8 +707,7 @@ async def sync_structure_markets(
             not force
             and sync is not None
             and sync.status == "error"
-            and now - sync.synced_at
-            < timedelta(minutes=STRUCTURE_PARK_RETRY_MINUTES)
+            and now - sync.synced_at < timedelta(minutes=STRUCTURE_PARK_RETRY_MINUTES)
         ):
             continue  # parked (403/404): retry slowly, not hourly
 
@@ -757,10 +735,7 @@ async def sync_structure_markets(
                 break
         if orders is None:
             if detail is None:
-                detail = (
-                    f"No scope-holding character can access structure "
-                    f"{location_id}"
-                )
+                detail = f"No scope-holding character can access structure {location_id}"
             await _record_structure_sync(
                 db, location_id, "error", detail, duration_ms=elapsed_ms(start)
             )
@@ -781,17 +756,13 @@ async def sync_structure_markets(
                 )
             )
             for start_at in range(0, len(values), 1000):
-                await db.execute(
-                    insert(MarketOrder), values[start_at : start_at + 1000]
-                )
+                await db.execute(insert(MarketOrder), values[start_at : start_at + 1000])
         except Exception as exc:  # noqa: BLE001 — recorded, never raised
             detail = f"{type(exc).__name__}: {exc}"
             await _record_structure_sync(
                 db, location_id, "error", detail, duration_ms=elapsed_ms(start)
             )
-            outcomes.append(
-                SyncOutcome(location_id, name, "error", detail=detail)
-            )
+            outcomes.append(SyncOutcome(location_id, name, "error", detail=detail))
             continue
         await _record_structure_sync(
             db,
@@ -854,9 +825,7 @@ async def sync_lp_offers(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
         await db.execute(delete(LpOfferRequirement))
         await db.execute(delete(LpOffer))
         for start in range(0, len(offer_values), 1000):
-            await db.execute(
-                insert(LpOffer), offer_values[start : start + 1000]
-            )
+            await db.execute(insert(LpOffer), offer_values[start : start + 1000])
         for start in range(0, len(requirement_values), 1000):
             await db.execute(
                 insert(LpOfferRequirement),

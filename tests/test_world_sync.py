@@ -88,13 +88,12 @@ async def test_cold_pull_populates_tables_and_records_ok(app, db_session):
     assert prices.status == "synced" and prices.item_count == 2
 
     rows = (
-        (
-            await db_session.execute(
-                select(CostIndex.system_id, CostIndex.activity, CostIndex.cost_index)
-                .order_by(CostIndex.system_id, CostIndex.activity)
-            )
-        ).all()
-    )
+        await db_session.execute(
+            select(
+                CostIndex.system_id, CostIndex.activity, CostIndex.cost_index
+            ).order_by(CostIndex.system_id, CostIndex.activity)
+        )
+    ).all()
     # Verbatim activity strings from ESI's enum, values untouched.
     assert rows == [
         (30002510, "manufacturing", pytest.approx(0.0046)),
@@ -192,3 +191,33 @@ async def test_admin_sync_page_lists_families(app, client, db_session):
     run = await client.post("/admin/sync/run", follow_redirects=False)
     assert run.status_code == 303
     assert run.headers["location"] == "/admin/sync"
+
+
+def test_family_cadence_targets():
+    """The 2026-12-04 cadence retune (the owner's ESI cache-timer
+    findings): the world tick runs at the orders cache timer's scale
+    (5 min — the ETag layer makes slow-cache families' extra ticks
+    zero-HTTP or 304 passes), regional orders sync at 15 min (7% of
+    one rate window sustained; 5 min would be 21% plus a full rewrite
+    every pass), history holds its explicit hourly batching cadence
+    (the daily type cycle unchanged at the faster tick), and the light
+    families revalidate every tick."""
+    from app.config import Settings
+    from app.esi.world import (
+        FAMILY_CADENCE_MINUTES,
+        KIND_COST_INDICES,
+        KIND_HISTORY,
+        KIND_LP_OFFERS,
+        KIND_MARKET_PRICES,
+        KIND_ORDERS,
+        KIND_PUBLIC_CONTRACTS,
+        ORDERS_CADENCE_MINUTES,
+    )
+
+    assert Settings().world_sync_interval_minutes == 5
+    assert ORDERS_CADENCE_MINUTES == 15
+    assert FAMILY_CADENCE_MINUTES[KIND_ORDERS] == 15
+    assert FAMILY_CADENCE_MINUTES[KIND_HISTORY] == 60
+    assert FAMILY_CADENCE_MINUTES[KIND_LP_OFFERS] == 10_080
+    for light in (KIND_COST_INDICES, KIND_MARKET_PRICES, KIND_PUBLIC_CONTRACTS):
+        assert FAMILY_CADENCE_MINUTES[light] is None
