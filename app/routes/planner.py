@@ -31,6 +31,12 @@ serializes this same state. Param semantics, chosen once:
   is what lists).
 - `all` (plan page) — the acquisition table's show-all toggle; absent
   means the gaps-only default.
+- `win` (plan page) — the wave scheduler's login window in hours
+  (M9 9c); absent means the proof-outs' 6h default, and only
+  non-default values serialize (the export persists it as a plan
+  parameter).
+- `wave` (plan page) — the wave pager's view page, view-only; absent
+  means the current wave.
 - `from_plan` (plan page) — the Re-run fork context: the plan id a
   save from this page supersedes (transient, never serialized into
   snapshots).
@@ -48,6 +54,7 @@ from sqlalchemy import select
 
 from ..analysis import chain_plan_economics
 from ..assignment import (
+    ChainAllocation,
     assignment_eligibility,
     chain_assignment_nodes,
     size_mix,
@@ -97,17 +104,31 @@ from ..plans import (
     market_panel_view,
     parse_assignment_state,
     parse_material_sources,
+    parse_window_hours,
     planner_state,
     raw_label,
     state_pairs,
     state_qs,
 )
+from ..scheduler import schedule_chain
 from ..templates import templates
+from ..wave_views import (
+    WINDOW_CHOICES,
+    wave_surface_view,
+    window_chip_title,
+    window_label,
+)
 
 router = APIRouter()
 
 # Node activity → the mockup's activity-tag class and text.
 _ACTIVITY_TAGS = {1: ("mfg", "manufacture"), 11: ("rxn", "reaction")}
+
+# The deal chips' scale guard: participants not in a node's split
+# render inline up to this many, then collapse behind the "+N more"
+# disclosure (a large roster never wraps every node row into walls of
+# chips; the assigned chips are the deal and always stay inline).
+INLINE_OTHER_CHIPS = 3
 
 
 async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
@@ -705,15 +726,20 @@ async def _allocation_view(
     mode: str,
     exclusions: dict[tuple[int, int], set[int]],
     href_for,
-) -> dict:
-    """The job-allocation section's render state (M9 9b): the engine's
-    suggestion over the resolved participants with the per-node
-    character chips (the edit mechanics — toggling re-deals the node),
-    the mode control, per-phase node rows, and the per-character
-    rollup. `href_for(mode, exclusions)` builds the /planner/plan query
-    string for a hypothetical assignment state, so every chip is a
-    working native link (the no-JS fallback) and the fetch path swaps
-    the section in place."""
+) -> tuple[dict, ChainAllocation]:
+    """The deal's render state (M9 9b, folded into the Reverse chain's
+    node rows at the owner's 2026-12-04 direction): the engine's
+    suggestion over the resolved participants as per-node rows — the
+    character chips (toggling re-deals the node), the assignment
+    lines, the unassigned basis — keyed by the (type_id, phase) node
+    unit, plus the mode control's links and the per-character loads
+    (the Participants table's rollup columns) — and the engine's
+    ChainAllocation itself, the input 9c's wave scheduler places.
+    `href_for(mode, exclusions)` builds the /planner/plan query string
+    for a hypothetical assignment state, so every chip is a working
+    native link; the clicks ride planner.js's in-main swap (same page,
+    kept scroll), and the whole page re-renders — the wall-time readout
+    and the export form always agree with the deal shown."""
     pool = [row.character_id for row in resolved.participants]
     names = {row.character_id: row.name for row in resolved.participants}
     main = (
@@ -756,6 +782,7 @@ async def _allocation_view(
         pool_key = ACTIVITY_SLOT_POOLS.get(node.activity_id)
         current = exclusions.get((node.type_id, node.phase), set())
         chips = []
+        other_chips = []
         for character_id in pool:
             view = eligibility.get(character_id)
             gaps = skill_gaps(levels.get(character_id, {}), list(node.requirements))
@@ -773,24 +800,29 @@ async def _allocation_view(
                 toggled_all[(node.type_id, node.phase)] = toggled
             else:
                 toggled_all.pop((node.type_id, node.phase), None)
-            chips.append(
-                {
-                    "character_id": character_id,
-                    "label": names.get(character_id, str(character_id)),
-                    "state": state,
-                    "flag": _assignment_flag(view, pool_key),
-                    "href": "/planner/plan" + href_for(mode, toggled_all),
-                    "title": (
-                        f"missing {len(gaps)} required skill level(s)"
-                        if gaps
-                        else (
-                            "Include in this node's split"
-                            if excluded
-                            else "Exclude from this node's split"
-                        )
-                    ),
-                }
-            )
+            chip = {
+                "character_id": character_id,
+                "label": names.get(character_id, str(character_id)),
+                "state": state,
+                "flag": _assignment_flag(view, pool_key),
+                "href": "/planner/plan" + href_for(mode, toggled_all),
+                "title": (
+                    f"missing {len(gaps)} required skill level(s)"
+                    if gaps
+                    else (
+                        "Include in this node's split"
+                        if excluded
+                        else "Exclude from this node's split"
+                    )
+                ),
+            }
+            # The scale guard (the owner's 2026-12-04 direction): the
+            # assigned chips ARE the deal and stay inline; everything
+            # not in the split (excluded or ineligible) collects
+            # behind the "+N more" disclosure past the threshold, so
+            # a large roster never wraps every node row into walls of
+            # chips.
+            (chips if state == "included" else other_chips).append(chip)
         group = next((g for g in phases if g["phase"] == node.phase), None)
         if group is None:
             group = {"phase": node.phase, "rows": []}
@@ -803,6 +835,8 @@ async def _allocation_view(
                 "jobs": split.jobs,
                 "basis": split.basis,
                 "chips": chips,
+                "other_chips": other_chips,
+                "collapse_others": len(other_chips) > INLINE_OTHER_CHIPS,
                 "assignments": [
                     {
                         "name": names.get(row.character_id, str(row.character_id)),
@@ -815,19 +849,16 @@ async def _allocation_view(
             }
         )
 
-    rollup = []
+    rollup = {}
     for character_id in pool:
         loads = allocation.per_character.get(character_id, {})
-        rollup.append(
-            {
-                "name": names.get(character_id, str(character_id)),
-                "mfg_jobs": loads["manufacturing"].jobs,
-                "mfg_runs": loads["manufacturing"].runs,
-                "rxn_jobs": loads["reaction"].jobs,
-                "rxn_runs": loads["reaction"].runs,
-            }
-        )
-    return {
+        rollup[character_id] = loads
+    rows = {
+        (row["type_id"], row["phase"]): row
+        for group in phases
+        for row in group["rows"]
+    }
+    view = {
         "mode": mode,
         "total_jobs": sum(split.jobs for split in allocation.splits),
         "mode_links": [
@@ -839,9 +870,72 @@ async def _allocation_view(
             }
             for key, label in (("throughput", "Throughput"), ("efficiency", "Efficiency"))
         ],
-        "phases": phases,
-        "rollup": rollup,
+        "rows": rows,
+        "per_character": rollup,
     }
+    return view, allocation
+
+
+async def _calculated_waves_view(
+    db: DbDep,
+    *,
+    resolved: ChainPlan,
+    allocation,
+    chosen: dict,
+    views: list[dict],
+    window_hours: int,
+    href_for_window,  # choice -> the win chip's href (planner state)
+) -> dict | None:
+    """The calculated page's wave surfaces (M9 9c): the current
+    allocation placed by the scheduler at the viewed window, day 0
+    (nothing has materialized yet), the chain's fresh gating as node
+    readiness. The page renders the BAR only — the wall-time
+    consequence of the deal, with the window chips beside it (the
+    owner's workflow calls: the install cards are the rendered plan's
+    execution output; the bar stays as tuning feedback)."""
+    schedule = await schedule_chain(
+        db, plan=resolved, allocation=allocation, window_hours=float(window_hours)
+    )
+    return await wave_surface_view(
+        db,
+        schedule=schedule,
+        characters=[
+            {"character_id": row.character_id, "name": row.name}
+            for row in resolved.participants
+        ],
+        node_views={
+            (entry["node"].type_id, view["phase"].phase): {
+                "state": entry["state"],
+                "gating": entry["gating"],
+                "deliver_in": None,
+            }
+            for view in views
+            for entry in view["nodes"]
+        },
+        phase_names={view["phase"].phase: view["name"] for view in views},
+        facility_labels={
+            pool: (
+                chosen.get(activity).structure_name
+                if chosen.get(activity) is not None
+                else None
+            )
+            for pool, activity in (
+                ("manufacturing", "manufacturing"),
+                ("reaction", "reactions"),
+            )
+        },
+        now_hours=0.0,
+        window_chips=[
+            {
+                "key": choice,
+                "label": window_label(choice),
+                "selected": choice == window_hours,
+                "href": href_for_window(choice),
+                "title": window_chip_title(choice),
+            }
+            for choice in WINDOW_CHOICES
+        ],
+    )
 
 
 @router.get("/planner/plan")
@@ -858,17 +952,20 @@ async def planner_plan_page(
     conf: float | None = None,
 ):
     """The calculated chain build plan (Calculate's destination): stat
-    tiles, the chain-flow strip, the phase tree with stage states, the
-    chain-wide blueprint overlay, the invention plan (when the chain
+    tiles and the wave bar (the wall-time consequence of the deal,
+    with the login-window chips), the chain-flow strip, the phase tree
+    with stage states AND the deal folded into its node rows (the
+    distribution mode and wall-time readout in the tools strip, the
+    per-node character chips and assignment lines on each row — the
+    owner's 2026-12-04 fold), the invention plan (when the chain
     builds from invention-sourced blueprints — the decryptor and
     attempts-at-confidence selections land here as URL-state chips),
-    the raw-material acquisition table with coverage meters (gaps-only
-    by default), per-participant time, and the copy-time readout, and
-    the Save-plan export form (M6). Wave bar, copy plan, market panel,
-    and job allocation are their own milestones' surfaces. `from_plan`
-    is the Re-run fork context: the plan id a save from this page
-    supersedes. An unknown `decryptor` or an out-of-range `conf`
-    degrades to the default — a stale link re-resolves, never 500s."""
+    the participants table (eligibility and load), the raw-material
+    acquisition table with coverage meters (gaps-only by default), and
+    the Save-plan export form (M6). `from_plan` is the Re-run fork
+    context: the plan id a save from this page supersedes. An unknown
+    `decryptor` or an out-of-range `conf` degrades to the default — a
+    stale link re-resolves, never 500s."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     if target is None:
@@ -879,6 +976,7 @@ async def planner_plan_page(
     )
     material_sources = parse_material_sources(request.query_params)
     assignment_mode, exclusions = parse_assignment_state(request.query_params)
+    window_hours = parse_window_hours(request.query_params)
     cost_basis = parse_cost_basis(request.query_params)
     _market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
@@ -917,6 +1015,7 @@ async def planner_plan_page(
             conf=conf,
             assignment_mode=assignment_mode,
             exclusions=exclusions,
+            window_hours=window_hours,
         )
 
     def _href_for(mode, node_exclusions) -> str:
@@ -935,6 +1034,7 @@ async def planner_plan_page(
             conf=confidence,
             assignment_mode=mode,
             exclusions=node_exclusions,
+            window_hours=window_hours,
         )
         # The fork context rides every link (a save from a Re-run visit
         # keeps its source plan) — the assignment chips included.
@@ -949,7 +1049,7 @@ async def planner_plan_page(
     fork_id = int(from_plan) if from_plan.strip().isdigit() else None
     state_query = _state(decryptor_name, confidence)
     fork_qs = f"{'&' if state_query else '?'}from_plan={fork_id}" if fork_id else ""
-    allocation_view = await _allocation_view(
+    allocation_view, allocation = await _allocation_view(
         db,
         resolved=plan,
         chosen=chosen,
@@ -1078,6 +1178,40 @@ async def planner_plan_page(
         plan.t1_inputs,
         plan.t1_input_types,
     )
+    # The wave bar (M9 9c): the deal's wall-time consequence, computed
+    # at the current URL state — the window chips ride its header as
+    # planner state (the mode-control precedent; the owner's call to
+    # keep the bar as tuning feedback while the install cards stay
+    # rendered-plan-only).
+    def _win_href(choice: int) -> str:
+        query = state_qs(
+            target,
+            qty,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
+            material_sources=material_sources,
+            market=market_chosen,
+            market_default=market_default,
+            decryptor=decryptor_name,
+            conf=confidence,
+            assignment_mode=assignment_mode,
+            exclusions=exclusions,
+            window_hours=choice,
+        )
+        return "/planner/plan" + query + fork_qs
+
+    waves_view = await _calculated_waves_view(
+        db,
+        resolved=plan,
+        allocation=allocation,
+        chosen=chosen,
+        views=views,
+        window_hours=window_hours,
+        href_for_window=_win_href,
+    )
     economics = await chain_plan_economics(db, plan, market_chosen, basis=cost_basis)
     market_panel = (
         market_panel_view(
@@ -1087,6 +1221,18 @@ async def planner_plan_page(
             from_zero=True,
         )
         if economics is not None
+        else None
+    )
+    # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
+    # the from-zero profit against the wave-scheduled wall time — the
+    # profitability rate of the plan as designed, moving with every
+    # tuning choice (participants, distribution, window).
+    isk_per_hour = (
+        market_panel["profit"] / waves_view["end_hours"]
+        if market_panel
+        and market_panel.get("profit") is not None
+        and waves_view
+        and waves_view["end_hours"] > 0
         else None
     )
     avg_prices = await adjusted_prices(db, [row.type_id for row in plan.chain.raw_totals])
@@ -1121,6 +1267,16 @@ async def planner_plan_page(
             "qty": qty,
             "market_label": hub_label(market_chosen) if market_chosen else None,
             "material_sources": material_sources,
+            # The plan-setup summary line (the owner's workflow-review
+            # call: the calculated page is where you confirm the
+            # planning inputs before committing — build locations,
+            # participants, sources, and market read in one line, with
+            # the entry one click away for adjustments).
+            "setup_facilities": [
+                {"label": ACTIVITY_LABELS[activity], "name": row.structure_name}
+                for activity in ACTIVITIES
+                if (row := chosen.get(activity)) is not None
+            ],
             "source_groups": _source_groups(labeled_sources),
             "stock_lines": _stock_lines(plan, labeled_sources),
             "me_override": me,
@@ -1142,118 +1298,14 @@ async def planner_plan_page(
                 conf=confidence,
                 assignment_mode=assignment_mode,
                 exclusions=exclusions,
+                window_hours=window_hours,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,
             "allocation": allocation_view,
+            "waves": waves_view,
+            "isk_per_hour": isk_per_hour,
             "lp_view": lp_view,
             "backfill": backfill,
         },
-    )
-
-
-@router.get("/planner/allocation")
-async def planner_allocation_fragment(
-    request: Request,
-    db: DbDep,
-    target: int | None = None,
-    qty: int = 1,
-    me: int | None = None,
-    te: int | None = None,
-    from_plan: str = "",
-    decryptor: str = "",
-    conf: float | None = None,
-):
-    """The job-allocation section's fetch path (M9 9b): the same state
-    the calculated page parses, re-resolved and re-dealt, returned as
-    JSON — the re-rendered section, the page's new query string (the
-    pushState target), and the state pairs (the export form's hidden
-    mode/deal inputs). The chips' native hrefs remain the no-JS
-    fallback; assignment.js swaps on this route when it can."""
-    if not is_authenticated(request):
-        return RedirectResponse("/", status_code=302)
-    if target is None:
-        return RedirectResponse("/planner", status_code=302)
-    qty = max(1, qty or 1)
-    participants, _registrations, chosen, defaults = await planner_state(
-        db, request.query_params
-    )
-    material_sources = parse_material_sources(request.query_params)
-    assignment_mode, exclusions = parse_assignment_state(request.query_params)
-    _market_hubs, market_chosen, market_default = await market_state(
-        db, request.query_params
-    )
-    decryptor_name = decryptor if decryptor in DECRYPTORS else None
-    confidence = conf if conf is not None and 0.0 < conf < 1.0 else None
-
-    resolved = await chain_plan(
-        db,
-        target_type_id=target,
-        units=qty,
-        participants=participants,
-        facilities=chosen,
-        me_override=me,
-        te_override=te,
-        material_sources=material_sources,
-        decryptor=decryptor_name,
-        invention_confidence=confidence,
-    )
-    if resolved is None:
-        return RedirectResponse("/planner", status_code=302)
-
-    fork_id = int(from_plan) if from_plan.strip().isdigit() else None
-
-    def _href_for(mode, node_exclusions) -> str:
-        query = state_qs(
-            target,
-            qty,
-            participants,
-            chosen,
-            defaults,
-            me,
-            te,
-            material_sources=material_sources,
-            market=market_chosen,
-            market_default=market_default,
-            decryptor=decryptor_name,
-            conf=confidence,
-            assignment_mode=mode,
-            exclusions=node_exclusions,
-        )
-        if fork_id:
-            query += f"{'&' if query else '?'}from_plan={fork_id}"
-        return query
-
-    view = await _allocation_view(
-        db,
-        resolved=resolved,
-        chosen=chosen,
-        mode=assignment_mode,
-        exclusions=exclusions,
-        href_for=_href_for,
-    )
-    html = templates.env.get_template("_allocation_section.html").render(
-        {"allocation": view}
-    )
-    return JSONResponse(
-        {
-            "html": html,
-            "qs": "/planner/plan" + _href_for(assignment_mode, exclusions),
-            "pairs": state_pairs(
-                target,
-                qty,
-                participants,
-                chosen,
-                defaults,
-                me,
-                te,
-                material_sources=material_sources,
-                market=market_chosen,
-                market_default=market_default,
-                decryptor=decryptor_name,
-                conf=confidence,
-                assignment_mode=assignment_mode,
-                exclusions=exclusions,
-            ),
-        }
     )

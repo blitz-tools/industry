@@ -18,6 +18,10 @@ live inputs):
   phase's installs happen at window boundaries — a phase ending
   mid-window leaves a dead zone to the next grid point, because the
   next login is when the deliveries land and the next installs go in.
+  A ZERO window is the continuous mode (short builds, the owner's
+  2026-12-04 direction): no grid, installs go in the moment slots
+  free — the placement advances job-completion to job-completion, no
+  dead zones, and the wall time collapses to the actual work.
 - Within a phase, each character installs from their own FIFO queue
   (the assignment order) as slots free: at every grid point they take
   queued jobs while their per-pool budget allows and the head job's
@@ -158,7 +162,10 @@ class WaveSchedule:
 
 def _snap_up(hours: float, window: float) -> float:
     """The first window boundary at or after `hours` (installs happen
-    at logins; a phase can't start mid-window)."""
+    at logins; a phase can't start mid-window). A zero window is the
+    continuous mode — no grid, so nothing snaps."""
+    if window <= 0:
+        return max(0.0, hours)
     steps = max(0, math.ceil(hours / window - _EPSILON))
     return steps * window
 
@@ -279,7 +286,24 @@ def schedule_waves(
                 phase_wave_indices.append(wave.index)
             queues = {key: queue for key, queue in queues.items() if queue}
             if queues:
-                tick += window_hours
+                if window_hours > 0:
+                    tick += window_hours
+                else:
+                    # The continuous mode (the owner's 2026-12-04
+                    # zero-window direction): no login grid, installs
+                    # go in the moment slots free — advance to the next
+                    # completion event instead of a window boundary. A
+                    # remaining queue is always blocked by a running
+                    # job (its pool budget or its node's job-lock), so
+                    # a strictly later end always exists.
+                    later = [
+                        entry.end_hours
+                        for entry in placed
+                        if entry.end_hours > tick + _EPSILON
+                    ]
+                    if not later:
+                        break
+                    tick = min(later)
 
         phase_end = max((entry.end_hours for entry in placed), default=start)
         phase_spans.append(
@@ -398,14 +422,26 @@ async def schedule_plan(
     db: AsyncSession,
     *,
     plan: BuildPlan,
-    window_hours: float = WINDOW_HOURS,
+    window_hours: float | None = None,
 ) -> WaveSchedule:
     """The rendered plan's waves, computed on render (the settle
     decision): the pinned assignments and node snapshots plus the
     participants' CURRENT skills and slot budgets. Per-run times
     re-derive from the SDE mirror and the export's pinned facility
     facts (registry edits never move a plan); purchased nodes drop out
-    of the calendar — the plan page owns that state."""
+    of the calendar — the plan page owns that state. The login window
+    is the plan's own pinned parameter (migration 0026); the
+    `window_hours` argument overrides it for what-if reads."""
+
+    effective_window = (
+        window_hours
+        if window_hours is not None
+        else (
+            plan.window_hours
+            if plan.window_hours is not None
+            else WINDOW_HOURS
+        )
+    )
 
     nodes = (
         (
@@ -492,4 +528,4 @@ async def schedule_plan(
                     job_lock=lock,
                 )
             )
-    return schedule_waves(jobs, ceilings=ceilings, window_hours=window_hours)
+    return schedule_waves(jobs, ceilings=ceilings, window_hours=effective_window)

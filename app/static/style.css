@@ -801,6 +801,7 @@ button:hover,
 .drop-option,
 .ms-option,
 .stage-chip,
+.verdict-chip,
 .phase-bulk,
 .nav-group-toggle,
 .stepper button,
@@ -1172,14 +1173,20 @@ button.danger:hover {
   max-width: 24rem;
 }
 
-/* The menu panel any drop-chip opens. */
+/* The menu panel any drop-chip opens. Content-sized (the owner's
+   2026-12-04 review catch: the cost-basis options' descriptive text
+   wrapped hard at the old 18rem floor, and wider font renderings
+   pushed the buy-order input row past the first cap) — the longest
+   option sets the width, floored at the chip's width and capped with
+   generous headroom so nothing wraps. */
 .drop-panel {
   position: absolute;
   z-index: 30;
   top: calc(100% + 0.35rem);
   left: 0;
+  width: max-content;
   min-width: 18rem;
-  max-width: 32rem;
+  max-width: 40rem;
   max-height: 22rem;
   overflow-y: auto;
   background: var(--surface);
@@ -1196,7 +1203,9 @@ button.danger:hover {
 }
 
 /* Option rows: buttons (single-select) and checkbox labels
-   (multi-select) share the row shape. */
+   (multi-select) share the row shape. One line per option — nowrap
+   makes the panel's max-content sizing exact, so a wider font
+   rendering widens the panel instead of wrapping the row. */
 .drop-option,
 .ms-option {
   display: flex;
@@ -1211,7 +1220,14 @@ button.danger:hover {
   font: inherit;
   font-size: 0.85rem;
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+/* The cost-basis panel's inline apply rows (a number input beside its
+   action) never wrap their button text either. */
+.basis-apply {
+  white-space: nowrap;
 }
 
 .drop-option:hover,
@@ -1592,8 +1608,8 @@ button.danger:hover {
 /* --- Shared component library, aligned to design/shared/mockups.css -----
    The mockup program is the styling source of truth; these are the
    chrome and current-page components, ported verbatim from
-   mockups.css. Planner-specific components (meters, wave bars, phase
-   rows, ...) stay in the mockups until their consuming milestone. */
+   mockups.css. Planner-specific components (meters, phase rows, ...)
+   stay in the mockups until their consuming milestone. */
 
 .muted {
   color: var(--muted);
@@ -2094,10 +2110,11 @@ button.primary:hover,
 }
 
 /* --- Planner components (ported verbatim from design/shared/mockups.css
- * for M4; meters, wave bars, chain flow, and pool pickers stay there
- * until their consuming milestones. The mockups' .var cyan highlight
- * is mockup-only scaffolding and is deliberately NOT ported — the app
- * never marks computed values visually.) ------------------------------ */
+ * for M4; chain flow and pool pickers stay there until their consuming
+ * milestones — meters and the wave surfaces have landed here, M6/M9.
+ * The mockups' .var cyan highlight is mockup-only scaffolding and is
+ * deliberately NOT ported — the app never marks computed values
+ * visually.) ---------------------------------------------------------- */
 
 /* Target-build row breathing: scoped via the large commodity icon —
  * it appears exactly once per page, in the Target build row. */
@@ -2646,7 +2663,6 @@ main.is-loading::after {
    control. Where a commodity is purchase-marked the state leads (the
    chips-are-authoritative rule) and the price verdict rides as text. */
 .verdict-chip {
-  display: inline-block;
   padding: 0.05rem 0.5rem;
   border: 1px solid;
   border-radius: 3px;
@@ -2671,4 +2687,488 @@ main.is-loading::after {
 .market-verdict {
   width: 10rem;
   white-space: nowrap;
+}
+
+
+/* --- Wave surfaces (M9 9c slice 2; ported from design/shared/mockups.css,
+   the reference set's components at their consuming milestone) ----------
+   The wave bar: phase segments sized by their share of the chain end,
+   hatched dead zones in the gaps, the dashed now-line piercing the bar.
+   The scheduler's phases (not the mockups' per-wave segments — the
+   reference's W1..Wn illustration was the one-wave-per-phase case; a
+   live plan's reaction phases span many waves, so the bar decomposes
+   at phase granularity with the wave counts riding the segment
+   titles). When pipelining lands, the same component grows one row
+   per wave (Gantt) with the now-line spanning all rows. */
+
+.wave-bar {
+  position: relative;
+  margin: 0 0 1.5rem;
+}
+
+.wave-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.wave-title {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.wave-track {
+  position: relative;
+  display: flex;
+  height: 1.4rem;
+  border: 1px solid var(--faint);
+  border-radius: var(--radius);
+  overflow: visible; /* let the now-line pierce the border */
+}
+
+.wave-seg {
+  position: relative;
+  height: 100%;
+  /* The phase separator (the owner's 2026-12-04 contrast catch): the
+     old 1px of background color vanished wherever same-tint segments
+     sat adjacent — worst in continuous mode, where no dead zones
+     break the phases up and the bar read as one block. The track
+     border's own muted tone carries it. */
+  border-right: 1px solid var(--faint);
+  cursor: help;
+}
+
+.wave-seg:last-of-type {
+  border-right: none;
+}
+
+.wave-seg:hover {
+  outline: 1px solid var(--cyan);
+}
+
+.wave-seg.done {
+  background: rgba(102, 217, 239, 0.5);
+}
+
+.wave-seg.current,
+.wave-seg.ahead {
+  background: rgba(102, 217, 239, 0.12);
+}
+
+.wave-seg.dead {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent, transparent 3px,
+    rgba(126, 142, 145, 0.4) 3px, rgba(126, 142, 145, 0.4) 5px
+  );
+}
+
+/* Partial fill inside the current phase segment (elapsed share); the
+   fill edge and the now-line are the same point by construction. */
+.seg-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: rgba(102, 217, 239, 0.5);
+}
+
+/* Dashed now-line: pierces the track with a one-row overhang top and
+   bottom; the caption hangs below the tick row. */
+.now-line {
+  position: absolute;
+  top: -7px;
+  bottom: -7px;
+  width: 0;
+  border-left: 2px dashed var(--yellow);
+  z-index: 2;
+}
+
+.now-caption {
+  position: absolute;
+  top: calc(100% + 26px);
+  transform: translateX(-50%);
+  color: var(--yellow);
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.wave-ticks {
+  display: flex;
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.wave-ticks .tick {
+  white-space: nowrap;
+  text-align: center;
+}
+
+/* The legend: a native details (no JS), the tab styled as the mockup's
+   legend-tab, the panel below the tick row when open. The top margin
+   clears the now-caption, which hangs ~26px below the track — without
+   it the caption text and the legend tab overlap (the owner's
+   2026-12-04 review catch). */
+.wave-legend {
+  margin-top: 1.75rem;
+  font-size: 0.78rem;
+}
+
+.wave-legend[open] {
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--muted);
+}
+
+.legend-tab {
+  font-size: 0.75rem;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.legend-tab::-webkit-details-marker {
+  display: none;
+}
+
+.legend-tab:hover {
+  color: var(--green);
+}
+
+.wave-legend .legend-title {
+  color: var(--text);
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+}
+
+.wave-legend .legend-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  margin: 0.25rem 0;
+}
+
+.wave-legend .swatch {
+  position: relative;
+  width: 1.4rem;
+  height: 0.8rem;
+  border: 1px solid var(--faint);
+  border-radius: 2px;
+  flex: none;
+}
+
+.wave-legend .swatch.done {
+  background: rgba(102, 217, 239, 0.5);
+}
+
+.wave-legend .swatch.current,
+.wave-legend .swatch.ahead {
+  background: rgba(102, 217, 239, 0.12);
+}
+
+.wave-legend .swatch.dead {
+  background: repeating-linear-gradient(
+    45deg,
+    transparent, transparent 3px,
+    rgba(126, 142, 145, 0.4) 3px, rgba(126, 142, 145, 0.4) 5px
+  );
+}
+
+.wave-legend .swatch.now {
+  width: 0;
+  border: none;
+  border-left: 2px dashed var(--yellow);
+  border-radius: 0;
+  height: 0.9rem;
+}
+
+/* The login-window chips (calculated page only — the plan detail pins
+   the window at export): the mode-control precedent's chip row. */
+.win-chips {
+  display: inline-flex;
+  gap: 0.4rem;
+}
+
+/* --- The wave pager: pages the Wave installs section through the
+   scheduler's waves. The current wave is always the default view;
+   paging is view-only (never reassigns, never reschedules). -------- */
+
+.wave-pager {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.wave-pager .wave-pager-label {
+  min-width: 5.5rem;
+  text-align: center;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wave-pager .icon-button:disabled {
+  border-color: var(--faint);
+  color: var(--faint);
+  cursor: not-allowed;
+}
+
+/* --- The install cards: one per scheduled character, the paged wave's
+   job tiles grouped by slot pool plus the next-up queue tail. ------- */
+
+.char-card-jobs {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 1rem 1.25rem 1.25rem;
+}
+
+.char-card-jobs + .char-card-jobs {
+  margin-top: 1rem;
+}
+
+.char-head {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+.char-head img {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--line);
+}
+
+.char-head .char-name {
+  font-weight: 650;
+}
+
+.char-head .char-slots {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.slot-group-label {
+  margin: 0.75rem 0 0.4rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.slot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 0.5rem;
+}
+
+.slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-height: 3.6rem;
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  font-size: 0.78rem;
+}
+
+.slot .slot-head {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.slot .slot-head img {
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+}
+
+.slot .slot-name {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.slot .slot-meta {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.slot .slot-countdown {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+}
+
+.slot.idle {
+  border-style: dashed;
+  justify-content: center;
+  color: var(--faint);
+  text-align: center;
+}
+
+.slot.ready {
+  border-color: var(--green);
+}
+
+.slot.running {
+  border-color: var(--cyan);
+}
+
+.slot.deliverable {
+  border-color: var(--yellow);
+}
+
+.slot.done {
+  border-color: var(--faint);
+  color: var(--muted);
+}
+
+/* The queue tail under a card's tiles: the install list's next jobs
+   (next, then, and a count for anything deeper). */
+.next-up-list {
+  margin-top: 0.6rem;
+}
+
+.next-up {
+  border-top: 1px dashed var(--line);
+  margin-top: 0.3rem;
+  padding-top: 0.3rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.next-up .next-label {
+  color: var(--faint);
+  font-size: 0.62rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-right: 0.25rem;
+}
+
+.next-up.more {
+  color: var(--faint);
+}
+
+/* --- The planning-journey position bar (the owner's 2026-12-04
+   direction): Planner → Build plan → Plan of record — hollow dots
+   joined by lines, the current position filled cyan with a one-line
+   readout at the right end. Only the first two pages carry it; the
+   rendered plan is the final position. ------------------------------- */
+
+.workflow-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0 0 1.25rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.workflow-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.workflow-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  border: 1px solid var(--faint);
+  background: transparent;
+  flex: none;
+}
+
+.workflow-step.current .workflow-dot {
+  background: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.workflow-step.current .workflow-label {
+  color: var(--text);
+}
+
+.workflow-line {
+  flex: 1;
+  min-width: 1.5rem;
+  height: 1px;
+  background: var(--line);
+}
+
+.workflow-readout {
+  margin-left: 0.75rem;
+  white-space: nowrap;
+}
+
+/* --- The deal folded into the chain's node rows (the owner's
+   2026-12-04 fold): the node row keeps its one-line identity, and the
+   deal wraps to a second line — the per-node character chips beside
+   the dealt jobs. ------------------------------------------------------ */
+
+.node-deal {
+  flex-basis: 100%;
+  display: flex;
+  gap: 0.15rem 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-left: 2.4rem; /* past the row's type icon */
+  font-size: 0.8rem;
+}
+
+.node-deal .deal-chips {
+  margin-bottom: 0;
+}
+
+/* The wall-time readout in the chain's tools strip: the live
+   consequence of the deal beside the controls that change it. */
+.wall-time-readout {
+  margin-left: auto;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The "+N more" disclosure on a node's deal line (the scale guard):
+   the not-assigned chips collapse behind it once they outnumber the
+   inline threshold, so a large roster never wraps every node row into
+   walls of chips. */
+.deal-more {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+
+.deal-more-toggle {
+  list-style: none;
+  user-select: none;
+}
+
+.deal-more-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.deal-more-toggle::after {
+  content: " ›";
+  color: var(--muted);
+}
+
+/* The ISK-per-wall-hour tile's unit suffix — the compact ISK form
+   already ends in Ƶ; the /h rides beside it, muted. */
+.per-hour {
+  color: var(--muted);
+  font-size: 0.75em;
+  margin-left: 0.15rem;
 }

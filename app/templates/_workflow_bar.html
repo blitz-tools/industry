@@ -1,0 +1,18 @@
+{# The planning-journey position bar (the owner's 2026-12-04
+   direction): Planner → Build plan → Plan of record, the current
+   position's dot filled with a one-line readout beside it. Shown on
+   the first two pages only — the rendered plan IS the final position,
+   so the bar stops there (a Re-run or Branch simply re-enters the
+   journey at the page it lands on). #}
+{% macro bar(step, readout) %}
+<div class="workflow-bar">
+  {% for label in ("Planner", "Build plan", "Plan of record") %}
+  {% if not loop.first %}<span class="workflow-line" aria-hidden="true"></span>{% endif %}
+  <span class="workflow-step{% if loop.index == step %} current{% endif %}"{% if loop.index == step %} aria-current="step"{% endif %}>
+    <span class="workflow-dot"></span>
+    <span class="workflow-label">{{ label }}</span>
+  </span>
+  {% endfor %}
+  <span class="workflow-readout">{{ step }} of 3 — {{ readout }}</span>
+</div>
+{% endmacro %}
