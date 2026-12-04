@@ -6,12 +6,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from .config import Settings, get_settings
+from .config import Settings, get_settings, maintenance_mode
 from .db import make_engine, make_session_factory
 from .esi.assets import asset_sync_loop
 from .esi.world import world_sync_loop
@@ -30,7 +30,7 @@ from .routes import (
     web,
 )
 from .sde import sde_check_loop
-from .templates import dev_site_version
+from .templates import dev_site_version, templates
 
 _package_dir = Path(__file__).parent
 
@@ -93,6 +93,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Only mark the session cookie secure when actually served over TLS.
         https_only=settings.base_url.startswith("https://"),
     )
+
+    @app.middleware("http")
+    async def gate_writes_in_maintenance(request: Request, call_next):
+        """Read-only maintenance (the marker file): every mutating
+        request — sync triggers, plan actions, toggles, exports —
+        answers 503 instead of writing, so the database can be held
+        exclusively for administrative work while pages keep serving.
+        Reads pass untouched (WAL keeps them lock-free)."""
+        if maintenance_mode() and request.method not in ("GET", "HEAD", "OPTIONS"):
+            return templates.TemplateResponse(
+                request,
+                "error.html",
+                {
+                    "message": (
+                        "Read-only during database maintenance — the action was"
+                        " not performed. Remove the maintenance marker to"
+                        " resume normal operation."
+                    )
+                },
+                status_code=503,
+            )
+        return await call_next(request)
 
     app.include_router(auth.router)
     app.include_router(web.router)

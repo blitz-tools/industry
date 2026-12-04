@@ -140,7 +140,11 @@ migrated — a container restart converges the startup tick).
 2. **Release upgrade runbook** (docs): **stop → backup
    (`sqlite3 industry.db ".backup …"`) → migrate against the stopped
    app (no serving traffic, no concurrent ticks — the SQLite
-   "database is locked" class is exactly this overlap) → start (the
+   "database is locked" class is exactly this overlap; for lighter
+   work, the read-only maintenance marker — `.db-maintenance`, see
+   MILESTONES M15's operational-hardening note — pauses every write
+   path while pages keep serving, so backup/import work needs no stop
+   at all) → start (the
    gate verifies schema == head, fail-loud) → verify (health check +
    canary page), with rollback = previous image + restored backup,
    tested once deliberately.** Standing migration discipline for

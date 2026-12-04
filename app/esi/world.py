@@ -86,7 +86,7 @@ from sqlalchemy import delete, func, insert, select
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ..config import Settings
+from ..config import Settings, maintenance_mode
 from ..db import utc_now
 from ..markets import MARKETS_SCOPE, enabled_regions, enabled_structures
 from ..models import (
@@ -860,7 +860,12 @@ async def world_sync_tick(
     character-sync pass) — that tick early-returns on an empty roster,
     and public data must sync regardless. Families whose cadence hasn't
     elapsed are skipped, except under `force` (the admin Sync-now
-    button — ETags make an early revalidation cheap)."""
+    button — ETags make an early revalidation cheap). Skips entirely in
+    read-only maintenance mode (the marker file) — the database is
+    being held for administrative work; pages keep rendering from the
+    synced tables."""
+    if maintenance_mode():
+        return
     try:
         async with session_factory() as db:
             esi = ESIClient(http, settings, db)

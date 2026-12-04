@@ -579,6 +579,23 @@ a:hover {
   background: var(--panel-issue);
 }
 
+/* Read-only maintenance banner (the .db-maintenance marker): one
+   fixed line at the top of every page's content — the now-line's
+   yellow family (an advisory state, not an error). */
+.maintenance-banner {
+  margin: 0 0 1rem;
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--yellow);
+  border-radius: var(--radius);
+  background: var(--panel-issue);
+}
+
+.maintenance-banner p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--yellow);
+}
+
 /* Notification box: bounded messages for anything wrong with a
    character's grant. The whole box is hoverable (cursor hints at it) and
    carries the combined tooltip. */

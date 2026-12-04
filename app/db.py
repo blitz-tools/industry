@@ -36,7 +36,7 @@ class TimestampMixin:
 
 def make_engine(database_url: str, **engine_kwargs) -> AsyncEngine:
     """The one engine factory (the app and the test fixtures share it,
-    so behavior like the SQLite pragma below can never drift between
+    so behavior like the SQLite pragmas below can never drift between
     them). Extra kwargs pass straight through to create_async_engine."""
     engine = create_async_engine(database_url, echo=False, **engine_kwargs)
     if database_url.startswith("sqlite"):
@@ -44,9 +44,24 @@ def make_engine(database_url: str, **engine_kwargs) -> AsyncEngine:
         # this, every ON DELETE rule in the models (the plan snapshots'
         # CASCADE, the superseded-by pointer's SET NULL) is dead DDL and
         # deleting a parent row orphans its children.
+        #
+        # WAL + busy_timeout: the concurrency hardening (2026-12-04,
+        # after the "database is locked" 500s on the roster page). The
+        # world sync's snapshot replaces (the orders book's ~100k-row
+        # delete+insert pass) hold the write lock for seconds at a
+        # time; in rollback-journal mode a hot journal blocks READS
+        # too, and writers past the sqlite3 default 5s timeout fail
+        # outright — page renders and the roster's per-card ESI-cache
+        # writes collided with every big sync pass. WAL lets readers
+        # through during writes; busy_timeout makes writers queue
+        # (30s covers the longest observed replace) instead of 500ing.
+        # In-memory databases (the test fixtures) read WAL as "memory"
+        # and carry on unaffected.
         @event.listens_for(engine.sync_engine, "connect")
-        def _enforce_foreign_keys(dbapi_connection, _connection_record):
+        def _sqlite_pragmas(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
     return engine

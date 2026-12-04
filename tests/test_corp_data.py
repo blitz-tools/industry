@@ -96,6 +96,10 @@ def _blueprint_payload() -> list[dict]:
 
 
 def _jobs_payload() -> list[dict]:
+    # The corporation endpoint's real shape (verified live 2026-12-04):
+    # NO station_id key — the facility structure id rides facility_id.
+    # The character endpoint returns station_id instead; the sync maps
+    # both.
     return [
         {
             "job_id": 1,
@@ -108,7 +112,7 @@ def _jobs_payload() -> list[dict]:
             "start_date": "2026-11-15T10:00:00Z",
             "end_date": "2026-11-16T10:00:00Z",
             "completed_date": None,
-            "station_id": STATION,
+            "facility_id": STATION,
         },
         {
             "job_id": 2,
@@ -121,7 +125,7 @@ def _jobs_payload() -> list[dict]:
             "start_date": "2026-11-14T10:00:00Z",
             "end_date": "2026-11-14T22:00:00Z",
             "completed_date": "2026-11-14T22:00:05Z",
-            "station_id": STATION,
+            "facility_id": STATION,
         },
     ]
 
@@ -203,6 +207,10 @@ async def test_sync_corp_blueprints_and_jobs(app, db_session):
     assert jobs[1].start_date is not None and jobs[1].start_date.year == 2026
     assert jobs[2].completed_date is not None
     assert jobs[2].activity_id == 9
+    # The corporation endpoint's facility_id lands as station_id (the
+    # NULL-station drift's fix): facility attribution survives the sync.
+    assert jobs[1].station_id == STATION
+    assert jobs[2].station_id == STATION
 
     for kind in ("corp-blueprints", "corp-jobs"):
         sync = await db_session.get(DataSync, (kind, "corporation", CORP_ID))
