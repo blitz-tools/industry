@@ -1,7 +1,6 @@
-"""M9's assignment-eligibility layer (slice 2): who can install what,
-and from where. Pure verdicts over the slice-1 slot math — the 9b
-assignment engine and the 9c scheduler consume these; nothing here
-assigns work, it gates and flags.
+"""M9's assignment layer: who can install what, from where (slice 2's
+eligibility), and the 9b allocation engine — the suggested split of a
+chain's jobs across participating capsuleers.
 
 The vocabulary of record (MILESTONES.md M9): eligibility is skills
 first (required levels from the SDE activity-skills mirror or a plan
@@ -12,24 +11,45 @@ reach never gate eligibility: an out-of-corp participant carries the
 distribution step, and a character outside remote range of the
 facility is FLAGGED with where they would need to be — never
 silently assigned, never silently dropped.
+
+The allocation engine (9b slice 1, pure — no DB past the
+`suggest_allocation` orchestrator): job sizing per the v2 reference
+model, then one of two distribution modes. **Sizing** — slot-bound
+activities fill the eligible pool in one wave (run cap
+k = min(maxProductionLimit, ⌈runs/pool⌉), jobs = ⌈runs/k⌉); the
+reaction pool is BPO-bound (formulas don't copy): jobs =
+min(blueprints held, runs), blueprint counts read from the synced
+table, never assumed per-character. Manufacturing stays slot-bound
+even when few blueprints are held — the copy layer (9d) provisions
+BPCs against the suggestion. **Modes** — `throughput` (the baseline:
+even-split round-robin, one dealing order through the chain so
+remainders spread) and `efficiency` (weight = 1 ÷ skill time
+multiplier per node, jobs apportioned by largest remainder, sized
+jobs chunk-taken in weight order). Suggestions are user-editable
+before export (slice 2's surface); times are 9c's (the reaction
+multiplier correction rides its golden re-derivation).
 """
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .industry import (
+    ACTIVITY_SLOT_POOLS,
     SLOT_POOLS,
     SlotBudget,
     active_skill_levels,
     character_slots,
     jump_distances,
     remote_range_jumps,
+    slot_ceilings,
     system_names,
 )
-from .models import Character
+from .models import Blueprint, Character
+from .planner import skill_time_multiplier
 
 
 @dataclass(frozen=True)
@@ -149,9 +169,7 @@ async def assignment_eligibility(
     characters = (
         (
             await db.execute(
-                select(Character).where(
-                    Character.character_id.in_(character_ids)
-                )
+                select(Character).where(Character.character_id.in_(character_ids))
             )
         )
         .scalars()
@@ -169,9 +187,7 @@ async def assignment_eligibility(
         if character.current_system_id is not None
     ]
     for system_id in set(facilities.values()):
-        distances[system_id] = await jump_distances(
-            db, system_id, location_ids
-        )
+        distances[system_id] = await jump_distances(db, system_id, location_ids)
     names = await system_names(
         db,
         list(set(facilities.values()))
@@ -215,3 +231,377 @@ async def assignment_eligibility(
             remote=remote,
         )
     return views
+
+
+# --- 9b: the allocation engine (pure past this line until the orchestrator) ---
+
+
+# SDE activity id → the planner's activity key (the skill-multiplier
+# domain; every ramActivities id covered, mirroring
+# ACTIVITY_SLOT_POOLS). Unmapped keys read multiplier 1.0 — no skill
+# reduces them in the M4 table.
+ACTIVITY_TIME_KEYS: dict[int, str] = {
+    1: "manufacturing",
+    2: "research",
+    3: "research",
+    4: "copying",
+    5: "research",
+    7: "research",
+    8: "invention",
+    9: "reactions",
+    11: "reactions",
+}
+
+# The distribution modes (9e's slider ends; "balanced" is a market
+# concern, never an assignment shape).
+ASSIGNMENT_MODES = ("throughput", "efficiency")
+
+
+@dataclass(frozen=True)
+class AssignmentNode:
+    """One buildable node up for assignment: identity, runs, and the
+    sizing inputs. `blueprint_count` is the job-lock concurrency cap
+    for BPO-bound activities (None → the orchestrator reads it from
+    the synced blueprints table); `requirements` is the skills_json
+    gate shape the orchestrator filters candidates against."""
+
+    type_id: int
+    phase: int
+    activity_id: int
+    runs: int
+    max_production_limit: int | None = None
+    blueprint_type_id: int | None = None
+    blueprint_count: int | None = None
+    name: str | None = None
+    requirements: tuple[dict, ...] = ()
+
+
+@dataclass(frozen=True)
+class Assignee:
+    """One participant's pure inputs: slot ceilings per pool, active
+    skill levels (the weight and gate basis), and the roster flag."""
+
+    character_id: int
+    ceilings: Mapping[str, int]
+    levels: Mapping[int, int]
+    assignment_available: bool = True
+
+
+@dataclass(frozen=True)
+class NodeAssignment:
+    """One character's share of one node: their jobs, total runs, and
+    the run-size mix (the n×r BPC notation)."""
+
+    character_id: int
+    jobs: int
+    runs: int
+    run_sizes: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class NodeSplit:
+    """One node's suggested split. `basis` names the concurrency
+    basis — "slots" (pool-fill) or "blueprints" (the BPO-bound
+    reaction pool) — or "unassigned" when no eligible candidate (or no
+    slot pool) exists; unassigned rows surface, never silently drop."""
+
+    type_id: int
+    phase: int
+    activity_id: int
+    name: str | None
+    runs: int
+    jobs: int
+    basis: str
+    assignments: tuple[NodeAssignment, ...]
+
+
+@dataclass(frozen=True)
+class CharacterLoad:
+    """One character's rolled-up share of one slot pool."""
+
+    jobs: int = 0
+    runs: int = 0
+
+
+@dataclass(frozen=True)
+class ChainAllocation:
+    """The engine's output: per-node splits in phase order (input
+    order within a phase) and per-character rollups per slot pool —
+    every assignee keys an entry, zeros included, so surfaces render
+    flagged-off characters instead of dropping them."""
+
+    mode: str
+    splits: tuple[NodeSplit, ...]
+    per_character: dict[int, dict[str, CharacterLoad]]
+
+
+def sized_jobs(runs: int, max_production_limit: int | None, pool: int) -> int:
+    """Slot-bound job count (the v2 sizing rule): enough jobs to fill
+    the eligible pool in one wave — run cap k = min(limit,
+    ⌈runs/pool⌉), jobs = ⌈runs/k⌉. A blueprint limit below the
+    pool-fill cap binds instead (more, smaller jobs); no limit row
+    means a single job; an empty pool assigns nothing."""
+    if runs <= 0 or pool <= 0:
+        return 0
+    cap = runs if max_production_limit is None else max_production_limit
+    if cap <= 0:
+        cap = runs
+    k = min(cap, max(1, math.ceil(runs / pool)))
+    return math.ceil(runs / k)
+
+
+def bpo_bound_jobs(runs: int, blueprint_count: int) -> int:
+    """BPO-bound job count (the blueprint job-lock): reactions can't
+    be copied, so a formula's concurrency is the blueprints held —
+    never the slots alone. Zero held assigns nothing (the missing-
+    blueprint surface owns that state)."""
+    if runs <= 0:
+        return 0
+    return max(0, min(blueprint_count, runs))
+
+
+def job_sizes(runs: int, jobs: int) -> list[int]:
+    """Even-split run counts: the remainder rides the first jobs, so
+    sizes come back descending — end-together within one run."""
+    if jobs <= 0:
+        return []
+    base, extra = divmod(runs, jobs)
+    return [base + 1] * extra + [base] * (jobs - extra)
+
+
+def _apportion(total: int, weights: dict[int, float]) -> dict[int, int]:
+    """Largest-remainder (Hamilton) apportionment of `total` over the
+    weights, keyed by the weight's owner. Deterministic: ties break by
+    character id."""
+    if not weights or total <= 0:
+        return {cid: 0 for cid in weights}
+    total_weight = sum(weights.values())
+    quotas = {cid: total * weight / total_weight for cid, weight in weights.items()}
+    counts = {cid: math.floor(quota) for cid, quota in quotas.items()}
+    remainder = total - sum(counts.values())
+    by_fraction = sorted(weights, key=lambda cid: (-(quotas[cid] - counts[cid]), cid))
+    for cid in by_fraction[:remainder]:
+        counts[cid] += 1
+    return counts
+
+
+def _node_weight(node: AssignmentNode, levels: Mapping[int, int]) -> float:
+    """One character's efficiency weight for one node: the inverse of
+    their skill time multiplier at the node's activity (faster builds
+    earn a heavier share)."""
+    key = ACTIVITY_TIME_KEYS.get(node.activity_id, "manufacturing")
+    return 1.0 / skill_time_multiplier(key, dict(levels))
+
+
+def _split_node(
+    node: AssignmentNode,
+    eligible: Sequence[Assignee],
+    *,
+    mode: str,
+    cursor: int,
+) -> tuple[NodeSplit, int]:
+    """Split one node over its eligible candidates; returns the split
+    and the advanced dealing cursor (throughput mode's round-robin
+    position, carried across nodes so remainders spread)."""
+    pool_key = ACTIVITY_SLOT_POOLS.get(node.activity_id)
+    if pool_key is None or not eligible or node.runs <= 0:
+        return (
+            NodeSplit(
+                type_id=node.type_id,
+                phase=node.phase,
+                activity_id=node.activity_id,
+                name=node.name,
+                runs=node.runs,
+                jobs=0,
+                basis="unassigned",
+                assignments=(),
+            ),
+            cursor,
+        )
+
+    if pool_key == "reaction":
+        # BPO-bound: formulas don't copy — concurrency is blueprints.
+        jobs = bpo_bound_jobs(node.runs, node.blueprint_count or 0)
+        basis = "blueprints"
+    else:
+        pool = sum(assignee.ceilings.get(pool_key, 0) for assignee in eligible)
+        jobs = sized_jobs(node.runs, node.max_production_limit, pool)
+        basis = "slots"
+
+    sizes = job_sizes(node.runs, jobs)
+    dealt: dict[int, list[int]] = {assignee.character_id: [] for assignee in eligible}
+    if mode == "efficiency":
+        weights = {
+            assignee.character_id: _node_weight(node, assignee.levels)
+            for assignee in eligible
+        }
+        counts = _apportion(jobs, weights)
+        remaining = list(sizes)
+        # Chunk-take in weight order: the fastest builder takes the
+        # largest jobs (the profit position concentrates work).
+        for assignee in sorted(
+            eligible,
+            key=lambda a: (-weights[a.character_id], a.character_id),
+        ):
+            take = counts[assignee.character_id]
+            dealt[assignee.character_id] = remaining[:take]
+            remaining = remaining[take:]
+    else:
+        order = sorted(eligible, key=lambda a: a.character_id)
+        for size in sizes:
+            dealt[order[cursor % len(order)].character_id].append(size)
+            cursor += 1
+
+    assignments = tuple(
+        NodeAssignment(
+            character_id=character_id,
+            jobs=len(sizes),
+            runs=sum(sizes),
+            run_sizes=tuple(sizes),
+        )
+        for character_id, sizes in sorted(dealt.items())
+        if sizes
+    )
+    return (
+        NodeSplit(
+            type_id=node.type_id,
+            phase=node.phase,
+            activity_id=node.activity_id,
+            name=node.name,
+            runs=node.runs,
+            jobs=jobs,
+            basis=basis,
+            assignments=assignments,
+        ),
+        cursor,
+    )
+
+
+def allocate(
+    nodes: Sequence[AssignmentNode],
+    assignees: Sequence[Assignee],
+    *,
+    mode: str = "throughput",
+) -> ChainAllocation:
+    """The pure engine: size and split every node over the assignees
+    it gates onto. Nodes sort stably by phase (input order within a
+    phase); the throughput dealing cursor runs through the whole
+    chain. Per-node eligibility is skills + the roster flag — corp
+    membership and remote reach stay flags the surface renders
+    (slice 2's never-silently-assigned rule)."""
+    if mode not in ASSIGNMENT_MODES:
+        raise ValueError(f"unknown assignment mode: {mode}")
+
+    splits: list[NodeSplit] = []
+    cursor = 0
+    for node in sorted(nodes, key=lambda n: n.phase):
+        eligible = [
+            assignee
+            for assignee in assignees
+            if assignee.assignment_available
+            and not skill_gaps(assignee.levels, list(node.requirements))
+        ]
+        split, cursor = _split_node(node, eligible, mode=mode, cursor=cursor)
+        splits.append(split)
+
+    per_character: dict[int, dict[str, CharacterLoad]] = {
+        assignee.character_id: {key: CharacterLoad() for key in SLOT_POOLS}
+        for assignee in assignees
+    }
+    for split in splits:
+        pool_key = ACTIVITY_SLOT_POOLS.get(split.activity_id)
+        if pool_key is None:
+            continue
+        for assignment in split.assignments:
+            load = per_character[assignment.character_id][pool_key]
+            per_character[assignment.character_id][pool_key] = CharacterLoad(
+                load.jobs + assignment.jobs, load.runs + assignment.runs
+            )
+    return ChainAllocation(mode=mode, splits=tuple(splits), per_character=per_character)
+
+
+async def suggest_allocation(
+    db: AsyncSession,
+    *,
+    nodes: Sequence[AssignmentNode],
+    character_ids: list[int],
+    mode: str = "throughput",
+    corporation_id: int | None = None,
+) -> ChainAllocation:
+    """The orchestrator: read everything the pure engine needs from
+    the synced tables — active skill levels (weights and gates), slot
+    ceilings (the pool), the roster flag — and the blueprint counts
+    for BPO-bound nodes (the plan corporation's and the participants'
+    holdings; explicit counts on a node are honored as overrides)."""
+    if mode not in ASSIGNMENT_MODES:
+        raise ValueError(f"unknown assignment mode: {mode}")
+    if not character_ids:
+        return allocate(nodes, [], mode=mode)
+
+    levels = await active_skill_levels(db, character_ids)
+    characters = (
+        (
+            await db.execute(
+                select(Character).where(Character.character_id.in_(character_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_id = {character.character_id: character for character in characters}
+    assignees = [
+        Assignee(
+            character_id=character_id,
+            ceilings=slot_ceilings(levels.get(character_id, {})),
+            levels=levels.get(character_id, {}),
+            assignment_available=(
+                by_id[character_id].available_for_assignment
+                if character_id in by_id
+                else False
+            ),
+        )
+        for character_id in character_ids
+    ]
+
+    # Blueprint counts for the BPO-bound nodes that don't carry one:
+    # every row is one concurrent job (an original or a copy).
+    wanted = {
+        node.blueprint_type_id
+        for node in nodes
+        if node.blueprint_type_id is not None
+        and ACTIVITY_SLOT_POOLS.get(node.activity_id) == "reaction"
+        and node.blueprint_count is None
+    }
+    counts: dict[int, int] = {}
+    if wanted:
+        owners: list[tuple[str, int]] = []
+        if corporation_id is not None:
+            owners.append(("corporation", corporation_id))
+        owners.extend(("character", cid) for cid in character_ids)
+        rows = (
+            await db.execute(
+                select(Blueprint.type_id, func.count())
+                .where(
+                    Blueprint.type_id.in_(wanted),
+                    or_(
+                        *(
+                            (Blueprint.owner_type == owner_type)
+                            & (Blueprint.owner_id == owner_id)
+                            for owner_type, owner_id in owners
+                        )
+                    ),
+                )
+                .group_by(Blueprint.type_id)
+            )
+        ).all()
+        counts = {type_id: count for type_id, count in rows}
+
+    resolved = [
+        node
+        if node.blueprint_count is not None
+        or ACTIVITY_SLOT_POOLS.get(node.activity_id) != "reaction"
+        or node.blueprint_type_id is None
+        else replace(node, blueprint_count=counts.get(node.blueprint_type_id, 0))
+        for node in nodes
+    ]
+    return allocate(resolved, assignees, mode=mode)
