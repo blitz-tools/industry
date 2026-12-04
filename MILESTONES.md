@@ -1149,6 +1149,35 @@ setting a new default demotes the previous one. ✅ (covered as tests —
 
 ## M15 — World-state data syncs (public industry & market data) — ✅ COMPLETE (2026-12-01: all six families landed and soaking on the dev deployment)
 
+**Cadence retune (2026-12-04, owner-directed from ESI cache-timer
+findings)**: the pull rates realigned to each endpoint's cache timer,
+with one reviewed pushback that the owner accepted — **regional
+orders at 15 minutes, not the 5-minute cache timer** (ESI serves
+changed data at every expiry in a hub, so polling AT the timer is a
+full Forge sweep every 5 minutes: ~21% of the 12k/15m rate window
+sustained plus a ~100k-row snapshot rewrite per pass; 15 minutes
+keeps the book at most ~20 minutes old for a third of that). The
+**world tick dropped 60 → 5 minutes** — safe because the ETag layer
+already implements the "respect Expires, never fire early" rule
+(fresh-window hits make zero HTTP calls, expiry revalidates with
+If-None-Match, 304s are free on both rate-control systems), so the
+slow-cache families' extra ticks are near-free. **History gained an
+explicit 60-minute family cadence** (it was every-tick; at a 5-minute
+tick that would hammer pointless 304 revalidations — the 750-type
+batch and 20h type-due keep the daily cycle unchanged). Structure
+markets ride the 5-minute tick as before (small books); the light
+families and contracts revalidate per tick; LP offers stay weekly;
+static types stay demand-resolved (effectively the weekly/patch
+behavior). **Staleness is now per-family** (Admin > Observability's
+fresh/stale chips): fresh = last successful sync within **2× the
+family's target cadence** — orders 30 min, structure and the light
+families 2× the tick, history 48 h, LP two weeks — replacing the
+one-size 2×-tick window, so one missed tick or an in-flight error
+retry never reads stale. Deferred (owner decision): a
+character-orders family at 20 minutes (the cross-reference-own-orders
+trick from the findings) — a trading-tool pattern with no consumer in
+the planner; revisit if own-order surfaces ever land.
+
 *Numbered out of sequence on purpose: M-numbers are stable references
 across the docs, mockups, and merged history, so this late number sits
 with the data-sync track it belongs to. Sequencing refined 2026-11-22:

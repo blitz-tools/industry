@@ -40,7 +40,10 @@ class Settings(BaseSettings):
     # background loop — the character-sync tick early-returns on an empty
     # roster, and public data must sync regardless. ETag revalidation
     # makes frequent ticks near-free.
-    world_sync_interval_minutes: int = 60
+    # The world tick at the orders cache timer's scale (the 2026-12-04
+    # cadence retune): the ETag layer makes slow-cache families' extra
+    # ticks zero-HTTP or 304 passes, so a fast tick is near-free.
+    world_sync_interval_minutes: int = 5
     # Build-plan progress refresh (M6): the materialization tick over
     # non-abandoned plans — DB-only reads (availability, correlation,
     # delivery), so a shorter cadence than the asset sync is cheap.

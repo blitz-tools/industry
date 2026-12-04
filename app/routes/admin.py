@@ -61,6 +61,7 @@ from ..esi.world import (
     KIND_ORDERS,
     KIND_PUBLIC_CONTRACTS,
     KIND_STRUCTURE_MARKETS,
+    ORDERS_CADENCE_MINUTES,
     OWNER_STRUCTURE,
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
@@ -191,6 +192,17 @@ async def admin_sde_stop(request: Request):
     request_cancel()
     return RedirectResponse("/admin/sde", status_code=303)
 
+
+# Per-family staleness (the 2026-12-04 cadence retune): fresh = last
+# successful sync within 2× the family's target cadence — one missed
+# tick or an in-flight error retry never reads stale. Families not
+# listed (the light families and structure rows) use the default 2×
+# the tick.
+_FAMILY_FRESH_AFTER = {
+    KIND_ORDERS: timedelta(minutes=2 * ORDERS_CADENCE_MINUTES),
+    KIND_HISTORY: timedelta(hours=48),
+    KIND_LP_OFFERS: timedelta(days=14),
+}
 
 # Public world-state syncs: family display metadata for the status page.
 _SYNC_FAMILIES = {
@@ -325,9 +337,7 @@ async def admin_sync_page(request: Request, db: DbDep):
         sync = by_kind.get(kind)
         run = run_by_key.get((kind, PUBLIC_OWNER_TYPE, PUBLIC_OWNER_ID))
         count = (
-            await db.execute(
-                select(func.count()).select_from(_SYNC_TABLES[kind])
-            )
+            await db.execute(select(func.count()).select_from(_SYNC_TABLES[kind]))
         ).scalar_one()
         status = sync.status if sync else "never"
         last_attempt = (run.started_at if run else None) or (
@@ -347,7 +357,8 @@ async def admin_sync_page(request: Request, db: DbDep):
                 "fresh": (
                     status in _FRESH_STATUSES
                     and last_attempt is not None
-                    and last_attempt >= now - world_fresh_after
+                    and last_attempt
+                    >= now - _FAMILY_FRESH_AFTER.get(kind, world_fresh_after)
                 ),
             }
         )
@@ -373,9 +384,7 @@ async def admin_sync_page(request: Request, db: DbDep):
     # dataset, joined to character names for the labels.
     names = {
         character.character_id: character.name
-        for character in (
-            await db.execute(select(Character).order_by(Character.name))
-        )
+        for character in (await db.execute(select(Character).order_by(Character.name)))
         .scalars()
         .all()
     }
@@ -385,18 +394,14 @@ async def admin_sync_page(request: Request, db: DbDep):
         if run.owner_type == OWNER_CHARACTER:
             owner = names.get(run.owner_id, f"character {run.owner_id}")
         elif run.owner_type == OWNER_STRUCTURE:
-            owner = structure_names.get(
-                run.owner_id, f"structure {run.owner_id}"
-            )
+            owner = structure_names.get(run.owner_id, f"structure {run.owner_id}")
         else:
             owner = f"corporation {run.owner_id}"
         label, source = _KIND_META.get(run.kind, (run.kind, ""))
         # Structure rows are world-band (hourly cadence), not roster
         # syncs — their freshness window is the world one.
         fresh_after = (
-            world_fresh_after
-            if run.owner_type == OWNER_STRUCTURE
-            else assets_fresh_after
+            world_fresh_after if run.owner_type == OWNER_STRUCTURE else assets_fresh_after
         )
         return {
             "kind": run.kind,
@@ -408,9 +413,7 @@ async def admin_sync_page(request: Request, db: DbDep):
             "detail": run.detail,
             "duration_ms": run.duration_ms,
             "last_attempt": run.started_at,
-            "fresh": (
-                status in _FRESH_STATUSES and run.started_at >= now - fresh_after
-            ),
+            "fresh": (status in _FRESH_STATUSES and run.started_at >= now - fresh_after),
         }
 
     def _owner_groups(owner_type: str) -> list[dict]:
@@ -425,12 +428,9 @@ async def admin_sync_page(request: Request, db: DbDep):
         groups = []
         for owner_id, owner_runs in by_owner.items():
             rows = [
-                _owner_row(run)
-                for run in sorted(owner_runs, key=lambda run: run.kind)
+                _owner_row(run) for run in sorted(owner_runs, key=lambda run: run.kind)
             ]
-            worst = min(
-                rows, key=lambda row: _STATUS_SEVERITY.get(row["status"], 2)
-            )
+            worst = min(rows, key=lambda row: _STATUS_SEVERITY.get(row["status"], 2))
             groups.append(
                 {
                     "owner": rows[0]["owner"],
@@ -473,9 +473,7 @@ async def admin_sync_page(request: Request, db: DbDep):
                 "window_used": group.window_used,
                 "meter_class": meter_class(group.pct_used),
                 "observed_at": group.observed_at,
-                "spark": Markup(
-                    sparkline(group_history.get(group.group, []), unit="%")
-                ),
+                "spark": Markup(sparkline(group_history.get(group.group, []), unit="%")),
             }
         )
     error_limit = await latest_error_limit(db)
@@ -551,8 +549,9 @@ async def admin_sync_page(request: Request, db: DbDep):
             "hub_contract_counts": dict(
                 (
                     await db.execute(
-                        select(Contract.region_id, func.count())
-                        .group_by(Contract.region_id)
+                        select(Contract.region_id, func.count()).group_by(
+                            Contract.region_id
+                        )
                     )
                 ).all()
             ),
@@ -569,8 +568,9 @@ async def admin_sync_page(request: Request, db: DbDep):
             "hub_order_counts": dict(
                 (
                     await db.execute(
-                        select(MarketOrder.region_id, func.count())
-                        .group_by(MarketOrder.region_id)
+                        select(MarketOrder.region_id, func.count()).group_by(
+                            MarketOrder.region_id
+                        )
                     )
                 ).all()
             ),
@@ -589,9 +589,9 @@ async def admin_sync_page(request: Request, db: DbDep):
             "hub_structure_counts": dict(
                 (
                     await db.execute(
-                        select(MarketOrder.location_id, func.count()).where(
-                            MarketOrder.region_id.is_(None)
-                        ).group_by(MarketOrder.location_id)
+                        select(MarketOrder.location_id, func.count())
+                        .where(MarketOrder.region_id.is_(None))
+                        .group_by(MarketOrder.location_id)
                     )
                 ).all()
             ),

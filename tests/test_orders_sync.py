@@ -6,6 +6,7 @@ respx-mocked with the live-verified payload shapes (2026-12-01: the
 order book is ~418 pages x 1,000 rows on the 12000/15m market-order
 group; history is per region x type, no expires field on orders)."""
 
+import re
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -127,8 +128,7 @@ def _history_route(type_id: int, body: list[dict]):
 
 async def _order_rows(db) -> dict[int, MarketOrder]:
     return {
-        row.order_id: row
-        for row in (await db.execute(select(MarketOrder))).scalars()
+        row.order_id: row for row in (await db.execute(select(MarketOrder))).scalars()
     }
 
 
@@ -178,9 +178,7 @@ async def test_orders_disabled_region_prunes(app, db_session):
     await sync_market_orders(db_session, _make_esi(app, db_session))
 
     hub = (
-        await db_session.execute(
-            select(SyncHub).where(SyncHub.region_id == FORGE)
-        )
+        await db_session.execute(select(SyncHub).where(SyncHub.region_id == FORGE))
     ).scalar_one()
     hub.enabled = False
     await db_session.commit()
@@ -218,9 +216,7 @@ async def test_history_appends_and_skips_fresh_types(app, db_session):
     ]
     assert rows[0].volume == 3_209_392_030  # BigInteger, not int32
     assert rows[1].volume == 6_411_851_200
-    markers = (
-        (await db_session.execute(select(MarketHistorySync))).scalars().all()
-    )
+    markers = (await db_session.execute(select(MarketHistorySync))).scalars().all()
     assert {marker.type_id for marker in markers} == {34, 35}
 
     # Fresh markers (< 20h): the next pass fetches nothing.
@@ -240,9 +236,7 @@ async def test_history_never_rewrites_rows(app, db_session):
     await sync_market_history(db_session, _make_esi(app, db_session))
 
     # Age every marker past the due window, then refetch.
-    for marker in (
-        (await db_session.execute(select(MarketHistorySync))).scalars()
-    ):
+    for marker in (await db_session.execute(select(MarketHistorySync))).scalars():
         marker.synced_at = marker.synced_at.replace(year=2020)
     await db_session.commit()
     outcome = await sync_market_history(db_session, _make_esi(app, db_session))
@@ -266,9 +260,7 @@ async def test_history_batch_is_bounded(app, db_session, monkeypatch):
 
     # Three traded types, batch of two: one stays for the next pass.
     assert outcome.status == "synced"
-    markers = (
-        (await db_session.execute(select(MarketHistorySync))).scalars().all()
-    )
+    markers = (await db_session.execute(select(MarketHistorySync))).scalars().all()
     assert len(markers) == 2
 
 
@@ -300,9 +292,7 @@ async def test_history_tolerates_unpublished_types(app, db_session):
     history_404 = _history_route(96547, [])
     history_404.respond(json={"error": "Type not found!"}, status_code=404)
     history_400 = _history_route(98522, [])
-    history_400.respond(
-        json={"error": "Type not tradable on market!"}, status_code=400
-    )
+    history_400.respond(json={"error": "Type not tradable on market!"}, status_code=400)
     await sync_market_orders(db_session, _make_esi(app, db_session))
 
     outcome = await sync_market_history(db_session, _make_esi(app, db_session))
@@ -311,15 +301,11 @@ async def test_history_tolerates_unpublished_types(app, db_session):
     assert history_34.called and history_404.called and history_400.called
     markers = {
         marker.type_id
-        for marker in (
-            (await db_session.execute(select(MarketHistorySync))).scalars()
-        )
+        for marker in ((await db_session.execute(select(MarketHistorySync))).scalars())
     }
     assert markers == {34, 96547, 98522}  # both answers marked, not stuck
     rows = (
-        await db_session.execute(
-            select(func.count()).select_from(MarketHistory)
-        )
+        await db_session.execute(select(func.count()).select_from(MarketHistory))
     ).scalar_one()
     assert rows == 2  # only the marketable type's candles landed
 
@@ -340,15 +326,11 @@ async def test_tick_cadence_skips_orders_until_due(app, db_session):
     orders = _orders_routes([[*ORDERS_PAGE_ONE, *ORDERS_PAGE_TWO]])
 
     # First tick: everything runs (nothing has ever synced).
-    await world_sync_tick(
-        app.state.session_factory, app.state.http, TEST_SETTINGS
-    )
+    await world_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
     assert orders[0].call_count == 1
 
     # Second tick: orders is inside its 6h cadence window — skipped.
-    await world_sync_tick(
-        app.state.session_factory, app.state.http, TEST_SETTINGS
-    )
+    await world_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
     assert orders[0].call_count == 1
 
     # Force (Sync now): the family runs regardless.
@@ -380,3 +362,59 @@ async def _login(client):
     response = await client.get("/auth/eve/login", follow_redirects=False)
     state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
     await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+@respx.mock
+async def test_admin_observability_staleness_windows(app, client, db_session):
+    """The per-family staleness rule (the 2026-12-04 cadence retune):
+    fresh = last successful sync within 2× the family's target
+    cadence — orders 30 min, history 48 h, LP two weeks, the light
+    families 2× the 5-minute tick. One missed tick or an in-flight
+    error retry never reads stale; beyond the window the chip says
+    so."""
+    from datetime import timedelta
+
+    from app.db import utc_now
+    from app.esi.world import KIND_HISTORY, KIND_LP_OFFERS, KIND_ORDERS
+    from app.models import DataSync
+
+    await _login(client)
+
+    def _seed(kind, age):
+        db_session.add(
+            DataSync(
+                kind=kind,
+                owner_type="public",
+                owner_id=0,
+                status="ok",
+                synced_at=utc_now() - timedelta(minutes=age),
+            )
+        )
+
+    # Orders: 20 minutes old is fresh (inside 2× the 15-min cadence);
+    # 40 minutes reads stale.
+    _seed(KIND_ORDERS, 20)
+    # History: 30 hours is fresh (inside 48 h); the light families'
+    # row seeds sit outside this test's scope.
+    _seed(KIND_HISTORY, 30 * 60)
+    _seed(KIND_LP_OFFERS, 9 * 24 * 60)
+    await db_session.commit()
+
+    response = await client.get("/admin/sync")
+
+    assert response.status_code == 200
+    text = response.text
+    # Orders fresh at 20 min, history fresh at 30 h, LP fresh at 9 d.
+    for label in ("Orders", "History", "LP store offers"):
+        row = re.search(rf'<td class="type-name">{label}</td>.*?</tr>', text, re.S)
+        assert row, f"no {label} row"
+        assert '<span class="badge owned">fresh</span>' in row.group(0), label
+
+    # Beyond the windows: orders at 40 min reads stale (the row is
+    # unique per kind — amend it in place).
+    orders_sync = await db_session.get(DataSync, (KIND_ORDERS, "public", 0))
+    orders_sync.synced_at = utc_now() - timedelta(minutes=40)
+    await db_session.commit()
+    response = await client.get("/admin/sync")
+    row = re.search(r'<td class="type-name">Orders</td>.*?</tr>', response.text, re.S)
+    assert '<span class="badge missing">stale</span>' in row.group(0)
