@@ -23,9 +23,11 @@ from app.planner import (
     skill_time_multiplier,
 )
 
-# Industry 3380 / Advanced Industry 3388 (the dogma-pinned skill ids).
+# Industry 3380 / Advanced Industry 3388 / Reactions 45746 (the
+# dogma-pinned skill ids).
 INDUSTRY = 3380
 ADVANCED_INDUSTRY = 3388
+REACTIONS = 45746
 
 
 def _registration(
@@ -118,12 +120,17 @@ def test_skill_multiplier_manufacturing_stacks_multiplicatively():
 
 def test_skill_multiplier_activity_scopes():
     # Industry is manufacturing-only; copying carries Advanced Industry
-    # alone; nothing reduces reactions.
+    # alone; reactions carry the Reactions skill alone (dogma 2660,
+    # −4%/level — the 2026-12-04 correction; ×0.80 live at Reactions 5,
+    # closing 3.0h × 0.80 × 0.75 Tatara × 0.76 T2 rig = 1.368h/run).
     assert skill_time_multiplier("copying", {INDUSTRY: 5}) == 1.0
     assert skill_time_multiplier("copying", {ADVANCED_INDUSTRY: 5}) == pytest.approx(0.85)
     assert (
         skill_time_multiplier("reactions", {INDUSTRY: 5, ADVANCED_INDUSTRY: 5}) == 1.0
     )
+    assert skill_time_multiplier("reactions", {REACTIONS: 5}) == pytest.approx(0.80)
+    assert skill_time_multiplier("reactions", {REACTIONS: 3}) == pytest.approx(0.88)
+    assert skill_time_multiplier("reactions", {}) == 1.0
 
 
 # --- Rig percent (security scaling through the registry row) -----------------
@@ -211,8 +218,9 @@ def test_time_chain_te_hull_rig_skills():
 
 
 def test_time_chain_tatara_reaction_time():
-    # Reactions read the refinery's reaction_time (Tatara ×0.75); no
-    # skill reduces them.
+    # Reactions read the refinery's reaction_time (Tatara ×0.75) and the
+    # Reactions skill's multiplier (×0.80 at level 5 — the live-closed
+    # model: 3.0h × 0.80 × 0.75 × 0.76 T2 rig = 1.368h/run).
     assert (
         job_time_seconds(
             1000,
@@ -223,6 +231,18 @@ def test_time_chain_tatara_reaction_time():
             rig_te_percent=0.0,
         )
         == 750
+    )
+    assert (
+        job_time_seconds(
+            10_800,
+            1,
+            te_percent=0,
+            structure_type="tatara",
+            activity_key="reactions",
+            rig_te_percent=24.0,
+            skill_multiplier=0.80,
+        )
+        == 4925  # 10,800 × 0.75 × 0.76 × 0.80 = 4,924.8 → 4,925 s
     )
     # The Athanor carries no reaction-time bonus.
     assert (

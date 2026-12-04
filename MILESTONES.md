@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; the 2026-12-04 operational hardening — SQLite WAL + busy_timeout, read-only maintenance mode, the corp-jobs station_id fix — recorded in M15's operational-hardening note; the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c slice 1 — the scheduler core — built 2026-12-04 on the m9-9c-scheduler branch awaiting review**, the Reactions-skill correction riding it (the station_id sync fix and the SQLite WAL/maintenance hardening landed as their own operational PR — see M15's operational-hardening note); the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -92,11 +92,13 @@ per-node character chips + the mode control on the calculated page,
 the fetch-fragment re-deal, assignments persisted at export via
 migration 0025, the plan detail's pinned read-only section; both
 review rounds merged as PRs #143–#144, with the collapsible-sections
-and market-cadence retunes following as #145–#146). The 2026-12-04 operational fixes — the SQLite WAL
-hardening after a live roster crash, read-only maintenance mode, and
-the corp-jobs station_id mapping — landed as their own PR (see the
-M15 section's operational-hardening note). **Next up: 9c waves** —
-the scheduler core, then the real wave surfaces (the plan_detail
+and market-cadence retunes following as #145–#146). **9c slice 1 —
+the scheduler core — is built on the m9-9c-scheduler branch** (the
+Reactions-skill correction landed with it; see the 9c slice note; the
+same day's operational fixes — the SQLite WAL hardening, read-only
+maintenance mode, and the corp-jobs station_id mapping — landed as
+their own PR, recorded in the M15 section). **Next up: 9c slice 2 —
+the real wave surfaces** (the plan_detail
 wave bar stops being illustrative, wave paging goes real, the
 per-character install lists reading the pinned assignments, inside
 the collapsible-section layout and the chip vocabulary).
@@ -2643,6 +2645,95 @@ reviewing the new section: the raw rows now join the chain
 terminators' names (one stale test assumption corrected — the
 covered ice product was "hidden" on the gaps-only page only because
 its Market-panel row was nameless).
+
+**9c slice 1 — the scheduler core (built 2026-12-04 on the
+m9-9c-scheduler branch)**: when the assigned jobs install — the
+time-placement twin of the assignment engine's who. **Three settle
+decisions at slice start**: waves are **computed on render** from the
+pinned assignments (the owner's call, as recommended — a pure
+function of `build_plan_assignments` + node times + slot budgets +
+the window, so they stay consistent as the synced world drifts; no
+snapshot table, no migration — a Re-run re-derives everything
+anyway); the **manufacturing time decomposition flag stands** (the
+scheduler consumes chain_plan's node times whatever basis produced
+them; the rig-tier pin waits for a controlled live install); and the
+scheduler lives in a **new module, `app/scheduler.py`** (assignment's
+who and the scheduler's when are separate concerns, mirroring the
+reference's model()/schedule() split). The pure core, `schedule_waves`:
+**serial phases in v1** (the pickup pin — pipelining stays open), a
+phase's installs at **window boundaries** (phases snap up to the 6h
+grid; dead zones emerge as the gaps), per-character FIFO queues in
+dealt order installing as **slot budgets** allow at each grid point,
+completions freeing slots at their **exact end times** (a job running
+past a boundary holds its slot — the golden's phase-4 waves land at
+882/906/912, not 882/888/894), and the **blueprint job-lock**
+enforced per node across characters (the engine's dealt count IS the
+lock; the cap keeps hand-amended inputs honest). Jobs with no pool or
+no budget surface on `unscheduled`, never dropped, never hanging the
+loop. Outputs: `Wave` (one grid point's install batch, globally
+numbered — the pager's W1..Wn), per-character `install_lists` in
+install order (the install-next source), and `PhaseSpan`s with
+segment shares + per-wave job counts (the wave bar's decomposition).
+`NodeCalculation` gained `per_run_seconds` (one run at the facility,
+un-skilled — each assignee's multiplier applies at their own jobs;
+default 0 on the export's snapshot-rebuild path, which carries no
+time basis). The builders: `allocation_jobs` (calculated side —
+ChainAllocation × per-run × multipliers) and the orchestrators
+`schedule_chain` / `schedule_plan` (the persisted side re-derives
+per-run time from the SDE mirror + the export's pinned facility
+facts, durations at the participants' CURRENT skills and live slot
+budgets — computed-on-render's whole point; purchased nodes drop out
+of the calendar).
+
+**The riding Reactions-skill correction landed here** (the M4 pin
+"reactions are absent" was wrong): Reactions 45746, dogma 2660
+`reactionTimeBonus` −4%/level (×0.80 live), added to
+`ACTIVITY_SKILL_MAPPING` — closing 3.0h × 0.80 × 0.75 Tatara × 0.76
+T2 rig = **1.368h/run** on the clean 1-run live jobs. The blast
+radius moved together: chain_plan's reaction node times, the
+bpo_ladder's time basis (reaction runs now skill-multiplied too,
+`rxn_multiplier` beside `mfg_multiplier`), the assignment engine's
+reaction weights (uniform on the live roster — every member holds
+Reactions 5), and the reference re-derivation. **The Typhoon ×100
+time-balanced model is golden-re-derived at live inputs**
+(`reference/timeline_model.py` now reads live slot ceilings, the
+synced per-formula BPO counts, and the live-closed reaction facility
+factors; TYPHOON-CHAIN.md's v2 section, timelines, horizon, and BPO
+ladder regenerated): pool 30 slots, reaction concurrency 2 per
+formula (1 Oxy-Organic Solvents), reactions 1.368h/run, mfg 0.68 —
+**the 625-run formulas at 2-BPO concurrency read 313 × 1.368h =
+428.2h ≈ 17.8d per reaction phase** (the pickup's hand-preview,
+exact); the chain ends 87.7d pure-copy (the AIPS copy queue remains
+the critical path); the reaction phases finish 46.8d early (the
+corrections partly cancel — faster per run, fewer concurrent jobs);
+the copy÷reaction-line ratio widened 1.6 → 2.3 (reactions sped up,
+the copy queue didn't), moving the second-AIPS-BPO trigger to
+N ≈ 2 and re-rating the ladder rungs 0.88 / 0.46 / 0.25 d/N.
+
+Twelve tests (`tests/test_scheduler.py`): the pure semantics (pool
+spill to later waves, slots held past boundaries, the job-lock, grid
+snapping with dead zones, install lists, unschedulable surfacing),
+the **Typhoon ×100 golden waves** (the 9b golden spread placed on the
+calendar: waves 3/1/1/3/1, reaction phases spanning 428.184h, the
+phase-4 slot-blocking, install lists 71/71/70), the builder, and
+both orchestrators. Suite stands at 654. **Live-validated on the dev
+deployment**: the roster has grown to eight since pickup (four new
+sheetless members at base ceilings — live reality, surfaced
+correctly), 42 waves / 313 jobs, reaction phases one wave each, zero
+unscheduled; the divergences from the reference goldens all trace to
+live inputs — the corp's researched BPOs (ME shrinks runs: Carbon
+Fiber 481 vs the raw 625; TE shrinks per-run: ~1.46h vs 1.368h) and
+copies staying unscheduled until 9d (build-only chain end 42.1d vs
+the reference's copy-gated 87.7d). **Flagged for slice 2**: the
+surfaces — the real wave bar (the now-line invariant, data tones),
+wave paging with the Early start control, and the per-character
+install lists, inside the collapsible-section layout and the chip
+vocabulary. (The NULL station_id riding finding and the SQLite WAL
+hardening that the same day fixed a live roster crash landed as their
+own operational PR — see the M15 section's operational-hardening
+note; the roster's availability toggles were applied live by exact
+ids at the owner's direction, the five non-blitz-and-blitz-holdings
+characters off.)
 
 **Scope**
 

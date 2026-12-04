@@ -59,10 +59,14 @@ Definitions of record (settled 2026-12-03 with the owner):
   BPO at 50B Ƶ is a real book read and a nonsense recommendation), so
   the ladder only ranks types the BPO market actually acquires.
 - **Time basis** (the reference model's, faithfully): manufacturing run
-  time × the pool's best manufacturing skill multiplier (per character
-  from synced skills, never a global constant); reaction and copy times
-  UNADJUSTED — the reference's flagged-open dogma question, kept
-  aligned here so the chain docs' golden values reproduce.
+  time × the pool's best manufacturing skill multiplier, reaction run
+  time × the pool's best Reactions multiplier (per character from
+  synced skills, never a global constant; the Reactions correction
+  landed 2026-12-04 — dogma 2660, ×0.80 live, closing 1.368h/run on the
+  Tatara); copy times UNADJUSTED — the reference's remaining flagged-open
+  dogma question (whether copying also takes the Advanced Industry
+  reduction pins in 9d), kept aligned here so the chain docs' golden
+  values reproduce.
 
 The model's simplifications, inherited from the reference and kept so
 the numbers check against it: one shared manufacturing slot pool
@@ -194,7 +198,7 @@ class _Item:
     runs: int
     products_per_run: int
     is_rxn: bool
-    t_run_hours: float  # skilled for manufacturing, raw for reactions
+    t_run_hours: float  # skilled: manufacturing and reaction multipliers
     t_copy_hours: float | None
     max_runs: int | None
 
@@ -210,7 +214,10 @@ class _Phase:
 
 
 def _phase_items(
-    chain: ChainResult, catalog: ChainCatalog, mfg_multiplier: float
+    chain: ChainResult,
+    catalog: ChainCatalog,
+    mfg_multiplier: float,
+    rxn_multiplier: float,
 ) -> list[_Phase]:
     """The chain's buildable nodes as the schedule's phase items
     (terminal-only phases drop out — they contribute no time)."""
@@ -223,8 +230,7 @@ def _phase_items(
             header = catalog.headers[node.type_id]
             is_rxn = header.activity_id == 11
             t_run = (header.duration_seconds or 0) / 3600.0
-            if not is_rxn:
-                t_run *= mfg_multiplier
+            t_run *= rxn_multiplier if is_rxn else mfg_multiplier
             items.append(
                 _Item(
                     type_id=node.type_id,
@@ -352,6 +358,7 @@ def bpo_ladder(
     rxn_concurrency: int,
     mfg_multiplier: float,
     unit_costs: dict[int, float | None],
+    rxn_multiplier: float = 1.0,
     excluded_blueprint_types: set[int] = frozenset(),
     inventions: dict[int, tuple[InventionChild, ...]] | None = None,
     source_rungs: list[LadderRung] | None = None,
@@ -369,8 +376,8 @@ def bpo_ladder(
     units = chain.units
     inventions = inventions or {}
     source_rungs = source_rungs or []
-    phases_n = _phase_items(chain, catalog, mfg_multiplier)
-    phases_2n = _phase_items(chain_double, catalog, mfg_multiplier)
+    phases_n = _phase_items(chain, catalog, mfg_multiplier, rxn_multiplier)
+    phases_2n = _phase_items(chain_double, catalog, mfg_multiplier, rxn_multiplier)
 
     # The copyable manufacturing types, with every (type, phase)
     # occurrence they own — recurring commodities copy per occurrence.
@@ -526,19 +533,27 @@ async def default_target_count(
 
 async def _pool_time_basis(
     db: AsyncSession, pool: Pool
-) -> tuple[int, int, float]:
+) -> tuple[int, int, float, float]:
     """(manufacturing slots, reaction concurrency, the pool's best
-    manufacturing skill multiplier) — the reference model's pool facts,
-    computed from the synced roster."""
+    manufacturing and reaction skill multipliers) — the reference
+    model's pool facts, computed from the synced roster."""
     levels = await active_skill_levels(db, pool.ids) if pool.ids else {}
-    multiplier = min(
-        (
-            skill_time_multiplier("manufacturing", levels.get(cid, {}))
-            for cid in pool.ids
-        ),
-        default=1.0,
+    best = {
+        activity: min(
+            (
+                skill_time_multiplier(activity, levels.get(cid, {}))
+                for cid in pool.ids
+            ),
+            default=1.0,
+        )
+        for activity in ("manufacturing", "reactions")
+    }
+    return (
+        len(pool.ids) * SLOTS_PER_CHARACTER,
+        len(pool.ids),
+        best["manufacturing"],
+        best["reactions"],
     )
-    return len(pool.ids) * SLOTS_PER_CHARACTER, len(pool.ids), multiplier
 
 
 async def _unit_costs(
@@ -709,8 +724,8 @@ async def bpo_ladder_for_target(
     chain = resolve_chain(target_type_id, count, catalog)
     chain_double = resolve_chain(target_type_id, count * 2, catalog)
     pool = await resolve_pool(db, participants)
-    pool_slots, rxn_concurrency, mfg_multiplier = await _pool_time_basis(
-        db, pool
+    pool_slots, rxn_concurrency, mfg_multiplier, rxn_multiplier = (
+        await _pool_time_basis(db, pool)
     )
     blueprint_type_ids = sorted(
         {
@@ -750,6 +765,7 @@ async def bpo_ladder_for_target(
         rxn_concurrency=rxn_concurrency,
         mfg_multiplier=mfg_multiplier,
         unit_costs=unit_costs,
+        rxn_multiplier=rxn_multiplier,
         excluded_blueprint_types=excluded,
         inventions=inventions,
         source_rungs=source_rungs,
