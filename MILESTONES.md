@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion — the pickup decisions and the first slot-math golden values recorded in the M9 section's pickup note); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices: the slot table, the eligibility layer, the asset_names companion; the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -79,7 +79,15 @@ completion — the four pickup decisions settled: serial waves v1 with
 pipelining staying open, the M6-deferred lifecycle variant as its own
 slice after 9c's wave output, the 6h window as a plan parameter, the
 slice map approved as sketched; the first slot-math golden values
-verified from dogma + live — see the M9 section's pickup note. M12 is
+verified from dogma + live — see the M9 section's pickup note. **9a is
+complete — all three slices landed** (slot table + ceilings +
+occupancy, the eligibility layer, and the asset_names companion
+closing it; M6's one loose end resolved). **Next up: 9b allocation** —
+the pure assignment engine grows in `app/assignment.py` from slice 2's
+eligibility output (efficiency weighting from synced skill
+multipliers, even-split round-robin as the throughput baseline), the
+golden anchor the Typhoon ×100 spread re-derived at live inputs
+(base 1 per pool, reaction concurrency 2, 1.368h/run). M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
@@ -87,13 +95,7 @@ prices live reads at the selected or pinned market; the active-plan
 lifecycle variant deferred as M9-adjacent). The
 M15 band soaks on the dev deployment with The Forge alone enabled —
 hub expansion is the owner's toggle call against Admin >
-Observability's headroom panel. The asset_names companion
-(container custom names, ESIClient.post) rides M9's 9a — note
-ESIClient now has a POST path (post_public, the region
-catalog's bulk name resolution), so that item's client work is a small
-authenticated variant of an existing shape, not a new one; its natural
-home is M9's job-allocation slice (per-character install lists name
-locations).
+Observability's headroom panel.
 
 **Order of operations** (refined 2026-11-22, final pre-implementation
 evaluation; **near-term order re-decided 2026-12-01** — see the re-order
@@ -2419,6 +2421,45 @@ warm, 15ms POST with redirects off) — the fetch path
 (`roster.js` + `X-Requested-With`) now returns JSON and updates the
 card in place, the native POST staying as the no-JS fallback.
 Fetch toggles measure 15–22ms after idle.
+
+**Slice 3 — the asset_names companion (built 2026-12-04 on the
+m9-slice3-asset-names branch)**: container custom names, closing 9a.
+`ESIClient.post` is `post_public`'s authenticated twin (the
+`get`/`get_public` pairing, over a shared `_post_core`: token, limiter,
+rate-limit telemetry — never-ride-limits covers POSTs — no ETag cache,
+no retry loop; callers own degradation). The pass itself,
+`_sync_asset_names` in `app/esi/assets.py`, rides both asset snapshot
+replaces (each character's own, and the corp's with the main's token)
+as a best-effort leg after the snapshot write — a failed name fetch
+keeps the previous names (the `AssetName` design; zero consumers until
+9b/9c's install lists join `Asset.location_id`/`parent_location_id` =
+container item_id, the station-container bucketing note). Candidates
+are singleton items of the container families — `RENAMABLE_GROUPS`,
+the four SDE groups (Cargo Container, Secure Cargo Container, Audit
+Log Secure Container — the 2026 SDE release folded the station
+container types into it — Freight Container), matched by group name
+through the universe mirror (the `HULL_BONUSES` pattern: a CCP group
+reshuffle is a table edit; unresolved types drop out until the
+resolver lands them). **Ships stay out of scope deliberately**: every
+held ship is a singleton candidate and unnamed ones outnumber named
+ones enough to burn the fallback budget every pass. The wholesale-404
+gotcha (PR #52): a batch containing any never-named id fails whole
+with "Invalid IDs in the request" — the pass falls back per item,
+capped at 25 requests per pass (the error-budget discipline: every 404
+counts), memoizing never-named ids in-process so steady state asks
+only about ids that answer (the trade-off: a memoized id renamed
+in-game goes stale until process restart). Names orphaned by a fresh
+snapshot are pruned regardless of fetch outcome (items no longer held
+can never join anything); names are free text persisted verbatim.
+Eight tests (`tests/test_asset_names.py`): the client POST contract,
+candidate filtering (stacked, ship, and unresolved-type items never
+asked), the fallback + memo, the cap, prune-vs-keep, and the corp
+variant. Live-validated on the dev deployment: 27 names across three
+characters spanning all four families, verbatim free text (one
+container's name is the empty string), and steady state is exactly one
+request per character per pass with zero 404s — every held singleton
+container is custom-named, so the fallback path is soak-covered by the
+tests alone. Corp side: no containers held today, so no corp rows yet.
 
 **Scope**
 

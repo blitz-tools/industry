@@ -28,6 +28,7 @@ from ..config import Settings
 from ..db import utc_now
 from ..models import (
     Asset,
+    AssetName,
     AssetSync,
     Blueprint,
     Character,
@@ -35,9 +36,10 @@ from ..models import (
     DataSync,
     IndustryJob,
     Skill,
+    UniverseGroup,
     UniverseType,
 )
-from .client import ESIClient, ESIError, ReauthorizationRequired
+from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
 from .roles import check_corp_access
 from .telemetry import elapsed_ms, monotonic_start, record_sync_run
 from .universe import UniverseResolver, corporation_name
@@ -88,6 +90,40 @@ MAX_CHAIN_DEPTH = 10
 
 OWNER_CHARACTER = "character"
 OWNER_CORPORATION = "corporation"
+
+# The container families whose items can carry custom names worth
+# syncing — M9's work locations (per-character install lists name
+# containers). Matched by group name through the universe mirror, the
+# HULL_BONUSES pattern: a CCP group reshuffle is a table edit. The SDE's
+# 2026 release folded the station container types into the Audit Log
+# Secure Container group, so these four cover everything held today.
+# Ships are renamable in-game too but stay out of scope: every held ship
+# is a singleton candidate, and unnamed ones outnumber named ones enough
+# that asking about them burns the fallback budget every pass.
+RENAMABLE_GROUPS = frozenset(
+    {
+        "Cargo Container",
+        "Secure Cargo Container",
+        "Audit Log Secure Container",
+        "Freight Container",
+    }
+)
+
+# Item ids asked about per names POST. Live candidate sets are small
+# (tens); the chunk bounds the blast radius of a wholesale 404.
+NAMES_BATCH_SIZE = 100
+# Per-item requests the wholesale-404 fallback may make per pass. Every
+# 404 counts against ESI's error limit, so the cap is the error-budget
+# discipline: an oversized fallback stops, and the residue retries next
+# pass (with the memo below shrinking it).
+MAX_NAME_ITEM_REQUESTS = 25
+# Item ids this process has learned are never named (a single-item
+# request 404s like the batch does). Memoized so steady-state passes ask
+# only about ids that answer: without it, every unnamed container would
+# cost a recurring 404 per pass. The trade-off: a memoized id renamed
+# in-game stays stale until the process restarts. Single-process, like
+# the refresh locks in client.py.
+_never_named_ids: set[int] = set()
 
 
 @dataclass
@@ -155,9 +191,7 @@ async def _sync_one_character(
                 "reauth",
                 duration_ms=elapsed_ms(monotonic_start()),
             )
-            outcomes.append(
-                SyncOutcome(character.character_id, character.name, "reauth")
-            )
+            outcomes.append(SyncOutcome(character.character_id, character.name, "reauth"))
             continue
         outcome = await fetch(db, esi, resolver, character)
         outcomes.append(outcome)
@@ -234,6 +268,14 @@ async def _sync_character_assets(
     # Universe resolution is best-effort and outside the snapshot write:
     # a failing name lookup must not lose a good snapshot.
     await _resolve_universe(db, esi, resolver, character, rows, assets)
+    # Container custom names, same best-effort contract.
+    await _sync_asset_names(
+        db,
+        esi,
+        character,
+        owner_type=OWNER_CHARACTER,
+        owner_id=character.character_id,
+    )
 
     return SyncOutcome(
         character.character_id, character.name, "synced", item_count=len(rows)
@@ -505,9 +547,7 @@ async def _sync_character_loyalty(
         # The loyalty route is /loyalty/points/ — the bare /loyalty/
         # path 404s (the live failure this fixed, 2026-11-25; the
         # tests had mocked the wrong route faithfully).
-        rows = await esi.get(
-            character, "/characters/{character_id}/loyalty/points/"
-        )
+        rows = await esi.get(character, "/characters/{character_id}/loyalty/points/")
         balances.extend(rows if isinstance(rows, list) else [])
         values = [
             {
@@ -653,11 +693,7 @@ def _parent_location_id(
     location_type = item["location_type"]
     seen: set[int] = set()
     depth = 0
-    while (
-        location_type == "item"
-        and depth < MAX_CHAIN_DEPTH
-        and location_id not in seen
-    ):
+    while location_type == "item" and depth < MAX_CHAIN_DEPTH and location_id not in seen:
         seen.add(location_id)
         parent = locations.get(location_id)
         if parent is None:
@@ -705,8 +741,7 @@ async def _resolve_universe(
     wanted |= {
         (row["parent_location_id"], "structure")
         for row in assets
-        if row["owner_type"] == OWNER_CORPORATION
-        and row["location_flag"] in OFFICE_FLAGS
+        if row["owner_type"] == OWNER_CORPORATION and row["location_flag"] in OFFICE_FLAGS
     }
     if not type_ids and not wanted and not dangling:
         return
@@ -736,12 +771,140 @@ async def _resolve_universe(
     # contents on the assets AND blueprints pages.
     if dangling:
         infos.update(
-            await resolver.resolve_location_ids(
-                dangling, characters=all_characters
-            )
+            await resolver.resolve_location_ids(dangling, characters=all_characters)
         )
     system_ids = {info.system_id for info in infos.values() if info.system_id}
     await resolver.ensure_systems(system_ids)
+
+
+async def _sync_asset_names(
+    db: AsyncSession,
+    esi: ESIClient,
+    holder: Character,
+    *,
+    owner_type: str,
+    owner_id: int,
+) -> None:
+    """Best-effort custom-name pass after the asset snapshot replace
+    (never inside it: a failed name fetch keeps the previous names —
+    the AssetName design). `holder` is the character whose token makes
+    the call — the synced character, or the main standing in for the
+    corporation. Never raises; every failure degrades to next pass.
+
+    The gotcha this pass is built around (PR #52 investigation): a
+    batch containing ANY never-named id 404s wholesale ("Invalid IDs in
+    the request"), so candidates are filtered to the container families
+    and the batch falls back per item, capped, memoizing what it
+    learns."""
+    # Prune names the fresh snapshot orphaned (items no longer held can
+    # never join anything); runs regardless of the fetch's outcome, since
+    # staleness is a fact of the snapshot that already succeeded.
+    await db.execute(
+        delete(AssetName).where(
+            AssetName.owner_type == owner_type,
+            AssetName.owner_id == owner_id,
+            AssetName.item_id.not_in(
+                select(Asset.item_id).where(
+                    Asset.owner_type == owner_type,
+                    Asset.owner_id == owner_id,
+                )
+            ),
+        )
+    )
+    await db.commit()
+
+    # Candidates: singleton items of the container families. Unresolved
+    # types drop out of the join — the next pass catches them once the
+    # resolver lands the type.
+    candidates = sorted(
+        set(
+            (
+                await db.execute(
+                    select(Asset.item_id)
+                    .join(UniverseType, UniverseType.type_id == Asset.type_id)
+                    .join(UniverseGroup, UniverseGroup.group_id == UniverseType.group_id)
+                    .where(
+                        Asset.owner_type == owner_type,
+                        Asset.owner_id == owner_id,
+                        Asset.is_singleton,
+                        UniverseGroup.name.in_(RENAMABLE_GROUPS),
+                        Asset.item_id.not_in(_never_named_ids),
+                    )
+                )
+            ).scalars()
+        )
+    )
+    if not candidates:
+        return
+
+    path = (
+        "/characters/{character_id}/assets/names/"
+        if owner_type == OWNER_CHARACTER
+        else f"/corporations/{owner_id}/assets/names/"
+    )
+    names: dict[int, str] = {}
+    fallback_budget = MAX_NAME_ITEM_REQUESTS
+    capped = False
+    try:
+        for start in range(0, len(candidates), NAMES_BATCH_SIZE):
+            if capped:
+                break
+            chunk = candidates[start : start + NAMES_BATCH_SIZE]
+            try:
+                rows = await esi.post(holder, path, json_body=chunk)
+                names.update(
+                    {row["item_id"]: row["name"] for row in rows if "item_id" in row}
+                )
+                continue
+            except ESIStatusError as exc:
+                if exc.status_code != 404:
+                    raise  # not the wholesale-unnamed case; keep previous names
+            # Wholesale 404: some id in the chunk is never named. Ask
+            # per item while the budget lasts; 404s memoize as never
+            # named so they stop costing budget on later passes.
+            for item_id in chunk:
+                if fallback_budget <= 0:
+                    capped = True
+                    logger.info(
+                        "asset name fallback cap hit for %s %s; unresolved "
+                        "ids retry next pass",
+                        owner_type,
+                        owner_id,
+                    )
+                    break
+                fallback_budget -= 1
+                try:
+                    rows = await esi.post(holder, path, json_body=[item_id])
+                    names.update(
+                        {row["item_id"]: row["name"] for row in rows if "item_id" in row}
+                    )
+                except ESIStatusError as exc:
+                    if exc.status_code != 404:
+                        raise
+                    _never_named_ids.add(item_id)
+    except (ESIError, ReauthorizationRequired) as exc:
+        # Best-effort: keep whatever resolved and every previous name.
+        # No rollback — the prune committed before the fetch and the
+        # client's telemetry commits its own writes, so the session
+        # holds nothing pending (and a rollback would expire the
+        # caller's ORM objects).
+        logger.info("asset name pass failed for %s %s: %s", owner_type, owner_id, exc)
+        return
+
+    for item_id, name in names.items():
+        row = await db.get(AssetName, (owner_type, owner_id, item_id))
+        if row is None:
+            db.add(
+                AssetName(
+                    owner_type=owner_type,
+                    owner_id=owner_id,
+                    item_id=item_id,
+                    name=name,
+                )
+            )
+        else:
+            row.name = name
+    await db.commit()
 
 
 async def _record_sync(
@@ -808,9 +971,9 @@ async def _sync_corporation_locked(
         # Roster renders and the corp overview persist membership; resolve
         # here too so the background tick converges without a page visit.
         try:
-            corp_id = (
-                await esi.get_public(f"/characters/{main.character_id}/")
-            ).get("corporation_id")
+            corp_id = (await esi.get_public(f"/characters/{main.character_id}/")).get(
+                "corporation_id"
+            )
         except ESIError:
             corp_id = None
         if corp_id is None:
@@ -932,6 +1095,15 @@ async def _sync_corp_assets(
 
     # Universe resolution is best-effort and outside the snapshot write.
     await _resolve_universe(db, esi, resolver, main, rows, assets)
+    # Container custom names ride the corp snapshot with the main's
+    # token, same best-effort contract.
+    await _sync_asset_names(
+        db,
+        esi,
+        main,
+        owner_type=OWNER_CORPORATION,
+        owner_id=corp_id,
+    )
 
     return SyncOutcome(corp_id, label, "synced", item_count=len(rows))
 
