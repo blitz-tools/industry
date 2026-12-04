@@ -11,7 +11,9 @@ the limiter pauses before requests when ESI says we should slow down.
 caching, keyed under a shared public owner; `get_paginated` walks every
 page of a list endpoint via the X-Pages header (persisted through the
 cache, so fresh-window hits can still iterate), and
-`get_public_paginated` is its unauthenticated twin.
+`get_public_paginated` is its unauthenticated twin. `post` and
+`post_public` are the authenticated/unauthenticated POST pair (name
+resolution) — no ETag cache, but the limiter and telemetry still ride.
 """
 
 import asyncio
@@ -149,21 +151,53 @@ class ESIClient:
         limiter and the rate-limit telemetry still ride along — the
         never-ride-limits standing requirement applies to every request
         shape. Non-2xx raises ESIError; callers degrade."""
+        return await self._post_core(
+            path, json_body, owner_id=PUBLIC_OWNER_ID, character=None
+        )
+
+    async def post(
+        self,
+        character: Character,
+        path: str,
+        *,
+        json_body: Any,
+    ) -> Any:
+        """POST an authenticated ESI endpoint (asset name resolution) —
+        post_public's authenticated twin, the way `get` pairs with
+        `get_public`. `path` may contain "{character_id}", formatted with
+        the character's ID. Same single-attempt, no-cache, limiter +
+        telemetry contract; non-2xx raises ESIError and callers degrade."""
+        path = path.format(character_id=character.character_id)
+        return await self._post_core(
+            path, json_body, owner_id=character.character_id, character=character
+        )
+
+    async def _post_core(
+        self,
+        path: str,
+        json_body: Any,
+        *,
+        owner_id: int,
+        character: Character | None,
+    ) -> Any:
+        """Shared POST machinery: token when authenticated, limiter,
+        rate-limit telemetry. No ETag cache (POSTs aren't cacheable) and
+        no retry loop (callers own degradation — see the names pass)."""
+        token = await self.ensure_access_token(character) if character else None
         url = f"{self._settings.esi_base_url}{path}"
         await self._limiter.wait_if_paused(self._route_groups.get(path))
+        headers = {"User-Agent": self._settings.esi_user_agent}
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
         try:
-            response = await self._http.post(
-                url,
-                json=json_body,
-                headers={"User-Agent": self._settings.esi_user_agent},
-            )
+            response = await self._http.post(url, json=json_body, headers=headers)
         except httpx.HTTPError as exc:
             raise ESIError(f"ESI unreachable for {path}: {exc}") from exc
         self._limiter.observe(response)
         group = response.headers.get("X-Ratelimit-Group")
         if group is not None:
             self._route_groups[path] = group
-        await record_rate_limit(self._db, response, path=path, owner_id=PUBLIC_OWNER_ID)
+        await record_rate_limit(self._db, response, path=path, owner_id=owner_id)
         if response.status_code >= 400:
             raise ESIStatusError(
                 response.status_code,
