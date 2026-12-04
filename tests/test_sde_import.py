@@ -35,6 +35,17 @@ DUMP_ROWS = {
         (998, 8, 11433, 1),
     ],
     "industryActivityProbabilities": [(998, 8, 644, 0.34)],
+    # The map tables (M9's remote-range math): Amamake-ish systems with
+    # one gate between them and an island.
+    "mapSolarSystems": [
+        (30000001, "Facility"),
+        (30000002, "One Jump"),
+        (30000004, "Island"),
+    ],
+    "mapSolarSystemJumps": [
+        (10000001, 20000001, 30000001, 30000002, 20000001, 10000001),
+        (10000001, 20000001, 30000002, 30000001, 20000001, 10000001),
+    ],
 }
 
 SOURCE_COLUMNS = {
@@ -52,6 +63,10 @@ SOURCE_COLUMNS = {
     "industryActivitySkills": ["typeID", "activityID", "skillID", "level"],
     "industryActivityProbabilities": ["typeID", "activityID", "productTypeID",
                                       "probability"],
+    "mapSolarSystems": ["solarSystemID", "solarSystemName"],
+    "mapSolarSystemJumps": ["fromRegionID", "fromConstellationID",
+                             "fromSolarSystemID", "toSolarSystemID",
+                             "toConstellationID", "toRegionID"],
 }
 
 

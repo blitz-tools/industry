@@ -806,6 +806,11 @@ async def test_manual_sync_forces_and_preserves_filters(client, db_session):
         }],
         headers={"X-Pages": "1"},
     )
+    # The char-location kind rides the per-character pass (M9); the
+    # default test grant carries the location scope.
+    respx.get("https://esi.test/latest/characters/1234/location/").respond(
+        json={"solar_system_id": SYSTEM_JITA}
+    )
 
     response = await client.post(
         "/assets/sync",

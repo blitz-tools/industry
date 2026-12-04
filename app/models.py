@@ -46,6 +46,15 @@ class Character(Base, TimestampMixin):
     # corporation the Corporation section targets. The main's tokens
     # authorize the corp-scoped ESI calls.
     is_main: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # M9's assignment-eligibility inputs: the roster's opt-out flag
+    # (default on — today every rostered character is offered) and the
+    # location sync's persisted current system (None until the
+    # char-location kind first syncs; the remote-range check flags
+    # unknown rather than assuming).
+    available_for_assignment: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True
+    )
+    current_system_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class EsiCache(Base, TimestampMixin):

@@ -29,6 +29,7 @@ BLUEPRINTS_URL = "https://esi.test/latest/characters/1234/blueprints/"
 SKILLS_URL = "https://esi.test/latest/characters/1234/skills/"
 LOYALTY_URL = "https://esi.test/latest/characters/1234/loyalty/points/"
 JOBS_URL = "https://esi.test/latest/characters/1234/industry/jobs/"
+LOCATION_URL = "https://esi.test/latest/characters/1234/location/"
 
 ALPHA = 1234
 STATION = 6001
@@ -44,6 +45,7 @@ FULL_GRANT = (
     "publicData esi-assets.read_assets.v1 esi-characters.read_blueprints.v1 "
     "esi-skills.read_skills.v1 esi-characters.read_loyalty.v1 "
     "esi-industry.read_character_jobs.v1 "
+    "esi-location.read_location.v1 "
     "esi-universe.read_structures.v1"
 )
 
@@ -196,6 +198,9 @@ def _mock_character_endpoints():
     respx.get(SKILLS_URL).respond(json=_skills_payload())
     respx.get(LOYALTY_URL).respond(json=_loyalty_payload())
     respx.get(JOBS_URL).respond(json=_jobs_payload(), headers={"X-Pages": "1"})
+    # The location kind's scalar read (M9): Amamake, matching the
+    # structure-located blueprint's system.
+    respx.get(LOCATION_URL).respond(json={"solar_system_id": 30002537})
     # The loyalty kind's best-effort name pass reads the corporations.
     respx.get(f"https://esi.test/latest/corporations/{LP_CORP}/").respond(
         json={"name": "Test Liberation Force"}
@@ -243,12 +248,17 @@ async def test_sync_character_data(app, db_session):
     )
 
     assert [outcome.status for outcome in outcomes] == [
-        "synced", "synced", "synced", "synced", "synced",
+        "synced", "synced", "synced", "synced", "synced", "synced",
     ]
     assert outcomes[1].item_count == 3
     assert outcomes[2].item_count == 2
     assert outcomes[3].item_count == 2
     assert outcomes[4].item_count == 2
+    assert outcomes[5].item_count == 1
+
+    # The location kind persists the scalar on the character row.
+    character = await db_session.get(Character, ALPHA)
+    assert character.current_system_id == 30002537
 
     blueprints = {
         row.item_id: row
@@ -310,7 +320,13 @@ async def test_sync_character_data(app, db_session):
     corp = await db_session.get(UniverseCorporation, LP_CORP)
     assert corp is not None and corp.name == "Test Liberation Force"
 
-    for kind in ("char-blueprints", "char-skills", "char-loyalty", "char-jobs"):
+    for kind in (
+        "char-blueprints",
+        "char-skills",
+        "char-loyalty",
+        "char-jobs",
+        "char-location",
+    ):
         sync = await db_session.get(DataSync, (kind, "character", ALPHA))
         assert sync.status == "ok"
 
@@ -332,15 +348,16 @@ async def test_sync_character_missing_scope(app, db_session):
         db_session, esi, [character], resolver=resolver
     )
 
-    # Assets sync (empty); the four data kinds trip their own scope gates
+    # Assets sync (empty); the five data kinds trip their own scope gates
     # without touching their endpoints.
     assert [outcome.status for outcome in outcomes] == [
-        "synced", "no-scope", "no-scope", "no-scope", "no-scope",
+        "synced", "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
     ]
     assert respx.get(BLUEPRINTS_URL).call_count == 0
     assert respx.get(SKILLS_URL).call_count == 0
     assert respx.get(LOYALTY_URL).call_count == 0
     assert respx.get(JOBS_URL).call_count == 0
+    assert respx.get(LOCATION_URL).call_count == 0
     sync = await db_session.get(DataSync, ("char-blueprints", "character", ALPHA))
     assert sync.status == "no-scope"
     assert "read_blueprints" in sync.detail
@@ -368,7 +385,7 @@ async def test_reauth_short_circuits_remaining_kinds(app, db_session):
     )
 
     assert [outcome.status for outcome in outcomes] == [
-        "reauth", "reauth", "reauth", "reauth", "reauth",
+        "reauth", "reauth", "reauth", "reauth", "reauth", "reauth",
     ]
     # The assets fetch fails the refresh before any data endpoint is
     # touched; the short-circuit keeps the other kinds from re-attempting
@@ -377,7 +394,14 @@ async def test_reauth_short_circuits_remaining_kinds(app, db_session):
     assert respx.get(SKILLS_URL).call_count == 0
     assert respx.get(LOYALTY_URL).call_count == 0
     assert respx.get(JOBS_URL).call_count == 0
-    for kind in ("char-blueprints", "char-skills", "char-loyalty", "char-jobs"):
+    assert respx.get(LOCATION_URL).call_count == 0
+    for kind in (
+        "char-blueprints",
+        "char-skills",
+        "char-loyalty",
+        "char-jobs",
+        "char-location",
+    ):
         sync = await db_session.get(DataSync, (kind, "character", ALPHA))
         assert sync.status == "reauth"
 

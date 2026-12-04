@@ -113,7 +113,96 @@ async def test_set_main_unknown_character(client):
     await _login(client)
     response = await _set_main(client, 999999)
     assert response.status_code == 303
+
+
+# --- Available-for-assignment (M9's roster opt-out) --------------------------
+
+
+async def _toggle_assignment(client, character_id: int):
+    return await client.post(
+        f"/characters/{character_id}/assignment", follow_redirects=False
+    )
+
+
+@respx.mock
+async def test_toggle_assignment_round_trip(client, db_session):
+    """The flag defaults on (today every rostered character is offered);
+    the toggle is the opt-out and its inverse. Column tuples, not ORM
+    objects — the app's session changes the flag (the set-main rule)."""
+    await _login(client)
+
+    async def _flag() -> bool:
+        (flag,) = (
+            await db_session.execute(
+                select(Character.available_for_assignment).where(
+                    Character.character_id == ALPHA
+                )
+            )
+        ).one()
+        return flag
+
+    assert await _flag() is True
+
+    response = await _toggle_assignment(client, ALPHA)
+    assert response.status_code == 303
     assert response.headers["location"] == "/characters"
+    assert await _flag() is False
+
+    response = await _toggle_assignment(client, ALPHA)
+    assert response.status_code == 303
+    assert await _flag() is True
+
+
+@respx.mock
+async def test_toggle_assignment_requires_auth(client, db_session):
+    await _seed_bravo(db_session)
+
+    response = await client.post(
+        "/characters/5678/assignment", follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+    (flag,) = (
+        await db_session.execute(
+            select(Character.available_for_assignment).where(
+                Character.character_id == BRAVO
+            )
+        )
+    ).one()
+    assert flag is True
+
+
+@respx.mock
+async def test_toggle_assignment_fetch_returns_json(client, db_session):
+    """The in-place path (roster.js): X-Requested-With gets JSON with the
+    new state, no redirect — the roster never re-renders on a toggle."""
+    await _login(client)
+
+    response = await client.post(
+        "/characters/1234/assignment",
+        headers={"X-Requested-With": "fetch"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 200
+    assert response.json() == {"character_id": 1234, "available": False}
+
+    response = await client.post(
+        "/characters/1234/assignment",
+        headers={"X-Requested-With": "fetch"},
+        follow_redirects=False,
+    )
+    assert response.json() == {"character_id": 1234, "available": True}
+
+
+@respx.mock
+async def test_toggle_assignment_fetch_unknown_character(client):
+    await _login(client)
+    response = await client.post(
+        "/characters/999999/assignment",
+        headers={"X-Requested-With": "fetch"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 404
 
 
 @respx.mock

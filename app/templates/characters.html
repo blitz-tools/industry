@@ -29,6 +29,7 @@
           <span class="meta-item"><span class="meta-label">Location:</span> <span class="meta-value">{{ card.location_name or '—' }}</span></span>
           <span class="meta-item"><span class="meta-label">Training:</span> <span class="meta-value">{{ card.training or '—' }}</span></span>
           <span class="meta-item"><span class="meta-label">Plan-eligible:</span> <span class="meta-value">{% if card.plan_view %}holds the skill gates for {{ card.plan_view.holds }} of {{ card.plan_view.total }} active-plan node{{ 's' if card.plan_view.total != 1 }}{% elif card.active_plans %}— not in an active plan's pool{% else %}— no active plans{% endif %}</span></span>
+          <span class="meta-item"><span class="meta-label">Assignment:</span> <span class="meta-value" data-assignment>{{ 'available' if card.character.available_for_assignment else 'excluded' }}</span></span>
         </div>
         {% if card.plan_view %}
         <div class="card-plans">
@@ -67,6 +68,21 @@
             </button>
           </form>
           {% endif %}
+          <form method="post" action="/characters/{{ card.character.character_id }}/assignment">
+            <button class="icon-button assignment-toggle" type="submit"
+                    data-available="{{ '1' if card.character.available_for_assignment else '0' }}"
+                    title="{{ 'Exclude from plan assignment' if card.character.available_for_assignment else 'Make available for plan assignment' }}"
+                    aria-label="{{ 'Exclude from plan assignment' if card.character.available_for_assignment else 'Make available for plan assignment' }}">
+              <svg class="icon-exclude" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M3.9 12.1l8.2-8.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+              </svg>
+              <svg class="icon-include" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                <path d="M5.2 8.2l1.9 1.9 3.7-4.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+          </form>
           <form method="post" action="/characters/{{ card.character.character_id }}/forget">
             <button class="icon-button danger" type="submit" title="Forget" aria-label="Forget character">
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
