@@ -26,8 +26,9 @@ even-split round-robin, one dealing order through the chain so
 remainders spread) and `efficiency` (weight = 1 ÷ skill time
 multiplier per node, jobs apportioned by largest remainder, sized
 jobs chunk-taken in weight order). Suggestions are user-editable
-before export (slice 2's surface); times are 9c's (the reaction
-multiplier correction rides its golden re-derivation).
+before export (slice 2's surface); reaction weights read the corrected
+Reactions multiplier since the 2026-12-04 pin (uniform on the live
+roster — every pool member holds Reactions 5).
 """
 
 import math
@@ -241,7 +242,8 @@ async def assignment_eligibility(
 # SDE activity id → the planner's activity key (the skill-multiplier
 # domain; every ramActivities id covered, mirroring
 # ACTIVITY_SLOT_POOLS). Unmapped keys read multiplier 1.0 — no skill
-# reduces them in the M4 table.
+# reduces them in the M4 table (reactions map to the Reactions skill,
+# corrected 2026-12-04).
 ACTIVITY_TIME_KEYS: dict[int, str] = {
     1: "manufacturing",
     2: "research",

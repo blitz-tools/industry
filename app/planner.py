@@ -17,7 +17,11 @@ pattern — a CCP balance pass is a table edit, never a code change):
   Advanced Industry (3388) carries attribute 1961
   (advancedIndustrySkillIndustryJobTimeBonus) −3%/level on ALL industry
   job times — its dogma effects name manufacturing, copying, invention,
-  and TE/ME research; reactions are absent (no skill reduces them).
+  and TE/ME research. Reactions (45746) carries attribute 2660
+  (reactionTimeBonus) −4%/level, reactions only — the M4 pin "reactions
+  are absent (no skill reduces them)" corrected 2026-12-04 by the live
+  close: 3.0h × 0.80 (Reactions 5) × 0.75 (Tatara) × 0.76 (T2 reactor
+  rig, lowsec) = 1.368h/run matching the clean 1-run live jobs.
   Bonuses stack multiplicatively: Industry 5 + Advanced Industry 5 =
   0.80 × 0.85 = 0.68 (the reference model's max-skills scenario, now
   confirmed rather than assumed). The deliberate M4 pick: ACTIVE skill
@@ -81,13 +85,14 @@ from .models import BuildPlanNode, Character
 
 SKILL_INDUSTRY = 3380
 SKILL_ADVANCED_INDUSTRY = 3388
+SKILL_REACTIONS = 45746
 
 ACTIVITY_SKILL_MAPPING: dict[str, dict[int, float]] = {
     # per-level fractional reductions; see module docstring for provenance.
     "manufacturing": {SKILL_INDUSTRY: 0.04, SKILL_ADVANCED_INDUSTRY: 0.03},
     "copying": {SKILL_ADVANCED_INDUSTRY: 0.03},
     "invention": {SKILL_ADVANCED_INDUSTRY: 0.03},
-    "reactions": {},
+    "reactions": {SKILL_REACTIONS: 0.04},
 }
 
 # SDE activity id → registry activity key (the catalog speaks SDE).
@@ -433,6 +438,12 @@ class NodeCalculation:
     coverage: float | None  # on_hand ÷ qty, uncapped
     has_buildable_inputs: bool  # any demand is itself a chain node
     inputs_ready: bool  # every terminator demand covered by pool stock
+    # One run at the facility, un-skilled — the wave scheduler's
+    # per-character duration basis (each assignee's multiplier applies
+    # at their own jobs). Default 0: the export's snapshot rebuild
+    # carries no time basis (the persisted scheduler re-derives from
+    # the SDE mirror and the pinned facility facts).
+    per_run_seconds: int = 0
 
 
 @dataclass
@@ -1351,6 +1362,21 @@ async def chain_plan(
             if header.duration_seconds
             else 0
         )
+        # One run at the facility, no skill multiplier — the wave
+        # scheduler's per-character duration basis (each assignee's
+        # multiplier applies at their own jobs).
+        per_run = (
+            job_time_seconds(
+                header.duration_seconds,
+                1,
+                te_percent=te_percent.get(node.type_id, 0),
+                structure_type=structure_type,
+                activity_key=activity_key,
+                rig_te_percent=rig_te,
+            )
+            if header.duration_seconds
+            else 0
+        )
         node.calc = NodeCalculation(
             me=me_percent.get(node.type_id, 0),
             te=te_percent.get(node.type_id, 0),
@@ -1360,6 +1386,7 @@ async def chain_plan(
             materials=materials,
             base_quantities=base_quantities,
             job_seconds=per_job,
+            per_run_seconds=per_run,
             total_seconds=per_job * node.jobs,
             install=install_cost(
                 base_quantities,

@@ -13,16 +13,23 @@ horizon tables, and BPO recommendations. Run inside the dev container:
 Everything here is computed, never assumed globally:
 
 - Skill multipliers are PER CHARACTER, read from the synced `skills` table
-  (see MFG_SKILL_MAPPING for the unverified dogma mapping this plumbing
-  awaits). The proof-outs used the max-skills scenario (0.68) — a scenario,
-  not a constant: the live roster already diverges (theblitzrage holds
-  Advanced Industry 1 -> 0.776 where Octavia holds 5 -> 0.68), so a real
-  model must weight per assignment, which is M9's efficiency input.
+  (the dogma mapping is verified — see MFG_SKILL_MAPPING /
+  RXN_SKILL_MAPPING). The proof-outs used the max-skills scenario (0.68
+  manufacturing / 0.80 reactions) — a scenario, not a constant: the live
+  roster already diverges (theblitzrage holds Advanced Industry 1 ->
+  0.776 where Octavia holds 5 -> 0.68), so a real model must weight per
+  assignment, which is M9's efficiency input.
 - Times are per blueprint, from `industryActivity` (manufacturing 1,
-  copying 5, reactions 11).
-- Slot pools, reaction concurrency (1 BPO per formula per character), and
-  copy concurrency (1 job per BPO) come from the roster and the blueprint
-  job-lock — never from slots alone.
+  copying 5, reactions 11). Reaction times carry the live-closed
+  facility factors (Tatara hull × T2 reactor rig, lowsec — the 1.368h/run
+  close; see RXN_FACILITY_*); manufacturing stays skills-only, the
+  flagged-open rig-tier decomposition riding until a controlled live
+  install pins it. Copy times stay unadjusted (the 9d question).
+- Slot pools read the live per-character ceilings (SLOT_POOL_SKILLS,
+  mirroring the app's SLOT_POOLS); reaction concurrency is the
+  blueprints HELD per formula (the synced table — the corp holds 2 of
+  each Typhoon-phase formula, 1 Oxy-Organic Solvents, never
+  1-per-character); copy concurrency is 1 job per BPO.
 
 Strategies for the horizon table: "copy" (pure copy), "hybrid" (copy the
 longest queue until inputs arrive, then build direct — applies when skilled
@@ -43,11 +50,31 @@ SLOTS_PER_CHAR = 10  # max skills; separate pools per activity
 DEFAULT_CORP = 98830898
 BASE_N = 100  # quantity for rate derivation and the default report
 
-# UNVERIFIED dogma mapping (M4's data-table task): skill id -> manufacturing
-# time reduction per level, multiplicative. Whether copying/reactions are
-# skill-reducible is also unverified; the model leaves them unadjusted.
+# Skill→time, dogma-verified (live ESI 2026-11-23; the reaction entry
+# pinned 2026-12-04 by the live close below). Industry 3380 attribute
+# 440 −4%/level (manufacturing only); Advanced Industry 3388 attribute
+# 1961 −3%/level (every industry job time); Reactions 45746 attribute
+# 2660 −4%/level (reactions only).
 MFG_SKILL_MAPPING = {3380: 0.04, 3388: 0.03}  # Industry, Advanced Industry
+RXN_SKILL_MAPPING = {45746: 0.04}  # Reactions
 MAX_SKILL_MULT = 0.68  # Industry 5 x Advanced Industry 5 (doc scenario)
+MAX_RXN_MULT = 0.80  # Reactions 5 — the live roster's uniform level
+
+# The live-closed reaction facility: Amamake's Police Refinery (a
+# Tatara, hull reaction time ×0.75) with a T2 reactor TE rig in lowsec
+# (×0.76). Together with Reactions 5 the clean 1-run live jobs close
+# exactly: 3.0h × 0.80 × 0.75 × 0.76 = 1.368h/run.
+RXN_FACILITY_HULL = 0.75  # Tatara reaction time
+RXN_FACILITY_RIG = 0.76  # T2 reactor TE rig, lowsec
+
+# The app's SLOT_POOLS (app/industry.py, dogma-verified 2026-12-03):
+# slot-bonus skill pairs per pool, base 1. Ceilings are computed from
+# the synced skills — never assumed.
+SLOT_POOL_SKILLS = {
+    "manufacturing": (3387, 24625),  # Mass Production, Advanced
+    "research": (3406, 24624),  # Laboratory Operation, Advanced
+    "reaction": (45748, 45749),  # Mass Reactions, Advanced
+}
 
 
 def bp_time(db, bp_type_id, activity):
@@ -91,6 +118,56 @@ def skill_mult(db, character_id):
     return mult
 
 
+def reaction_mult(db, character_id):
+    """Reaction time multiplier for one character (Reactions skill only,
+    dogma 2660 — the 2026-12-04 correction)."""
+    mult = 1.0
+    for skill_id, per_level in RXN_SKILL_MAPPING.items():
+        row = db.execute(
+            "SELECT active_skill_level FROM skills"
+            " WHERE owner_type='character' AND owner_id=? AND skill_id=?",
+            (character_id, skill_id),
+        ).fetchone()
+        mult *= 1.0 - per_level * (row[0] if row else 0)
+    return mult
+
+
+def slot_ceiling(db, character_id, pool):
+    """One character's slot ceiling for a pool: base 1 plus one slot
+    per granting level (app/industry.py's slot_ceilings, mirrored)."""
+    total = 1
+    for skill_id in SLOT_POOL_SKILLS[pool]:
+        row = db.execute(
+            "SELECT active_skill_level FROM skills"
+            " WHERE owner_type='character' AND owner_id=? AND skill_id=?",
+            (character_id, skill_id),
+        ).fetchone()
+        total += row[0] if row else 0
+    return total
+
+
+def bpo_counts(db, corp_id, character_ids):
+    """Blueprints held per type — the corporation's plus the
+    participants' holdings; every row is one concurrent job (the
+    blueprint job-lock, read from the synced table — never assumed
+    per-character)."""
+    owners = [("corporation", corp_id)] + [
+        ("character", cid) for cid in character_ids
+    ]
+    marks = " OR ".join(
+        "(owner_type=? AND owner_id=?)" for _ in owners
+    )
+    params = [value for owner in owners for value in owner]
+    return {
+        row[0]: row[1]
+        for row in db.execute(
+            "SELECT type_id, COUNT(*) FROM blueprints"
+            f" WHERE runs=-1 AND ({marks}) GROUP BY type_id",
+            params,
+        )
+    }
+
+
 def even_split(total, jobs):
     """[(run_count, n_jobs)] — synchronized end times within one run."""
     base, extra = divmod(total, jobs)
@@ -124,11 +201,13 @@ def expand(db, type_id, quantity):
     return phases
 
 
-def model(db, type_id, quantity, n_chars, mfg_mult):
-    """Per-phase job plan. mfg_mult is per-character in reality; a scalar
-    models the shared-levels scenario (M9 computes it per assignment)."""
-    pool = n_chars * SLOTS_PER_CHAR
-    rxn_concurrency = n_chars  # 1 reaction BPO per formula per character
+def model(db, type_id, quantity, chars, mfg_mult, rxn_mult, bpos):
+    """Per-phase job plan at live inputs. The multipliers are
+    per-character in reality; scalars model the shared-levels scenario
+    (M9's scheduler computes them per assignment). `bpos` is the
+    blueprints-held map (the job-lock basis); `chars` is the roster
+    (character_id, name) rows, whose live slot ceilings size the pool."""
+    pool = sum(slot_ceiling(db, cid, "manufacturing") for cid, _ in chars)
     levels = expand(db, type_id, quantity)
     # Phase numbers count up in build order (decided 2026-11-18): the
     # raw-only level expand() skips is phase 0, so the deepest buildable
@@ -142,16 +221,27 @@ def model(db, type_id, quantity, n_chars, mfg_mult):
             is_rxn = act == 11
             t_copy = bp_time(db, bp, 5)
             if is_rxn:
-                t_run = bp_time(db, bp, 11)
-                jobs = min(rxn_concurrency, runs)  # blueprint job-lock
+                # The live-closed reaction model: skill × Tatara hull ×
+                # T2 rig (3.0h → 1.368h/run at Reactions 5), and the
+                # blueprint job-lock at the HELD count — the corp holds
+                # 2 of each Typhoon-phase formula, 1 Oxy-Organic
+                # Solvents (never 1-per-character).
+                t_run = (
+                    bp_time(db, bp, 11)
+                    * rxn_mult
+                    * RXN_FACILITY_HULL
+                    * RXN_FACILITY_RIG
+                )
+                jobs = min(bpos.get(bp, 0), runs)
             else:
                 t_run = bp_time(db, bp, 1) * mfg_mult
                 k = min(max_runs(db, bp), max(1, math.ceil(runs / pool)))
                 jobs = math.ceil(runs / k)
             items.append(
                 dict(
-                    type_id=t, name=type_name(db, t), qty=qty, runs=runs,
-                    is_rxn=is_rxn, jobs=jobs, sizes=even_split(runs, jobs),
+                    type_id=t, bp=bp, name=type_name(db, t), qty=qty,
+                    runs=runs, is_rxn=is_rxn, jobs=jobs,
+                    sizes=even_split(runs, jobs),
                     t_run=t_run, t_copy=t_copy,
                     dur=max(b for b, _ in even_split(runs, jobs)) * t_run,
                     copy_h=None if is_rxn else runs * t_copy,
@@ -161,7 +251,7 @@ def model(db, type_id, quantity, n_chars, mfg_mult):
             dict(num=len(levels) - pnum, items=items,
                  is_rxn=bool(items) and all(i["is_rxn"] for i in items))
         )
-    return dict(phases=out, pool=pool, n_chars=n_chars)
+    return dict(phases=out, pool=pool, n_chars=len(chars))
 
 
 def schedule(m, strategy="copy"):
@@ -211,15 +301,22 @@ def schedule(m, strategy="copy"):
     return rows, prev_end, phase_ends
 
 
-def print_report(db, type_id, quantity, corp_id, mfg_mult):
+def print_report(db, type_id, quantity, corp_id, mfg_mult, rxn_mult):
     chars = char_rows(db, corp_id)
-    m = model(db, type_id, quantity, len(chars), mfg_mult)
+    bpos = bpo_counts(db, corp_id, [cid for cid, _ in chars])
+    m = model(db, type_id, quantity, chars, mfg_mult, rxn_mult, bpos)
     print(f"=== {type_name(db, type_id)} x{quantity:,} — time-balanced model ===")
-    print(f"pool: {len(chars)} characters x {SLOTS_PER_CHAR} slots;"
-          f" scenario multiplier {mfg_mult:.3f}")
-    print("per-character manufacturing multipliers (computed from skills):")
+    print(f"pool: {m['pool']} manufacturing slots (live ceilings);"
+          f" scenario multipliers mfg {mfg_mult:.3f} / rxn {rxn_mult:.3f}")
+    print("per-character multipliers (computed from skills):")
     for cid, nm in chars:
-        print(f"  {nm:20s} {skill_mult(db, cid):.3f}")
+        print(f"  {nm:20s} mfg {skill_mult(db, cid):.3f}"
+              f"  rxn {reaction_mult(db, cid):.3f}")
+    print("reaction formulas (blueprint job-lock at held counts):")
+    for item in (
+        i for phase in m["phases"] for i in phase["items"] if i["is_rxn"]
+    ):
+        print(f"  {item['name']:30s} {bpos.get(item['bp'], 0)} held")
     for phase in m["phases"]:
         kind = "REACTION" if phase["is_rxn"] else "MANUFACTURING"
         print(f'-- phase {phase["num"]} ({kind})')
@@ -249,11 +346,12 @@ def print_report(db, type_id, quantity, corp_id, mfg_mult):
     print(f"  chain end: {end:.1f} days")
 
 
-def print_timelines(db, type_id, corp_id, mfg_mult, counts):
+def print_timelines(db, type_id, corp_id, mfg_mult, rxn_mult, counts):
     chars = char_rows(db, corp_id)
+    bpos = bpo_counts(db, corp_id, [cid for cid, _ in chars])
     width = 56
     for n in counts:
-        m = model(db, type_id, n, len(chars), mfg_mult)
+        m = model(db, type_id, n, chars, mfg_mult, rxn_mult, bpos)
         rows, end, _ = schedule(m)
         print(f"=== {type_name(db, type_id)} x{n} — end {end:.1f}d"
               f" ({end / n:.2f} d/unit, pool {m['pool']} slots) ===")
@@ -266,15 +364,18 @@ def print_timelines(db, type_id, corp_id, mfg_mult, counts):
         print()
 
 
-def print_horizon(db, type_id, corp_id, mfg_mult, horizons=(7, 14, 30, 60, 90)):
+def print_horizon(
+    db, type_id, corp_id, mfg_mult, rxn_mult, horizons=(7, 14, 30, 60, 90)
+):
     """Largest target count whose chain ends within each horizon."""
     chars = char_rows(db, corp_id)
+    bpos = bpo_counts(db, corp_id, [cid for cid, _ in chars])
     print("=== target count per completion horizon ===")
     print(f"{'horizon':>9} {'pure copy':>10} {'hybrid':>8} {'2x BPO':>8}")
     strategies = ("copy", "hybrid", "2bpo")
 
     def end_for(n, strategy):
-        m = model(db, type_id, n, len(chars), mfg_mult)
+        m = model(db, type_id, n, chars, mfg_mult, rxn_mult, bpos)
         return schedule(m, strategy)[1]
 
     for days in horizons:
@@ -290,7 +391,7 @@ def print_horizon(db, type_id, corp_id, mfg_mult, horizons=(7, 14, 30, 60, 90)):
         print(f"{days:>8}d {row[0]:>10} {row[1]:>8} {row[2]:>8}")
 
 
-def print_bpo(db, type_id, quantity, corp_id, mfg_mult):
+def print_bpo(db, type_id, quantity, corp_id, mfg_mult, rxn_mult):
     """M12's blueprint asset gap analysis: per-commodity BPO recommendations.
 
     A commodity's input-ready line T_in(N) is the scheduled end of the next
@@ -299,18 +400,20 @@ def print_bpo(db, type_id, quantity, corp_id, mfg_mult):
     count solves queue(N) = T_in(N) — the largest N where one BPO suffices.
     """
     chars = char_rows(db, corp_id)
-    n_chars = len(chars)
-    m = model(db, type_id, quantity, n_chars, mfg_mult)
+    bpos = bpo_counts(db, corp_id, [cid for cid, _ in chars])
+    m = model(db, type_id, quantity, chars, mfg_mult, rxn_mult, bpos)
     pool = m["pool"]
 
     def phase_ends(n):
-        return schedule(model(db, type_id, n, n_chars, mfg_mult))[2]
+        return schedule(
+            model(db, type_id, n, chars, mfg_mult, rxn_mult, bpos)
+        )[2]
 
     ends_n, ends_2n = phase_ends(quantity), phase_ends(quantity * 2)
 
     print(f"=== BPO obtainment recommendations ({type_name(db, type_id)}"
           f" x{quantity:,}) ===")
-    print(f"pool {pool} slots, {n_chars} reaction BPOs per formula;"
+    print(f"pool {pool} slots, reaction job-locks at held BPO counts;"
           " input-ready rates fitted under the pure-copy strategy")
     print(f"{'commodity':30s} {'queue d/unit':>12} {'T_in d/unit':>11}"
           f" {'min BPOs':>9} {'1-BPO max N':>12} {'slot ceiling':>12}")
@@ -351,6 +454,7 @@ def main():
     quantity = int(args[1]) if len(args) > 1 else BASE_N
     corp_id = DEFAULT_CORP
     mfg_mult = MAX_SKILL_MULT
+    rxn_mult = MAX_RXN_MULT
     timelines = None
     do_bpo = do_horizon = False
     rest = args[2:]
@@ -368,15 +472,16 @@ def main():
             char_id = int(rest.pop(0))
             db = connect()
             mfg_mult = skill_mult(db, char_id)
+            rxn_mult = reaction_mult(db, char_id)
     db = connect()
     if timelines:
-        print_timelines(db, type_id, corp_id, mfg_mult, timelines)
+        print_timelines(db, type_id, corp_id, mfg_mult, rxn_mult, timelines)
     if do_bpo:
-        print_bpo(db, type_id, quantity, corp_id, mfg_mult)
+        print_bpo(db, type_id, quantity, corp_id, mfg_mult, rxn_mult)
     if do_horizon:
-        print_horizon(db, type_id, corp_id, mfg_mult)
+        print_horizon(db, type_id, corp_id, mfg_mult, rxn_mult)
     if not (timelines or do_bpo or do_horizon):
-        print_report(db, type_id, quantity, corp_id, mfg_mult)
+        print_report(db, type_id, quantity, corp_id, mfg_mult, rxn_mult)
 
 
 if __name__ == "__main__":

@@ -13,7 +13,10 @@ raw-material totals, and the slot-distribution shape all inform the
 resolver's and assignment engine's design.
 
 Provenance: read directly from the live SDE (Static Data Export) mirror (`sde_*` tables,
-release 2026-11-13) on 2026-11-16. Expansion rule: for each required
+release 2026-11-13) on 2026-11-16; the v2 model's time basis
+re-derived at live inputs on 2026-12-04 (dogma-verified skill
+multipliers, the synced blueprints table's held counts, live slot
+ceilings — see the v2 section). Expansion rule: for each required
 type, find its producing blueprint (manufacturing = activity 1,
 reactions = activity 11), compute runs = ⌈needed ÷ product-per-run⌉,
 multiply inputs by runs, recurse; types with no producing blueprint
@@ -438,27 +441,32 @@ slot pool; and the throughput end of the slider is exactly this —
 all slots filled, run counts whatever the split yields, no
 efficiency weighting.
 
-## Time-balanced model v2 (2026-11-17)
+## Time-balanced model v2 (2026-11-17; re-derived at live inputs 2026-12-04)
 
 Re-balances v1 for **time**: jobs sized so each phase's jobs end
 approximately together (deliverable at one login), 6-hour login
-windows, and the real BPO constraints. Assumptions: max skills
-(manufacturing ×0.68 — Industry 5 × Advanced Industry 5, **flagged
-for dogma verification**; reaction and copy times unadjusted);
-reactions cannot be copied — each character holds 1 BPO per formula,
-so a formula runs at most 3 concurrent jobs (one per character), all
-within their 10 reaction slots; copying is 1 job per BPO (science
-slots, ≈8 concurrent streams across the roster); BPC run counts
-respect `maxProductionLimit` (Typhoon 10, CTR — Core Temperature
-Regulator — 40, components/fuel blocks 200).
+windows, and the real BPO constraints. **Re-derived 2026-12-04 at
+live inputs** (the 9c corrections): manufacturing ×0.68 (Industry 5 ×
+Advanced Industry 5, dogma-confirmed); reactions ×0.80 (Reactions 5,
+dogma 2660 — the M4 "no skill reduces them" pin corrected) at the
+live-closed facility (Tatara hull ×0.75 × T2 reactor rig lowsec
+×0.76), giving **1.368h/run** on every Typhoon-phase formula (3.0h
+SDE base — matching the clean 1-run live jobs); reaction concurrency
+is the **blueprints held** (the corporation holds 2 of each formula,
+1 Oxy-Organic Solvents — never 1-per-character); the slot pool reads
+the live ceilings (30 manufacturing). Copy times stay unadjusted (the
+9d dogma question); manufacturing times stay skills-only (the
+rig-tier decomposition flagged open until a controlled live install).
+BPC run counts respect `maxProductionLimit` (Typhoon 10, CTR — Core
+Temperature Regulator — 40, components/fuel blocks 200).
 
 | Phase | Activity | Duration | Job shape |
 |---|---|---|---|
-| 1 — fuel blocks | mfg | ≈1h (1 window) | 16–30 BPCs of 2–3 runs each |
-| 2 — reactions | rxn | 627h = 105 windows = 26.2d | 3 BPO jobs per formula (209/208/208 on the 625-run formulas) |
-| 3 — reactions | rxn | 627h = 26.2d | same BPO-bound shape |
-| 4 — components | mfg | ≈90 slot-hours, 3 waves | AIPS — Auto-Integrity Preservation Seal — 30 BPCs ×≈167, LSBU — Life Support Backup Unit — 30 ×≈84, CTR 25 ×4 |
-| 5 — Typhoons | mfg | ≈17h | 25 BPCs ×4 runs |
+| 1 — fuel blocks | mfg | ≈0.5h (1 window) | 16–30 BPCs of 2–3 runs each |
+| 2 — reactions | rxn | 428h = 72 windows = 17.8d | 2 BPO jobs per formula (125+125 on the 250-run, **313+312 on the 625-run**, 88 on the single-original OOS) |
+| 3 — reactions | rxn | 428h = 17.8d | same BPO-bound shape |
+| 4 — components | mfg | ≈3.8d | AIPS — Auto-Integrity Preservation Seal — 30 BPCs ×≈167 (56.8h), LSBU — Life Support Backup Unit — 30 ×≈84 (28.6h), CTR 25 ×4 (6.0h) |
+| 5 — Typhoons | mfg | 13.6h | 25 BPCs ×4 runs |
 
 **Copy pipeline** (parallel from chain start, sequential per BPO):
 
@@ -470,10 +478,12 @@ Regulator — 40, components/fuel blocks 200).
 | Core Temperature Regulator | 25 | 25×4 | 178 | 7.4d |
 | Oxygen/Hydrogen/Helium/Nitrogen fuel blocks | 30/27/16/16 | 2–3 each | 6–18 | <1d |
 
-**Findings**: chain ≈ 88 days pure-copy; the single AIPS BPO's copy
+**Findings**: chain ≈ 87.7 days pure-copy; the single AIPS BPO's copy
 queue (5,000 runs × 24 min = 2,000h) is the critical path; the
-reaction phases (52.4d combined) finish 30 days early and wait;
-manufacturing slots run ≈5% utilized — never the constraint. The
+reaction phases (35.7d combined — the corrections partly cancel:
+faster per run, fewer concurrent jobs) finish 46.8 days early and
+wait; manufacturing slots run ≈5% utilized (3,081 slot-hours over
+2,104 pool-hours × 30 slots) — never the constraint. The
 end-together sizing needs only ≈7 logins across the whole chain.
 Pipelining (partial reaction deliveries, BPCs building as they
 arrive) is deliberately excluded to keep phases deliver-together.
@@ -494,8 +504,9 @@ t_b/run, inputs arriving at T_in (the dead zone):
    better. Break-even multiplier = t_c/t_base (0.80 for AIPS:
    Industry 5 alone lands exactly on it).
 
-AIPS at ×100: pure copy finishes day ≈86; **hybrid (copy to day 53,
-then direct) day ≈79**; pure direct day ≈124 — the trap is that
+AIPS at ×100 (live inputs): pure copy finishes day ≈83; **hybrid
+(copy to the reaction line at day 36.5, then direct) day ≈77**; pure
+direct day ≈107 — the trap is that
 direct building can't start before RCF (Reinforced Carbon Fiber) inputs exist, so the BPO
 idles. Copying's real value is monetizing BPO dead time, not slot
 parallelism. Useful BPO count = ceil(R·t_c / T_in) — beyond that,
@@ -504,76 +515,105 @@ BPOs idle.
 ## Target-count scaling & timelines
 
 All quantities are linear in N, so ratios never move: AIPS copy
-queue ÷ reaction dead zone = 1.6 at every N; slot utilization ≈5% at
-every N. There is **no slot-based ideal target count** — 100 is not
-too large for 30 slots (they idle regardless); it is too large for
-one AIPS BPO and for an 88-day deadline. The AIPS overflow is
-proportional at every N (≈0.3 days of dead wait per Typhoon —
-sub-day below N ≈ 3, the dominant chain term by N ≈ 30); there is
-no fits/doesn't-fit threshold, and target count is purely a deadline
-choice:
+queue ÷ reaction line = 2.3 at every N (the 2026-12-04 re-derivation
+widened it from 1.6 — reactions sped up, the copy queue didn't); slot
+utilization ≈5% at every N. There is **no slot-based ideal target
+count** — 100 is not too large for 30 slots (they idle regardless);
+it is too large for one AIPS BPO and for an 88-day deadline. The AIPS
+overflow is proportional at every N (≈0.45 days of dead wait per
+Typhoon — sub-day below N ≈ 2, the dominant chain term by N ≈ 20);
+there is no fits/doesn't-fit threshold, and target count is purely a
+deadline choice:
 
 | horizon | pure copy | hybrid | 2 AIPS BPOs |
 |---|---|---|---|
-| 7d | 7 | 8 | 12 |
-| 14d | 15 | 17 | 24 |
-| 30d | 34 | 37 | 52 |
-| 60d | 68 | 75 | 104 |
-| 90d | 102 | 113 | 157 |
+| 7d | 7 | 8 | 15 |
+| 14d | 15 | 18 | 30 |
+| 30d | 34 | 38 | 65 |
+| 60d | 68 | 78 | 130 |
+| 90d | 102 | 117 | 195 |
 
-Timelines (pure-copy strategy; `#` copy, `r` reaction — rows "rxn", `m`
-manufacturing — rows "mfg", `.` dead zone):
+Timelines (pure-copy strategy, verbatim model output; `#` copy, `m`
+manufacturing/reaction phase rows, `.` dead zone):
 
 ```text
-TYPHOON x10 — chain end 9.5d, dead wait 3.0d
-  AIPS copy     |##################################################  | 0.0 ->  8.3d
-  LSBU copy     |#########################                           | 0.0 ->  4.2d
-  TYPHOON copy  |##########                                        | 0.0 ->  1.7d
-  phase 2 rxn   |rrrrrrrrrrrrrrrr                                   | 0.1 ->  2.7d
-  phase 3 rxn   |                rrrrrrrrrrrrrrrr                   | 2.7 ->  5.3d
-  BUILDS WAIT   |                                ..................  | 5.3 ->  8.3d
-  phase 4 mfg   |                                                  m| 8.3 ->  8.9d
-  phase 5 mfg   |                                                   | 8.9 ->  9.5d
+Typhoon x10 — end 8.9d (0.89 d/unit, pool 30 slots)
+  dead zone before phase 1               |.                                                       |    0.0 ->    0.1d
+  phase 1 mfg                            |m                                                       |    0.1 ->    0.1d
+  copy Nitrogen Fuel Block               |#                                                       |    0.0 ->    0.0d
+  copy Hydrogen Fuel Block               |#                                                       |    0.0 ->    0.1d
+  copy Helium Fuel Block                 |#                                                       |    0.0 ->    0.0d
+  copy Oxygen Fuel Block                 |#                                                       |    0.0 ->    0.1d
+  phase 2 rxn                            |mmmmmmmmmmmm                                            |    0.1 ->    1.9d
+  phase 3 rxn                            |mmmmmmmmmmm                                             |    1.9 ->    3.7d
+  dead zone before phase 4               |.............................                           |    3.7 ->    8.3d
+  phase 4 mfg                            |mmm                                                     |    8.3 ->    8.7d
+  copy Auto-Integrity Preservation Seal  |####################################################    |    0.0 ->    8.3d
+  copy Core Temperature Regulator        |####                                                    |    0.0 ->    0.7d
+  copy Life Support Backup Unit          |##########################                              |    0.0 ->    4.2d
+  phase 5 mfg                            |m                                                       |    8.7 ->    8.9d
+  copy Typhoon                           |##########                                              |    0.0 ->    1.7d
 
-TYPHOON x25 — chain end 22.5d, dead wait 7.6d
-  AIPS copy     |#####################################################| 0.0 -> 20.8d
-  LSBU copy     |##########################                          | 0.0 -> 10.4d
-  TYPHOON copy  |##########                                         | 0.0 ->  4.2d
-  phase 2 rxn   |rrrrrrrrrrrrrrrrr                                  | 0.2 ->  6.7d
-  phase 3 rxn   |                 rrrrrrrrrrrrrrrrr                 | 6.7 -> 13.3d
-  BUILDS WAIT   |                                  ...................|13.3 -> 20.8d
-  phase 4 mfg   |                                                    |20.8 -> 22.0d
-  phase 5 mfg   |                                                    |22.0 -> 22.5d
+Typhoon x25 — end 21.9d (0.88 d/unit, pool 30 slots)
+  dead zone before phase 1               |.                                                       |    0.0 ->    0.2d
+  phase 1 mfg                            |m                                                       |    0.2 ->    0.2d
+  copy Nitrogen Fuel Block               |#                                                       |    0.0 ->    0.1d
+  copy Hydrogen Fuel Block               |#                                                       |    0.0 ->    0.2d
+  copy Helium Fuel Block                 |#                                                       |    0.0 ->    0.1d
+  copy Oxygen Fuel Block                 |#                                                       |    0.0 ->    0.2d
+  phase 2 rxn                            |mmmmmmmmmmmm                                            |    0.2 ->    4.7d
+  phase 3 rxn                            |mmmmmmmmmmm                                             |    4.7 ->    9.2d
+  dead zone before phase 4               |..............................                          |    9.2 ->   20.8d
+  phase 4 mfg                            |mm                                                      |   20.8 ->   21.8d
+  copy Auto-Integrity Preservation Seal  |#####################################################   |    0.0 ->   20.8d
+  copy Core Temperature Regulator        |####                                                    |    0.0 ->    1.9d
+  copy Life Support Backup Unit          |##########################                              |    0.0 ->   10.4d
+  phase 5 mfg                            |m                                                       |   21.8 ->   21.9d
+  copy Typhoon                           |##########                                              |    0.0 ->    4.2d
 
-TYPHOON x50 — chain end 44.3d, dead wait 15.2d
-  AIPS copy     |######################################################| 0.0 -> 41.7d
-  LSBU copy     |###########################                         | 0.0 -> 20.8d
-  TYPHOON copy  |###########                                        | 0.0 ->  8.3d
-  phase 2 rxn   |rrrrrrrrrrrrrrrrr                                  | 0.4 -> 13.4d
-  phase 3 rxn   |                 rrrrrrrrrrrrrrrrr                 |13.4 -> 26.5d
-  BUILDS WAIT   |                                  ....................|26.5 -> 41.7d
-  phase 4 mfg   |                                                     |41.7 -> 43.7d
-  phase 5 mfg   |                                                     |43.7 -> 44.3d
+Typhoon x50 — end 43.8d (0.88 d/unit, pool 30 slots)
+  dead zone before phase 1               |.                                                       |    0.0 ->    0.4d
+  phase 1 mfg                            |m                                                       |    0.4 ->    0.4d
+  copy Nitrogen Fuel Block               |#                                                       |    0.0 ->    0.1d
+  copy Hydrogen Fuel Block               |#                                                       |    0.0 ->    0.3d
+  copy Helium Fuel Block                 |#                                                       |    0.0 ->    0.1d
+  copy Oxygen Fuel Block                 |#                                                       |    0.0 ->    0.4d
+  phase 2 rxn                            |mmmmmmmmmmm                                             |    0.4 ->    9.4d
+  phase 3 rxn                            |mmmmmmmmmmmm                                            |    9.4 ->   18.3d
+  dead zone before phase 4               |..............................                          |   18.3 ->   41.7d
+  phase 4 mfg                            |mm                                                      |   41.7 ->   43.5d
+  copy Auto-Integrity Preservation Seal  |#####################################################   |    0.0 ->   41.7d
+  copy Core Temperature Regulator        |####                                                    |    0.0 ->    3.7d
+  copy Life Support Backup Unit          |##########################                              |    0.0 ->   20.8d
+  phase 5 mfg                            |m                                                       |   43.5 ->   43.8d
+  copy Typhoon                           |##########                                              |    0.0 ->    8.3d
 
-TYPHOON x100 — chain end 87.9d, dead wait 30.4d
-  AIPS copy     |#######################################################| 0.0 -> 83.3d
-  LSBU copy     |###########################                          | 0.0 -> 41.7d
-  TYPHOON copy  |###########                                          | 0.0 -> 16.7d
-  phase 2 rxn   |rrrrrrrrrrrrrrrrr                                    | 0.8 -> 26.8d
-  phase 3 rxn   |                 rrrrrrrrrrrrrrrrr                   |26.8 -> 52.9d
-  BUILDS WAIT   |                                  .....................|52.9 -> 83.3d
-  phase 4 mfg   |                                                       |83.3 -> 87.3d
-  phase 5 mfg   |                                                       |87.3 -> 87.9d
+Typhoon x100 — end 87.7d (0.88 d/unit, pool 30 slots)
+  dead zone before phase 1               |.                                                       |    0.0 ->    0.8d
+  phase 1 mfg                            |m                                                       |    0.8 ->    0.8d
+  copy Nitrogen Fuel Block               |#                                                       |    0.0 ->    0.3d
+  copy Hydrogen Fuel Block               |#                                                       |    0.0 ->    0.7d
+  copy Helium Fuel Block                 |#                                                       |    0.0 ->    0.3d
+  copy Oxygen Fuel Block                 |#                                                       |    0.0 ->    0.8d
+  phase 2 rxn                            |mmmmmmmmmmm                                             |    0.8 ->   18.6d
+  phase 3 rxn                            |mmmmmmmmmmmm                                            |   18.6 ->   36.5d
+  dead zone before phase 4               |..............................                          |   36.5 ->   83.3d
+  phase 4 mfg                            |mm                                                      |   83.3 ->   87.1d
+  copy Auto-Integrity Preservation Seal  |#####################################################   |    0.0 ->   83.3d
+  copy Core Temperature Regulator        |####                                                    |    0.0 ->    7.4d
+  copy Life Support Backup Unit          |##########################                              |    0.0 ->   41.7d
+  phase 5 mfg                            |m                                                       |   87.1 ->   87.7d
+  copy Typhoon                           |##########                                              |    0.0 ->   16.7d
 ```
 
 | N | end | d/Typhoon | reactions done | AIPS copy | dead wait | copy÷T_in |
 |---|---|---|---|---|---|---|
-| 3 | 3.4d | 1.13 | 1.6d | 2.5d | 0.9d | 1.53 |
-| 10 | 9.5d | 0.95 | 5.3d | 8.3d | 3.0d | 1.56 |
-| 25 | 22.5d | 0.90 | 13.3d | 20.8d | 7.6d | 1.57 |
-| 50 | 44.3d | 0.89 | 26.5d | 41.7d | 15.2d | 1.57 |
-| 100 | 87.9d | 0.88 | 52.9d | 83.3d | 30.4d | 1.58 |
-| 200 | 175.5d | 0.88 | 105.7d | 166.7d | 60.9d | 1.58 |
+| 3 | 2.8d | 0.92 | 1.2d | 2.5d | 1.3d | 2.13 |
+| 10 | 8.9d | 0.89 | 3.7d | 8.3d | 4.6d | 2.23 |
+| 25 | 21.9d | 0.88 | 9.2d | 20.8d | 11.6d | 2.26 |
+| 50 | 43.8d | 0.88 | 18.3d | 41.7d | 23.4d | 2.28 |
+| 100 | 87.7d | 0.88 | 36.5d | 83.3d | 46.8d | 2.28 |
+| 200 | 175.2d | 0.88 | 72.9d | 166.7d | 93.8d | 2.29 |
 
 ## BPO obtainment recommendations
 
@@ -582,19 +622,22 @@ acquire. Rules are closed-form and **scale-invariant**: minimum
 useful BPOs per commodity = ceil(queue rate ÷ dead-zone rate), which
 does not grow with N.
 
-- **Trigger**: the AIPS queue overflows the dead zone at every N
-  (sub-day below N ≈ 3); a ≈1-day dead-wait tolerance puts the
-  practical trigger near **N ≈ 4 Typhoons** — from there up,
-  "acquire a second AIPS BPO" is the standing recommendation.
-- **Ceiling**: BPOs eventually saturate slots (≈35 for AIPS at 30
+- **Trigger**: the AIPS queue overflows the reaction line at every N
+  (sub-day below N ≈ 2 — the dead wait runs ≈0.45 d/Typhoon); a
+  ≈1-day dead-wait tolerance puts the practical trigger near
+  **N ≈ 2 Typhoons** — from there up, "acquire a second AIPS BPO" is
+  the standing recommendation.
+- **Ceiling**: BPOs eventually saturate slots (≈36 for AIPS at 30
   slots); between the minimum and the ceiling, extras idle.
-- **Ladder** (un-gating one resource exposes the next):
+- **Ladder** (un-gating one resource exposes the next; rates at the
+  2026-12-04 live inputs — 2 rxn BPOs per formula held, reactions at
+  1.368h/run):
 
 | rung | assets | chain rate | gated by |
 |---|---|---|---|
-| today | 1 AIPS BPO, 1 rxn BPO/char/formula | 0.88 d/N | AIPS copying |
-| +1 AIPS BPO | 2 AIPS | 0.58 d/N | reactions — best single purchase |
-| +1 rxn BPO/char/formula, AIPS→4, LSBU→2 | | 0.32 d/N | reaction slots (phase 2: 5 formulas × 2 jobs/char = 10 slots exactly) |
+| today | 1 AIPS BPO, 2 rxn BPOs/formula (1 OOS) | 0.88 d/N | AIPS copying |
+| +1 AIPS BPO | 2 AIPS | 0.46 d/N | LSBU copying (41.7d) just over the reaction line (36.5d) — still the best single purchase |
+| +1 rxn BPO/formula (4 held), AIPS→4, LSBU→2 | | 0.25 d/N | the copy queues (20.8d) vs doubled reactions (18.7d) |
 | beyond | stagger formulas, more of everything | →0.04–0.1 d/N | manufacturing slots / wave quantization |
 
 ## Deterministic feasibility
@@ -609,7 +652,11 @@ test values for the calculators. **The executable versions live in
 formula reference in `reference/README.md`) — they regenerate this
 document's values and are the spec M4/M5/M9/M12 graduate into the
 app. Skill multipliers are computed per character from the synced
-`skills` table there, never taken as a global constant (the 0.68
-here is the max-skills scenario). The unpinned inputs are the
-skill→time/copy multipliers (dogma verification) and the reaction
-slot/BPO-lock semantics — data problems, not algorithm problems.
+`skills` table there, never taken as a global constant (the 0.68 /
+0.80 here are the max-skills scenarios). The formerly unpinned
+inputs are pinned: the skill→time multipliers (dogma-verified
+2026-11-23; reactions corrected 2026-12-04) and the reaction
+BPO-lock semantics (held counts from the synced blueprints table).
+Still open: whether copying takes the Advanced Industry reduction
+(9d), and the manufacturing rig-tier decomposition (a controlled
+live install).
