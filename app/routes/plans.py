@@ -18,6 +18,11 @@ from ..db import utc_now
 from ..deps import DbDep, is_authenticated
 from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
+from ..invention_loop import (
+    cancel_pending_rearm,
+    decide_loop,
+    invention_loop_view,
+)
 from ..lifecycle import (
     market_drift,
     record_calculation_reading,
@@ -113,6 +118,8 @@ def _detail_tabs(
     basis,
     tab: str | None,
     waves,
+    invention,
+    invention_installs,
     market_panel,
     lp_view,
     plan_status: str,
@@ -138,7 +145,7 @@ def _detail_tabs(
     ]
     if waves and (
         waves.get("pager") or waves.get("unscheduled") or waves.get("unassigned")
-    ):
+    ) or invention_installs:
         entries.append(
             {
                 "key": "installs",
@@ -159,6 +166,18 @@ def _detail_tabs(
             ),
         }
     )
+    if invention:
+        entries.append(
+            {
+                "key": "invention",
+                "label": "Invention",
+                "title": (
+                    "The invention retry loop — batches counted from"
+                    " synced jobs, re-arms sized to the remaining need,"
+                    " the budget ceiling's owner decision."
+                ),
+            }
+        )
     if plan_status == "draft":
         entries.append(
             {
@@ -416,6 +435,18 @@ async def _plan_detail_response(
     # The boundary events' nudges, unread (the lifecycle variant's
     # notification surface).
     notifications = await unread_notifications(db, plan_id)
+    # The invention retry loop's readout (the variant's slice 2): the
+    # Invention tab's facts and decision row, plus the batch cards the
+    # Wave installs tab carries. DB-pure — the tick owns every write.
+    invention = await invention_loop_view(db, plan=plan)
+    # The installs tab's invention group renders only when something
+    # executes (an active or complete plan with batches) — a draft's
+    # loop has not started, its proposal lives on the Invention tab.
+    invention_installs = (
+        invention
+        if invention and invention["has_batches"] and plan.status != "draft"
+        else None
+    )
     # The now-line's anchor (the owner's review direction): activation
     # anchors chain start, and each phase's earliest correlated job
     # start RE-ANCHORS the timeline after it — a missed phase start
@@ -497,6 +528,8 @@ async def _plan_detail_response(
         basis=cost_basis,
         tab=tab,
         waves=waves,
+        invention=invention,
+        invention_installs=invention_installs,
         market_panel=market_panel,
         lp_view=lp_view,
         plan_status=plan.status,
@@ -552,6 +585,8 @@ async def _plan_detail_response(
             "waves": waves,
             "isk_per_hour": isk_per_hour,
             "notifications": notifications,
+            "invention": invention,
+            "invention_installs": invention_installs,
             "tabs": tabs,
             "active_tab": active_tab,
         },
@@ -708,6 +743,67 @@ async def plan_notification_read(
         and notification.read_at is None
     ):
         notification.read_at = utc_now()
+        await db.commit()
+    target = f"/plans/{plan.id}"
+    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+        target += f"?tab={tab}"
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/plans/{plan_id}/invention/{blueprint_type_id}/cancel")
+async def plan_invention_cancel(
+    request: Request, db: DbDep, plan_id: int, blueprint_type_id: int
+):
+    """Decline a pending invention re-arm (the ✕ on the Wave installs
+    tab's re-arm card): the proposal is cancelled in the ledger and the
+    loop halts — resumable from the Invention tab (Re-arm now), unlike
+    the exhaustion prompt's decisions of record. A blueprint the plan's
+    overlays do not carry, or a loop with nothing pending, is a no-op
+    redirect (the server never trusts form construction; the type id is
+    matched against the plan's own overlays, never acted on alone). The
+    viewed tab rides the form and the redirect."""
+
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    form = await request.form()
+    tab = _form_tab(form)
+    if plan.status == "active":
+        await cancel_pending_rearm(db, plan, blueprint_type_id)
+        await db.commit()
+    target = f"/plans/{plan.id}"
+    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+        target += f"?tab={tab}"
+    return RedirectResponse(target, status_code=303)
+
+
+@router.post("/plans/{plan_id}/invention/{blueprint_type_id}/decision")
+async def plan_invention_decision(
+    request: Request, db: DbDep, plan_id: int, blueprint_type_id: int
+):
+    """The budget-exhaustion prompt's choices, from the Invention tab's
+    decision row: extend (arm the blocked proposal beyond the ceiling —
+    the armed row is the extension's record, so a further shortfall is
+    a new decision), escalate decryptor (re-size at the best-
+    probability decryptor the plan's pin is not; T2 only), buy BPCs /
+    descope (halt the loop as decisions of record — the remaining need
+    and stranded materials stay plan-visible), and resume (re-engage a
+    declined re-arm). Never auto-applied: the loop stops at the ceiling
+    and this route is the only way past it. Unknown decisions and
+    blueprints the plan's overlays do not carry are no-op redirects."""
+
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    form = await request.form()
+    tab = _form_tab(form)
+    decision = (form.get("decision") or "").strip()
+    if plan.status == "active" and decision:
+        await decide_loop(db, plan, blueprint_type_id, decision)
         await db.commit()
     target = f"/plans/{plan.id}"
     if tab is not None and tab != DETAIL_TAB_DEFAULT:

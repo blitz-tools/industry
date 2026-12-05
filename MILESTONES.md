@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant slice 1 — the boundary events, notifications, sell re-checks, the settled-verdicts ledger — built 2026-12-04 on the m9-lifecycle-slice1 branch awaiting review**, slice 2 the retry-loop re-arm next); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, **slice 2 the invention retry-loop batch re-arm built 2026-12-05 on the m9-lifecycle-slice2 branch awaiting review** — see the lifecycle slice notes); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -105,9 +105,11 @@ active-plan slice — rides M9's tail per the 2026-12-04 pickup
 decision (one boundary event driving every consumer, the
 notification in-app): slice 1 (the boundary events, the
 notifications, the sell re-check readings, the settled-verdicts
-ledger) is built on the m9-lifecycle-slice1 branch** (see the
-lifecycle slice note); **slice 2 — the invention retry-loop batch
-re-arm counted from synced jobs — is next up**.
+ledger) landed 2026-12-04/05 as PR #150 with its review round
+(see the lifecycle slice note); slice 2 — the invention retry-loop
+batch re-arm counted from synced jobs — is built 2026-12-05 on the
+m9-lifecycle-slice2 branch awaiting review** (see the slice 2 note
+below the slice 1 record).
 M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
@@ -3164,6 +3166,100 @@ wave-1 notification (2 jobs, theblitzrage I + schlepzrage, next
 installs W2) — and the owner's own live click on plan 8's dismiss
 button validated the dismissal end-to-end (read_at set, box and dot
 gone, the facts staying queryable).
+
+**The lifecycle variant, slice 2 — the invention retry-loop batch
+re-arm (built 2026-12-05 on the m9-lifecycle-slice2 branch awaiting
+review)**: the loop the 2026-11-20 semantics of record describe,
+counted from synced jobs — `app/invention_loop.py` is the whole
+feature (the pure arithmetic, the tick's pass, the owner's actions,
+the surfaces' view), riding the refresh tick's per-plan transaction
+right after `lifecycle_pass` (a re-arm and the deliveries that caused
+it commit together). **Four settle decisions at slice start, all as
+recommended**: (1) a batch settles when every one of its jobs is
+terminal (ESI delivered or cancelled — a failed attempt still
+delivers with `successful_runs` 0, and a cancelled job counts zero
+without blocking); (2) the budget ceiling is the export-time attempt
+purchase × 2 (one full memoryless re-arm fits inside; deeper
+under-delivery surfaces the owner decision — extend / escalate
+decryptor / buy BPCs / descope, never auto-escalated; EXTENSION needs
+no stored flag: the armed row beyond the ceiling IS the record, so a
+further shortfall after an extension is a new decision); (3) the
+decision renders in the plan detail's new Invention tab (where the
+facts it weighs live), the exhaustion event riding the slice-1
+notification boxes as the nudge; (4) the re-arm presents as invention
+batch cards in a dedicated group on the Wave installs tab — the
+pending re-arm a scheduled-with-cause, cancellable card — while the
+build wave numbering stays pure (it drives `landed_waves` boundary
+events and notification dedupe, so activity-8 jobs never join it).
+**The ledger** (migration 0028, two tables):
+`build_plan_invention_batches` holds one row per batch — sequence 1
+is the export purchase (created lazily at the loop's first pass on an
+ACTIVE plan; drafts never execute), 2+ are re-arms and
+owner-installed batches. A row's jobs are the synced attempts
+(activity 8 against the overlay's source BPC or relic, started at or
+after the plan's export — both owner sides, completed history
+included) that started at or after its `armed_at` boundary; a
+settled row's job set is FROZEN (`job_keys_json`), so installs
+outside any open proposal (after a cancel, between ticks, sync-lag
+stragglers) open their own batch instead of reopening history —
+reality is the ledger, proposals are advisory (`attempts` vs
+`attempts_installed`). `build_plan_invention_state` holds the halt
+per invented blueprint: a declined re-arm (the ✕ on the wave card —
+resumable via Re-arm now), or a descope / buy-BPCs decision of
+record (terminal for the loop; resume refuses them — a Re-run fork is
+their path). Everything else derives from the jobs on every read
+(the computed-on-render rule). **The loop's mechanics**: attribution
+is oldest-plan-first like `correlate_jobs` (an older non-terminal plan
+with the same invention source owns the attempts) and deliberately
+carries NO location filter — the invention facility pin is advisory,
+and a missed success would double-spend attempts (the exact runaway
+the loop prevents) while a foreign job's successes read on the batch
+card for the owner to halt on. The re-arm check fires only at the
+memoryless checkpoint (nothing in flight — re-arming mid-batch
+double-spends) with no open proposal and no halt, sizing the
+remaining need at the confidence target with the SAME binomial the
+export purchase used (`attempts_for_confidence` re-run unchanged);
+a pending re-arm whose target was met another way (a straggler
+success) withdraws. Escalation (the exhaustion prompt's choice)
+re-sizes at the best-probability decryptor the plan's pin is not
+(Optimized Attainment for an unpinned plan; never for relic grades),
+the batch row carrying the decryptor and its runs-per-success —
+escalated batches bank at their own rate. **Residue both
+directions**: surplus BPC runs bank (successes × runs-per-success
+against the shortfall, the over-delivery line rendering "≈N surplus
+runs banked for future plans, never this target's") and stranded
+materials (the overlay's provisioned inputs minus what consumed
+attempts used) stay plan-visible when the loop halts short. **The
+surfaces**: the Invention tab (per overlay: the facts line with the
+p_eff base→effective breakdown and the decryptor's modifiers per the
+display decision of record, the batch ledger table with per-job rows
+— installer, runs, status, the synced successes — the progress line
+with banked/remaining/budget, and the decision row when exhausted);
+the Wave installs tab's Invention group (one tile per batch with the
+batch confidence P(≥ target) at install, the pending re-arm's
+cancellable card — batch 1's pending purchase renders WITHOUT the ✕,
+it is the purchase, not a re-arm — and exhausted/halted pointers to
+the Invention tab); the two notification kinds (`invention_rearm`
+keyed to the ledger row's id — every arm event notifies exactly
+once; `invention_decision` keyed to the blueprint type id — one
+exhaustion nudge per blueprint, the decision row itself rendering
+from the derivation until the owner acts). The export-pin loader
+grew Optional-dataclass reconstruction (`_load_dataclass` through
+`X | None` unions — `invented`/`decryptor`/`facts` were loading as
+dicts). Twenty-three tests (`tests/test_invention_loop.py`): the
+pure arithmetic (the memoryless re-arm, the ceiling, the escalation
+candidate, residue both directions), the attribution (boundary rule,
+frozen history, overflow), the pass (the lazy purchase, settle-and-
+rearm with cause, the in-flight block, cancelled-jobs-at-zero, the
+draft/complete skips, exhaustion at the ceiling with the ≤ boundary
+arming and the quiet rules, oldest-plan attribution, owner-installed
+batches, the withdrawal), the actions (cancel/resume, extend past the
+ceiling and the re-block after, escalate's re-sizing, buy/descope as
+decisions of record, the no-op guards), and the surfaces (the tab,
+the cards, the decision row, the notification boxes, the routes'
+land-where-you-acted). Suite 736. The migration cycle
+(0027 → 0028 → 0027 → 0028) verified against a scratch copy of the
+dev DB.
 
 **Scope**
 

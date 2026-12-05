@@ -23,6 +23,7 @@ import json
 import logging
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
+from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urlencode
 
@@ -630,13 +631,17 @@ async def snapshot_plan(
 def _load_dataclass(cls, data: dict):
     """Rebuild one frozen dataclass from its asdict shape (the export
     pins' JSON), recursing into nested dataclasses and tuples of them;
-    JSON's lists become tuples again."""
+    JSON's lists become tuples again. An Optional dataclass field
+    (InventionPlan's `decryptor`, `invented`, `facts`) reconstructs
+    through its union the same way — a dict value is never left a
+    dict."""
     hints = get_type_hints(cls)
     kwargs = {}
     for name, value in data.items():
         hint = hints.get(name)
-        if is_dataclass(hint) and isinstance(value, dict):
-            kwargs[name] = _load_dataclass(hint, value)
+        nested = hint if is_dataclass(hint) else _optional_dataclass(hint)
+        if nested is not None and isinstance(value, dict):
+            kwargs[name] = _load_dataclass(nested, value)
         elif get_origin(hint) is tuple and isinstance(value, list):
             item_hint = get_args(hint)[0]
             kwargs[name] = tuple(
@@ -650,6 +655,17 @@ def _load_dataclass(cls, data: dict):
         else:
             kwargs[name] = value
     return cls(**kwargs)
+
+
+def _optional_dataclass(hint):
+    """The dataclass inside a union hint (Optional[X]'s X), None when
+    the hint carries none."""
+    if get_origin(hint) is not UnionType:
+        return None
+    for arg in get_args(hint):
+        if is_dataclass(arg):
+            return arg
+    return None
 
 
 def _load_overlays(pin: str | None) -> dict[int, InventionPlan]:
@@ -2100,8 +2116,9 @@ async def refresh_plans_tick(
     Each plan refreshes in its OWN session — a mid-plan failure rolls
     back cleanly without poisoning the others — and the lifecycle pass
     (M9's variant: boundary-event notifications and market readings)
-    rides the same transaction, so a notification and the delivery it
-    names commit together. Skips entirely in
+    plus the invention retry loop's re-arm pass (the variant's slice 2)
+    ride the same transaction, so a notification, a re-arm, and the
+    delivery they name commit together. Skips entirely in
     read-only maintenance mode (the marker file) — the materializing
     writes are exactly what a held database must not see."""
     if maintenance_mode():
@@ -2136,6 +2153,15 @@ async def refresh_plans_tick(
                     from .lifecycle import lifecycle_pass
 
                     await lifecycle_pass(db, plan=plan, prior_status=prior_status)
+                    # The invention retry loop's re-arm pass (the
+                    # variant's slice 2) rides the same transaction —
+                    # a re-arm and the deliveries that caused it commit
+                    # together. Local import: the loop module reads this
+                    # module's overlay loader (the cycle break, the
+                    # bpo_ladder pattern).
+                    from .invention_loop import invention_loop_pass
+
+                    await invention_loop_pass(db, plan=plan)
                     await db.commit()
             except Exception as exc:
                 logger.warning("plan %s refresh failed: %s", plan_id, exc)

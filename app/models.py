@@ -913,6 +913,81 @@ class BuildPlanMarketReading(Base, TimestampMixin):
     profit: Mapped[float | None] = mapped_column(nullable=True)
 
 
+class BuildPlanInventionBatch(Base, TimestampMixin):
+    """One invention batch of a plan's retry loop (M9's lifecycle
+    variant, slice 2): the export purchase (sequence 1, created lazily
+    at the loop's first pass), the re-arms the tick arms when a settled
+    batch under-delivers (memoryless — sized to the remaining need at
+    the confidence target), and owner-installed batches that appear
+    outside any proposal. The row's jobs are the SYNCED industry_jobs
+    that started at or after its boundary; a settled batch's job set is
+    frozen (`job_keys_json`) — later installs form their own batch,
+    never reopen history. The proposal is advisory (`attempts`);
+    `attempts_installed` is reality."""
+
+    __tablename__ = "build_plan_invention_batches"
+    __table_args__ = (
+        UniqueConstraint(
+            "plan_id", "blueprint_type_id", "sequence", name="uq_plan_invention_batch"
+        ),
+        Index("ix_build_plan_invention_batches_plan", "plan_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    # The INVENTED blueprint type — the invention_json overlay's key.
+    blueprint_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sequence: Mapped[int] = mapped_column(nullable=False)
+    attempts: Mapped[int] = mapped_column(nullable=False)
+    # BPC runs one success of this batch banks (the overlay's value, or
+    # the escalated decryptor's for an escalated re-arm).
+    runs_per_success: Mapped[int] = mapped_column(nullable=False)
+    # The successes the proposal was sized to cover — the batch
+    # confidence display's target.
+    successes_target: Mapped[int] = mapped_column(nullable=False)
+    # An escalation override (decryptor name); NULL = the plan's pin.
+    decryptor: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # The arm-time cause scaffold; NULL for the export purchase and
+    # owner-installed batches.
+    cause: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # "pending" | "installed" | "settled" | "cancelled"
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    attempts_installed: Mapped[int | None] = mapped_column(nullable=True)
+    successes: Mapped[int | None] = mapped_column(nullable=True)
+    job_keys_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The batch's boundary — jobs starting at or after it belong here.
+    armed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+
+
+class BuildPlanInventionState(Base, TimestampMixin):
+    """The invention retry loop's owner state for one invented blueprint
+    of a plan (M9's lifecycle variant, slice 2). NULL `halted` = the
+    loop runs; "cancelled" = a declined re-arm (resumable — the
+    quick ✕ on the wave card); "descoped" / "bought" = decisions of
+    record from the budget-exhaustion prompt (terminal for the loop;
+    the remaining need and stranded materials stay plan-visible).
+    Budget EXTENSION needs no column: the armed row beyond the ceiling
+    is itself the record."""
+
+    __tablename__ = "build_plan_invention_state"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "blueprint_type_id", name="uq_plan_invention_state"),
+        Index("ix_build_plan_invention_state_plan", "plan_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    blueprint_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    halted: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    halted_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+
+
 class LpOffer(Base, TimestampMixin):
     """One loyalty-store offer, verbatim from the fuzzwork lpstore
     dataset's lpOffers.csv (M15's LP family — outside the ESI rate

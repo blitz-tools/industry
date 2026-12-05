@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}soliton — {{ plan.name }}{% endblock %}
 {% import "_waves.html" as wave_macros %}
+{% import "_invention.html" as invention_macros %}
 
 {# The viewed state rides every marking form, so the action's
    redirect lands back on the panel the viewer acted from (the
@@ -77,12 +78,14 @@
 {% if notifications %}
 <!-- Boundary-event notifications (the lifecycle variant): one box per
      unread event, newest first — the wave model's nudge that a
-     window's deliveries landed. Dismissed in place; the facts stay
-     queryable behind the read marker. -->
+     window's deliveries landed, the invention loop's re-arm and
+     budget-exhaustion nudges, and the terminal completion notice.
+     Dismissed in place; the facts stay queryable behind the read
+     marker. -->
 {% for notice in notifications %}
 <div class="plan-notice">
   <div class="plan-notice-body">
-    <p>{% if notice.kind == 'complete' %}Plan complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }} delivered. Every needed node is satisfied; the plan has nothing left to install.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
+    <p>{% if notice.kind == 'complete' %}Plan complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }} delivered. Every needed node is satisfied; the plan has nothing left to install.{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, escalate decryptor, buy BPCs, or descope.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
     {% if notice.kind == 'wave_ready' %}<p class="plan-notice-who">{% for who in notice.payload.characters %}<span class="who">{{ who.name }}</span> — {{ who.jobs }} job{{ 's' if who.jobs != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   </div>
   <form method="post" action="/plans/{{ plan.id }}/notifications/{{ notice.id }}/read" class="inline-form">
@@ -237,9 +240,12 @@
 {% endfor %}
 </section>
 
-{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) %}
+{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) or invention_installs %}
 <section class="plan-tab-panel" id="wave-installs"{% if active_tab != 'installs' %} hidden{% endif %}>
-{{ wave_macros.installs_body(waves) }}
+{% if waves %}{{ wave_macros.installs_body(waves) }}{% endif %}
+{% if invention_installs %}
+{{ invention_macros.installs_group(invention_installs, active_tab) }}
+{% endif %}
 </section>
 {% endif %}
 
@@ -290,6 +296,12 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">{{ covered_count }} type{{ 's' if covered_count != 1 }} fully covered — hidden in this view.</p>
 {% endif %}
 </section>
+
+{% if invention %}
+<section class="plan-tab-panel" id="plan-tab-invention"{% if active_tab != 'invention' %} hidden{% endif %}>
+{{ invention_macros.panel(invention, active_tab) }}
+</section>
+{% endif %}
 
 {% if plan.status == 'draft' %}
 {% set owned = nodes | selectattr('has_original') | list | length %}
