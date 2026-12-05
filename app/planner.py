@@ -60,6 +60,7 @@ from .industry import (
     activity_materials,
     activity_skills,
     adjusted_prices,
+    copy_mpl_factor,
     cost_index,
     material_categories,
     material_source_stock,
@@ -238,13 +239,18 @@ def copy_time_seconds(
     *,
     structure_type: str,
     skill_multiplier: float = 1.0,
+    max_production_limit: int | None = None,
 ) -> int:
     """Copying `runs` runs of a blueprint: per-run copy duration (SDE
-    activity 5) × runs × hull time × the copying skill multiplier
-    (Advanced Industry's −3%/level; no rig affects copying, and
-    blueprint TE does not apply to copy jobs)."""
+    activity 5) × the live-pinned maxProductionLimit factor
+    (industry.copy_mpl_factor — the flat SDE base is contradicted by
+    the synced job history; the factor is the measurement of record)
+    × runs × hull time × the copying skill multiplier (Advanced
+    Industry's −3%/level; no rig affects copying, and blueprint TE does
+    not apply to copy jobs)."""
     product = (
         Decimal(copy_duration_seconds)
+        * Decimal(str(copy_mpl_factor(max_production_limit)))
         * runs
         * Decimal(str(facility_time_multiplier(structure_type, "copying")))
         * Decimal(str(skill_multiplier))
@@ -1485,12 +1491,14 @@ async def chain_plan(
             1,
             structure_type=copy_structure,
             skill_multiplier=best_multiplier,
+            max_production_limit=target_header.max_production_limit,
         )
         copy_total_seconds = copy_time_seconds(
             target_header.copy_duration_seconds,
             target_node.runs or 1,
             structure_type=copy_structure,
             skill_multiplier=best_multiplier,
+            max_production_limit=target_header.max_production_limit,
         )
 
     for cut in result.cycles:
