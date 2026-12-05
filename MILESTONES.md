@@ -2526,7 +2526,7 @@ installs section. Thirteen tests (`tests/test_copyplan.py`); suite
 751.
 
 **The copy earmarks (9d slice 2 — M8's Copy → Invention destination,
-2026-12-05, riding the 9d branch)**: three settle decisions at pickup
+landed 2026-12-05 as PR #156)**: three settle decisions at pickup
 (all as recommended): the invention-source provisioning nets the
 owned T1 BPC pool against each overlay's attempt budget (the Rage
 98-of-100 shape — measured inventory, never assumed away; the M8
