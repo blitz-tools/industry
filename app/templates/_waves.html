@@ -106,6 +106,34 @@
 {% endfor %}
 {% endif %}
 
+{% if waves.copy_rows %}
+<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — the copy-vs-direct rule per node with a held original: BPCs copy in the dead zone before their phase (the copy jobs ride the earliest waves on Science slots), the hybrid remainder builds direct under the BPO lock:</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Node</th>
+      <th>Verdict</th>
+      <th class="num">BPCs</th>
+      <th class="num">Copy runs</th>
+      <th class="num">Direct runs</th>
+      <th class="num">Copy time</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in waves.copy_rows %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td>{% if row.verdict == 'copy' %}<span class="badge bpc">copy</span>{% elif row.verdict == 'hybrid' %}<span class="badge">hybrid</span>{% else %}<span class="badge owned">direct</span>{% endif %}</td>
+      <td class="num">{{ row.bpc_count }} <span class="muted">({{ row.bpc_mix }})</span></td>
+      <td class="num">{{ '{:,}'.format(row.copy_runs) }}</td>
+      <td class="num">{{ '{:,}'.format(row.direct_runs) }}</td>
+      <td class="num" title="The copy queue's wall time at BPO parallelism">{{ row.lead_label }}<span class="muted"> ({{ row.queue_label }} queue)</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
 {% if waves.unscheduled %}
 <p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge missing">{{ waves.unscheduled | length }} job{{ 's' if waves.unscheduled | length != 1 }} unschedulable</span> — surfaced, never silently dropped:</p>
 <table class="asset-table">

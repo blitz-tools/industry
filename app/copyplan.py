@@ -1,0 +1,168 @@
+"""M9 9d slice 1: the copy-vs-direct engine — the pure provisioning
+that turns a node's dealt jobs into BPC copy jobs and direct-build
+jobs, per the decision rule of record
+(reference/chains/TYPHOON-CHAIN.md §Copy-vs-direct):
+
+1. **Queue fits the dead zone (R·t_c ÷ BPOs ≤ T_in): copy everything**
+   — copying converts BPO time that couldn't build anyway into
+   parallel capacity. No diminishing return inside the dead zone.
+2. **Queue overflows and skilled build beats copy per run
+   (t_b < t_c): hybrid** — copy full-bore until inputs exist (T_in),
+   then build direct for the remainder.
+3. **t_b ≥ t_c: copy everything** — copying is per-hour better, so
+   the BPO never switches (the phase waits for its copies when they
+   overflow; the honest cost).
+
+`T_in` is the input-arrival dead zone: the node's phase start on the
+build-only schedule (serial phases deliver together, so a phase's
+inputs exist when the previous phase ends). The scheduler runs
+two-pass for exactly this: pass one places the build jobs alone and
+yields the phase starts; the provisioning reads them; pass two places
+build + copy jobs together.
+
+The BPC split rides the assignment engine's suggestion — the recorded
+integration hook ("manufacturing stays slot-bound even when few
+blueprints are held — the copy layer provisions BPCs against the
+suggestion"): each dealt job becomes one BPC of its run size (the
+engine's run cap already bounds sizes by maxProductionLimit), the
+copy job riding the same character as its consuming build job (their
+research slot and their copying skill). The hybrid boundary cuts
+mid-job: the boundary BPC carries the remaining copy runs, the jobs
+past it build DIRECT from the BPO under the blueprint job-lock (one
+direct job per BPO at a time — the lock the hybrid rule's per-hour
+arithmetic assumes).
+
+Copy times flow through planner.copy_time_seconds — the live-pinned
+maxProductionLimit factor (industry.COPY_TIME_MPL_FACTORS), never the
+flat SDE base.
+
+Pure module: the scheduler (app/scheduler.py) builds its SchedJobs
+from a provision; nothing here touches the DB or the scheduler's
+shapes.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+# The verdict vocabulary (the surfaces' display form).
+COPY = "copy"
+HYBRID = "hybrid"
+DIRECT = "direct"
+
+
+@dataclass(frozen=True)
+class CopyNodeInput:
+    """One copyable node's provisioning inputs: the deal (character →
+    run sizes, the BPC shopping list), the per-run times, the BPOs
+    held, and the dead zone. `copy_per_run`/`build_per_run` are HOURS
+    per run keyed by character (the copy time at the plan's pinned
+    copy facility with that character's skill; the skilled build time
+    at the node's facility)."""
+
+    type_id: int
+    phase: int
+    name: str | None
+    runs: int
+    max_production_limit: int | None
+    bpos: int
+    dead_zone_hours: float
+    dealt: tuple[tuple[int, tuple[int, ...]], ...]  # (character, run sizes)
+    copy_per_run: Mapping[int, float]
+    build_per_run: Mapping[int, float]
+
+
+@dataclass(frozen=True)
+class CopyProvision:
+    """One node's verdict and its job split: which dealt jobs became
+    BPCs (the copy job rides the consuming character), which build
+    direct under the BPO job-lock, and the copy queue's wall time at
+    BPO parallelism (the lead time the consuming phase waits out)."""
+
+    type_id: int
+    phase: int
+    name: str | None
+    verdict: str
+    copy_runs: int
+    direct_runs: int
+    bpcs: tuple[tuple[int, int], ...]  # (character, runs) per BPC
+    direct: tuple[tuple[int, int], ...]  # (character, runs) per job
+    copy_hours: float  # the copy queue's wall time at BPO parallelism
+    copy_seconds_total: int
+    dead_zone_hours: float
+
+
+def _weighted_per_run(
+    dealt: Sequence[tuple[int, tuple[int, ...]]],
+    per_run: Mapping[int, float],
+    runs: int,
+) -> float:
+    """The deal-weighted per-run time — the honest basis for the
+    rule's per-hour comparison (the actual mix of skills as dealt,
+    stable regardless of where the hybrid boundary later cuts)."""
+    if runs <= 0:
+        return 0.0
+    total = sum(
+        size * per_run.get(character, 0.0)
+        for character, sizes in dealt
+        for size in sizes
+    )
+    return total / runs
+
+
+def provision_copy(node: CopyNodeInput) -> CopyProvision:
+    """The rule of record over one node. The caller builds
+    CopyNodeInput only for copyable nodes (an original held, a copy
+    duration, a deal); a zero dead zone with faster builds goes
+    all-direct — the phase-1 shape: no dead zone to monetize, and
+    every copy hour would delay the build it feeds."""
+    runs = node.runs
+    bpos = max(1, node.bpos)
+    t_c = _weighted_per_run(node.dealt, node.copy_per_run, runs)
+    t_b = _weighted_per_run(node.dealt, node.build_per_run, runs)
+
+    # The verdict: fits → copy everything; overflow with faster builds
+    # → hybrid (copy until T_in, direct for the remainder); copying
+    # per-hour better → copy everything even past the dead zone.
+    queue_hours = runs * t_c / bpos
+    if queue_hours <= node.dead_zone_hours or t_c <= t_b:
+        copy_runs = runs
+    else:
+        copy_runs = min(runs, int(node.dead_zone_hours * bpos / t_c))
+
+    # The BPC split: walk the dealt jobs in order; jobs inside the
+    # copy budget become BPCs (the boundary job carries the
+    # remainder), the rest build direct.
+    bpcs: list[tuple[int, int]] = []
+    direct: list[tuple[int, int]] = []
+    remaining = copy_runs
+    for character, sizes in node.dealt:
+        for size in sizes:
+            if remaining >= size:
+                bpcs.append((character, size))
+                remaining -= size
+            elif remaining > 0:
+                bpcs.append((character, remaining))
+                remaining = 0
+            else:
+                direct.append((character, size))
+
+    copy_hours_total = sum(
+        size * node.copy_per_run.get(character, 0.0)
+        for character, size in bpcs
+    )
+    verdict = (
+        COPY if copy_runs >= runs else DIRECT if copy_runs <= 0 else HYBRID
+    )
+    return CopyProvision(
+        type_id=node.type_id,
+        phase=node.phase,
+        name=node.name,
+        verdict=verdict,
+        copy_runs=copy_runs,
+        direct_runs=runs - copy_runs,
+        bpcs=tuple(bpcs),
+        direct=tuple(direct),
+        copy_hours=copy_hours_total / bpos,
+        copy_seconds_total=int(copy_hours_total * 3600),
+        dead_zone_hours=node.dead_zone_hours,
+    )

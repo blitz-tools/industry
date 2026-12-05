@@ -59,12 +59,16 @@ def cumulative_runs(
     """Per wave index (globally numbered), each node's cumulative
     installed runs through that wave — the delivery threshold a wave's
     landing is measured against, in run units keyed by the node unit
-    (type, phase)."""
+    (type, phase). Copy jobs (activity 5, 9d) count for nothing: a
+    copied run is a BPC coming into existence, not a build run
+    landing."""
 
     totals: dict[tuple[int, int], int] = {}
     out: dict[int, dict[tuple[int, int], int]] = {}
     for wave in schedule.waves:
         for entry in wave.jobs:
+            if entry.activity_id == 5:
+                continue
             key = (entry.type_id, entry.phase)
             totals[key] = totals.get(key, 0) + entry.runs
         out[wave.index] = dict(totals)

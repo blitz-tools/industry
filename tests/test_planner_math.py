@@ -8,7 +8,7 @@ dogma 2026-11-23) and the reference model's max-skills scenario
 import pytest
 
 from app.facilities import RegistrationRow
-from app.industry import BlueprintRow
+from app.industry import BlueprintRow, copy_mpl_factor
 from app.planner import (
     adjusted_material_quantity,
     bpc_pool_runs,
@@ -259,13 +259,60 @@ def test_time_chain_tatara_reaction_time():
 
 
 def test_copy_time_hull_and_skills_only():
-    # Copy time: activity-5 duration × runs × hull time × skill — no TE,
-    # no rig. 4 h/run × 10 runs at an Azbel with AI 5 (0.85):
-    # 144,000 × 0.80 × 0.85 = 97,920.
+    # Copy time: activity-5 duration × the mpl factor × runs × hull time
+    # × skill — no TE, no rig. Without a production limit the factor
+    # degrades to 1.0 (the SDE-flat behavior): 4 h/run × 10 runs at an
+    # Azbel with AI 5 (0.85): 144,000 × 0.80 × 0.85 = 97,920.
     assert (
         copy_time_seconds(14_400, 10, structure_type="azbel", skill_multiplier=0.85)
         == 97_920
     )
+
+
+def test_copy_mpl_factor_pins_interpolation_and_clamping():
+    """The live-pinned copy-time factor (2026-12-05, the synced job
+    history at the Sotiyo with AI-5 installers): the pinned multipliers
+    normalize through the observation basis, interpolation between pins
+    is linear, and the range CLAMPS rather than extrapolates (below
+    mpl 20 the trend is unknown — the pin already reads below the SDE
+    base)."""
+    basis = 0.70 * 0.85
+    assert copy_mpl_factor(None) == 1.0  # no limit: the SDE-flat degrade
+    assert copy_mpl_factor(0) == 1.0
+    assert copy_mpl_factor(20) == pytest.approx(0.553347 / basis)
+    assert copy_mpl_factor(40) == pytest.approx(2.766750 / basis)
+    assert copy_mpl_factor(200) == pytest.approx(6.916875 / basis)
+    # Clamped outside the pinned range, never extrapolated.
+    assert copy_mpl_factor(10) == pytest.approx(0.553347 / basis)
+    assert copy_mpl_factor(1000) == pytest.approx(6.916875 / basis)
+    # Linear between pins: mpl 30 is the midpoint of 20 and 40.
+    midpoint = (0.553347 / basis + 2.766750 / basis) / 2
+    assert copy_mpl_factor(30) == pytest.approx(midpoint)
+
+
+def test_copy_time_reproduces_the_live_history():
+    """The pin's evidence, as tests: the model reproduces the clean
+    synced copy jobs exactly (Police Weapons Sotiyo, AI-5 installers,
+    2026-09/11) — CTR twice at 49h11m12s for 10 runs, AIPS/LSBU at
+    27h40m3s, the Thrasher pair at 22h8m2s, LSBU-7 at 19h22m2s."""
+    live = {
+        # (a5, runs, mpl): observed total seconds
+        (6400, 10, 40): 177_072,
+        (1440, 10, 200): 99_603,
+        (7200, 20, 20): 79_682,
+        (1440, 7, 200): 69_722,
+    }
+    for (a5, runs, mpl), observed in live.items():
+        assert (
+            copy_time_seconds(
+                a5,
+                runs,
+                structure_type="sotiyo",
+                skill_multiplier=0.85,
+                max_production_limit=mpl,
+            )
+            == observed
+        ), f"live observation a5={a5} runs={runs} mpl={mpl}"
 
 
 # --- Install cost --------------------------------------------------------------

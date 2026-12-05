@@ -850,9 +850,12 @@ async def test_chain_plan_participants_and_copy_time(chain_db):
     assert not mate.holds_target_gate
     assert mate.missing_target_skills == ["Advanced Industry"]
 
-    # Copy time: 4 h/run at a station with the best copying multiplier.
-    assert plan.copy_seconds_per_run == 12_240  # 14,400 × 0.85
-    assert plan.copy_total_seconds == 122_400
+    # Copy time: 4 h/run at a station with the best copying multiplier,
+    # through the live-pinned mpl factor (Typhoon mpl 10 clamps to the
+    # mpl-20 pin — the lowest pinned group): 14,400 × (0.553347 ÷ 0.595)
+    # × 0.85 = 11,383.
+    assert plan.copy_seconds_per_run == 11_383
+    assert plan.copy_total_seconds == 113_831
 
 
 async def test_chain_plan_none_outside_catalog(chain_db):

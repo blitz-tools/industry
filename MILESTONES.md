@@ -2385,7 +2385,9 @@ beside the rig multipliers (the `HULL_BONUSES` pattern), golden-tested:
   copy times unadjusted" assumption is corrected; research
   ×(1−0.03·Advanced Industry) = 0.85 (whether copying also takes the
   Advanced Industry reduction is open — the copy-duration formula
-  pins in 9d).
+  pins in 9d: **RESOLVED 2026-12-05 at 9d pickup, and the model was
+  WRONG, not just unconfirmed** — see the 9d pickup note below the
+  slot-math record).
 - **Remote ranges** (5 jumps/level, max 25): Supply Chain Management
   24268 manufacturing, Scientific Networking 24270 research, Remote
   Reactions 45750 reactions. Live: SCM 4/4/4 = 20 jumps; SciNet
@@ -2433,6 +2435,95 @@ beside the rig multipliers (the `HULL_BONUSES` pattern), golden-tested:
   skills" criterion needs an out-of-pool character (the roster spans
   three corporations; blitzrage at 1413715023 is the recorded
   out-of-corp distribution case) or a seeded test sheet.
+
+**The 9d pickup note (2026-12-05; slice 1 landed as PR #155)**: three settle
+decisions at pickup (all as recommended): the copy-vs-direct engine
+arrives **scheduler-integrated** (copy jobs become first-class
+schedulable work — the assignment engine provisions them per the rule,
+the scheduler places them in early waves, and the chain end finally
+counts the copy critical path); the per-node copy recommendations read
+as **wave job requests plus an extended copy readout** (the 2026-11-18
+no-dedicated-verdict-UI decision holds — no Copy plan section); and
+the copy-duration formula pins **from the live job history first**.
+**The verification found the model WRONG, not just unconfirmed — the
+M4 copy math's live-pin of record (2026-12-05)**: the synced job
+history at Amamake's Police Weapons Facility (the Sotiyo, AI-5
+installers, 22 copy jobs over three months) shows the live per-run
+copy time is the SDE activity-5 duration × a factor that scales with
+`maxProductionLimit` — exactly constant per mpl group across seven
+blueprints (k(40)/k(20) = 5.0, k(200)/k(40) = 2.5, to four digits) —
+NOT the flat per-run base every reachable source assumes (EVE Uni's
+"80% of build time" matches the SDE's internal a5 = 0.8 × a1 relation
+but is contradicted 3–7× by the live data; eveBPOs, eve-ref, and
+every open-source implementation checked use the flat base, none
+live-validated). The multiplier EXCEEDS 1 for mpl ≥ 40, so no
+skill/structure/rig bonus (all reductions) can reconcile it — the SDE
+a5 time is not the per-run base the live game uses, or an
+mpl-scaling factor exists that no reachable source documents. The pin
+lands as `COPY_TIME_MPL_FACTORS` in `app/industry.py` (the live-pin
+convention — the observed multipliers {20: 0.553347, 40: 2.766750,
+200: 6.916875} at the Sotiyo × AI-5 basis, normalized through it so
+the factor composes with facility and skill multipliers), linear
+interpolation between pins, CLAMPING outside the pinned range (below
+mpl 20 the trend is unknown — the pin already reads below the SDE
+base), and the None-limit degrade to 1.0. `copy_time_seconds` applies
+it; the model reproduces every clean live observation exactly (CTR-10
+177,072s twice, AIPS/LSBU-10 99,603s, Thrasher-20 79,682s, LSBU-7
+69,722s — test-pinned as the evidence). **Controlled one-run installs
+on the pool's other mpl values (Thorax 10, shuttle 30, covert cyno
+50, station container 100, Mjolnir HAM 300 — five BPOs at the Police
+Weapons Facility) extend the table; a single Caldari Shuttle
+observation (mpl 30, unknown structure) reads as a plateau with the
+mpl-20 group but stays out of the pin until the controlled install
+replaces it.** The reference model's copy times remain SDE-flat
+("copy times stay unadjusted" — its copy-queue ratios understate
+mpl-200 copy time ~2.5×; regenerating the reference goldens is
+reference-session work once the curve completes). Standing note: the
+observation history carries pause contamination (Amamake structure
+outages — some jobs read long, and ESI's end−start for paused jobs
+extends), which is why the pin reads only the reproducible minimum
+per-run values.
+
+**The copy-vs-direct engine (2026-12-05, landed with the pin as
+PR #155 — `app/copyplan.py` + the scheduler's copy track; the
+live-review round caught a missing GROUP BY in the originals count
+— one arbitrary type read the total, the rest zero — fixed and
+regression-tested with two candidate types)**: the rule of record
+implemented pure (`provision_copy`: fits → copy everything; overflow
+with faster builds → hybrid, copying until T_in and building the
+remainder direct; copying per-hour better → copy everything, the
+phase waiting out its copies), the BPC split riding the assignment
+engine's suggestion (the recorded hook — each dealt job becomes one
+BPC of its run size, the copy job riding the consuming character's
+research slot and copying skill; the hybrid boundary cuts mid-job).
+**The scheduler's copy track**: copy jobs (activity 5) run CONCURRENT
+with the build phases from hour 0 — research slots never contend with
+manufacturing or reaction pools — one copy job per BPO at a time
+(`lock_scope` separates a type's copy domain from its direct-build
+domain, so a hybrid node's copies never contend with its direct
+builds); each build phase's start waits out its nodes' copy queues;
+copy installs sharing a build wave's install point MERGE into it (the
+recorded vocabulary — wave 1 is fuel-block jobs AND the copy jobs for
+later phases), copies at unused points become their own interleaved
+waves, and the bar's phase spans stay build-only (copies read through
+the pager and the lead-time readout, never the serial timeline).
+**Two-pass orchestration** on both surfaces: pass one places the
+build-only calendar (the dead zones = the phase starts), the
+provision reads them, pass two places build + copy jobs; originals
+read live from the synced blueprints table over the plan's
+corporation and participants (a mid-flight sale degrades a node to
+its dealt jobs, never errors), and copy times flow through the
+live-pinned mpl factor. **Direct builds now model the BPO lock**
+(the milestone's job-lock rule, previously reactions-only): a direct
+node's jobs serialize at its originals count — the phase-1 shape
+(zero dead zone, faster builds) goes all-direct and serializes
+honestly. The lifecycle guard: copy runs never count as delivered
+build runs (`cumulative_runs` skips activity 5). Surfaces: the copy
+job renders as an install tile (Science slots, the Copy — name), and
+the copy-plan table (verdict, BPC count with the size mix, copy/direct
+runs, total copy time and the queue's wall time) renders in the Wave
+installs section. Thirteen tests (`tests/test_copyplan.py`); suite
+751.
 
 **Slice 1 — the slot-math data table + ceilings + live occupancy
 (built 2026-12-03 on the m9-slice1b-slot-table branch)**: the
