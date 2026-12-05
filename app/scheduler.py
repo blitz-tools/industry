@@ -647,11 +647,13 @@ async def _original_counts(
     ]
     rows = (
         await db.execute(
-            select(Blueprint.type_id, func.count()).where(
+            select(Blueprint.type_id, func.count())
+            .where(
                 Blueprint.type_id.in_(list(blueprint_type_ids)),
                 Blueprint.runs == -1,
                 or_(*conditions),
             )
+            .group_by(Blueprint.type_id)
         )
     ).all()
     return {type_id: count for type_id, count in rows}

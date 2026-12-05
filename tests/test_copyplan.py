@@ -415,3 +415,34 @@ async def test_detail_renders_the_copy_surfaces(client, db_session):
     assert "Science slots" in body
     assert "node provisioned" in body
     assert "copy</span>" in body
+
+
+@pytest.mark.usefixtures("planner_db", "chain_db")
+async def test_original_counts_are_per_type(db_session):
+    """The regression the live review caught: originals count PER TYPE
+    (a missing group_by handed one arbitrary type the total and every
+    other type zero, so exactly one node provisioned with a wrong BPO
+    count). Two candidate types with different holdings must read
+    their own counts."""
+    from app.scheduler import _original_counts
+
+    for item_id, type_id in ((990010, 987001), (990011, 987001), (990012, 987002)):
+        db_session.add(
+            Blueprint(
+                owner_type="corporation",
+                owner_id=98000001,
+                item_id=item_id,
+                type_id=type_id,
+                location_id=1,
+                location_flag="CorpSAG1",
+                quantity=1,
+                material_efficiency=0,
+                time_efficiency=0,
+                runs=-1,
+            )
+        )
+    await db_session.commit()
+    counts = await _original_counts(
+        db_session, [987001, 987002], 98000001, []
+    )
+    assert counts == {987001: 2, 987002: 1}
