@@ -395,6 +395,9 @@ async def wave_surface_view(
             ),
             "wave": {
                 "phase": wave.phase,
+                "phase_label": (
+                    "copy track" if wave.is_copy else f"phase {wave.phase}"
+                ),
                 "install_label": day_label(wave.install_hours),
                 "end_label": day_label(wave.end_hours),
                 "jobs": len(wave.jobs),
@@ -509,10 +512,14 @@ async def wave_surface_view(
 
     # The copy plan (9d): per provisioned node the verdict, the BPC
     # split, and the lead time — the extended copy readout the settle
-    # decision added beside the wave job requests.
+    # decision added beside the wave job requests — plus the
+    # invention-destination rows (9d slice 2: the earmarks — the
+    # source-BPC pool netting against each overlay's attempt budget,
+    # the shared queue's per-destination split).
     copy_rows = [
         {
             "name": provision.name or f"#{provision.type_id}",
+            "destination": None,
             "verdict": provision.verdict,
             "copy_runs": provision.copy_runs,
             "direct_runs": provision.direct_runs,
@@ -523,6 +530,40 @@ async def wave_surface_view(
         }
         for provision in getattr(schedule, "copies", ())
     ]
+    # Invention-destination rows surface only when the pool falls
+    # short (a covered budget reads on the Invention surfaces — a
+    # zero-copy table row is noise).
+    copy_rows.extend(
+        {
+            "name": demand.source_name or f"#{demand.source_type_id}",
+            "destination": demand.blueprint_name,
+            "verdict": "invention",
+            "copy_runs": demand.copy_runs,
+            "direct_runs": 0,
+            "bpc_count": len(demand.bpcs),
+            "bpc_mix": size_mix(demand.bpcs),
+            "lead_label": format_duration(demand.copy_seconds_total),
+            "queue_label": None,
+        }
+        for demand in getattr(schedule, "inventions", ())
+        if demand.copy_runs > 0
+    )
+
+    # The invention demands keyed by their (invented) blueprint — the
+    # invention sections' source-line readout (the calculated page's
+    # Invention plan table and the detail's Invention tab), threaded
+    # from the schedule so the copy readout and the invention readout
+    # never disagree.
+    inventions_by_blueprint = {
+        demand.blueprint_type_id: {
+            "pool_runs": demand.pool_runs,
+            "copy_runs": demand.copy_runs,
+            "bpc_count": len(demand.bpcs),
+            "bpc_mix": size_mix(demand.bpcs),
+            "lead_label": format_duration(demand.copy_seconds_total),
+        }
+        for demand in getattr(schedule, "inventions", ())
+    }
 
     return {
         "window_hours": schedule.window_hours,
@@ -542,6 +583,7 @@ async def wave_surface_view(
         "cards": cards,
         "unscheduled": unscheduled,
         "copy_rows": copy_rows,
+        "inventions_by_blueprint": inventions_by_blueprint,
         "assignment_mode": assignment_mode,
         "unassigned": unassigned,
         "total_jobs": sum(len(wave.jobs) for wave in schedule.waves),

@@ -2525,6 +2525,43 @@ runs, total copy time and the queue's wall time) renders in the Wave
 installs section. Thirteen tests (`tests/test_copyplan.py`); suite
 751.
 
+**The copy earmarks (9d slice 2 — M8's Copy → Invention destination,
+2026-12-05, riding the 9d branch)**: three settle decisions at pickup
+(all as recommended): the invention-source provisioning nets the
+owned T1 BPC pool against each overlay's attempt budget (the Rage
+98-of-100 shape — measured inventory, never assumed away; the M8
+"from-zero" note was the reference mockups' modeling stance, not the
+app's); the invention copies ride the copy track UNGATED (invention
+attempts are the owner's in-game installs — a modeled deadline would
+be fiction; the readout shows the lead time); and a shared BPO's
+merged queue orders DEADLINE-FIRST (the ungated destination can
+never starve a gated one on the lock — the Panther case's Typhoon
+BPO feeding both invention attempts and the hull build). **The
+machinery**: `invention_copy_demand` (pure, in copyplan.py — the
+netting, the M8 sizing with BPC count = min(remaining attempts, the
+participants' free research budgets as the invention slot pool), the
+even split capped by the source's max production limit); the
+scheduler's `_invention_demands`/`_invention_copy_jobs` (the owned
+BPC RUNS read — summed, not counted — plus the source copy facts and
+BPO counts over the plan's owner scope; the copy jobs ride the
+concurrent track at the `INVENTION_DEADLINE_PHASE` sentinel, locking
+the shared BPOs in the copy scope so both destinations merge their
+queues, distributed round-robin over the participants with free
+research budgets); both orchestrators thread it (the calculated side
+from `invention_overlays`, the persisted side from the
+`invention_json` pin). **The surfaces**: the copy-plan table gains a
+Destination column with invention rows (shortfall only — a covered
+budget reads on the Invention surfaces, never as a zero-copy table
+row), the pager's copy waves read "copy track" instead of a bogus
+phase, and the invention sections' source lines (the calculated
+page's Invention plan table and the detail's Invention tab) read the
+provision — pool runs, the copy split with BPC mix, lead time, or
+"covered, nothing to copy". Six tests; suite 758. Live-validated on
+the owner's Thermal/Trimark II plans (9/10): the 130-run rig-BPC
+pool covers the 35-attempt budget, both tabs rendering the covered
+clause — the shortfall path is test-pinned (12 attempts against a
+10-run pool copying 2 in one BPC).
+
 **Slice 1 — the slot-math data table + ceilings + live occupancy
 (built 2026-12-03 on the m9-slice1b-slot-table branch)**: the
 skill→slot mapping lands in `app/industry.py` as `SLOT_POOLS` (a

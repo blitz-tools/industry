@@ -60,6 +60,7 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .assignment import size_mix
 from .db import utc_now
 from .industry import type_names
 from .invention import (
@@ -812,7 +813,12 @@ async def decide_loop(
 # --- The surfaces' view ------------------------------------------------------------
 
 
-async def invention_loop_view(db: AsyncSession, *, plan: BuildPlan) -> dict | None:
+async def invention_loop_view(
+    db: AsyncSession,
+    *,
+    plan: BuildPlan,
+    inventions: Sequence = (),
+) -> dict | None:
     """The plan detail's invention loop readout (the Invention tab and
     the Wave installs tab's batch cards), one entry per overlay:
     the overlay's own facts (p_eff with the base→effective breakdown
@@ -828,6 +834,10 @@ async def invention_loop_view(db: AsyncSession, *, plan: BuildPlan) -> dict | No
     loops = await read_loops(db, plan)
     if not loops:
         return None
+    # The invention-source copy demands (9d slice 2), keyed by their
+    # invented blueprint — the Copy → Invention readout threaded from
+    # the schedule (pool netting, BPCs, lead time).
+    provisions = {demand.blueprint_type_id: demand for demand in inventions}
     name_ids: set[int] = set()
     for loop in loops.values():
         name_ids.add(loop.blueprint_type_id)
@@ -1051,6 +1061,19 @@ async def invention_loop_view(db: AsyncSession, *, plan: BuildPlan) -> dict | No
                 "can_escalate": escalation_decryptor(overlay) is not None,
                 "stranded": [(_name(type_id), qty) for type_id, qty in stranded],
                 "peek": peeks.get(bp_type_id),
+                "provision": (
+                    {
+                        "pool_runs": demand.pool_runs,
+                        "copy_runs": demand.copy_runs,
+                        "bpc_count": len(demand.bpcs),
+                        "bpc_mix": size_mix(demand.bpcs),
+                        "lead_label": format_duration(
+                            demand.copy_seconds_total
+                        ),
+                    }
+                    if (demand := provisions.get(bp_type_id)) is not None
+                    else None
+                ),
                 "cancel_href": f"/plans/{plan.id}/invention/{bp_type_id}/cancel",
                 "decision_href": (
                     f"/plans/{plan.id}/invention/{bp_type_id}/decision"

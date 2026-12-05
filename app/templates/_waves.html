@@ -65,7 +65,7 @@
   </div>
   <span class="meta-line">{% if waves.pager.meta == 'current' %}current — installs now; paging right is view-only foresight until inputs arrive{% elif waves.pager.meta == 'past' %}past — what installed and when{% else %}future — view reached by paging right; not the plan's current wave{% endif %}</span>
 </div>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — phase {{ waves.pager.wave.phase }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %} Each character's jobs for this wave, from the assignments at current skills and live slot budgets — computed on render, so the schedule stays consistent as the synced world drifts; a purchase re-derives it. A future wave's job whose inputs are ready reads eligible for early start (the install is the action — there is no button); a job already running reads pre-started.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — {{ waves.pager.wave.phase_label }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %} Each character's jobs for this wave, from the assignments at current skills and live slot budgets — computed on render, so the schedule stays consistent as the synced world drifts; a purchase re-derives it. A future wave's job whose inputs are ready reads eligible for early start (the install is the action — there is no button); a job already running reads pre-started.</p>
 
 {% for card in waves.cards %}
 <section class="char-card-jobs">
@@ -107,11 +107,12 @@
 {% endif %}
 
 {% if waves.copy_rows %}
-<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — the copy-vs-direct rule per node with a held original: BPCs copy in the dead zone before their phase (the copy jobs ride the earliest waves on Science slots), the hybrid remainder builds direct under the BPO lock:</p>
+<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — the copy-vs-direct rule per node with a held original (BPCs copy in the dead zone before their phase, the hybrid remainder builds direct under the BPO lock), and the invention sources' earmarked demand (the attempt budget netted against the owned source-BPC pool — the Copy → Invention destination, ungated on the copy track):</p>
 <table class="asset-table">
   <thead>
     <tr>
       <th>Node</th>
+      <th>Destination</th>
       <th>Verdict</th>
       <th class="num">BPCs</th>
       <th class="num">Copy runs</th>
@@ -123,11 +124,12 @@
     {% for row in waves.copy_rows %}
     <tr>
       <td>{{ row.name }}</td>
-      <td>{% if row.verdict == 'copy' %}<span class="badge bpc">copy</span>{% elif row.verdict == 'hybrid' %}<span class="badge">hybrid</span>{% else %}<span class="badge owned">direct</span>{% endif %}</td>
+      <td class="muted">{{ row.destination or 'build' }}</td>
+      <td>{% if row.verdict == 'copy' %}<span class="badge bpc">copy</span>{% elif row.verdict == 'hybrid' %}<span class="badge">hybrid</span>{% elif row.verdict == 'invention' %}<span class="badge bpc">invention</span>{% else %}<span class="badge owned">direct</span>{% endif %}</td>
       <td class="num">{{ row.bpc_count }} <span class="muted">({{ row.bpc_mix }})</span></td>
       <td class="num">{{ '{:,}'.format(row.copy_runs) }}</td>
       <td class="num">{{ '{:,}'.format(row.direct_runs) }}</td>
-      <td class="num" title="The copy queue's wall time at BPO parallelism">{{ row.lead_label }}<span class="muted"> ({{ row.queue_label }} queue)</span></td>
+      <td class="num" title="The copy queue's wall time at BPO parallelism">{{ row.lead_label }}{% if row.queue_label %}<span class="muted"> ({{ row.queue_label }} queue)</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>

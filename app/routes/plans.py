@@ -438,7 +438,9 @@ async def _plan_detail_response(
     # The invention retry loop's readout (the variant's slice 2): the
     # Invention tab's facts and decision row, plus the batch cards the
     # Wave installs tab carries. DB-pure — the tick owns every write.
-    invention = await invention_loop_view(db, plan=plan)
+    invention = await invention_loop_view(
+        db, plan=plan, inventions=schedule.inventions
+    )
     # The installs tab's invention group renders only when something
     # executes (an active or complete plan with batches) — a draft's
     # loop has not started, its proposal lives on the Invention tab.

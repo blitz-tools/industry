@@ -183,7 +183,7 @@
     <tr>
       <td><img class="type-icon" src="{{ type_icon_url(overlay.blueprint_type_id, 32, 'bpc') }}" alt="">{{ row.blueprint_name }}<br>
         <span class="muted" style="font-size: 0.78rem;">run need {{ '{:,}'.format(overlay.runs_needed) }} · owned pool {{ '{:,}'.format(overlay.owned_pool_runs) }} · shortfall {{ '{:,}'.format(overlay.shortfall_runs) }}</span></td>
-      <td class="muted">{{ row.source_name }} — 1 {{ row.source_unit }} per attempt</td>
+      <td class="muted">{{ row.source_name }} — 1 {{ row.source_unit }} per attempt{% if row.provision %}<br><span style="font-size: 0.78rem;">{% if row.provision.copy_runs %}pool {{ '{:,}'.format(row.provision.pool_runs) }} run{{ 's' if row.provision.pool_runs != 1 }} · copy {{ '{:,}'.format(row.provision.copy_runs) }} in {{ row.provision.bpc_count }} BPC{{ 's' if row.provision.bpc_count != 1 }} ({{ row.provision.bpc_mix }}) · lead {{ row.provision.lead_label }}{% else %}pool {{ '{:,}'.format(row.provision.pool_runs) }} run{{ 's' if row.provision.pool_runs != 1 }} — covered, nothing to copy{% endif %}</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(overlay.attempts) }}<br>
         <span class="muted" style="font-size: 0.78rem;">E {{ '{:.1f}'.format(overlay.expected_attempts) }}</span></td>
       <td class="muted">{{ '{:,}'.format(overlay.attempts) }} {{ row.source_units }}{% if row.material_lines %} · {% for name, quantity in row.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %} expected{% endif %}</td>
