@@ -2436,7 +2436,7 @@ beside the rig multipliers (the `HULL_BONUSES` pattern), golden-tested:
   three corporations; blitzrage at 1413715023 is the recorded
   out-of-corp distribution case) or a seeded test sheet.
 
-**The 9d pickup note (2026-12-05, slice 1 started)**: three settle
+**The 9d pickup note (2026-12-05; slice 1 landed as PR #155)**: three settle
 decisions at pickup (all as recommended): the copy-vs-direct engine
 arrives **scheduler-integrated** (copy jobs become first-class
 schedulable work — the assignment engine provisions them per the rule,
@@ -2484,8 +2484,11 @@ outages — some jobs read long, and ESI's end−start for paused jobs
 extends), which is why the pin reads only the reproducible minimum
 per-run values.
 
-**The copy-vs-direct engine (2026-12-05, riding the same branch —
-`app/copyplan.py` + the scheduler's copy track)**: the rule of record
+**The copy-vs-direct engine (2026-12-05, landed with the pin as
+PR #155 — `app/copyplan.py` + the scheduler's copy track; the
+live-review round caught a missing GROUP BY in the originals count
+— one arbitrary type read the total, the rest zero — fixed and
+regression-tested with two candidate types)**: the rule of record
 implemented pure (`provision_copy`: fits → copy everything; overflow
 with faster builds → hybrid, copying until T_in and building the
 remainder direct; copying per-hour better → copy everything, the
