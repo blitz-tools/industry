@@ -1,12 +1,13 @@
 {% extends "base.html" %}
 {% block title %}soliton — {{ plan.name }}{% endblock %}
-{% import "_plan_section.html" as plan_section %}
 {% import "_waves.html" as wave_macros %}
 
-{# The viewed cost basis rides every marking form, so the action's
+{# The viewed state rides every marking form, so the action's
    redirect lands back on the panel the viewer acted from (the
-   server re-serializes the same pairs into the 303's query). #}
-{% macro basis_fields() %}
+   server re-serializes the same pairs into the 303's query): the
+   cost basis and the tab the action was taken from. #}
+{% macro view_fields() %}
+    <input type="hidden" name="tab" value="{{ active_tab }}">
     <input type="hidden" name="basis" value="{{ cost_basis.mode }}">
     {% if cost_basis.percent is not none %}<input type="hidden" name="pct" value="{{ '%g'|format(cost_basis.percent) }}">{% endif %}
 {% endmacro %}
@@ -85,6 +86,7 @@
     {% if notice.kind == 'wave_ready' %}<p class="plan-notice-who">{% for who in notice.payload.characters %}<span class="who">{{ who.name }}</span> — {{ who.jobs }} job{{ 's' if who.jobs != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   </div>
   <form method="post" action="/plans/{{ plan.id }}/notifications/{{ notice.id }}/read" class="inline-form">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
     <button type="submit" class="icon-button" title="Dismiss — the box goes, the event's facts stay recorded." aria-label="Dismiss notification">✕</button>
   </form>
 </div>
@@ -127,7 +129,17 @@
 
 {{ wave_macros.bar(waves) }}
 
-{% call plan_section.section("Reverse chain", count=(totals.phases | string) ~ " phases · " ~ (nodes | length | string) ~ " nodes", open=true) %}
+<!-- The tab strip (the owner's 2026-12-05 layout call): the panels
+     from Reverse chain down render as tabs under the wave bar — the
+     content above stays on the page. Plain links (the win-chip
+     pattern): the server renders the selected tab, the URL's `tab`
+     param is the state, and every panel stays in the DOM (the
+     collapsible-sections rule: hidden, never absent). -->
+<nav class="plan-tabs" aria-label="Plan panels">
+  {% for t in tabs %}<a class="plan-tab{{ ' selected' if t.selected }}" href="{{ t.href }}" data-keep-scroll title="{{ t.title }}">{{ t.label }}</a> {% endfor %}
+</nav>
+
+<section class="plan-tab-panel" id="plan-tab-chain"{% if active_tab != 'chain' %} hidden{% endif %}>
 <p class="meta-line" style="margin: 0 0 0.75rem;">The snapshotted chain from raw terminators to the target — runs and quantities frozen at export; ME {{ target_node.me }} / TE {{ target_node.te }} on the target.</p>
 
 <div class="chain-flow">
@@ -168,7 +180,7 @@
       <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
         <input type="hidden" name="phase" value="{{ view.phase }}">
         <input type="hidden" name="sourcing" value="{{ 'build' if view.all_purchased else 'purchase' }}">
-        {{ basis_fields() }}
+        {{ view_fields() }}
         <button type="submit" class="phase-bulk" title="Set every node in this phase to {{ 'Build' if view.all_purchased else 'Purchase' }}{% if not view.all_purchased %} — nodes without a pool blueprint stay Purchase (the fresh gate){% endif %}">{{ 'Build all' if view.all_purchased else 'Purchase all' }}</button>
       </form>
       {% endif %}
@@ -210,7 +222,7 @@
         <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
           <input type="hidden" name="node" value="{{ node.id }}">
           <input type="hidden" name="sourcing" value="{{ 'build' if purchased else 'purchase' }}">
-          {{ basis_fields() }}
+          {{ view_fields() }}
           <button type="submit" class="stage-chip {{ node.sourcing }}" aria-pressed="{{ 'true' if purchased else 'false' }}" title="{{ 'Marked Purchase — click to build it in-corp instead; its raw demands return to the acquisition table and the purchase line drops.' if purchased else 'Marked Build — click to purchase it instead; its raw demands leave the acquisition table and the commodity joins the acquisition table and multibuy export as a purchase line.' }}">{{ 'Purchase' if purchased else 'Build' }}</button>
         </form>
         {% endif %}
@@ -223,11 +235,15 @@
   </div>
 </details>
 {% endfor %}
-{% endcall %}
+</section>
 
-{{ wave_macros.installs(waves, open=true) }}
+{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) %}
+<section class="plan-tab-panel" id="wave-installs"{% if active_tab != 'installs' %} hidden{% endif %}>
+{{ wave_macros.installs_body(waves) }}
+</section>
+{% endif %}
 
-{% call plan_section.section("Raw materials — acquisition", count=(materials | length | string) ~ " types") %}
+<section class="plan-tab-panel" id="plan-tab-materials"{% if active_tab != 'materials' %} hidden{% endif %}>
 <p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {{ pool_badge | lower }} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
 
 <div style="margin-bottom: 0.75rem;">
@@ -273,13 +289,12 @@
 {% if not show_all and covered_count %}
 <p class="meta-line" style="margin: 0.5rem 0 0;">{{ covered_count }} type{{ 's' if covered_count != 1 }} fully covered — hidden in this view.</p>
 {% endif %}
-
-{% endcall %}
+</section>
 
 {% if plan.status == 'draft' %}
 {% set owned = nodes | selectattr('has_original') | list | length %}
 {% set with_blueprints = nodes | rejectattr('has_original') | selectattr('bpc_pool_runs') | list | length %}
-{% call plan_section.section("Required blueprints", count=((owned + with_blueprints) | string) ~ " / " ~ (nodes | length | string) ~ " owned") %}
+<section class="plan-tab-panel" id="plan-tab-blueprints"{% if active_tab != 'blueprints' %} hidden{% endif %}>
 <p class="meta-line" style="margin: 0 0 0.75rem;">{% if owned + with_blueprints == nodes | length %}<span style="color: var(--green);">✓ {{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
 {% set exceptions = nodes | rejectattr('has_original') | list %}
@@ -310,11 +325,10 @@
   </tbody>
 </table>
 {% endif %}
+</section>
 
-{% endcall %}
-
-{% call plan_section.section("Participants", count=(participants | length | string) ~ " participant" ~ ("s" if participants | length != 1)) %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Participants pinned at export: time multipliers by activity, the nodes their skills gate them onto, and their solo serial time over those nodes — one character building alone, never the distributed timeline. The plan's wall time is the wave bar's chain end above; who installs what is the Wave installs section below.</p>
+<section class="plan-tab-panel" id="plan-tab-participants"{% if active_tab != 'participants' %} hidden{% endif %}>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Participants pinned at export: time multipliers by activity, the nodes their skills gate them onto, and their solo serial time over those nodes — one character building alone, never the distributed timeline. The plan's wall time is the wave bar's chain end above; who installs what is the Wave installs tab.</p>
 
 <table class="asset-table">
   <thead>
@@ -346,12 +360,12 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">
   Copy time for {{ target_node.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target_node.runs) }} runs at the {{ copy_facility.structure_name if copy_facility else 'station baseline' }}{% if not target_node.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration in the SDE for this blueprint.{% endif %}
 </p>
-{% endcall %}
+</section>
 {% endif %}
 
 
 {% if market_panel %}
-{% call plan_section.section("Market — running estimate", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
+<section class="plan-tab-panel" id="plan-tab-market"{% if active_tab != 'market' %} hidden{% endif %}>
 <p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>) — prices are live reads, so the numbers re-check with every sync, with buy sides at the cost basis ({{ cost_basis_label }}; a view state, never pinned). The estimated profit counts the TOTAL input bill — every raw material's full requirement plus install, subtracted from the finished product's sell value (not counting materials already held inflated the estimate; the owner's 2026-12-04 correction) — while the REMAINING input cost reads what is still to acquire against materialized stock. What we hold reconciles against the books only as M16's ledger. The verdict table lists OPEN decisions only: a row retires when its jobs install or its purchase arrives, rolling into the settled line below the table instead of disappearing. The sell side re-checks at wave boundaries — when a wave's deliveries land, the reading is recorded and the drift shows against the at-calculation pin. The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. The plan's Purchase ⇄ Build chips are authoritative: the input costs and profit below follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot — never the target.{% endif %}</p>
 
 <div class="drop-select facility-drop" data-activity="basis" data-default-id="ask" style="margin-bottom: 0.75rem;">
@@ -374,23 +388,31 @@
 
 {% if plan.status in ("draft", "active") %}
 {% set any_marked = nodes | selectattr('sourcing', 'equalto', 'purchase') | list %}
+{% set locked_marked = any_marked | selectattr('id', 'in', locked_nodes) | list %}
 <div style="margin-bottom: 0.75rem;">
   {# One chip carrying the state-appropriate action (the owner's
      2026-12-04 direction): purchase markings present → the reset;
      none → the apply. The chips stay individually flippable either
-     way. #}
+     way. The fresh-gate lock reads in the chip's own state (the
+     owner's 2026-12-05 catch): when every marked node's blueprint
+     has left the pool the reset is a guaranteed no-op, so the button
+     disables with the why instead of clicking to nothing. #}
   {% if any_marked %}
-  <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
-    <input type="hidden" name="apply" value="reset">
-    <input type="hidden" name="sourcing" value="build">
-    {{ basis_fields() }}
-    <button type="submit" class="chip-button" title="Mark every purchase-marked commodity back to Build — nodes whose blueprint the pool no longer holds stay Purchase (the fresh gate).">Reset to Build</button>
-  </form>
+    {% if locked_marked | length == any_marked | length %}
+    <button type="button" class="chip-button" disabled title="Every purchase-marked node's blueprint has left the pool — Build is impossible for all of them, so there is nothing to reset. The gate re-derives as the pool changes; acquiring a blueprint re-opens Build.">Reset to Build</button>
+    {% else %}
+    <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
+      <input type="hidden" name="apply" value="reset">
+      <input type="hidden" name="sourcing" value="build">
+      {{ view_fields() }}
+      <button type="submit" class="chip-button" title="Mark every purchase-marked commodity back to Build{% if locked_marked %} — {{ locked_marked | length }} locked node{{ 's' if locked_marked | length != 1 }} whose blueprint left the pool stay{{ 's' if locked_marked | length == 1 }} Purchase (the fresh gate){% endif %}.">Reset to Build</button>
+    </form>
+    {% endif %}
   {% else %}
   <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
     <input type="hidden" name="apply" value="verdicts">
     <input type="hidden" name="sourcing" value="purchase">
-    {{ basis_fields() }}
+    {{ view_fields() }}
     <button type="submit" class="chip-button" title="Mark every still-Build commodity whose verdict says Buy for purchase — the chips stay individually flippable afterwards.">Apply buy verdicts</button>
   </form>
   {% endif %}
@@ -470,11 +492,11 @@
 {% endif %}
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_total_cost) }} (total; {{ format_isk_compact(market_panel.input_cost) }} remaining) + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
-{% endcall %}
+</section>
 {% endif %}
 
 {% if lp_view %}
-{% call plan_section.section("LP acquisition — " ~ target_node.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
+<section class="plan-tab-panel" id="plan-tab-lp"{% if active_tab != 'lp' %} hidden{% endif %}>
 <p class="meta-line" style="margin: 0 0 0.75rem;">Pinned participants' live loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
 
 <table class="asset-table">
@@ -500,7 +522,7 @@
     {% endfor %}
   </tbody>
 </table>
-{% endcall %}
+</section>
 {% endif %}
 
 <p class="meta-line" style="margin-top: 1.25rem;">

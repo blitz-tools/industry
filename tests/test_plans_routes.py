@@ -123,8 +123,9 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     assert "Owned · BPC only" in response.text
     assert "short of the 157-run need by 146" in response.text
     assert "Test Pilot" in response.text
-    # The acquisition table: gaps-only default, export-time measurement.
-    assert "Raw materials — acquisition" in response.text
+    # The acquisition table: gaps-only default, export-time
+    # measurement — rendered as its own tab (the 2026-12-05 layout).
+    assert f'href="/plans/{plan_id}?tab=materials"' in response.text
     assert "Tritanium" in response.text
     assert "short 66,582,789" in response.text
     assert "Test Ice Product" not in response.text

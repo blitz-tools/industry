@@ -483,15 +483,16 @@ function swapMain(url, push = true, keepScroll = true) {
       window.initPlannerPage();
       window.initPlanPage();
       window.initPlansPage();
-      // The collapsible sections restore the same way the phase rows
-      // do: fresh markup lands at the server defaults, the remembered
-      // per-browser state re-applies over it.
-      window.applyPlanSectionStates?.();
       if (keepScroll) {
         document.querySelectorAll("details.phase-row").forEach((row, i) => {
           if (i < openRows.length) row.open = openRows[i];
         });
       }
+      // The collapsible sections restore over the server defaults
+      // (the remembered per-browser state), and the bulk chips sync
+      // AFTER the phase rows land at their restored state — a chip
+      // labeled against the server defaults would read stale.
+      window.applyPlanSectionStates?.();
       // Interactions keep the viewport where it was (the owner's
       // standing call: a control deep in the page must never bounce the
       // reader to the top); only cross-page navigations (Calculate,
@@ -657,13 +658,14 @@ if (!window.initPlannerPageWired) {
         window.initPlannerPage();
         window.initPlanPage();
         window.initPlansPage();
-        // The collapsible sections ride the marking swap too — an
-        // action inside an open panel (Apply buy verdicts) must never
-        // collapse the panel it acted from.
-        window.applyPlanSectionStates?.();
         document.querySelectorAll("details.phase-row").forEach((row) => {
           row.open = openRows.includes(row.id);
         });
+        // The collapsible sections ride the marking swap too — an
+        // action inside an open panel (Apply buy verdicts) must never
+        // collapse the panel it acted from — and the bulk chips sync
+        // after the phase rows land at their restored state.
+        window.applyPlanSectionStates?.();
         window.scrollTo({ top: scrollY });
       })
       .catch(() => {

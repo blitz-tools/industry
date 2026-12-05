@@ -2724,6 +2724,57 @@ main.is-loading::after {
   color: var(--muted);
 }
 
+/* The plan detail's tab strip (the owner's 2026-12-05 layout call,
+   the GitHub tab vocabulary): the panels from Reverse chain down
+   render as tabs under the wave bar — the content above stays on the
+   page. The tabs are round-edged chips whose resting fill and border
+   match the page background (the border reserves its pixel, so the
+   hover highlight never shifts the text); hover highlights the chip
+   (the sidebar-row vocabulary), and the selected tab carries a cyan
+   underbar the length of the tab, flush on the strip's rail. Every
+   panel stays in the DOM, the inactive ones hidden (the
+   collapsible-sections rule: hidden, never absent). */
+.plan-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0 0 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.plan-tab {
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--bg);
+  border-bottom: 2px solid var(--bg);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.plan-tab:hover {
+  background: var(--hover);
+  border-color: var(--hover);
+  color: var(--text);
+  /* The global a:hover underline loses to the chip highlight — the
+     fill is the hover signal, never the word's underline. */
+  text-decoration: none;
+}
+
+.plan-tab.selected {
+  color: var(--cyan);
+  font-weight: 650;
+  border-bottom-color: var(--cyan);
+}
+
+.plan-tab.selected:hover {
+  background: var(--hover);
+  color: var(--cyan);
+  border-bottom-color: var(--cyan);
+}
+
 .phase-tools {
   display: flex;
   gap: 0.375rem;

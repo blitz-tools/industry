@@ -43,16 +43,11 @@
 {% endif %}
 {% endmacro %}
 
-{% macro installs(waves, open=false) %}
-{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) %}
-{% if waves.pager %}
-{% set section_count = waves.pager.count ~ " wave" ~ ("s" if waves.pager.count != 1) ~ " · " ~ waves.total_jobs ~ " job" ~ ("s" if waves.total_jobs != 1) %}
-{% elif waves.unscheduled %}
-{% set section_count = (waves.unscheduled | length) ~ " unschedulable" %}
-{% else %}
-{% set section_count = (waves.unassigned | length) ~ " unassigned" %}
-{% endif %}
-{% call plan_section.section("Wave installs", count=section_count, html_id="wave-installs", open=open) %}
+{# The installs content itself, unwrapped — the calculated page's
+   collapsible section and the detail page's tab panel both render it
+   (the 9b shared-surface precedent; the tab layout changed only the
+   wrapper, never the content). #}
+{% macro installs_body(waves) %}
 {% if waves.pager %}
 <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 0 0 0.5rem;">
   <div class="wave-pager">
@@ -154,6 +149,19 @@
   </tbody>
 </table>
 {% endif %}
+{% endmacro %}
+
+{% macro installs(waves, open=false) %}
+{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) %}
+{% if waves.pager %}
+{% set section_count = waves.pager.count ~ " wave" ~ ("s" if waves.pager.count != 1) ~ " · " ~ waves.total_jobs ~ " job" ~ ("s" if waves.total_jobs != 1) %}
+{% elif waves.unscheduled %}
+{% set section_count = (waves.unscheduled | length) ~ " unschedulable" %}
+{% else %}
+{% set section_count = (waves.unassigned | length) ~ " unassigned" %}
+{% endif %}
+{% call plan_section.section("Wave installs", count=section_count, html_id="wave-installs", open=open) %}
+{{ installs_body(waves) }}
 {% endcall %}
 {% endif %}
 {% endmacro %}

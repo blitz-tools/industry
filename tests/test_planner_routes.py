@@ -860,7 +860,9 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
 
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
-    assert "Market — running estimate" in detail.text
+    # The market panel renders as its own tab (the 2026-12-05 tab
+    # layout); the panel content is unchanged.
+    assert f'href="/plans/{plan_id}?tab=market"' in detail.text
     assert "the pinned market (<b>The Forge — Jita</b>)" in detail.text
     assert "Estimated sell price" in detail.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
@@ -912,6 +914,144 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
 
 
 @respx.mock
+async def test_market_reset_disables_when_all_marked_locked(
+    client, chain_db  # noqa: F811
+):  # noqa: F811
+    """The reset chip's fresh-gate feedback (the owner's 2026-12-05
+    catch): when every purchase-marked node's blueprint has left the
+    pool, the reset is a guaranteed no-op — the chip disables with
+    the why instead of clicking to nothing, and the action itself
+    stays the documented no-op (the lock guards Build markings)."""
+    from app.models import Blueprint
+
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=661, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=662, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.7,
+                volume_remain=500_000_000, volume_total=500_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # CPG cheap on the book: its verdict reads Buy.
+            MarketOrder(
+                order_id=663, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=1.0, volume_remain=10_000, volume_total=10_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=664, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=665, region_id=10000002, type_id=4100,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=2.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=666, region_id=10000002, type_id=4102,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=0.5, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=667, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "name": "Locked Reset Test"},
+        follow_redirects=False,
+    )
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1])
+
+    # Apply buy verdicts: the cheap commodities (Fuel Block, CPG)
+    # turn Purchase.
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"apply": "verdicts", "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    market = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert 'name="apply" value="reset"' in market.text
+
+    # The pool's CPG BPCs leave (both copies, by exact item id) — the
+    # fresh gate now locks ONE of the two marked nodes, so the reset
+    # stays active with the locked count riding its tooltip.
+    for item_id in (3001, 3002):
+        bp = (
+            await chain_db.execute(
+                select(Blueprint).where(Blueprint.item_id == item_id)
+            )
+        ).scalar_one()
+        await chain_db.delete(bp)
+    await chain_db.commit()
+
+    partial = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert partial.status_code == 200
+    assert 'name="apply" value="reset"' in partial.text
+    assert "1 locked node whose blueprint left the pool" in partial.text
+
+    # The Fuel Block's blueprint leaves too — every marked node is now
+    # locked, and the reset disables with the why: never a click that
+    # does nothing (the owner's catch: the live plan read as broken).
+    bp = (
+        await chain_db.execute(
+            select(Blueprint).where(Blueprint.item_id == 3003)
+        )
+    ).scalar_one()
+    await chain_db.delete(bp)
+    await chain_db.commit()
+
+    locked = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert locked.status_code == 200
+    assert 'name="apply" value="reset"' not in locked.text
+    disabled = re.search(
+        r'<button type="button" class="chip-button" disabled title="([^"]*)">'
+        r"Reset to Build</button>",
+        locked.text,
+    )
+    assert disabled is not None
+    assert "nothing to reset" in disabled.group(1)
+
+    # The action itself stays the documented no-op: the lock guards
+    # Build markings, so the nodes keep their Purchase markings.
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"apply": "reset", "sourcing": "build"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    nodes = (
+        await chain_db.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id,
+                BuildPlanNode.type_id.in_([20410, 4100]),
+            )
+        )
+    ).scalars().all()
+    assert [node.sourcing for node in nodes] == ["purchase", "purchase"]
+
+
+@respx.mock
 async def test_sourcing_fetch_path_renders_directly(client, chain_db):  # noqa: F811
     """The marking actions' fetch path: one round trip instead of a
     303 the fetch would follow — the detail renders directly (200,
@@ -946,7 +1086,7 @@ async def test_sourcing_fetch_path_renders_directly(client, chain_db):  # noqa: 
     # the header, and the marked state already visible in the body.
     assert response.status_code == 200
     assert response.headers["X-Final-Url"] == f"/plans/{plan_id}"
-    assert "Market — running estimate" in response.text
+    assert f'href="/plans/{plan_id}?tab=market"' in response.text
     assert ">Purchase</span>" in response.text
     assert 'class="market-verdict"' in response.text
 
@@ -1048,7 +1188,10 @@ async def test_plan_detail_cost_basis_control(client, chain_db):  # noqa: F811
 
     # The view toggle keeps the basis (the acquisition table's
     # show-all link rides beside it).
-    assert f'href="/plans/{plan_id}?all=1&amp;basis=split"' in split.text
+    assert (
+        f'href="/plans/{plan_id}?tab=materials&amp;all=1&amp;basis=split"'
+        in split.text
+    )
 
     # Every marking form carries the basis: verdicts, reset, the
     # phase-bulk toggles, and the per-node chips.
@@ -1275,8 +1418,9 @@ async def test_plan_detail_carries_invention_inputs(client, invention_chain_db):
         follow_redirects=False,
     )
     assert export.status_code == 303
-    detail = await client.get(export.headers["location"])
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1])
+    detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
-    assert "Market — running estimate" in detail.text
+    assert f'href="/plans/{plan_id}?tab=market"' in detail.text
     # 224 datacores of each type at the seeded prices.
     assert "+ invention" in detail.text

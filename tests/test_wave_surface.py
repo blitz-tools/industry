@@ -891,11 +891,11 @@ async def _manual_plan(db, *, with_assignments=True) -> int:
 
 
 def _wave_section(text: str) -> str:
-    """The Wave installs section's slice of the page — bounded at the
-    next section so the market and acquisition tables below (which
+    """The Wave installs tab panel's slice of the page — bounded at
+    the next panel so the market and acquisition tables below (which
     name the same nodes) never leak into the assertions."""
     tail = text.split('id="wave-installs"', 1)[1]
-    return tail.split("Raw materials", 1)[0]
+    return tail.split('id="plan-tab-materials"', 1)[0]
 
 
 @respx.mock
