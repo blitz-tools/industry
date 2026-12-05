@@ -18,13 +18,25 @@ from ..db import utc_now
 from ..deps import DbDep, is_authenticated
 from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
+from ..lifecycle import (
+    market_drift,
+    record_calculation_reading,
+    settled_verdicts,
+    unread_notification_counts,
+    unread_notifications,
+)
 from ..markets import (
     cost_basis_label,
     cost_basis_pairs,
     market_state,
     parse_cost_basis,
 )
-from ..models import BuildPlan, BuildPlanAssignment, BuildPlanJob
+from ..models import (
+    BuildPlan,
+    BuildPlanAssignment,
+    BuildPlanJob,
+    BuildPlanNotification,
+)
 from ..planner import chain_plan
 from ..plans import (
     apply_sourcing_math,
@@ -77,6 +89,7 @@ async def plans_page(request: Request, db: DbDep):
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     rows = await plans_overview(db)
+    unread = await unread_notification_counts(db)
     return templates.TemplateResponse(
         request,
         "plans.html",
@@ -84,6 +97,7 @@ async def plans_page(request: Request, db: DbDep):
             "authenticated": True,
             "active": "plans",
             "rows": rows,
+            "unread": unread,
             "drafts": sum(1 for row in rows if row["plan"].status == "draft"),
             "node_total": sum(row["nodes"] for row in rows),
             "material_total": sum(row["materials"] for row in rows),
@@ -196,6 +210,21 @@ async def _plan_detail_response(
         for group in market_panel["groups"]:
             for row in group["rows"]:
                 row["marked"] = marked.get((row["type_id"], row["phase"]))
+        # Verdict retirement (the lifecycle variant's settled-verdicts
+        # ledger): open decisions only — a row whose jobs installed or
+        # whose purchase arrived rolls into the settled line below the
+        # table instead of disappearing.
+        nodes_by_key = {(node.type_id, node.phase): node for node in nodes}
+        settled_entries: list[dict] = []
+        for group in market_panel["groups"]:
+            group["rows"], settled = settled_verdicts(
+                group["rows"], nodes_by_key, job_views, plan.activated_at
+            )
+            settled_entries.extend(settled)
+        market_panel["groups"] = [
+            group for group in market_panel["groups"] if group["rows"]
+        ]
+        market_panel["settled"] = settled_entries
     build_nodes = [
         node for node in nodes if node.id in needed and node.sourcing != "purchase"
     ]
@@ -236,6 +265,21 @@ async def _plan_detail_response(
     # times, so the early-start states derive from what actually
     # happened.
     schedule = await schedule_plan(db, plan=plan)
+    # The sell re-check's readout clauses (the lifecycle variant):
+    # drift against the at-calculation pin and the next delivery
+    # event to await — the same delivered-vs-scheduled derivation the
+    # tick's boundary event runs.
+    if market_panel:
+        market_panel["drift"] = await market_drift(
+            db,
+            plan=plan,
+            schedule=schedule,
+            nodes=nodes,
+            current_sell_per=market_panel["sell_per"],
+        )
+    # The boundary events' nudges, unread (the lifecycle variant's
+    # notification surface).
+    notifications = await unread_notifications(db, plan_id)
     # The now-line's anchor (the owner's review direction): activation
     # anchors chain start, and each phase's earliest correlated job
     # start RE-ANCHORS the timeline after it — a missed phase start
@@ -354,6 +398,7 @@ async def _plan_detail_response(
             "copy_facility": copy_facility,
             "waves": waves,
             "isk_per_hour": isk_per_hour,
+            "notifications": notifications,
         },
     )
 
@@ -448,6 +493,10 @@ async def plans_export(request: Request, db: DbDep):
     # the tick's: a plan created this second can correlate nothing the
     # sync table doesn't already show, and the tick catches that).
     await refresh_plan(db, plan)
+    # The at-calculation pin (the lifecycle variant's sell re-check
+    # basis): the same walk, the same live prices, the day-0
+    # availability the detail page's running estimate reads.
+    await record_calculation_reading(db, plan=plan)
     await db.commit()
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
@@ -474,6 +523,32 @@ async def plan_activate(request: Request, db: DbDep, plan_id: int):
     # The DB row's id, never the raw path parameter — the url-redirection
     # hygiene every redirect follows (the param is int-coerced by FastAPI,
     # but the loaded row is provably server-side data).
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+@router.post("/plans/{plan_id}/notifications/{notification_id}/read")
+async def plan_notification_read(
+    request: Request, db: DbDep, plan_id: int, notification_id: int
+):
+    """Dismiss one plan notification (the lifecycle variant's quiet
+    rule's other half): marks it read, in place — the event's facts
+    stay queryable, only the box goes. A notification of another plan
+    is a no-op redirect (the id is server-side matched against the
+    plan's own rows, never trusted from the path alone)."""
+
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    notification = await db.get(BuildPlanNotification, notification_id)
+    if (
+        notification is not None
+        and notification.plan_id == plan.id
+        and notification.read_at is None
+    ):
+        notification.read_at = utc_now()
+        await db.commit()
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
 

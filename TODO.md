@@ -47,27 +47,20 @@ Groundwork that already exists and applies broadly:
 
 ## In queue
 
-- **Plan job-completion notifications** (owner direction, 2026-12-04,
-  at the 9c wave-surfaces review): tell us when jobs complete and the
-  plan is ready for the next wave/phase install — the wave model's
-  whole point is login-window batching, and the missing piece is the
-  nudge that a window's deliveries landed early or on time so the
-  next installs go in at the next boundary (or inside a dead zone,
-  early-start-eligible — the wave bar already derives that state).
-  **Data basis already exists**: the refresh tick's job correlation +
-  delivery materialization (`refresh_plan`, `plan_job_views`) and the
-  computed-on-render wave schedule (`schedule_plan` + the install
-  lists) — a notification pass can ride the tick and compare
-  delivered-vs-scheduled per wave. Natural neighbors: the M6-deferred
-  active-plan lifecycle variant (sell re-checks at wave boundaries —
-  same boundary event, different consumer) and M16's wallet journal
-  (the realized-cost side of the same deliveries). **Pickup calls**:
-  delivery channel (in-app badge/toast on the plans surfaces vs.
-  outbound — email, webhook, Discord/Slack — the app has no outbound
-  channel today), per-character vs. per-plan scoping (the install
-  lists say whose jobs landed), and the quiet rules (only current-
-  wave completions, never historical noise; a complete plan notifies
-  once, terminally).
+- **Plan job-completion notifications — in-app first cut landed with
+  the lifecycle variant's slice 1 (2026-12-04, m9-lifecycle-slice1)**:
+  the boundary-event nudge rides the refresh tick (delivered-vs-
+  scheduled per wave — `app/lifecycle.py`'s `landed_waves`), renders as
+  dismissable boxes on the plan detail plus an unread badge on the
+  plans listing, one notification per plan per landed wave (the
+  unique constraint is the quiet rule), the latest wave only when
+  several land between ticks, and a terminal completion notice on the
+  active→complete transition. **What remains here is the outbound
+  half** (owner pickup call when wanted): email, webhook, or
+  Discord/Slack delivery — the app has no outbound channel today, and
+  the in-app pass deliberately writes payload slots that any future
+  channel can read. Natural neighbor: M16's wallet journal (the
+  realized-cost side of the same deliveries).
 - **Blueprint → plan chip** (owner note, 2026-11-24): from the blueprints
   surfaces, a chip that loads a blueprint into a plan — a **BPC loads at
   its max target** (remaining runs × products-per-run units), a **BPO
