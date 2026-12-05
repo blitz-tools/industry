@@ -46,6 +46,7 @@ Both pages swap `<main>` in place (static/planner.js, the structures
 conventions).
 """
 
+from collections.abc import Mapping
 from urllib.parse import quote
 
 from fastapi import APIRouter, Query, Request
@@ -421,12 +422,19 @@ def _blueprint_views(
     }
 
 
-async def _invention_views(db: DbDep, plan: ChainPlan) -> list[dict]:
+async def _invention_views(
+    db: DbDep,
+    plan: ChainPlan,
+    inventions: Mapping | None = None,
+) -> list[dict]:
     """The invention plan section's rows, one per overlay: the overlay
     carries ids and numbers, this reads the names once (blueprint,
     source, datacores, siblings) and splits the T3 grade flavor (the
     chosen grade plus its alternatives — a T3 attempt targets one
-    output, so grades are alternatives, never by-products)."""
+    output, so grades are alternatives, never by-products).
+    `inventions` is the wave view's keyed source-provision rows (the
+    Copy → Invention demand — pool netting, BPCs, lead time), threaded
+    from the schedule so the two readouts never disagree."""
     if not plan.invention_overlays:
         return []
     name_ids: set[int] = set()
@@ -460,6 +468,7 @@ async def _invention_views(db: DbDep, plan: ChainPlan) -> list[dict]:
                     (_name(type_id), runs) for type_id, runs in overlay.expected_siblings
                 ],
                 "is_t3": is_t3,
+                "provision": (inventions or {}).get(bp_type_id),
                 "grade_alternatives": [
                     {
                         "name": _name(source.source_type_id),
@@ -1248,7 +1257,9 @@ async def planner_plan_page(
             "raw_groups": raw_groups,
             "covered_count": covered_count,
             "blueprints": _blueprint_views(plan.chain, plan.invention_overlays),
-            "invention_views": await _invention_views(db, plan),
+            "invention_views": await _invention_views(
+                db, plan, (waves_view or {}).get("inventions_by_blueprint")
+            ),
             "decryptor_chips": decryptor_chips,
             "conf_chips": conf_chips,
             "t1_inputs": plan.t1_inputs,

@@ -54,15 +54,17 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import bindparam, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import ACTIVITY_SLOT_POOLS, ACTIVITY_TIME_KEYS, ChainAllocation
+from .copyplan import INVENTION_DEADLINE_PHASE, CopyNodeInput, provision_copy
 from .facilities import effective_rig_percent
 from .industry import (
     active_skill_levels,
     character_slots,
     recipe_headers,
+    type_names,
 )
 from .models import (
     Blueprint,
@@ -178,6 +180,7 @@ class WaveSchedule:
     unscheduled: tuple[SchedJob, ...]
     end_hours: float
     copies: tuple = ()
+    inventions: tuple = ()
 
 
 def _snap_up(hours: float, window: float) -> float:
@@ -310,6 +313,7 @@ def schedule_waves(
     ceilings: Mapping[int, Mapping[str, int]],
     window_hours: float = WINDOW_HOURS,
     copies: tuple = (),
+    inventions: tuple = (),
 ) -> WaveSchedule:
     """Place the jobs on the calendar: serial phases in ascending build
     order (v1), waves at window boundaries, per-character FIFO queues
@@ -528,6 +532,7 @@ def schedule_waves(
         unscheduled=tuple(unscheduled),
         end_hours=end,
         copies=copies,
+        inventions=inventions,
     )
 
 
@@ -601,8 +606,6 @@ def _provisioned_jobs(
     build its adjusted job list — copy jobs + BPC-backed builds +
     locked direct builds. Returns (provisions, jobs)."""
 
-    from .copyplan import CopyNodeInput, provision_copy
-
     provisions = []
     jobs: list[SchedJob] = []
     for node in copyable:
@@ -657,6 +660,195 @@ async def _original_counts(
         )
     ).all()
     return {type_id: count for type_id, count in rows}
+
+
+async def _source_copy_facts(
+    db: AsyncSession, source_type_ids: Sequence[int]
+) -> dict[int, tuple[int | None, int | None]]:
+    """Per invention-source blueprint: the SDE copy duration and max
+    production limit, raw (the source is a blueprint type, not a
+    buildable product — recipe_headers cannot key it)."""
+
+    if not source_type_ids:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                "SELECT a.typeID, a.time, b.maxProductionLimit"
+                " FROM sde_industryActivity a"
+                " LEFT JOIN sde_industryBlueprints b ON b.typeID = a.typeID"
+                " WHERE a.activityID = 5 AND a.typeID IN :ids"
+            ).bindparams(bindparam("ids", expanding=True)),
+            {"ids": list(source_type_ids)},
+        )
+    ).all()
+    return {type_id: (a5, mpl) for type_id, a5, mpl in rows}
+
+
+async def _bpc_pool_runs(
+    db: AsyncSession,
+    blueprint_type_ids: Sequence[int],
+    corporation_id: int | None,
+    character_ids: Sequence[int],
+) -> dict[int, int]:
+    """Owned BPC RUNS per blueprint type (the invention sources'
+    measured inventory — the Rage chain's 98-of-100 pool), over the
+    plan's corporation and participants."""
+
+    if not blueprint_type_ids:
+        return {}
+    owners: list[tuple[str, int]] = []
+    if corporation_id is not None:
+        owners.append(("corporation", corporation_id))
+    owners.extend(("character", cid) for cid in character_ids)
+    conditions = [
+        (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
+        for owner_type, owner_id in owners
+    ]
+    rows = (
+        await db.execute(
+            select(Blueprint.type_id, func.sum(Blueprint.runs))
+            .where(
+                Blueprint.type_id.in_(list(blueprint_type_ids)),
+                Blueprint.runs >= 1,
+                or_(*conditions),
+            )
+            .group_by(Blueprint.type_id)
+        )
+    ).all()
+    return {type_id: total or 0 for type_id, total in rows}
+
+
+def _invention_copy_jobs(
+    demands: Sequence,
+    *,
+    facts: Mapping[int, tuple[int | None, int | None]],
+    bpos: Mapping[int, int],
+    copy_structure: str,
+    levels: Mapping[int, Mapping[int, int]],
+    ceilings: Mapping[int, Mapping[str, int]],
+    names: Mapping[int, str],
+) -> tuple[list[SchedJob], list]:
+    """The invention copies as schedulable jobs: one per BPC, riding
+    the CONCURRENT copy track ungated (the INVENTION_DEADLINE_PHASE
+    sentinel sorts after every gated copy — deadline-first on a
+    shared BPO), distributed round-robin over the participants with
+    free research budgets (invention has no assignment to ride — the
+    attempts are the owner's in-game installs), locking the source
+    BPOs in the shared "copy" scope so a blueprint feeding both
+    destinations merges its queue (the Panther case)."""
+
+    copiers = sorted(
+        character
+        for character, budgets in ceilings.items()
+        if budgets.get("research", 0) > 0
+    )
+    if not copiers:
+        return [], list(demands)
+    jobs: list[SchedJob] = []
+    for index, demand in enumerate(demands):
+        if demand.copy_runs <= 0 or not demand.bpcs:
+            continue
+        a5, mpl = facts.get(demand.source_type_id, (None, None))
+        if not a5:
+            continue  # no copy activity: the pool or purchases carry it
+        source_name = names.get(demand.source_type_id) or demand.source_name
+        for bpc_index, runs in enumerate(demand.bpcs):
+            character = copiers[(index + bpc_index) % len(copiers)]
+            multiplier = skill_time_multiplier(
+                "copying", levels.get(character, {})
+            )
+            jobs.append(
+                SchedJob(
+                    character_id=character,
+                    type_id=demand.source_type_id,
+                    phase=INVENTION_DEADLINE_PHASE,
+                    activity_id=5,
+                    runs=runs,
+                    hours=copy_time_seconds(
+                        a5,
+                        runs,
+                        structure_type=copy_structure,
+                        skill_multiplier=multiplier,
+                        max_production_limit=mpl,
+                    )
+                    / 3600.0,
+                    name=f"Copy — {source_name} (invention)",
+                    job_lock=bpos.get(demand.source_type_id) or None,
+                    lock_scope="copy",
+                )
+            )
+    # The filled demands (the lead-time readout): each demand's total
+    # copy seconds from the jobs it produced.
+    totals: dict[int, int] = {}
+    for demand in demands:
+        totals[demand.source_type_id] = 0
+    for job in jobs:
+        totals[job.type_id] = totals.get(job.type_id, 0) + int(
+            job.hours * 3600
+        )
+    filled = [
+        replace(demand, copy_seconds_total=totals.get(demand.source_type_id, 0))
+        for demand in demands
+    ]
+    return jobs, filled
+
+
+async def _invention_demands(
+    db: AsyncSession,
+    overlays: Mapping[int, object],
+    *,
+    corporation_id: int | None,
+    participant_ids: Sequence[int],
+    ceilings: Mapping[int, Mapping[str, int]],
+) -> tuple[
+    list,
+    dict[int, tuple[int | None, int | None]],
+    dict[int, int],
+    dict[int, str],
+]:
+    """The invention-source demands for a plan's overlays: the netting
+    read (owned BPC runs against each overlay's attempt budget), the
+    M8 sizing (the slot pool = the participants' free research
+    budgets), and the shared reads the job builder needs (source
+    facts, BPO counts, type names)."""
+
+    from .copyplan import invention_copy_demand
+
+    source_ids = sorted(
+        {overlay.source.source_type_id for overlay in overlays.values()}
+    )
+    if not source_ids:
+        return [], {}, {}, {}
+    facts = await _source_copy_facts(db, source_ids)
+    pool = await _bpc_pool_runs(
+        db, source_ids, corporation_id, participant_ids
+    )
+    bpos = await _original_counts(
+        db, source_ids, corporation_id, participant_ids
+    )
+    names = await type_names(db, source_ids + sorted(overlays))
+    slot_pool = sum(
+        budgets.get("research", 0) for budgets in ceilings.values()
+    )
+    demands = []
+    for bp_type_id in sorted(overlays):
+        overlay = overlays[bp_type_id]
+        source = overlay.source.source_type_id
+        _a5, mpl = facts.get(source, (None, None))
+        demands.append(
+            invention_copy_demand(
+                source_type_id=source,
+                source_name=names.get(source, f"#{source}"),
+                blueprint_type_id=bp_type_id,
+                blueprint_name=names.get(bp_type_id, f"#{bp_type_id}"),
+                attempts=overlay.attempts,
+                pool_runs=pool.get(source, 0),
+                slot_pool=slot_pool,
+                max_production_limit=mpl,
+            )
+        )
+    return demands, facts, bpos, names
 
 
 # --- The calculated side: ChainAllocation → jobs → waves ------------------------
@@ -817,6 +1009,40 @@ async def schedule_chain(
                 )
             )
 
+    # The invention-source copies (9d slice 2, M8's earmarks): each
+    # overlay's attempt budget netted against the owned source-BPC
+    # pool, ungated on the copy track (deadline-first behind every
+    # gated copy), locking the shared BPOs in the copy scope.
+    inventions: tuple = ()
+    if plan.invention_overlays:
+        if not candidates:
+            main = (
+                await db.execute(select(Character).where(Character.is_main))
+            ).scalar_one_or_none()
+        demands, inv_facts, inv_bpos, inv_names = await _invention_demands(
+            db,
+            plan.invention_overlays,
+            corporation_id=main.corporation_id if main is not None else None,
+            participant_ids=ids,
+            ceilings=ceilings,
+        )
+        copy_structure = (
+            plan.copy_facility.structure_type
+            if plan.copy_facility is not None
+            else "station"
+        )
+        inv_jobs, filled = _invention_copy_jobs(
+            demands,
+            facts=inv_facts,
+            bpos=inv_bpos,
+            copy_structure=copy_structure,
+            levels=levels,
+            ceilings=ceilings,
+            names=inv_names,
+        )
+        jobs.extend(inv_jobs)
+        inventions = tuple(filled)
+
     if copyable:
         pass_one = schedule_waves(
             jobs, ceilings=ceilings, window_hours=window_hours
@@ -836,8 +1062,14 @@ async def schedule_chain(
             ceilings=ceilings,
             window_hours=window_hours,
             copies=tuple(provisions),
+            inventions=inventions,
         )
-    return schedule_waves(jobs, ceilings=ceilings, window_hours=window_hours)
+    return schedule_waves(
+        jobs,
+        ceilings=ceilings,
+        window_hours=window_hours,
+        inventions=inventions,
+    )
 
 
 # --- The persisted side: the rendered plan's pinned assignments -----------------
@@ -1023,6 +1255,42 @@ async def schedule_plan(
                 )
             )
 
+    # The invention-source copies (9d slice 2, M8's earmarks): each
+    # pinned overlay's attempt budget netted against the owned
+    # source-BPC pool, ungated on the copy track, locking the shared
+    # BPOs in the copy scope. Local import: plans reads this module's
+    # window constant (the cycle break, the bpo_ladder pattern).
+    from .plans import _load_overlays
+
+    overlays = _load_overlays(plan.invention_json)
+    inventions: tuple = ()
+    if overlays:
+        participant_ids = [
+            row["character_id"] for row in json.loads(plan.participants_json)
+        ]
+        demands, inv_facts, inv_bpos, inv_names = await _invention_demands(
+            db,
+            overlays,
+            corporation_id=plan.corporation_id,
+            participant_ids=participant_ids,
+            ceilings=ceilings,
+        )
+        copy_structure = (
+            (facilities.get("copying") or {}).get("structure_type")
+            or "station"
+        )
+        inv_jobs, filled = _invention_copy_jobs(
+            demands,
+            facts=inv_facts,
+            bpos=inv_bpos,
+            copy_structure=copy_structure,
+            levels=levels,
+            ceilings=ceilings,
+            names=inv_names,
+        )
+        jobs.extend(inv_jobs)
+        inventions = tuple(filled)
+
     if copyable:
         pass_one = schedule_waves(
             jobs, ceilings=ceilings, window_hours=effective_window
@@ -1042,5 +1310,11 @@ async def schedule_plan(
             ceilings=ceilings,
             window_hours=effective_window,
             copies=tuple(provisions),
+            inventions=inventions,
         )
-    return schedule_waves(jobs, ceilings=ceilings, window_hours=effective_window)
+    return schedule_waves(
+        jobs,
+        ceilings=ceilings,
+        window_hours=effective_window,
+        inventions=inventions,
+    )

@@ -15,10 +15,19 @@ import pytest
 import respx
 from sqlalchemy import select, text
 
-from app.copyplan import COPY, DIRECT, HYBRID, CopyNodeInput, provision_copy
+from app.copyplan import (
+    COPY,
+    DIRECT,
+    HYBRID,
+    INVENTION_DEADLINE_PHASE,
+    CopyNodeInput,
+    invention_copy_demand,
+    provision_copy,
+)
 from app.lifecycle import cumulative_runs
 from app.models import Blueprint, BuildPlan, BuildPlanAssignment, BuildPlanNode
 from app.scheduler import SchedJob, schedule_plan, schedule_waves
+from tests.test_invention_loop import _overlay, _pin
 from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
 from tests.test_wave_surface import _login, _manual_plan
@@ -446,3 +455,202 @@ async def test_original_counts_are_per_type(db_session):
         db_session, [987001, 987002], 98000001, []
     )
     assert counts == {987001: 2, 987002: 1}
+
+
+# --- The invention-source demand (9d slice 2: M8's copy earmarks) ------------------
+
+
+def test_invention_demand_nets_the_owned_pool():
+    """The Rage chain's 98-of-100 shape: a pool that covers the
+    attempt budget copies nothing — measured inventory, never
+    assumed away."""
+    demand = invention_copy_demand(
+        source_type_id=25895,
+        source_name="Large Trimark Armor Pump I Blueprint",
+        blueprint_type_id=26303,
+        blueprint_name="Large Trimark Armor Pump II Blueprint",
+        attempts=12,
+        pool_runs=14,
+        slot_pool=3,
+        max_production_limit=40,
+    )
+    assert demand.copy_runs == 0
+    assert demand.bpcs == ()
+
+
+def test_invention_demand_sizes_per_the_m8_rule():
+    """The M8 sizing: the remaining attempts split across at most the
+    invention slot pool's worth of BPCs (more would idle — invention
+    concurrency is the slot pool), runs per BPC the even split."""
+    demand = invention_copy_demand(
+        source_type_id=25895,
+        source_name="T1 BP",
+        blueprint_type_id=26303,
+        blueprint_name="T2 BP",
+        attempts=12,
+        pool_runs=2,
+        slot_pool=3,
+        max_production_limit=40,
+    )
+    assert demand.copy_runs == 10
+    assert demand.bpcs == (4, 3, 3)  # 10 runs over 3 BPCs, largest first
+
+
+def test_invention_demand_caps_runs_per_bpc_at_the_limit():
+    """A blueprint limit below the even split binds instead: no BPC
+    exceeds its max production limit, so the count rises past the
+    slot-pool minimum (10 runs, 3 slots, limit 2 → 5 BPCs of 2)."""
+    demand = invention_copy_demand(
+        source_type_id=25895,
+        source_name="T1 BP",
+        blueprint_type_id=26303,
+        blueprint_name="T2 BP",
+        attempts=10,
+        pool_runs=0,
+        slot_pool=3,
+        max_production_limit=2,
+    )
+    assert demand.copy_runs == 10
+    assert demand.bpcs == (2, 2, 2, 2, 2)
+
+
+def test_copy_track_orders_invention_behind_gated_copies():
+    """Deadline-first on a shared BPO (the Panther case): the
+    manufacturing copies — gated by their phase — install before the
+    ungated invention copies of the SAME blueprint type, so the
+    ungated destination can never starve a gated one on the lock."""
+    gated = SchedJob(
+        character_id=MAIN,
+        type_id=998,
+        phase=3,
+        activity_id=5,
+        runs=1,
+        hours=2.0,
+        name="Copy — Typhoon",
+        job_lock=1,
+        lock_scope="copy",
+    )
+    invention = SchedJob(
+        character_id=MAIN,
+        type_id=998,
+        phase=INVENTION_DEADLINE_PHASE,
+        activity_id=5,
+        runs=1,
+        hours=2.0,
+        name="Copy — Typhoon Blueprint (invention)",
+        job_lock=1,
+        lock_scope="copy",
+    )
+    schedule = schedule_waves(
+        [gated, invention],
+        ceilings={MAIN: {"research": 2}},
+        window_hours=6,
+    )
+    # One BPO: the jobs serialize; the gated copy wins hour 0, the
+    # invention copy waits for the BPO — never the reverse.
+    wave_one_names = [entry.name for entry in schedule.waves[0].jobs]
+    assert "Copy — Typhoon" in wave_one_names
+    assert "Copy — Typhoon Blueprint (invention)" not in wave_one_names
+
+
+@pytest.mark.usefixtures("planner_db", "chain_db")
+async def test_schedule_plan_provisions_invention_sources(db_session):
+    """The full earmark loop on a rendered plan with an invention
+    overlay: the attempt budget netted against the owned source-BPC
+    pool (a partial pool copies the shortfall), the copy jobs ride
+    the track ungated, and the surfaces carry the demand — the
+    copy-plan table's invention row and the Invention tab's source
+    provision."""
+
+    plan_id = await _manual_plan(db_session)
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.invention_json = _pin(_overlay())
+    await db_session.execute(
+        text("INSERT INTO sde_industryActivity VALUES (25895, 5, 3600)")
+    )
+    # The source pool: five 2-run T1 BPCs (10 runs) against 12 bought
+    # attempts — the shortfall of 2 runs copies from the original.
+    for item_id in range(990020, 990025):
+        db_session.add(
+            Blueprint(
+                owner_type="corporation",
+                owner_id=98000001,
+                item_id=item_id,
+                type_id=25895,
+                location_id=1,
+                location_flag="CorpSAG1",
+                quantity=1,
+                material_efficiency=0,
+                time_efficiency=0,
+                runs=2,
+            )
+        )
+    db_session.add(
+        Blueprint(
+            owner_type="corporation",
+            owner_id=98000001,
+            item_id=990025,
+            type_id=25895,
+            location_id=1,
+            location_flag="CorpSAG1",
+            quantity=1,
+            material_efficiency=0,
+            time_efficiency=0,
+            runs=-1,
+        )
+    )
+    await db_session.commit()
+
+    schedule = await schedule_plan(db_session, plan=plan)
+    (demand,) = schedule.inventions
+    assert demand.attempts == 12
+    assert demand.pool_runs == 10
+    assert demand.copy_runs == 2
+    assert demand.bpcs == (2,)
+    assert demand.copy_seconds_total > 0
+    # The copy jobs ride the track ungated (an invention wave exists),
+    # locking the source BPO in the shared copy scope.
+    invention_entries = [
+        entry
+        for wave in schedule.waves
+        for entry in wave.jobs
+        if entry.activity_id == 5
+    ]
+    assert len(invention_entries) == 1
+    assert invention_entries[0].runs == 2
+    # The lifecycle guard: invention copy runs never count as builds.
+    assert all(
+        (entry.type_id, entry.phase) != (25895, INVENTION_DEADLINE_PHASE)
+        or entry.activity_id == 5
+        for wave in schedule.waves
+        for entry in wave.jobs
+    )
+
+
+@respx.mock
+@pytest.mark.usefixtures("planner_db", "chain_db")
+async def test_detail_renders_the_invention_copy_surfaces(client, db_session):
+    """The surfaces: the copy-plan table carries the invention-
+    destination row (pool netting, BPCs, lead), and the Invention
+    tab's facts line reads the source provision."""
+
+    plan_id = await _manual_plan(db_session)
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.invention_json = _pin(_overlay())
+    await db_session.execute(
+        text("INSERT INTO sde_industryActivity VALUES (25895, 5, 3600)")
+    )
+    await db_session.commit()
+
+    await _login(client)
+    response = await client.get(f"/plans/{plan_id}?tab=installs")
+    assert response.status_code == 200
+    body = response.text
+    assert "Copy — Large Trimark Armor Pump I Blueprint (invention)" in body
+    assert "invention</span>" in body
+    assert "Large Trimark Armor Pump II Blueprint</td>" in body
+    # The Invention tab's provision clause.
+    response = await client.get(f"/plans/{plan_id}?tab=invention")
+    assert response.status_code == 200
+    assert "source pool" in response.text
+    assert "lead" in response.text

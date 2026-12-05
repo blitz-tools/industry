@@ -41,6 +41,7 @@ from a provision; nothing here touches the DB or the scheduler's
 shapes.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -165,4 +166,84 @@ def provision_copy(node: CopyNodeInput) -> CopyProvision:
         copy_hours=copy_hours_total / bpos,
         copy_seconds_total=int(copy_hours_total * 3600),
         dead_zone_hours=node.dead_zone_hours,
+    )
+
+
+# --- The invention-source demand (9d slice 2: M8's copy earmarks) ------------------
+
+
+# Invention copies are UNGATED (the pickup settle decision): invention
+# attempts are the owner's in-game installs, never a scheduled phase,
+# so their copies carry a deadline of +infinity — which the copy
+# track's phase-ordered queue reads as "after every gated copy"
+# (deadline-first: the ungated destination can never starve a gated
+# one on a shared BPO lock).
+INVENTION_DEADLINE_PHASE = 10**9
+
+
+@dataclass(frozen=True)
+class InventionCopyDemand:
+    """One invention overlay's source-BPC copy demand (the Copy →
+    Invention destination): the attempt budget netted against the
+    owned T1 BPC pool (the Rage chain's 98-of-100 shape — the pool is
+    measured inventory, never assumed away), sized per the M8 rule
+    (BPC count = min(remaining attempts, the invention slot pool);
+    runs per BPC = the even split, capped by the source blueprint's
+    max production limit)."""
+
+    source_type_id: int
+    source_name: str | None
+    blueprint_type_id: int  # the invented (T2) blueprint — the destination key
+    blueprint_name: str | None
+    attempts: int
+    pool_runs: int
+    copy_runs: int
+    bpcs: tuple[int, ...]  # runs per BPC, largest first
+    copy_seconds_total: int = 0  # filled by the orchestrator (needs t_c)
+
+
+def _even_split(runs: int, jobs: int) -> list[int]:
+    """Even-split run counts, the remainder riding the first jobs
+    (largest first) — assignment.job_sizes' rule, inlined to keep this
+    module dependency-free."""
+    if jobs <= 0 or runs <= 0:
+        return []
+    base, extra = divmod(runs, jobs)
+    return [base + 1] * extra + [base] * (jobs - extra)
+
+
+def invention_copy_demand(
+    *,
+    source_type_id: int,
+    source_name: str | None,
+    blueprint_type_id: int,
+    blueprint_name: str | None,
+    attempts: int,
+    pool_runs: int,
+    slot_pool: int,
+    max_production_limit: int | None,
+) -> InventionCopyDemand:
+    """The M8 sizing over one overlay's source need. A pool that
+    covers the budget copies nothing; the remaining attempts split
+    across at most the invention slot pool's worth of BPCs (more
+    would idle — invention concurrency is the slot pool, and each
+    attempt burns one BPC run), each BPC capped by the source
+    blueprint's max production limit."""
+
+    copy_runs = max(0, attempts - max(0, pool_runs))
+    count = min(copy_runs, max(0, slot_pool))
+    if max_production_limit and max_production_limit > 0:
+        count = max(count, math.ceil(copy_runs / max_production_limit))
+    count = max(count, 1) if copy_runs else 0
+    return InventionCopyDemand(
+        source_type_id=source_type_id,
+        source_name=source_name,
+        blueprint_type_id=blueprint_type_id,
+        blueprint_name=blueprint_name,
+        attempts=attempts,
+        pool_runs=pool_runs,
+        copy_runs=copy_runs,
+        bpcs=tuple(
+            _even_split(copy_runs, count)
+        ),
     )
