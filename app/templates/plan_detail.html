@@ -73,6 +73,24 @@
   <a href="/plans">← all plans</a>
 </p>
 
+{% if notifications %}
+<!-- Boundary-event notifications (the lifecycle variant): one box per
+     unread event, newest first — the wave model's nudge that a
+     window's deliveries landed. Dismissed in place; the facts stay
+     queryable behind the read marker. -->
+{% for notice in notifications %}
+<div class="plan-notice">
+  <div class="plan-notice-body">
+    <p>{% if notice.kind == 'complete' %}Plan complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }} delivered. Every needed node is satisfied; the plan has nothing left to install.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
+    {% if notice.kind == 'wave_ready' %}<p class="plan-notice-who">{% for who in notice.payload.characters %}<span class="who">{{ who.name }}</span> — {{ who.jobs }} job{{ 's' if who.jobs != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+  </div>
+  <form method="post" action="/plans/{{ plan.id }}/notifications/{{ notice.id }}/read" class="inline-form">
+    <button type="submit" class="icon-button" title="Dismiss — the box goes, the event's facts stay recorded." aria-label="Dismiss notification">✕</button>
+  </form>
+</div>
+{% endfor %}
+{% endif %}
+
 <!-- Summary tiles -->
 <div class="stats">
   <div class="stat">
@@ -334,7 +352,7 @@
 
 {% if market_panel %}
 {% call plan_section.section("Market — running estimate", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>) — prices are live reads, so the numbers re-check with every sync, with buy sides at the cost basis ({{ cost_basis_label }}; a view state, never pinned). The estimated profit counts the TOTAL input bill — every raw material's full requirement plus install, subtracted from the finished product's sell value (not counting materials already held inflated the estimate; the owner's 2026-12-04 correction) — while the REMAINING input cost reads what is still to acquire against materialized stock. What we hold reconciles against the books only as M16's ledger. The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. The plan's Purchase ⇄ Build chips are authoritative: the input costs and profit below follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot — never the target.{% endif %}</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>) — prices are live reads, so the numbers re-check with every sync, with buy sides at the cost basis ({{ cost_basis_label }}; a view state, never pinned). The estimated profit counts the TOTAL input bill — every raw material's full requirement plus install, subtracted from the finished product's sell value (not counting materials already held inflated the estimate; the owner's 2026-12-04 correction) — while the REMAINING input cost reads what is still to acquire against materialized stock. What we hold reconciles against the books only as M16's ledger. The verdict table lists OPEN decisions only: a row retires when its jobs install or its purchase arrives, rolling into the settled line below the table instead of disappearing. The sell side re-checks at wave boundaries — when a wave's deliveries land, the reading is recorded and the drift shows against the at-calculation pin. The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. The plan's Purchase ⇄ Build chips are authoritative: the input costs and profit below follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot — never the target.{% endif %}</p>
 
 <div class="drop-select facility-drop" data-activity="basis" data-default-id="ask" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Cost basis: {{ cost_basis_label }} ▾</button>
@@ -382,7 +400,7 @@
 <div class="stats">
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
-    <p class="stat-label">Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}</p>
+    <p class="stat-label">Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}{% if market_panel.drift and market_panel.drift.sell_drift is not none %} · since calculation: {{ '%+.1f'|format(market_panel.drift.sell_drift) }}%{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>
@@ -398,7 +416,7 @@
   </div>
   <div class="stat">
     <p class="stat-value"{% if market_panel.profit is not none and market_panel.profit < 0 %} style="color: var(--pink);"{% elif market_panel.profit is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(market_panel.profit) }}">{% if market_panel.profit is not none and market_panel.profit >= 0 %}+{% endif %}{{ format_isk_compact(market_panel.profit) }}</p>
-    <p class="stat-label">{% if market_panel.profit is not none %}Estimated profit ({{ format_isk(market_panel.profit_per) }} per) · {{ '%+.1f'|format(market_panel.margin) }}%{% if market_panel.profit_low is not none %} · range {{ format_isk_compact(market_panel.profit_low) }} … {{ format_isk_compact(market_panel.profit_high) }}{% endif %}{% else %}Estimated profit — waiting on prices{% endif %}</p>
+    <p class="stat-label">{% if market_panel.profit is not none %}Estimated profit ({{ format_isk(market_panel.profit_per) }} per) · {{ '%+.1f'|format(market_panel.margin) }}%{% if market_panel.profit_low is not none %} · range {{ format_isk_compact(market_panel.profit_low) }} … {{ format_isk_compact(market_panel.profit_high) }}{% endif %}{% if market_panel.drift and market_panel.drift.at_profit is not none %} · at calculation: {{ format_isk_compact(market_panel.drift.at_profit) }}{% endif %}{% if market_panel.drift and market_panel.drift.next_wave %} · next re-check: W{{ market_panel.drift.next_wave }} delivery ({{ market_panel.drift.next_day }}){% endif %}{% else %}Estimated profit — waiting on prices{% endif %}</p>
   </div>
 </div>
 
@@ -446,6 +464,10 @@
     {% endif %}
   </tbody>
 </table>
+
+{% if market_panel.settled %}
+<p class="meta-line" style="margin: 0.5rem 0 0;">Settled since calculation: {% for row in market_panel.settled %}{{ row.name }} — {{ row.fact }}{% if not loop.last %} · {% endif %}{% endfor %}. A settled verdict left the open table above — its decision resolved (jobs installed, purchase arrived); the row's economics stay in the tiles.</p>
+{% endif %}
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_total_cost) }} (total; {{ format_isk_compact(market_panel.input_cost) }} remaining) + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
 {% endcall %}

@@ -596,6 +596,79 @@ a:hover {
   color: var(--yellow);
 }
 
+/* Plan notifications (M9's lifecycle variant): the boundary events'
+   boxes on the plan detail — one per unread event, dismissed in
+   place. The maintenance-banner's advisory family (the now-line's
+   yellow — a nudge, never an error), sized to sit between the meta
+   line and the summary tiles. */
+.plan-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin: 0 0 0.5rem;
+  padding: 0.45rem 0.7rem;
+  border: 1px solid var(--yellow);
+  border-radius: var(--radius);
+  background: var(--panel-issue);
+}
+
+.plan-notice-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.plan-notice-body p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--yellow);
+}
+
+.plan-notice-who {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* The who-line's roster characters (the owner's review direction):
+  underlined and lifted out of the muted counts — who has jobs
+  coming up reads at a glance, the counts stay secondary. */
+.plan-notice-who .who {
+  color: var(--yellow);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+/* The dismiss glyph scales to match the header's icon glyphs — ✕
+   (U+2715) advances only 12px at the shared 1.25rem against the
+   header glyphs' 15.5–25.8px (measured, headless Chrome), so the
+   notice's button carries its own fixed size: 1.65rem lands the ✕
+   at 15.8px, the header's ↗/◱ band. line-height 1 keeps the bigger
+   em from growing the 32px button's line box. */
+.plan-notice .icon-button {
+  font-size: 1.65rem;
+  line-height: 1;
+}
+
+/* The plans listing's unread dot (the owner's review direction): an
+   untitled right-edge column, one dot per plan with unread events —
+   the count rides the hover, the box stays on the plan page. */
+.asset-table .notify-col {
+  width: 1.25rem;
+  text-align: center;
+}
+
+.notify-dot {
+  display: inline-block;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--yellow);
+  box-shadow: 0 0 0 1px var(--panel); /* lifts the dot off the row line */
+  vertical-align: middle;
+}
+
 /* Notification box: bounded messages for anything wrong with a
    character's grant. The whole box is hoverable (cursor hints at it) and
    carries the combined tooltip. */

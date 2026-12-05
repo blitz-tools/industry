@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c slice 1 complete — 2026-12-04, PR #148** — the scheduler core, the Reactions-skill correction riding it; **9c slice 2 — the wave surfaces — built 2026-12-04 on the m9-9c-surfaces branch awaiting review**, the settle decisions recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant slice 1 — the boundary events, notifications, sell re-checks, the settled-verdicts ledger — built 2026-12-04 on the m9-lifecycle-slice1 branch awaiting review**, slice 2 the retry-loop re-arm next); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -98,10 +98,16 @@ Reactions-skill correction landed with it; see the 9c slice note; the
 same day's operational fixes — the SQLite WAL hardening, read-only
 maintenance mode, and the corp-jobs station_id mapping — landed as
 their own PR, recorded in the M15 section). **9c slice 2 — the real
-wave surfaces — is built on the m9-9c-surfaces branch** (the bar, the
-pager, the install cards, and the window parameter; see the 9c slice
-2 note). **Next up: the M6-deferred active-plan lifecycle variant**
-(whether it rides M9's tail or follows is the decision at its pickup).
+wave surfaces — landed 2026-12-04 as PR #149** (the bar, the pager,
+the install cards, the window parameter, and the cleanup rounds; see
+the 9c slice 2 note). **The lifecycle variant — the M6-deferred
+active-plan slice — rides M9's tail per the 2026-12-04 pickup
+decision (one boundary event driving every consumer, the
+notification in-app): slice 1 (the boundary events, the
+notifications, the sell re-check readings, the settled-verdicts
+ledger) is built on the m9-lifecycle-slice1 branch** (see the
+lifecycle slice note); **slice 2 — the invention retry-loop batch
+re-arm counted from synced jobs — is next up**.
 M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
@@ -3035,6 +3041,129 @@ verdict chips fixed with it. Found by measurement (the
 crafted-session headless harness — the computed-style diff isolated
 the global rule; the first theory, Chrome's inline-block button
 strut, was wrong and reverted). Suite 690.
+
+**The lifecycle variant, slice 1 — the boundary events (built
+2026-12-04 on the m9-lifecycle-slice1 branch)**: the M6-deferred
+active-plan slice, picked up as M9's tail rider per the recorded
+pickup decision (the wave output it consumes just landed; plans 7/8
+are executing live; boundary triggers are threshold crossings on a
+re-derived schedule, so 9d landing later shifts boundaries without
+invalidating the trigger design). **Two settle decisions at slice
+start, both as recommended**: ONE boundary event drives every
+consumer — the notification nudge, the sell re-check reading, and
+(slice 2's) the retry re-arm — and the notification rides IN this
+slice as an in-app first cut (no outbound channel exists today;
+email/Discord/Slack stays a later pickup). The scope pin that
+survived the profit-semantics supersession: the estimate counts the
+TOTAL bill — input-cost burn-down as purchases clear is NOT here
+(wallet reconciliation is M16's ledger); what's in is sell re-checks
+at wave boundaries, the settled-verdicts ledger, the retry-loop
+re-arm (slice 2), and the notifications. **The boundary semantics
+against computed-on-render waves**: no snapshot, no persisted "wave
+N fired" row — the trigger is a threshold crossing of the REFRESHED
+WORLD against the DERIVED SCHEDULE (`app/lifecycle.py`'s `landed_waves`:
+a wave's deliveries have landed when the materialized node delivery
+covers every job installed through the wave, cumulative runs ×
+products-per-run — the cumulative rule means an undelivered earlier
+node blocks later waves from reading landed, which is what the
+next-installs nudge claims). The pass rides the refresh tick's
+per-plan transaction (the tick's sixth step, `prior_status` captured
+before the refresh so the completion notice fires on the
+active→complete TRANSITION, never retroactively for plans that
+completed before the variant landed). **Quiet rules** (the TODO
+item's recorded pickup calls): one notification per plan per landed
+wave — the unique constraint IS the rule — only the LATEST landed
+wave notifies when several land between ticks (never historical
+noise), and wave renumbering after a re-derivation can only
+re-notify a number, never duplicate one. **The surfaces**:
+migration 0027 (`build_plan_notifications` + `build_plan_market_readings`);
+the notification boxes on the plan detail (the maintenance-banner's
+advisory yellow, static scaffolding with payload slots — the wave,
+its job count, whose jobs they were, the next install point — and a
+per-box dismiss icon button whose POST marks `read_at`, the facts
+staying queryable); the unread-count badge on the plans listing;
+**the sell re-check** — the at-calculation pin written at export
+(`record_calculation_reading` after the synchronous refresh, so the
+pin's availability basis matches the detail's day-0 running
+estimate) and the boundary reading riding each event (the same
+`_plan_economics` walk the Market panel runs, nothing written when
+nothing prices — an all-NULL reading is noise); the Market panel's
+sell tile carries the drift against the pin ("since calculation:
+±N%"), the profit tile the pin and **the next re-check** (the first
+unlanded wave's delivery, the same delivered-vs-scheduled
+derivation); **the settled-verdicts ledger** — the verdict table
+lists OPEN decisions only, a build-verdict row retiring when its
+jobs install (running reads the observed start, delivered the
+observed end, both as day-labels from activation), a purchase row
+when the commodity sits in the pool, the settled rows rolling into
+the "Settled since calculation" line below the table instead of
+disappearing (render-derived, never persisted — the mockup's
+retirement rule; the wallet-priced "arriving day N" facts are M16's).
+Nineteen tests (`tests/test_lifecycle.py`): the pure derivation
+(cumulative runs, the landed threshold in product units, the
+blocking rule, next-recheck), the pass (the nudge's payload, the
+dedupe, the latest-wave-only quiet rule, the draft skip, the
+completion transition once), the readings (the boundary write when
+prices exist, nothing when they don't, the export pin), and the
+surfaces (render + dismiss, the completion notice, the listing
+badge, the grouped counts, the drift clauses, the degrade
+convention, the ledger's retirement facts, the settled line, and the
+live-found capped threshold — plan 8's fuel blocks exposed it: a
+single-run node whose batch exceeds its requirement (qty 15 at 40
+products per run) can never meet a raw runs × products threshold
+because the refresh caps delivered at qty, so `landed_waves` applies
+the SAME cap — min(qty, cumulative runs × products-per-run) — the
+node's obligation through a wave. Suite
+710. **Live-validated on the dev deployment** (migration
+0027 applied, the additive two-table precedent), first read-only —
+every plan surface 200 with clean tick logs — then, at the owner's
+direction, **with a real staged row set on plan 8** (Tachyon II
+×10, continuous window): the plan activated through its own route
+with a coherent timeline (activation 15 minutes after export), a
+REAL synced industry job on the tungsten-carbide formula (the one
+blueprint unique to plan 8 among the correlation pool's older draft
+plans — shared fuel-block blueprints would misclaim into plans 5/6,
+the oldest-plan-first walk), and wave 1's fuel-node delivery
+materialized directly (the sticky column the tick preserves). The
+real machinery did the rest: the claim materialized the carbide
+node running, `lifecycle_pass` wrote the wave-1 notification with
+its real payload (4 jobs across the three blitz characters, next
+installs W2), the boundary reading and the at-calculation pin
+recorded the live Tachyon II book (floor ask 5.927M, profit
++10.09M), and the detail renders every new surface — the
+notification box with the per-character lines and the dismiss
+button, the listing's "1 new" badge, the sell tile's "since
+calculation: +0.0%" drift, the profit tile's "at calculation:
+10.09M" and "next re-check: W2 delivery" (wave 2 left outstanding
+on purpose so the clause has a wave to point at), and the settled
+line rolling five retired rows (four fuel blocks built, the carbide
+running since its observed start) out of the open-verdicts table.
+The wave bar's now-line reads 100% — the plan activated hours ago
+against a 1.5h model, the honest drift signal. Wave 2 landing (one
+materialization away) demonstrates the quiet rule's second side.
+
+**The first review round (2026-12-05, owner directions on the staged
+visuals, all landed)**: (1) **the dismiss ✕ scales to the header's
+glyph band** — U+2715 advances only 12px at the shared 1.25rem
+against the header glyphs' 15.5–25.8px (measured, headless Chrome),
+so the notice's button carries its own fixed 1.65rem (the ✕ lands at
+15.8px, the ↗/◱ band) with `line-height: 1` keeping the bigger em
+from growing the 32px button's line box. (2) **The listing's unread
+marker is a DOT, not a text badge** — an untitled right-edge column
+(`notify-col`), one yellow dot per plan with unread events, the
+count riding the hover title (never the cell — the number is a
+tooltip fact, the dot is the signal). (3) **The notification's
+roster characters underline** — the who-line's names lift out of the
+muted counts (yellow, 1px underline at 3px offset) so who has jobs
+coming up reads at a glance. Suite 710. **A second real staged event
+rode the round** (the owner's direction — a second dot on the
+listing): plan 7 (CNI ×3, the other 9b export) activated through its
+own route with the same staging pattern — wave 1's fuel-node delivery
+materialized (shared blueprints again), the real pass writing the
+wave-1 notification (2 jobs, theblitzrage I + schlepzrage, next
+installs W2) — and the owner's own live click on plan 8's dismiss
+button validated the dismissal end-to-end (read_at set, box and dot
+gone, the facts staying queryable).
 
 **Scope**
 

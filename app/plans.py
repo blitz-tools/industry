@@ -2098,7 +2098,10 @@ async def refresh_plans_tick(
     a plan the pass cannot refresh records refresh_error on its own
     session and the pass moves on (the world_sync_tick guarantee).
     Each plan refreshes in its OWN session — a mid-plan failure rolls
-    back cleanly without poisoning the others. Skips entirely in
+    back cleanly without poisoning the others — and the lifecycle pass
+    (M9's variant: boundary-event notifications and market readings)
+    rides the same transaction, so a notification and the delivery it
+    names commit together. Skips entirely in
     read-only maintenance mode (the marker file) — the materializing
     writes are exactly what a held database must not see."""
     if maintenance_mode():
@@ -2121,7 +2124,18 @@ async def refresh_plans_tick(
                     plan = await db.get(BuildPlan, plan_id)
                     if plan is None or plan.status == "abandoned":
                         continue
+                    # The status BEFORE this pass's refresh — the
+                    # lifecycle pass reads the transition (the complete
+                    # notification fires on active→complete, never
+                    # retroactively for plans that completed before the
+                    # variant landed). Local import: the lifecycle
+                    # module reads this module's economics walk (the
+                    # cycle break — the bpo_ladder pattern).
+                    prior_status = plan.status
                     await refresh_plan(db, plan)
+                    from .lifecycle import lifecycle_pass
+
+                    await lifecycle_pass(db, plan=plan, prior_status=prior_status)
                     await db.commit()
             except Exception as exc:
                 logger.warning("plan %s refresh failed: %s", plan_id, exc)

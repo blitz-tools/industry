@@ -859,6 +859,60 @@ class BuildPlanJob(Base, TimestampMixin):
     job_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class BuildPlanNotification(Base, TimestampMixin):
+    """One in-app plan notification (M9's lifecycle variant): the
+    boundary-event nudge the refresh tick writes when a wave's
+    deliveries land (the wave model's point — the next installs go in)
+    and the plan's terminal completion notice. `wave_index` names the
+    landed wave (0 for the kind that carries none); the unique
+    constraint IS the quiet rule — one notification per plan per wave,
+    never historical noise, and wave renumbering after a re-derivation
+    can only re-notify a number, never duplicate one. `payload_json`
+    is display-only slots (jobs landed, whose they were, the next
+    install point); `read_at` marks the owner's dismissal."""
+
+    __tablename__ = "build_plan_notifications"
+    __table_args__ = (
+        UniqueConstraint("plan_id", "kind", "wave_index", name="uq_plan_notification"),
+        Index("ix_build_plan_notifications_plan", "plan_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    # "wave_ready" | "complete"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    wave_index: Mapped[int] = mapped_column(nullable=False, default=0)
+    payload_json: Mapped[str] = mapped_column(Text, nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+
+
+class BuildPlanMarketReading(Base, TimestampMixin):
+    """One sell-side reading on a plan (M9's lifecycle variant): the
+    at-calculation pin written at export and the boundary re-checks
+    written when a wave's deliveries land — the drift trail the Market
+    panel's profit readout deltas against (the estimate counts the
+    total bill; wallet reconciliation is M16's ledger, never this
+    table). `wave_index` is the boundary's wave (NULL for the
+    calculation pin); every value is NULL-safe — a reading with no
+    resolvable market never writes at all."""
+
+    __tablename__ = "build_plan_market_readings"
+    __table_args__ = (Index("ix_build_plan_market_readings_plan", "plan_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    # "calculation" | "boundary"
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    wave_index: Mapped[int | None] = mapped_column(nullable=True)
+    sell_value: Mapped[float | None] = mapped_column(nullable=True)
+    sell_per: Mapped[float | None] = mapped_column(nullable=True)
+    profit: Mapped[float | None] = mapped_column(nullable=True)
+
+
 class LpOffer(Base, TimestampMixin):
     """One loyalty-store offer, verbatim from the fuzzwork lpstore
     dataset's lpOffers.csv (M15's LP family — outside the ESI rate

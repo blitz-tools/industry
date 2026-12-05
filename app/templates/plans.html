@@ -51,6 +51,7 @@
       <th class="num">Nodes</th>
       <th class="num">Phases</th>
       <th>Exported</th>
+      <th class="notify-col" aria-label="Notifications"></th>
     </tr>
   </thead>
   <tbody>
@@ -72,9 +73,10 @@
       <td class="num">{{ '{:,}'.format(row.nodes) }}</td>
       <td class="num">{{ row.phases }}</td>
       <td class="muted">{{ plan.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td class="notify-col">{% if unread.get(plan.id) %}<a href="/plans/{{ plan.id }}" class="notify-dot" title="{{ unread.get(plan.id) }} unread notification{{ 's' if unread.get(plan.id) != 1 }} — a wave's deliveries landed or the plan completed. Open the plan to see them." aria-label="{{ unread.get(plan.id) }} unread notifications"></a>{% endif %}</td>
     </tr>
     {% else %}
-    <tr><td colspan="9" class="muted">No plans yet — calculate a chain on the <a href="/planner">planner</a> and render it.</td></tr>
+    <tr><td colspan="10" class="muted">No plans yet — calculate a chain on the <a href="/planner">planner</a> and render it.</td></tr>
     {% endfor %}
   </tbody>
 </table>

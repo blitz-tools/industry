@@ -1,0 +1,639 @@
+"""M9's lifecycle variant, slice 1 tests: the boundary events the
+refresh tick derives when a wave's deliveries land (delivered-vs-
+scheduled, never a persisted snapshot — the computed-on-render rule),
+the in-app notifications they write (one per plan per landed wave, the
+latest wave only, terminal completion once), the sell-side re-check
+readings (the at-calculation pin at export, the boundary drift trail),
+and the settled-verdicts ledger (open decisions retire as reality
+resolves, never disappearing silently)."""
+
+import json
+import re
+from datetime import timedelta
+
+import respx
+from sqlalchemy import select
+
+from app.db import utc_now
+from app.lifecycle import (
+    cumulative_runs,
+    landed_waves,
+    lifecycle_pass,
+    market_drift,
+    next_recheck_wave,
+    record_calculation_reading,
+    settled_verdicts,
+    unread_notification_counts,
+    unread_notifications,
+)
+from app.models import (
+    BuildPlan,
+    BuildPlanJob,
+    BuildPlanMarketReading,
+    BuildPlanNode,
+    BuildPlanNotification,
+    IndustryJob,
+    MarketOrder,
+)
+from app.scheduler import SchedJob, schedule_waves
+from tests.test_planner_chain import (  # noqa: F401  (fixture)
+    CARBIDE,
+    FUEL,
+    TYPHOON,
+    chain_db,
+)
+from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
+from tests.test_wave_surface import _login, _manual_plan
+
+SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
+FORGE = 10000002
+CORP = 98000001
+PURCHASED = 999
+
+CEILINGS_MAIN = {MAIN: {"manufacturing": 1, "research": 1, "reaction": 1}}
+
+
+def _schedule():
+    """A hand-derivable schedule: node A (phase 1) as three 1-run jobs
+    on the budget-1 manufacturing slot — W1 @0, W2 @6, W3 @12 — then
+    node B (phase 2, reaction pool) as one 2-run job, phase 2 snapping
+    past A's 12.18h end to W4 @18."""
+    jobs = [
+        SchedJob(
+            character_id=MAIN, type_id=101, phase=1, activity_id=1,
+            runs=1, hours=0.18,
+        ),
+        SchedJob(
+            character_id=MAIN, type_id=101, phase=1, activity_id=1,
+            runs=1, hours=0.18,
+        ),
+        SchedJob(
+            character_id=MAIN, type_id=101, phase=1, activity_id=1,
+            runs=1, hours=0.18,
+        ),
+        SchedJob(
+            character_id=MAIN, type_id=202, phase=2, activity_id=11,
+            runs=2, hours=1.5,
+        ),
+    ]
+    return schedule_waves(jobs, ceilings=CEILINGS_MAIN, window_hours=6)
+
+
+async def _node(db, plan_id, type_id) -> BuildPlanNode:
+    return (
+        (
+            await db.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan_id,
+                    BuildPlanNode.type_id == type_id,
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+
+
+async def _notifications(db, plan_id) -> list[BuildPlanNotification]:
+    return (
+        (
+            await db.execute(
+                select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _readings(db, plan_id) -> list[BuildPlanMarketReading]:
+    return (
+        (
+            await db.execute(
+                select(BuildPlanMarketReading).where(
+                    BuildPlanMarketReading.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+def _ask(order_id, type_id, price) -> MarketOrder:
+    return MarketOrder(
+        order_id=order_id,
+        region_id=FORGE,
+        type_id=type_id,
+        system_id=30000142,
+        location_id=60003760,
+        is_buy_order=False,
+        price=price,
+        volume_remain=10_000,
+        volume_total=10_000,
+        min_volume=1,
+        range="region",
+        issued=utc_now(),
+        duration=90,
+    )
+
+
+def _synced_job(job_id, *, activity_id, blueprint_type_id, **fields):
+    """A synced corp industry job (the correlation tests' shape)."""
+    defaults = dict(
+        owner_type="corporation",
+        owner_id=CORP,
+        job_id=job_id,
+        installer_id=MAIN,
+        activity_id=activity_id,
+        blueprint_type_id=blueprint_type_id,
+        runs=1,
+        successful_runs=None,
+        status="active",
+        start_date=utc_now() - timedelta(hours=1),
+        end_date=None,
+        completed_date=None,
+        station_id=None,
+    )
+    defaults.update(fields)
+    return IndustryJob(**defaults)
+
+
+async def _active_plan(db, *, delivered=None) -> BuildPlan:
+    """The manual wave fixture as the lifecycle pass sees it: active,
+    activation-anchored, with hand-materialized delivery (the pass's
+    input contract — the refresh tick wrote those columns)."""
+    plan_id = await _manual_plan(db)
+    plan = await db.get(BuildPlan, plan_id)
+    plan.status = "active"
+    plan.activated_at = utc_now() - timedelta(hours=3)
+    if delivered:
+        for type_id, qty in delivered.items():
+            (await _node(db, plan_id, type_id)).delivered_qty = qty
+    await db.commit()
+    return plan
+
+
+# --- Pure: the boundary derivation -----------------------------------------------
+
+
+def test_cumulative_runs_through_each_wave():
+    """The delivery threshold: per wave, each node's cumulative
+    installed runs through that wave — the wave's own jobs plus every
+    earlier wave's."""
+    schedule = _schedule()
+    assert [wave.index for wave in schedule.waves] == [1, 2, 3, 4]
+    cumulative = cumulative_runs(schedule)
+    assert cumulative[1] == {(101, 1): 1}
+    assert cumulative[2] == {(101, 1): 2}
+    assert cumulative[3] == {(101, 1): 3}
+    assert cumulative[4] == {(101, 1): 3, (202, 2): 2}
+
+
+def test_landed_waves_read_the_delivered_facts():
+    """A wave is landed when its cumulative runs are delivered, in
+    product units — the threshold is cumulative across the whole
+    schedule, so an undelivered earlier node blocks later waves from
+    reading landed (the nudge claims the plan's work through the wave
+    has fully arrived), and nothing delivered lands nothing."""
+    schedule = _schedule()
+    products = {(101, 1): 1, (202, 2): 1}
+
+    # Nothing delivered: nothing landed.
+    assert landed_waves(schedule, {}, products) == set()
+
+    # Node A two products in: waves 1 and 2 landed, wave 3 not.
+    assert landed_waves(schedule, {(101, 1): 2}, products) == {1, 2}
+
+    # Everything delivered: all four landed.
+    landed = landed_waves(schedule, {(101, 1): 3, (202, 2): 2}, products)
+    assert landed == {1, 2, 3, 4}
+
+    # B alone delivered, A never installed: the cumulative threshold
+    # blocks every wave — wave 4's landing requires A's runs too.
+    assert landed_waves(schedule, {(202, 2): 2}, products) == set()
+
+
+def test_landed_waves_count_product_units():
+    """The threshold multiplies runs by products-per-run: a node
+    delivering 40 products per run needs its run count covered, not
+    its job count."""
+    schedule = _schedule()
+    products = {(101, 1): 40, (202, 2): 1}
+    # 40 products = exactly wave 1's one run.
+    assert landed_waves(schedule, {(101, 1): 40}, products) == {1}
+    # 39 products: wave 1 has not landed.
+    assert landed_waves(schedule, {(101, 1): 39}, products) == set()
+
+
+def test_landed_waves_cap_the_threshold_at_the_requirement():
+    """The live-found edge (plan 8's fuel blocks): a single-run node
+    whose batch exceeds its requirement — qty 15 at 40 products per
+    run — is delivered when its REQUIREMENT is satisfied (the
+    refresh's own delivered semantics, sticky and capped at qty),
+    never when the full 40 land. Uncapped callers keep the raw
+    product threshold."""
+    schedule = _schedule()
+    products = {(101, 1): 40, (202, 2): 1}
+    qty = {(101, 1): 15, (202, 2): 2}
+
+    # 15 delivered satisfies the capped obligation (min(40, 15)) — in
+    # every wave the node appears in (its obligation is fully met);
+    # wave 4 still waits on node B.
+    assert landed_waves(schedule, {(101, 1): 15}, products, qty) == {1, 2, 3}
+    # Without the requirement map: the raw 40-product threshold.
+    assert landed_waves(schedule, {(101, 1): 15}, products) == set()
+
+
+def test_next_recheck_wave_is_the_first_outstanding():
+    """The Market panel's next re-check slot: the first wave not yet
+    landed, None when every wave has."""
+    schedule = _schedule()
+    assert next_recheck_wave(schedule, {1, 2}).index == 3
+    assert next_recheck_wave(schedule, {1, 2, 3, 4}) is None
+    assert next_recheck_wave(schedule, set()).index == 1
+
+
+# --- The tick's pass: notifications + readings ------------------------------------
+
+
+async def test_pass_notifies_the_landed_wave(chain_db):  # noqa: F811
+    """Wave 1's delivery (the fuel node's first 1-run job) lands: one
+    notification naming the wave, its job count, whose it was, and the
+    next install point — the nudge the wave model exists to deliver."""
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+
+    assert [row.kind for row in written] == ["wave_ready"]
+    (row,) = await _notifications(chain_db, plan.id)
+    assert row.wave_index == 1
+    payload = json.loads(row.payload_json)
+    assert payload["wave"] == 1
+    assert payload["jobs"] == 1
+    assert payload["characters"] == [{"name": "Test Pilot", "jobs": 1}]
+    assert payload["next"] == {"wave": 2, "day": "day 0.2"}  # W2 installs at 6h
+    # No book at the default hub: the notification stands on the
+    # delivered facts alone, and no all-NULL reading is written.
+    assert await _readings(chain_db, plan.id) == []
+
+
+async def test_pass_dedupes_across_ticks(chain_db):  # noqa: F811
+    """The quiet rule's storage half: a second pass over the same
+    delivered facts writes nothing — one notification per plan per
+    landed wave."""
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="active")
+    await chain_db.commit()
+    assert written == []
+    assert len(await _notifications(chain_db, plan.id)) == 1
+
+
+async def test_pass_notifies_only_the_latest_wave(chain_db):  # noqa: F811
+    """Several waves land between ticks (the app was down, the owner
+    was away): ONE notification for the latest — never historical
+    noise — with the wave's own facts."""
+    plan = await _active_plan(chain_db, delivered={FUEL: 2, CARBIDE: 4})
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+
+    assert [row.wave_index for row in written] == [4]
+    payload = json.loads(written[0].payload_json)
+    assert payload["jobs"] == 1  # wave 4: the carbide's second job
+    assert payload["next"] is None  # no further waves
+    assert len(await _notifications(chain_db, plan.id)) == 1
+
+
+async def test_pass_skips_drafts(chain_db):  # noqa: F811
+    """A draft has nothing executing: no wave events even when the
+    delivery columns somehow read (the honest empty state)."""
+    plan_id = await _manual_plan(chain_db)
+    plan = await chain_db.get(BuildPlan, plan_id)
+    (await _node(chain_db, plan_id, FUEL)).delivered_qty = 1
+    await chain_db.commit()
+
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    assert written == []
+
+
+async def test_pass_notifies_completion_on_the_transition(chain_db):  # noqa: F811
+    """The terminal notice fires on the active→complete transition —
+    once, never retroactively for plans that completed before the
+    variant landed."""
+    plan = await _active_plan(chain_db)
+    plan.status = "complete"
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="active")
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["complete"]
+    payload = json.loads(written[0].payload_json)
+    assert payload == {"target": "Typhoon", "units": 10}
+
+    # A pass that sees the plan already complete writes nothing.
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="complete")
+    assert written == []
+    assert len(await _notifications(chain_db, plan.id)) == 1
+
+
+async def test_pass_writes_the_boundary_reading_when_prices_exist(chain_db):  # noqa: F811
+    """The sell re-check rides the boundary event: with a book at the
+    hub, the reading records the live sell side at the event — the
+    drift trail the Market panel deltas against."""
+    chain_db.add(_ask(9001, TYPHOON, 75_000_000.0))
+    await chain_db.commit()
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["wave_ready"]
+
+    (reading,) = await _readings(chain_db, plan.id)
+    assert reading.kind == "boundary"
+    assert reading.wave_index == 1
+    assert reading.sell_per == 75_000_000.0
+    assert reading.sell_value == 75_000_000.0 * 10  # ten Typhoons
+
+
+# --- The export pin ----------------------------------------------------------------
+
+
+@respx.mock
+async def test_export_pins_the_calculation_reading(client, chain_db):  # noqa: F811
+    """The at-calculation pin writes at export, after the synchronous
+    refresh, at the default hub — the basis the drift clauses and
+    boundary readings delta against."""
+    chain_db.add(_ask(9002, TYPHOON, 74_000_000.0))
+    await chain_db.commit()
+    await _login(client)
+
+    response = await client.post(
+        "/plans",
+        data={"target": TYPHOON, "qty": 10, "name": "Pin test"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[-1])
+
+    (reading,) = await _readings(chain_db, plan_id)
+    assert reading.kind == "calculation"
+    assert reading.wave_index is None
+    assert reading.sell_per == 74_000_000.0
+
+
+# --- The surfaces ------------------------------------------------------------------
+
+
+@respx.mock
+async def test_detail_renders_and_dismisses_notifications(
+    client, chain_db  # noqa: F811
+):
+    """The notification boxes render on the plan detail (static
+    scaffolding, payload slots) and the dismiss route marks one read —
+    the box goes, the event's facts stay recorded."""
+    await _login(client)
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+
+    text = (await client.get(f"/plans/{plan.id}")).text
+    assert "Wave 1 deliveries landed — 1 job complete" in text
+    assert "Next installs: wave 2, day 0.2" in text
+    # The roster characters underline (the owner's review direction):
+    # who has jobs coming up reads at a glance, the counts stay muted.
+    assert '<span class="who">Test Pilot</span> — 1 job' in text
+    assert f'action="/plans/{plan.id}/notifications/' in text
+
+    (row,) = await _notifications(chain_db, plan.id)
+    response = await client.post(
+        f"/plans/{plan.id}/notifications/{row.id}/read", follow_redirects=False
+    )
+    assert response.status_code == 303
+    text = (await client.get(f"/plans/{plan.id}")).text
+    assert "Wave 1 deliveries landed" not in text
+    await chain_db.refresh(row)
+    assert row.read_at is not None
+
+
+@respx.mock
+async def test_detail_renders_the_completion_notice(client, chain_db):  # noqa: F811
+    """The terminal notice renders in the same vocabulary — the plan's
+    own target and count, nothing left to install."""
+    await _login(client)
+    plan = await _active_plan(chain_db)
+    plan.status = "complete"
+    await lifecycle_pass(chain_db, plan=plan, prior_status="active")
+    await chain_db.commit()
+
+    text = (await client.get(f"/plans/{plan.id}")).text
+    assert "Plan complete — Typhoon ×10 delivered" in text
+
+
+@respx.mock
+async def test_plans_listing_carries_the_unread_dot(client, chain_db):  # noqa: F811
+    """The plans listing's unread dot (the owner's review direction):
+    an untitled right-edge column, one dot per plan with unread
+    events — the count rides the hover, never the cell."""
+    await _login(client)
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+
+    text = (await client.get("/plans")).text
+    assert '<th class="notify-col" aria-label="Notifications"></th>' in text
+    assert re.search(
+        r'class="notify-dot" title="1 unread notification —', text
+    )
+    # No count text in the cell — the dot alone, the number on hover.
+    assert not re.search(r'notify-dot[^>]*>\s*\d', text)
+
+
+async def test_unread_counts_group_per_plan(chain_db):  # noqa: F811
+    """The listing's grouped read: unread rows per plan, nothing for
+    plans without events."""
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+    other_id = await _manual_plan(chain_db)
+
+    assert await unread_notification_counts(chain_db) == {plan.id: 1}
+    assert await unread_notifications(chain_db, other_id) == []
+
+
+@respx.mock
+async def test_detail_market_drift_clauses(client, chain_db):  # noqa: F811
+    """The sell re-check's readout: the sell tile carries the drift
+    against the at-calculation pin, the profit tile the pin itself and
+    the next delivery event to await."""
+    await _login(client)
+    chain_db.add(_ask(9003, TYPHOON, 75_000_000.0))
+    await chain_db.commit()
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    # Priced installs so the profit (and its at-calculation pin)
+    # resolves — the manual fixture's nodes carry no install math.
+    priced = json.dumps(
+        {
+            "total": 1_000_000.0,
+            "base_value": 800_000.0,
+            "system_index": 0.25,
+            "priced_types": 1,
+            "missing_types": 0,
+        }
+    )
+    for type_id in (FUEL, CARBIDE, TYPHOON):
+        (await _node(chain_db, plan.id, type_id)).install_json = priced
+    await chain_db.commit()
+    await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+    # The at-calculation pin: what the export would have read.
+    await record_calculation_reading(chain_db, plan=plan)
+    await chain_db.commit()
+
+    text = (await client.get(f"/plans/{plan.id}")).text
+    assert "since calculation:" in text
+    assert "at calculation:" in text
+    assert "next re-check: W2 delivery (day 0.3)" in text
+
+
+async def test_market_drift_degrades_without_bases(chain_db):  # noqa: F811
+    """Every drift slot is None when its basis is missing — no pin, no
+    price: the degrade convention, never a guessed number. The next
+    re-check still derives from the schedule (nothing delivered: the
+    first wave's delivery is the next event)."""
+    from app.scheduler import schedule_plan
+
+    plan = await _active_plan(chain_db)
+    schedule = await schedule_plan(chain_db, plan=plan)
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    drift = await market_drift(
+        chain_db,
+        plan=plan,
+        schedule=schedule,
+        nodes=nodes,
+        current_sell_per=None,
+    )
+    assert drift["at_sell_per"] is None
+    assert drift["at_profit"] is None
+    assert drift["sell_drift"] is None
+    assert drift["next_wave"] == 1
+
+
+async def test_settled_verdicts_retire_on_commitment(chain_db):  # noqa: F811
+    """The ledger's retirement rule: a build-verdict row retires when
+    its jobs install (running reads the observed start, delivered the
+    observed end), a purchase row when the commodity sits in the pool —
+    and an untouched row stays open."""
+    from app.plans import plan_job_views
+
+    plan = await _active_plan(chain_db)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    carbide = await _node(chain_db, plan.id, CARBIDE)
+    purchased = await _node(chain_db, plan.id, PURCHASED)
+    # The fuel node is running (its job installed 1h ago); the carbide
+    # delivered 30 minutes ago; the purchased node's commodity sits in
+    # the pool.
+    fuel.state = "running"
+    carbide.state = "complete"
+    purchased.available_qty = purchased.qty
+    finished = utc_now() - timedelta(minutes=30)
+    chain_db.add_all(
+        [
+            _synced_job(990_101, activity_id=1, blueprint_type_id=FUEL),
+            _synced_job(
+                990_102,
+                activity_id=11,
+                blueprint_type_id=CARBIDE,
+                runs=2,
+                successful_runs=2,
+                status="delivered",
+                end_date=finished,
+                completed_date=finished,
+            ),
+        ]
+    )
+    await chain_db.flush()
+    chain_db.add_all(
+        [
+            BuildPlanJob(
+                plan_id=plan.id,
+                node_id=fuel.id,
+                owner_type="corporation",
+                owner_id=CORP,
+                job_id=990_101,
+            ),
+            BuildPlanJob(
+                plan_id=plan.id,
+                node_id=carbide.id,
+                owner_type="corporation",
+                owner_id=CORP,
+                job_id=990_102,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    nodes_by_key = {
+        (row.type_id, row.phase): row
+        for row in (
+            (
+                await chain_db.execute(
+                    select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    }
+    job_views = await plan_job_views(chain_db, plan.id)
+    rows = [
+        {"type_id": FUEL, "phase": 1, "name": "Test Fuel Block"},
+        {"type_id": CARBIDE, "phase": 2, "name": "Tungsten Carbide"},
+        {"type_id": PURCHASED, "phase": 1, "name": "Purchased Thing"},
+        {"type_id": TYPHOON, "phase": 3, "name": "Typhoon"},
+    ]
+    open_rows, settled = settled_verdicts(
+        rows, nodes_by_key, job_views, plan.activated_at
+    )
+    assert [row["name"] for row in open_rows] == ["Typhoon"]
+    facts = {row["name"]: row["fact"] for row in settled}
+    assert facts["Test Fuel Block"] == "running since day 0.1"
+    assert facts["Tungsten Carbide"] == "built, delivered day 0.1"
+    assert facts["Purchased Thing"] == "purchased — in the pool"
+
+
+@respx.mock
+async def test_detail_renders_the_settled_line(client, chain_db):  # noqa: F811
+    """The detail's Market panel: open decisions only — a running
+    node's verdict row leaves the table and its fact joins the settled
+    line below it."""
+    await _login(client)
+    plan = await _active_plan(chain_db)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    fuel.state = "running"
+    chain_db.add(_synced_job(990_201, activity_id=1, blueprint_type_id=FUEL))
+    await chain_db.flush()
+    chain_db.add(
+        BuildPlanJob(
+            plan_id=plan.id,
+            node_id=fuel.id,
+            owner_type="corporation",
+            owner_id=CORP,
+            job_id=990_201,
+        )
+    )
+    await chain_db.commit()
+
+    text = (await client.get(f"/plans/{plan.id}")).text
+    assert "Settled since calculation:" in text
+    assert "Test Fuel Block — running since day 0.1" in text
