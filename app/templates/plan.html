@@ -1,6 +1,9 @@
 {% extends "base.html" %}
 {% block title %}soliton — build plan{% endblock %}
 {% import "_plan_section.html" as plan_section %}
+{% import "_waves.html" as wave_macros %}
+{% import "_workflow_bar.html" as workflow %}
+{% macro deal_chip(chip, node_key) %}{% if chip.state == 'ineligible' %}<span class="chip-button deal-chip ineligible" title="{{ chip.title }}">{{ chip.label }}</span>{% else %}<a class="chip-button deal-chip{{ ' selected' if chip.state == 'included' }}" data-node="{{ node_key }}" data-char="{{ chip.character_id }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}{% if chip.flag %} <span class="chip-flag">{{ chip.flag }}</span>{% endif %}</a>{% endif %}{% endmacro %}
 {% block content %}
 {% set target = chain.target_node %}
 <div class="page-header">
@@ -20,6 +23,8 @@
   </div>
 </div>
 
+{{ workflow.bar(2, "tune the deal and schedule, then Render plan") }}
+
 <!-- Summary tiles -->
 <div class="stats">
   <div class="stat">
@@ -27,8 +32,12 @@
     <p class="stat-label">Runs · {{ chain.total_jobs }} job{{ 's' if chain.total_jobs != 1 }} across the chain</p>
   </div>
   <div class="stat">
-    <p class="stat-value">{{ format_duration(chain.total_seconds) }}</p>
-    <p class="stat-label">Chain time, serial · target job {{ format_duration(target.calc.job_seconds) }}</p>
+    <p class="stat-value">{% if waves and waves.pager %}{{ waves.end_label }}{% else %}{{ format_duration(chain.total_seconds) }}{% endif %}</p>
+    <p class="stat-label">{% if waves and waves.pager %}Wall time, wave-scheduled — work {{ waves.work_label }} + dead {{ waves.dead_label }}{% else %}Chain time, serial · no assignment to schedule{% endif %} · target job {{ format_duration(target.calc.job_seconds) }}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value"{% if isk_per_hour is not none and isk_per_hour < 0 %} style="color: var(--pink);"{% elif isk_per_hour is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(isk_per_hour) }} per hour">{% if isk_per_hour is not none %}{{ format_isk_compact(isk_per_hour) }}<span class="per-hour">/h</span>{% else %}—{% endif %}</p>
+    <p class="stat-label">{% if isk_per_hour is not none %}Est. ISK per wall-hour · profit ÷ wall time{% else %}Est. ISK per wall-hour — waiting on prices or a schedule{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(chain.install_total) }}">{{ format_isk_compact(chain.install_total) }}</p>
@@ -40,8 +49,12 @@
   </div>
 </div>
 
+<p class="meta-line" style="margin: 0 0 0.75rem;">Plan setup — {% for facility in setup_facilities %}{{ facility.label | lower }} at {{ facility.name }}{% if not loop.last %} · {% endif %}{% endfor %}{% if not setup_facilities %}station baselines{% endif %} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · materials from {% if material_sources is none %}the corp office hangars (default){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %} · sells at {{ market_chosen_label or 'no enabled market' }} — <a href="{{ planner_href }}">adjust on the planner entry</a></p>
+
+{{ wave_macros.bar(waves) }}
+
 {% call plan_section.section("Reverse chain", count=(phase_views | length | string) ~ " phases · " ~ (chain.node_count | string) ~ " nodes", open=true) %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">The full chain from raw terminators to the target, resolved at the selected facilities and blueprints — runs and quantities are computed per node (ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target). Purchase⇄Build marking and the active-plan states land with M6.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">The full chain from raw terminators to the target, resolved at the selected facilities and blueprints — runs and quantities are computed per node (ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target), and each node's second line is the DEAL: who builds it (a chip toggles that character in or out of the node's split), the dealt jobs, and the distribution mode above. Purchase⇄Build marking and the active-plan states land with M6.</p>
 
 <div class="chain-flow">
   {% for view in phase_views %}
@@ -67,6 +80,9 @@
 {% endif %}
 
 <div class="phase-tools">
+  <span class="meta-line">Distribution</span>
+  {% for chip in allocation.mode_links %}<a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}" title="{{ 'Efficiency-weighted: the fastest builders take the largest jobs (weight 1 ÷ skill time multiplier).' if chip.key == 'efficiency' else 'Even-split round-robin across the pool, one dealing cursor through the chain.' }}">{{ chip.label }}</a> {% endfor %}
+  {% if waves and waves.pager %}<span class="wall-time-readout" title="The estimated wall time at the current deal — participants, distribution, and the login window all move it (the login-window chips sit in the wave bar above). Work {{ waves.work_label }} + dead {{ waves.dead_label }}.">wall time {{ waves.end_label }}</span>{% endif %}
   <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
 </div>
 
@@ -83,6 +99,7 @@
   <div class="phase-body">
     {% for entry in view.nodes %}
     {% set node = entry.node %}
+    {% set deal = allocation.rows.get((node.type_id, view.phase.phase)) %}
     <div class="node-row{{ ' t1-input' if entry.t1_input }}">
       <img class="type-icon" src="{{ type_icon_url(node.type_id, 32) }}" alt="">
       <span class="node-name">{{ node.name }}</span>
@@ -97,6 +114,33 @@
         <span class="stage-state {{ entry.state }}">{{ 'Ready to build' if entry.state == 'ready' else 'Missing inputs' }}</span>
         {% if entry.gating %}<span class="node-gating">{{ entry.gating }}</span>{% endif %}
       </span>
+      {% if deal %}
+      <div class="node-deal">
+        <div class="deal-chips">
+          {% for chip in deal.chips %}
+          {{ deal_chip(chip, node.type_id ~ '.' ~ view.phase.phase) }}
+          {% endfor %}
+          {% if deal.other_chips and deal.collapse_others %}
+          <details class="deal-more">
+            <summary class="chip-button deal-more-toggle" title="{{ deal.other_chips | length }} participants not in this node's split — excluded or ineligible. Open to re-deal one in.">+{{ deal.other_chips | length }} more</summary>
+            <div class="deal-chips">
+              {% for chip in deal.other_chips %}
+              {{ deal_chip(chip, node.type_id ~ '.' ~ view.phase.phase) }}
+              {% endfor %}
+            </div>
+          </details>
+          {% else %}
+          {% for chip in deal.other_chips %}
+          {{ deal_chip(chip, node.type_id ~ '.' ~ view.phase.phase) }}
+          {% endfor %}
+          {% endif %}
+        </div>
+        {% for line in deal.assignments %}
+        <div class="assignment-row">{{ line.name }} — {{ '{:,}'.format(line.jobs) }} job{{ 's' if line.jobs != 1 }} · {{ '{:,}'.format(line.runs) }} run{{ 's' if line.runs != 1 }}{% if line.sizes %} ({{ line.sizes }}){% endif %}</div>
+        {% endfor %}
+        {% if deal.basis == 'unassigned' %}<span class="badge missing">unassigned</span> <span class="muted">no eligible builder in the pool — acquisition or more participants covers it</span>{% endif %}
+      </div>
+      {% endif %}
     </div>
     {% endfor %}
   </div>
@@ -153,59 +197,8 @@
 {% endcall %}
 {% endif %}
 
-{% call plan_section.section("Required blueprints", count=(blueprints.owned | string) ~ " / " ~ (blueprints.total | string) ~ " owned") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">{% if blueprints.owned == blueprints.total %}<span style="color: var(--green);">✓ {{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
-
-{% if blueprints.exceptions %}
-<table class="asset-table">
-  <thead>
-    <tr>
-      <th>Blueprint</th>
-      <th>Activity</th>
-      <th>Status</th>
-      <th>Best owned</th>
-      <th>Location</th>
-      <th>Contracts</th>
-    </tr>
-  </thead>
-  <tbody>
-    {% set invented_rows = blueprints.exceptions | selectattr('invented') | list %}
-    {% set plain_rows = blueprints.exceptions | rejectattr('invented') | list %}
-    {% if invented_rows %}
-    <tr class="group-row"><td colspan="6">Invented — acquisition via the invention plan</td></tr>
-    {% for exception in invented_rows %}
-    {% set node = exception.node %}
-    <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
-      <td><span class="activity-tag {{ 'mfg' if node.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if node.activity_id == 1 else 'reaction' }}</span></td>
-      <td>{% if exception.status == 'missing' %}<span class="badge missing">Missing</span>{% else %}<span class="badge owned">Owned · BPC only</span>{% endif %}</td>
-      <td class="muted">{% if node.calc.selected %}{{ node.calc.bpc_pool_runs }} BPC runs — top-up via invention{% if exception.shortfall %} (short {{ '{:,}'.format(exception.shortfall) }} of the {{ '{:,}'.format(node.runs) }}-run need){% endif %}{% else %}—{% endif %}</td>
-      <td class="muted">{{ node.calc.selected.location_name if node.calc.selected else '—' }}</td>
-      <td class="muted"><span class="activity-tag inv">invention</span> staged attempts — see the invention plan</td>
-    </tr>
-    {% endfor %}
-    {% endif %}
-    {% if plain_rows %}
-    <tr class="group-row"><td colspan="6">Exceptions — no original in the pool</td></tr>
-    {% for exception in plain_rows %}
-    {% set node = exception.node %}
-    <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
-      <td><span class="activity-tag {{ 'mfg' if node.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if node.activity_id == 1 else 'reaction' }}</span></td>
-      <td>{% if exception.status == 'missing' %}<span class="badge missing">Missing</span>{% else %}<span class="badge owned">Owned · BPC only</span>{% endif %}</td>
-      <td class="muted">{% if node.calc.selected %}{{ node.calc.bpc_pool_runs }} BPC runs{% if exception.shortfall %} — short of the {{ '{:,}'.format(node.runs) }}-run need by {{ '{:,}'.format(exception.shortfall) }}{% endif %}{% else %}—{% endif %}</td>
-      <td class="muted">{{ node.calc.selected.location_name if node.calc.selected else '—' }}</td>
-      <td class="muted">{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}</td>
-    </tr>
-    {% endfor %}
-    {% endif %}
-  </tbody>
-</table>
-{% endif %}
-{% endcall %}
-
-{% call plan_section.section("Time", count=(plan.participants | length | string) ~ " participant" ~ ("s" if plan.participants | length != 1)) %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Per-participant eligibility across the chain: time multipliers by activity, the nodes their skills gate them onto, and their solo serial time over those nodes — assignment is M9's.</p>
+{% call plan_section.section("Participants", count=(plan.participants | length | string) ~ " participant" ~ ("s" if plan.participants | length != 1)) %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">Per-participant eligibility and load: time multipliers by activity, the nodes their skills gate them onto, their dealt jobs and runs from the current split, and their solo serial time over those nodes — one character building alone, never the distributed timeline. The plan's wall time is the wave bar's chain end above; the deal itself lives on each node's second line in the chain.</p>
 
 <table class="asset-table">
   <thead>
@@ -215,21 +208,28 @@
       <th class="num">Mfg ×</th>
       <th class="num">Rxn ×</th>
       <th class="num">Nodes gated</th>
+      <th class="num">Mfg jobs · runs</th>
+      <th class="num">Rxn jobs · runs</th>
       <th class="num">Solo chain time</th>
     </tr>
   </thead>
   <tbody>
     {% for row in plan.participants %}
+    {% set loads = allocation.per_character.get(row.character_id, {}) %}
+    {% set mfg = loads.get('manufacturing') %}
+    {% set rxn = loads.get('reaction') %}
     <tr>
       <td><img class="type-icon" src="{{ portrait_url(row.character_id, 32) }}" alt="">{{ row.name }}</td>
       <td>{% if row.holds_target_gate %}<span class="badge owned">holds</span>{% else %}<span class="badge missing">missing {{ row.missing_target_skills | join(', ') }}</span>{% endif %}</td>
       <td class="num">{{ '{:.3f}'.format(row.multipliers['manufacturing']) }}</td>
       <td class="num">{{ '{:.3f}'.format(row.multipliers['reactions']) }}</td>
       <td class="num">{{ row.nodes_gated }} / {{ chain.buildable_nodes | length }}</td>
+      <td class="num">{{ '{:,}'.format(mfg.jobs if mfg else 0) }} · {{ '{:,}'.format(mfg.runs if mfg else 0) }}</td>
+      <td class="num">{{ '{:,}'.format(rxn.jobs if rxn else 0) }} · {{ '{:,}'.format(rxn.runs if rxn else 0) }}</td>
       <td class="num">{{ format_duration(row.gated_total_seconds) }}</td>
     </tr>
     {% else %}
-    <tr><td colspan="6" class="muted">No participants in the pool — include corp members on the planner.</td></tr>
+    <tr><td colspan="8" class="muted">No participants in the pool — include corp members on the planner.</td></tr>
     {% endfor %}
   </tbody>
 </table>
@@ -238,8 +238,6 @@
   Copy time for {{ target.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target.runs) }} runs at the {{ plan.copy_facility.structure_name if plan.copy_facility else 'station baseline' }}{% if not target.calc.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration in the SDE for this blueprint.{% endif %}
 </p>
 {% endcall %}
-
-{% include "_allocation_section.html" %}
 
 {% call plan_section.section("Raw materials — acquisition", count=(chain.raw_totals | length | string) ~ " types", open=true) %}
 <p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources is none %}the corp office hangars (personal hangars not counted){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
@@ -291,35 +289,56 @@
 {% endif %}
 {% endcall %}
 
-{% if lp_view %}
-{% call plan_section.section("LP acquisition — " ~ target.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
+{% call plan_section.section("Required blueprints", count=(blueprints.owned | string) ~ " / " ~ (blueprints.total | string) ~ " owned") %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">{% if blueprints.owned == blueprints.total %}<span style="color: var(--green);">✓ {{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
+{% if blueprints.exceptions %}
 <table class="asset-table">
   <thead>
     <tr>
-      <th>Source</th>
-      <th class="num">Balance</th>
-      <th>Path</th>
-      <th>Lead time</th>
+      <th>Blueprint</th>
+      <th>Activity</th>
       <th>Status</th>
+      <th>Best owned</th>
+      <th>Location</th>
+      <th>Contracts</th>
     </tr>
   </thead>
   <tbody>
-    {% for row in lp_view.rows %}
+    {% set invented_rows = blueprints.exceptions | selectattr('invented') | list %}
+    {% set plain_rows = blueprints.exceptions | rejectattr('invented') | list %}
+    {% if invented_rows %}
+    <tr class="group-row"><td colspan="6">Invented — acquisition via the invention plan</td></tr>
+    {% for exception in invented_rows %}
+    {% set node = exception.node %}
     <tr>
-      <td>{{ row.name }}{% if row.breakdown %}<br>
-        <span class="muted" style="font-size: 0.78rem;">{% for name, points in row.breakdown %}{{ name }} {{ '{:,}'.format(points) }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</td>
-      <td class="num">{{ '{:,}'.format(row.balance) }}</td>
-      <td>{{ row.purchases }}× {{ row.offer.label }} — {{ '{:,}'.format(row.lp_total) }} LP + {{ format_isk(row.isk_total) }}{% if row.offer.items %} + {% for type_id, name, qty in row.offer.items %}{{ '{:,}'.format(qty) }}× {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
-      <td class="muted">—</td>
-      <td>{% if row.short %}<span class="badge missing">short {{ '{:,}'.format(row.short) }} LP</span>{% else %}<span class="badge owned">sufficient</span>{% endif %}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
+      <td><span class="activity-tag {{ 'mfg' if node.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if node.activity_id == 1 else 'reaction' }}</span></td>
+      <td>{% if exception.status == 'missing' %}<span class="badge missing">Missing</span>{% else %}<span class="badge owned">Owned · BPC only</span>{% endif %}</td>
+      <td class="muted">{% if node.calc.selected %}{{ node.calc.bpc_pool_runs }} BPC runs — top-up via invention{% if exception.shortfall %} (short {{ '{:,}'.format(exception.shortfall) }} of the {{ '{:,}'.format(node.runs) }}-run need){% endif %}{% else %}—{% endif %}</td>
+      <td class="muted">{{ node.calc.selected.location_name if node.calc.selected else '—' }}</td>
+      <td class="muted"><span class="activity-tag inv">invention</span> staged attempts — see the invention plan</td>
     </tr>
     {% endfor %}
+    {% endif %}
+    {% if plain_rows %}
+    <tr class="group-row"><td colspan="6">Exceptions — no original in the pool</td></tr>
+    {% for exception in plain_rows %}
+    {% set node = exception.node %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
+      <td><span class="activity-tag {{ 'mfg' if node.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if node.activity_id == 1 else 'reaction' }}</span></td>
+      <td>{% if exception.status == 'missing' %}<span class="badge missing">Missing</span>{% else %}<span class="badge owned">Owned · BPC only</span>{% endif %}</td>
+      <td class="muted">{% if node.calc.selected %}{{ node.calc.bpc_pool_runs }} BPC runs{% if exception.shortfall %} — short of the {{ '{:,}'.format(node.runs) }}-run need by {{ '{:,}'.format(exception.shortfall) }}{% endif %}{% else %}—{% endif %}</td>
+      <td class="muted">{{ node.calc.selected.location_name if node.calc.selected else '—' }}</td>
+      <td class="muted">{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+    {% endif %}
   </tbody>
 </table>
-{% endcall %}
 {% endif %}
+{% endcall %}
 
 {% if market_panel %}
 {% call plan_section.section("Market — build vs buy", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
@@ -421,9 +440,39 @@
 {% endcall %}
 {% endif %}
 
+{% if lp_view %}
+{% call plan_section.section("LP acquisition — " ~ target.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Source</th>
+      <th class="num">Balance</th>
+      <th>Path</th>
+      <th>Lead time</th>
+      <th>Status</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in lp_view.rows %}
+    <tr>
+      <td>{{ row.name }}{% if row.breakdown %}<br>
+        <span class="muted" style="font-size: 0.78rem;">{% for name, points in row.breakdown %}{{ name }} {{ '{:,}'.format(points) }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(row.balance) }}</td>
+      <td>{{ row.purchases }}× {{ row.offer.label }} — {{ '{:,}'.format(row.lp_total) }} LP + {{ format_isk(row.isk_total) }}{% if row.offer.items %} + {% for type_id, name, qty in row.offer.items %}{{ '{:,}'.format(qty) }}× {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
+      <td class="muted">—</td>
+      <td>{% if row.short %}<span class="badge missing">short {{ '{:,}'.format(row.short) }} LP</span>{% else %}<span class="badge owned">sufficient</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endcall %}
+{% endif %}
+
 <p class="meta-line" style="margin-top: 1.25rem;">
-  Waves, job allocation, and the copy plan are their own
-  milestones' surfaces.
+  The copy plan (BPC counts and run sizes against the copy queue) is
+  9d's surface.
   <a href="{{ planner_href }}">← back to planner</a>
 </p>
 
@@ -442,5 +491,4 @@
 {% block page_scripts %}
 <script src="/static/planner.js?v={{ static_version }}"></script>
 <script src="/static/plan-sections.js?v={{ static_version }}"></script>
-<script src="/static/assignment.js?v={{ static_version }}"></script>
 {% endblock %}

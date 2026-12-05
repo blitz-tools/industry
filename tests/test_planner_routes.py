@@ -5,6 +5,7 @@ planner_db fixture (tests/test_planner_plan.py) seeds the world these
 render against; SSO login drives the same callback the other route
 suites use."""
 
+import re
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -54,6 +55,16 @@ async def test_planner_bare_page_is_search_only(client, planner_db):  # noqa: F8
     assert "Find a target" in response.text
     assert "Target build" not in response.text  # sections appear on selection
     assert "5,014" not in response.text  # the live count, never a constant
+    # The planning-journey position bar: position 1 current, the three
+    # steps named, one line of readout.
+    assert "workflow-bar" in response.text
+    assert "Plan of record" in response.text
+    assert "1 of 3 —" in response.text
+    pattern = (
+        r'workflow-step current"[^>]*>\s*<span class="workflow-dot">'
+        r"</span>\s*<span class=\"workflow-label\">Planner</span>"
+    )
+    assert re.search(pattern, response.text)
 
 
 @respx.mock
@@ -86,6 +97,14 @@ async def test_planner_with_target_renders_tiers(client, planner_db):  # noqa: F
     response = await client.get("/planner", params={"target": 644, "qty": 10})
     assert response.status_code == 200
     assert "Target build" in response.text
+    # The workflow-review order (the owner's 2026-12-04 story): find →
+    # target → REQUIREMENTS (the feasibility read) → plan setup →
+    # Calculate — the feasibility tiers lead the setup controls.
+    text = response.text
+    assert text.index("1 · Find a target") < text.index("2 · Target build")
+    assert text.index("2 · Target build") < text.index("3 · Requirements")
+    assert text.index("3 · Requirements") < text.index("4 · Plan setup")
+    assert text.index("4 · Plan setup") < text.index('id="calculate-link"')
     # The depth-1 tiers: the producer blueprint, the buildable input,
     # the raw input with its adjusted quantity (the golden chain).
     assert "Typhoon Blueprint" in response.text

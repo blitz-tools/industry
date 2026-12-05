@@ -706,6 +706,10 @@ class BuildPlan(Base, TimestampMixin):
     assignment_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="throughput"
     )
+    # The wave scheduler's login window in hours (M9 9c): installs
+    # snap to this grid, a fact of the plan of record — the proof-outs'
+    # 6h default keeps pre-existing plans reading unchanged.
+    window_hours: Mapped[int] = mapped_column(nullable=False, default=6)
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     refresh_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)

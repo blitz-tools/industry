@@ -7,16 +7,16 @@ and the plan-shaping redirects. Conventions follow the structures
 routes (one form, 303 redirects, the server validates everything)."""
 
 import json
+from datetime import datetime
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import delete, select
 
-from ..assignment import size_mix
 from ..db import utc_now
 from ..deps import DbDep, is_authenticated
-from ..industry import ACTIVITY_SLOT_POOLS, owned_blueprints_for_types
+from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
 from ..markets import (
     cost_basis_label,
@@ -24,7 +24,7 @@ from ..markets import (
     market_state,
     parse_cost_basis,
 )
-from ..models import BuildPlan, BuildPlanAssignment, BuildPlanJob, BuildPlanNode
+from ..models import BuildPlan, BuildPlanAssignment, BuildPlanJob
 from ..planner import chain_plan
 from ..plans import (
     apply_sourcing_math,
@@ -38,6 +38,7 @@ from ..plans import (
     necessary_nodes,
     parse_assignment_state,
     parse_material_sources,
+    parse_window_hours,
     phase_views,
     plan_job_views,
     plan_market_view,
@@ -54,7 +55,9 @@ from ..plans import (
     status_badge,
     stock_gap_meters,
 )
+from ..scheduler import schedule_plan
 from ..templates import templates
+from ..wave_views import anchored_now_hours, wave_surface_view
 
 router = APIRouter()
 
@@ -97,6 +100,7 @@ async def _plan_detail_response(
     *,
     show_all: bool = False,
     basis=None,
+    wave: int | None = None,
 ):
     """The detail page's full render (the GET route and the marking
     actions' fetch path share it — one round trip instead of a 303 the
@@ -136,79 +140,25 @@ async def _plan_detail_response(
         if facility
     )
     job_views = await plan_job_views(db, plan_id)
-    # The pinned assignment snapshot (M9 9b): the suggestion as tuned
-    # on the calculated page, read back per node — names from the
-    # pinned participants (the plan of record never moves with roster
-    # changes), the run-size mix parsed from its JSON.
+    # The pinned assignment facts the Wave installs section carries
+    # (the owner's 2026-12-04 review call: the detail's Job allocation
+    # section dropped — the phase tree and the install cards carry the
+    # who-builds-what; what survives is the distribution mode and the
+    # unassigned nodes, which never wave). Unassigned surfaces only
+    # when the export ran the assignment engine at all (rows exist) —
+    # a pre-9b plan has no rows because it predates the engine, never
+    # because nobody was eligible.
     assignment_rows = (
         (
             await db.execute(
-                select(BuildPlanAssignment)
-                .join(BuildPlanNode, BuildPlanNode.id == BuildPlanAssignment.node_id)
-                .where(BuildPlanAssignment.plan_id == plan_id)
-                .order_by(BuildPlanNode.phase, BuildPlanNode.type_id)
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id == plan_id
+                )
             )
         )
         .scalars()
         .all()
     )
-    participant_names = {
-        row["character_id"]: row["name"] for row in json.loads(plan.participants_json)
-    }
-    nodes_by_id = {node.id: node for node in nodes}
-    assignment_phases: list[dict] = []
-    for row in assignment_rows:
-        node = nodes_by_id.get(row.node_id)
-        if node is None:
-            continue
-        group = next((g for g in assignment_phases if g["phase"] == node.phase), None)
-        if group is None:
-            group = {"phase": node.phase, "rows": {}}
-            assignment_phases.append(group)
-        node_row = group["rows"].setdefault(
-            node.id,
-            {
-                "name": node.name,
-                "type_id": node.type_id,
-                "phase": node.phase,
-                "basis": (
-                    "blueprints"
-                    if ACTIVITY_SLOT_POOLS.get(node.activity_id) == "reaction"
-                    else "slots"
-                ),
-                "lines": [],
-            },
-        )
-        node_row["lines"].append(
-            {
-                "name": participant_names.get(row.character_id, f"#{row.character_id}"),
-                "jobs": row.jobs,
-                "runs": row.runs,
-                "sizes": size_mix(json.loads(row.run_sizes_json)),
-            }
-        )
-    # Nodes without assignment rows surface unassigned (purchased or
-    # nobody eligible at export), never silently dropped.
-    assigned_ids = {row.node_id for row in assignment_rows}
-    for node in nodes:
-        if node.id in assigned_ids:
-            continue
-        group = next((g for g in assignment_phases if g["phase"] == node.phase), None)
-        if group is None:
-            group = {"phase": node.phase, "rows": {}}
-            assignment_phases.append(group)
-        group["rows"][node.id] = {
-            "name": node.name,
-            "type_id": node.type_id,
-            "phase": node.phase,
-            "basis": "unassigned",
-            "lines": [],
-        }
-    assignment_view = [
-        {"phase": group["phase"], "rows": list(group["rows"].values())}
-        for group in assignment_phases
-    ]
-    assignment_total_jobs = sum(row.jobs for row in assignment_rows)
     # The fresh-gate lock (pool blueprint existence, never the
     # export-time calc snapshot) and the stock-gap meters — both DB
     # reads, so page-render purity holds. The necessity set (what the
@@ -216,8 +166,16 @@ async def _plan_detail_response(
     owned = await owned_blueprints_for_types(
         db, list({node.blueprint_type_id for node in nodes})
     )
-    locked_nodes = {node.id for node in nodes if not owned.get(node.blueprint_type_id)}
     needed = necessary_nodes(nodes)
+    unassigned_nodes = [
+        {"name": node.name, "jobs": node.jobs, "runs": node.runs}
+        for node in nodes
+        if assignment_rows
+        and node.sourcing == "build"
+        and node.id in needed
+        and node.id not in {row.node_id for row in assignment_rows}
+    ]
+    locked_nodes = {node.id for node in nodes if not owned.get(node.blueprint_type_id)}
     views = phase_views(nodes, needed)
     # The Market panel (M10): the snapshot chain walked at the pinned
     # market, chip states authoritative — prices are live reads (the
@@ -270,6 +228,82 @@ async def _plan_detail_response(
             if not node.has_original and not node.bpc_pool_runs
         ],
     )
+    # The wave surfaces (M9 9c slice 2), computed on render from the
+    # pinned assignments at the participants' CURRENT skills and live
+    # slot budgets — the scheduler's decomposition into the bar, the
+    # pager, and the per-character install cards. Node readiness is
+    # the refresh's materialized state with the correlated delivery
+    # times, so the early-start states derive from what actually
+    # happened.
+    schedule = await schedule_plan(db, plan=plan)
+    # The now-line's anchor (the owner's review direction): activation
+    # anchors chain start, and each phase's earliest correlated job
+    # start RE-ANCHORS the timeline after it — a missed phase start
+    # shows as the now-line running into the next phase's span, never
+    # a linear slide along the model. Drafts read day 0.
+    phase_starts: dict[int, datetime] = {}
+    for node in nodes:
+        for job in job_views.get(node.id, {}).get("jobs", []):
+            if job.start_date is not None and (
+                node.phase not in phase_starts
+                or job.start_date < phase_starts[node.phase]
+            ):
+                phase_starts[node.phase] = job.start_date
+    if plan.status == "draft" or plan.activated_at is None:
+        now_hours = 0.0
+    else:
+        now_hours = anchored_now_hours(
+            schedule,
+            activated_at=plan.activated_at,
+            phase_starts=phase_starts,
+            now=utc_now(),
+        )
+    node_views = {
+        (node.type_id, node.phase): {
+            "state": node.state,
+            "gating": gating_text(node, lp_types) if node.state == "missing" else None,
+            "deliver_in": (
+                job_views[node.id]["deliver_in"]
+                if node.id in job_views
+                else None
+            ),
+        }
+        for node in nodes
+        if node.sourcing == "build"
+    }
+    pager_params = (("all", "1"),) if show_all else ()
+    pager_params += tuple(cost_basis_pairs(cost_basis))
+    waves = await wave_surface_view(
+        db,
+        schedule=schedule,
+        characters=participants,
+        node_views=node_views,
+        phase_names={view["phase"]: view["name"] for view in views},
+        facility_labels={
+            pool: (facilities.get(activity) or {}).get("structure_name")
+            for pool, activity in (
+                ("manufacturing", "manufacturing"),
+                ("reaction", "reactions"),
+            )
+        },
+        now_hours=now_hours,
+        wave_page=wave,
+        pager_base=f"/plans/{plan_id}"
+        + (("?" + urlencode(pager_params)) if pager_params else ""),
+        assignment_mode=plan.assignment_mode,
+        unassigned=unassigned_nodes,
+    )
+    # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
+    # the running-estimate profit against the wave-scheduled wall
+    # time, at the plan's pinned window.
+    isk_per_hour = (
+        market_panel["profit"] / waves["end_hours"]
+        if market_panel
+        and market_panel.get("profit") is not None
+        and waves
+        and waves["end_hours"] > 0
+        else None
+    )
     return templates.TemplateResponse(
         request,
         "plan_detail.html",
@@ -313,14 +347,13 @@ async def _plan_detail_response(
                 "phases": len({node.phase for node in nodes}),
             },
             "participants": participants,
-            "assignment_mode": plan.assignment_mode,
-            "assignment_total_jobs": assignment_total_jobs,
-            "assignment_phases": assignment_view,
             "lp_view": lp_view,
             "backfill": backfill,
             "facilities_line": facilities_line,
             "cycles": json.loads(plan.cycles_json),
             "copy_facility": copy_facility,
+            "waves": waves,
+            "isk_per_hour": isk_per_hour,
         },
     )
 
@@ -358,6 +391,7 @@ async def plans_export(request: Request, db: DbDep):
     participants, _registrations, chosen, defaults = await planner_state(db, form)
     material_sources = parse_material_sources(form)
     assignment_mode, exclusions = parse_assignment_state(form)
+    window_hours = parse_window_hours(form)
     _market_hubs, market_chosen, market_default = await market_state(db, form)
 
     resolved = await chain_plan(
@@ -398,6 +432,7 @@ async def plans_export(request: Request, db: DbDep):
             conf=conf,
             assignment_mode=assignment_mode,
             exclusions=exclusions,
+            window_hours=window_hours,
         ),
         sources=material_sources,
         market=market_chosen,
@@ -406,6 +441,7 @@ async def plans_export(request: Request, db: DbDep):
         from_plan_id=_int_field(form, "from_plan"),
         assignment_mode=assignment_mode,
         exclusions=exclusions,
+        window_hours=window_hours,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays
@@ -535,17 +571,23 @@ async def plan_detail_page(
     db: DbDep,
     plan_id: int,
     show_all: bool = Query(False, alias="all"),
+    wave: int | None = Query(None),
 ):
-    """The plan of record: snapshot tiles, the chain-flow strip, the
-    phase tree with live stage states (materialized by the refresh
-    tick) and the Purchase⇄Build chips (locked where the FRESH
-    blueprint gate is missing — pool blueprint existence, the same read
-    the refresh runs), the matched-jobs summaries, the draft-only
-    blueprint and time sections, and the acquisition table (gaps-only
-    by default, availability as last materialized). Every phase row
+    """The plan of record, ordered as the execution story (the owner's
+    2026-12-04 ordering call): snapshot tiles and the wave bar (the
+    at-a-glance schedule), the Reverse chain with live stage states
+    (materialized by the refresh tick) and the Purchase⇄Build chips
+    (locked where the FRESH blueprint gate is missing — pool blueprint
+    existence, the same read the refresh runs), the Wave installs
+    section — the scheduler's real decomposition, computed on render,
+    `wave` paging the pager view-only — then the acquisition table
+    (gaps-only by default, availability as last materialized), and the
+    draft-only blueprint and time support sections. Every phase row
     renders expanded — the phases are the page's content, and the
     scripted marking swap remembers collapses within a visit."""
-    return await _plan_detail_response(request, db, plan_id, show_all=show_all)
+    return await _plan_detail_response(
+        request, db, plan_id, show_all=show_all, wave=wave
+    )
 
 
 @router.post("/plans/{plan_id}/sourcing")

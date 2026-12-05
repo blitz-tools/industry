@@ -49,9 +49,12 @@ async def test_calculated_page_section_defaults(client, chain_db):  # noqa: F811
     assert _section_state(text, "Raw materials — acquisition") is True
     # Everything else starts closed — the page de-busies on arrival.
     assert _section_state(text, "Required blueprints") is False
-    assert _section_state(text, "Time") is False
-    assert _section_state(text, "Job allocation") is False
+    assert _section_state(text, "Participants") is False
     assert _section_state(text, "Market — build vs buy") is False
+    # The deal folded into the chain's node rows and the install cards
+    # left for the rendered plan: neither section exists here.
+    assert "Job allocation" not in text
+    assert 'id="wave-installs"' not in text
     # Summaries carry the one-line counts so closed sections inform.
     assert "plan-section-count" in text
     assert re.search(r"\d+ phases · \d+ nodes", text)  # the chain count
@@ -60,6 +63,18 @@ async def test_calculated_page_section_defaults(client, chain_db):  # noqa: F811
     # ("Collapse all" — every phase row renders open; plan-sections.js
     # flips the label to "Expand all" once any row closes).
     assert '>Collapse all</button>' in text
+    # The tuning story (the owner's 2026-12-04 fold): the chain with
+    # the deal in its rows, then the participants read, then the
+    # pre-commit reads.
+    order = [
+        "Reverse chain",
+        "Participants",
+        "Raw materials — acquisition",
+        "Required blueprints",
+        "Market — build vs buy",
+    ]
+    positions = [text.index(f'data-section="{key}"') for key in order]
+    assert positions == sorted(positions)
     assert "Expand all" not in text
     # The remembering script rides the page.
     assert "plan-sections.js" in text
@@ -77,35 +92,31 @@ async def test_plan_detail_section_defaults(client, chain_db):  # noqa: F811
 
     assert response.status_code == 200
     text = response.text
-    # The same keys as the calculated page — one remembered
-    # preference per section covers both surfaces.
+    # The execution story (the owner's 2026-12-04 ordering call): the
+    # chain and the waves open — what's being built, then what to
+    # install — everything else closed (the acquisition table stepped
+    # back to closed; its count line still informs). The same keys as
+    # the calculated page — one remembered preference per section
+    # covers both surfaces.
     assert _section_state(text, "Reverse chain") is True
-    assert _section_state(text, "Raw materials — acquisition") is True
+    assert _section_state(text, "Wave installs") is True
+    assert _section_state(text, "Raw materials — acquisition") is False
     assert _section_state(text, "Required blueprints") is False
-    assert _section_state(text, "Time") is False
-    assert _section_state(text, "Job allocation") is False
+    assert _section_state(text, "Participants") is False
+    # The detail's Job allocation section is gone (the owner's
+    # 2026-12-04 review call — the phase tree and the install cards
+    # carry the who-builds-what).
+    assert "Job allocation" not in text
+    # The section ORDER is the story: chain, waves, acquisition, then
+    # the draft-only support sections.
+    assert text.index('data-section="Reverse chain"') < text.index(
+        'data-section="Wave installs"'
+    )
+    assert text.index('data-section="Wave installs"') < text.index(
+        'data-section="Raw materials — acquisition"'
+    )
+    assert text.index('data-section="Raw materials — acquisition"') < text.index(
+        'data-section="Required blueprints"'
+    )
     assert '>Collapse all</button>' in text
     assert "plan-sections.js" in text
-    # The detail's allocation section carries the shared remember key
-    # (the id is the calculated page's fragment target, not needed here).
-    assert 'data-section="Job allocation"' in text
-
-
-@respx.mock
-async def test_allocation_fragment_wraps_the_section(client, chain_db):  # noqa: F811
-    """The fetch path's fragment returns the wrapped section — the
-    details element with its remember key, so the swapped-in markup
-    carries the collapse machinery with it."""
-    await _login(client)
-    page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
-    deal = re.search(r"deal=(20410\.\d+-5678)", page.text)
-    assert deal
-    response = await client.get(
-        "/planner/allocation",
-        params={"target": 644, "qty": 10, "deal": deal.group(1)},
-        headers={"X-Requested-With": "fetch"},
-    )
-    assert response.status_code == 200
-    payload = response.json()
-    assert '<details class="plan-section" id="job-allocation"' in payload["html"]
-    assert 'data-section="Job allocation"' in payload["html"]

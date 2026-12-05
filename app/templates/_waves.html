@@ -1,0 +1,159 @@
+{% import "_plan_section.html" as plan_section %}
+{# M9 9c slice 2: the wave surfaces, shared by the calculated plan page
+   and the plan detail (the 9b precedent). `bar` renders above the
+   sections (the mockup layout — the plan's at-a-glance schedule);
+   `installs` renders the Wave installs section: the pager (the
+   scheduler's globally-numbered waves, the current wave the default)
+   and the per-character install cards. The view dict is
+   app/wave_views.py's wave_surface_view output. #}
+
+{% macro bar(waves) %}
+{% if waves and waves.bar %}
+<div class="wave-bar">
+  <div class="wave-header">
+    <span class="wave-title">Wave progress — {{ waves.progress_label }} · {{ waves.window_label }}</span>
+    {% if waves.window_chips %}
+    <span class="win-chips">
+      {% for chip in waves.window_chips %}<a class="chip-button win-chip{{ ' selected' if chip.selected }}" data-win="{{ chip.key }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a> {% endfor %}
+    </span>
+    {% endif %}
+  </div>
+  <div class="wave-track">
+    {% for seg in waves.bar.segments %}
+    <div class="wave-seg {{ seg.kind }}" style="width: {{ '%.1f'|format(seg.width) }}%;" title="{{ seg.title }}">{% if seg.fill is not none %}<div class="seg-fill" style="width: {{ '%.1f'|format(seg.fill) }}%;"></div>{% endif %}</div>
+    {% endfor %}
+    <div class="now-line" style="left: {{ '%.1f'|format(waves.bar.now.left) }}%;"></div>
+    <div class="now-caption" style="left: {{ '%.1f'|format(waves.bar.now.left) }}%;">{{ waves.bar.now.caption }}</div>
+  </div>
+  <div class="wave-ticks">
+    {% for tick in waves.bar.ticks %}
+    <span class="tick" style="width: {{ '%.1f'|format(tick.width) }}%;">{{ tick.label }}</span>
+    {% endfor %}
+  </div>
+  <details class="wave-legend">
+    <summary class="legend-tab">legend ›</summary>
+    <div class="legend-title">Wave bar</div>
+    <div class="legend-row"><span class="swatch done"></span> phase delivered</div>
+    <div class="legend-row"><span class="swatch current"><span class="seg-fill" style="width: 50%"></span></span> current phase — filled to now</div>
+    <div class="legend-row"><span class="swatch ahead"></span> phase ahead</div>
+    <div class="legend-row"><span class="swatch dead"></span> dead zone — the gap to the next window boundary</div>
+    <div class="legend-row"><span class="swatch now"></span> now — anchored on the plan's activation</div>
+  </details>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro installs(waves, open=false) %}
+{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) %}
+{% if waves.pager %}
+{% set section_count = waves.pager.count ~ " wave" ~ ("s" if waves.pager.count != 1) ~ " · " ~ waves.total_jobs ~ " job" ~ ("s" if waves.total_jobs != 1) %}
+{% elif waves.unscheduled %}
+{% set section_count = (waves.unscheduled | length) ~ " unschedulable" %}
+{% else %}
+{% set section_count = (waves.unassigned | length) ~ " unassigned" %}
+{% endif %}
+{% call plan_section.section("Wave installs", count=section_count, html_id="wave-installs", open=open) %}
+{% if waves.pager %}
+<div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin: 0 0 0.5rem;">
+  <div class="wave-pager">
+    {% if waves.pager.prev %}
+    <a class="icon-button" href="{{ waves.pager.prev.href }}" title="{{ waves.pager.prev.title }}" aria-label="Previous wave">‹</a>
+    {% else %}
+    <button class="icon-button" type="button" aria-label="Previous wave" title="No earlier wave" disabled>‹</button>
+    {% endif %}
+    <span class="wave-pager-label">{{ waves.pager.label }}</span>
+    {% if waves.pager.next %}
+    <a class="icon-button" href="{{ waves.pager.next.href }}" title="{{ waves.pager.next.title }}" aria-label="Next wave">›</a>
+    {% else %}
+    <button class="icon-button" type="button" aria-label="Next wave" title="No later wave" disabled>›</button>
+    {% endif %}
+  </div>
+  <span class="meta-line">{% if waves.pager.meta == 'current' %}current — installs now; paging right is view-only foresight until inputs arrive{% elif waves.pager.meta == 'past' %}past — what installed and when{% else %}future — view reached by paging right; not the plan's current wave{% endif %}</span>
+</div>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — phase {{ waves.pager.wave.phase }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %} Each character's jobs for this wave, from the assignments at current skills and live slot budgets — computed on render, so the schedule stays consistent as the synced world drifts; a purchase re-derives it. A future wave's job whose inputs are ready reads eligible for early start (the install is the action — there is no button); a job already running reads pre-started.</p>
+
+{% for card in waves.cards %}
+<section class="char-card-jobs">
+  <div class="char-head">
+    <img src="{{ portrait_url(card.character_id, 64) }}" alt="">
+    <div>
+      <div class="char-name">{{ card.name }}</div>
+      {% if card.slots_line %}<div class="char-slots">{{ card.slots_line }}</div>{% endif %}
+    </div>
+  </div>
+  {% for group in card.groups %}
+  <div class="slot-group-label">{{ group.label }}</div>
+  <div class="slot-grid">
+    {% for tile in group.tiles %}
+    <div class="slot {{ tile.state_class }}">
+      <div class="slot-head">
+        <img src="{{ type_icon_url(tile.type_id, 32) }}" alt="">
+        <span class="slot-name">{{ tile.name }}</span>
+      </div>
+      <span class="slot-meta">{{ tile.runs }} run{{ 's' if tile.runs != 1 }} · {{ tile.duration }}{% if tile.facility %} · {{ tile.facility }}{% endif %}</span>
+      {% if tile.status %}<span class="slot-meta">{{ tile.status }}</span>{% endif %}
+      {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  {% if not card.groups and not card.queue %}
+  <div class="slot-grid"><div class="slot idle">no installs this wave</div></div>
+  {% endif %}
+  {% if card.queue %}
+  <div class="next-up-list">
+    {% for item in card.queue %}
+    <div class="next-up"><span class="next-label">{{ item.label }}</span>{{ item.text }}</div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+{% endif %}
+
+{% if waves.unscheduled %}
+<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge missing">{{ waves.unscheduled | length }} job{{ 's' if waves.unscheduled | length != 1 }} unschedulable</span> — surfaced, never silently dropped:</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Job</th>
+      <th class="num">Runs</th>
+      <th>Reason</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in waves.unscheduled %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td class="num">{{ '{:,}'.format(row.runs) }}</td>
+      <td class="muted">{{ row.reason }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+{% if waves.unassigned %}
+<p class="meta-line" style="margin: {{ '0' if not waves.pager and not waves.unscheduled else '0.75rem' }} 0 0.25rem;"><span class="badge missing">{{ waves.unassigned | length }} node{{ 's' if waves.unassigned | length != 1 }} unassigned</span> — no eligible builder at export, so these never wave; acquisition or a Re-run covers them:</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Node</th>
+      <th class="num">Jobs</th>
+      <th class="num">Runs</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in waves.unassigned %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td class="num">{{ '{:,}'.format(row.jobs) }}</td>
+      <td class="num">{{ '{:,}'.format(row.runs) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endcall %}
+{% endif %}
+{% endmacro %}

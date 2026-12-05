@@ -90,6 +90,7 @@ from .planner import (
     active_node_state,
     fresh_node_state,
 )
+from .scheduler import WINDOW_HOURS
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +221,18 @@ def parse_assignment_state(
     return mode, exclusions
 
 
+def parse_window_hours(params) -> int:
+    """The wave scheduler's login window (M9 9c): `win` in hours — 0
+    the continuous mode (no grid; installs the moment slots free) —
+    the proof-outs' 6h default when absent or out of the 0–48 range
+    (the server stays authoritative over link construction; the chip
+    row's curated set is app/wave_views.py's WINDOW_CHOICES)."""
+    raw = params.get("win", "").strip()
+    if raw.isdigit() and int(raw) <= 48:
+        return int(raw)
+    return WINDOW_HOURS
+
+
 async def planner_state(
     db: AsyncSession, params
 ) -> tuple[list[int] | None, dict[str, list], dict[str, object | None], dict]:
@@ -265,6 +278,7 @@ def state_pairs(
     conf: float | None = None,
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
+    window_hours: int = WINDOW_HOURS,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -274,9 +288,10 @@ def state_pairs(
     changes), the sell-side market override (the same
     absence-means-default rule), ME/TE overrides, the invention
     decryptor choice (named; absence means none), the invention
-    confidence target (absence means the 0.80 default), and the
-    assignment state (the mode only when efficiency; one deal param
-    per per-node character exclusion — absence means the full pool)."""
+    confidence target (absence means the 0.80 default), the assignment
+    state (the mode only when efficiency; one deal param per per-node
+    character exclusion — absence means the full pool), and the wave
+    scheduler's login window (only when it differs from the 6h default)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -315,6 +330,8 @@ def state_pairs(
     for (type_id, phase), characters in sorted((exclusions or {}).items()):
         for character_id in sorted(characters):
             params.append(("deal", f"{type_id}.{phase}-{character_id}"))
+    if window_hours != WINDOW_HOURS:
+        params.append(("win", str(window_hours)))
     return params
 
 
@@ -334,6 +351,7 @@ def state_qs(
     conf: float | None = None,
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
+    window_hours: int = WINDOW_HOURS,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
@@ -352,6 +370,7 @@ def state_qs(
         conf,
         assignment_mode,
         exclusions,
+        window_hours,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -422,6 +441,7 @@ async def snapshot_plan(
     market: HubRow | None = None,
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
+    window_hours: int = WINDOW_HOURS,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -479,6 +499,7 @@ async def snapshot_plan(
             else None
         ),
         assignment_mode=assignment_mode,
+        window_hours=window_hours,
     )
     db.add(plan)
     await db.flush()  # plan.id for the node rows and the fork pointer
@@ -797,8 +818,10 @@ def market_panel_view(
         "sell_value": economics.sell_value,
         "sell_per": economics.target_ask,
         "input_cost": economics.input_cost,
+        "input_total_cost": economics.input_total_cost,
         "buy_verdict_cost": economics.buy_verdict_cost,
         "raw_gap_cost": economics.raw_gap_cost,
+        "raw_total_cost": economics.raw_total_cost,
         "invention_cost": economics.invention_cost,
         "input_missing_types": economics.input_missing_types,
         "install_cost": economics.install_cost,

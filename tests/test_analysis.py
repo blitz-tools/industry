@@ -225,14 +225,22 @@ async def test_chain_economics_verdicts_and_profit(chain_db):  # noqa: F811 (fix
     assert trit_gap.gap == trit_gap.need - 2_000_000
     assert trit_gap.unit_price == pytest.approx(quotes[TRITANIUM].unit_price)
 
-    # The rolled-up readout: profit is exactly sell − input − install,
-    # and every component is the verdict-following sum.
+    # The rolled-up readout: profit is exactly sell − TOTAL input −
+    # install (the owner's 2026-12-04 direction — the from-zero bill,
+    # never the stock-credited remaining), and every component is the
+    # verdict-following sum.
     assert economics.target_ask == pytest.approx(240_000_000)
     assert economics.sell_value == pytest.approx(2_400_000_000)
     assert economics.input_missing_types == 0
     assert economics.install_missing_nodes == 0
+    assert economics.input_total_cost == pytest.approx(
+        economics.buy_verdict_cost
+        + economics.raw_total_cost
+        + economics.invention_cost
+    )
+    assert economics.input_cost <= economics.input_total_cost
     assert economics.profit == pytest.approx(
-        economics.sell_value - economics.input_cost - economics.install_cost
+        economics.sell_value - economics.input_total_cost - economics.install_cost
     )
     assert economics.margin_percent == pytest.approx(
         economics.profit / economics.sell_value * 100
@@ -683,8 +691,11 @@ async def test_chain_economics_target_always_builds(chain_db):  # noqa: F811
         trit_gap.unit_price * trit_gap.gap + cpg.buy_cost
     )
     assert economics.sell_value == pytest.approx(100_000_000.0)
+    assert economics.input_total_cost == pytest.approx(
+        trit_gap.unit_price * trit_gap.need + cpg.buy_cost
+    )
     assert economics.profit == pytest.approx(
-        economics.sell_value - economics.input_cost - economics.install_cost
+        economics.sell_value - economics.input_total_cost - economics.install_cost
     )
     # The flip number it must NOT be: sell minus the target's buy cost.
     assert economics.profit != pytest.approx(

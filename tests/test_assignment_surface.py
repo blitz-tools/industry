@@ -1,12 +1,15 @@
 """M9 9b slice 2 tests: the user-editable assignment surface. The
-calculated plan page renders the engine's suggestion with per-node
-character chips and the mode control (native-link fallback); the
-fragment route re-deals live for the fetch path; the export
-snapshots the tuned assignments (mode + per-node splits) into
-build_plan_assignments; the plan detail renders them pinned and
-read-only. Flags compose slice 2's eligibility vocabulary — an
-out-of-corp participant carries the distribution step on their chip,
-never a gate."""
+calculated plan page renders the engine's suggestion FOLDED into the
+Reverse chain's node rows (the owner's 2026-12-04 direction): per-node
+character chips and assignment lines on each row's second line, the
+distribution mode in the chain's tools strip — every chip a plain
+native link riding planner.js's in-main swap, so a re-deal re-renders
+the whole page state. The export snapshots the tuned assignments
+(mode + per-node splits) into build_plan_assignments; the plan detail
+renders the pinned facts read-only in its Wave installs section.
+Flags compose slice 2's eligibility vocabulary — an out-of-corp
+participant carries the distribution step on their chip, never a
+gate."""
 
 import re
 from urllib.parse import parse_qs, urlparse
@@ -84,23 +87,32 @@ def test_parse_assignment_state():
 
 @respx.mock
 async def test_plan_page_renders_job_allocation(client, chain_db):  # noqa: F811
+    """The deal folds into the chain's node rows: no standalone
+    section, the mode chips in the tools strip, the per-node chips and
+    assignment lines on each row's second line, and the wall-time
+    readout beside the controls."""
     await _login(client)
     response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert response.status_code == 200
     text = response.text
-    assert 'id="job-allocation"' in text
-    assert "Job allocation" in text
-    # The mode control: two chips, throughput selected by default.
+    assert "Job allocation" not in text
+    assert 'class="node-deal"' in text
+    # The mode control rides the chain's tools strip, throughput
+    # selected by default; the wall-time readout sits beside it.
     assert 'data-mode="throughput"' in text
     assert 'data-mode="efficiency"' in text
+    assert "wall time" in text
     # The pool's chips render per node (the default pool is the corp's
     # two members; the reaction node nobody gates onto surfaces
-    # unassigned, never dropped).
-    assert "Test Pilot" in text and "Corp Mate" in text
-    assert "unassigned" in text
-    # The Typhoon node: pool 2 (both mfg ceilings are base 1) sizes 10
-    # mpl-capped runs into 2 jobs, one per builder.
-    assert "2 jobs" in text
+    # unassigned on its row, never dropped).
+    chain_section = text.split('data-section="Reverse chain"', 1)[1]
+    assert "Test Pilot" in chain_section and "Corp Mate" in chain_section
+    assert "unassigned" in chain_section
+    # The shared node deals across both builders: pool 2 (both mfg
+    # ceilings are base 1) sizes 10 mpl-capped runs into one job per
+    # builder, the assignment lines naming each.
+    assert re.search(r"assignment-row\">Test Pilot — 1 job", chain_section)
+    assert re.search(r"assignment-row\">Corp Mate — 1 job", chain_section)
 
 
 @respx.mock
@@ -120,11 +132,12 @@ async def test_exclusion_redeals_the_node(client, chain_db):  # noqa: F811
     assert re.search(
         r'<input type="hidden" name="deal" value="20410\.\d+-5678">', response.text
     )
-    # The CPG row now names only Test Pilot (Corp Mate's chip renders
-    # unselected, the assignment lines name the sole builder).
-    section = response.text.split('id="job-allocation"', 1)[1]
-    cpg = re.search(r"Capital Power Generator</td>.*?</tr>", section, re.S)
-    assert cpg, "no CPG row in the allocation section"
+    # The CPG node's deal now names only Test Pilot (Corp Mate's chip
+    # renders unselected, the assignment lines name the sole builder).
+    cpg = re.search(
+        r"Capital Power Generator.*?node-deal.*?</div>\s*</div>", response.text, re.S
+    )
+    assert cpg, "no CPG deal line in the chain"
     lines = re.findall(r'<div class="assignment-row">.*?</div>', cpg.group(0), re.S)
     assert lines, "no assignment lines on the CPG row"
     joined = "".join(lines)
@@ -146,46 +159,111 @@ async def test_mode_efficiency_serializes(client, chain_db):  # noqa: F811
     assert '<input type="hidden" name="mode" value="efficiency">' in response.text
 
 
+def test_assignment_flag_precedence():
+    """The chip-flag vocabulary's precedence, pinned at the unit (the
+    route fixtures hold no out-of-corp character who passes a node
+    gate, so the flag itself never renders there): out-of-corp leads —
+    the distribution step matters before any reach verdict — then the
+    pool's remote reach, same-system reading as no flag at all."""
+    from types import SimpleNamespace
+
+    from app.routes.planner import _assignment_flag
+
+    out_of_corp = SimpleNamespace(
+        in_corp=False, remote={"manufacturing": SimpleNamespace(verdict="same-system")}
+    )
+    assert _assignment_flag(out_of_corp, "manufacturing") == "out-of-corp"
+
+    reach = SimpleNamespace(
+        in_corp=True, remote={"manufacturing": SimpleNamespace(verdict="out-of-range")}
+    )
+    assert _assignment_flag(reach, "manufacturing") == "out-of-range"
+
+    local = SimpleNamespace(
+        in_corp=True, remote={"manufacturing": SimpleNamespace(verdict="same-system")}
+    )
+    assert _assignment_flag(local, "manufacturing") is None
+
+
 @respx.mock
-async def test_out_of_corp_chip_flag(client, chain_db):  # noqa: F811
-    """An out-of-corp participant's chip carries the distribution-step
-    flag — a flag, never a gate (the never-silently-assigned rule)."""
+async def test_large_pool_collapses_unassigned_chips(client, chain_db):  # noqa: F811
+    """The scale guard (the owner's 2026-12-04 direction): the chips
+    that ARE the deal stay inline, but past the inline threshold the
+    participants NOT in a node's split collapse behind a "+N more"
+    disclosure — a large roster never wraps every node row into walls
+    of chips. Small pools render flat, exactly as before."""
+    from datetime import timedelta
+
+    from app.db import utc_now
+    from app.models import Character
+
+    # Four more corp members with no skill sheets — ineligible for
+    # every node, so the fuel node (gated onto Test Pilot alone)
+    # carries four not-assigned chips past the threshold of three.
+    tokens = dict(
+        owner_hash="owner-scale",
+        scopes="publicData",
+        access_token="tok",
+        access_token_expires_at=utc_now() + timedelta(minutes=30),
+        refresh_token="R",
+    )
+    chain_db.add_all(
+        [
+            Character(
+                character_id=9100 + index,
+                name=f"Scale Member {index}",
+                corporation_id=98000001,
+                **tokens,
+            )
+            for index in range(1, 5)
+        ]
+    )
+    await chain_db.commit()
+
+    await _login(client)
+    response = await client.get(
+        "/planner/plan",
+        params={"target": 644, "qty": 10, "p": [MAIN, 9101, 9102, 9103, 9104]},
+    )
+    assert response.status_code == 200
+    text = response.text
+    assert '<details class="deal-more">' in text
+    assert "+4 more" in text
+    # The assigned chip and its assignment line stay inline outside
+    # the disclosure.
+    fuel = re.search(r"Test Fuel Block.*?node-deal.*?</div>\s*</div>", text, re.S)
+    assert fuel, "no fuel node deal line"
+    assert "assignment-row\">Test Pilot" in fuel.group(0)
+    assert "Scale Member" not in fuel.group(0).split('<details class="deal-more">')[0]
+
+    # Small pools stay flat: a two-member pool carries no disclosure
+    # at all (the bare default pool would now include the scale
+    # members — correctly, they ARE corp members).
+    plain = await client.get(
+        "/planner/plan",
+        params={"target": 644, "qty": 10, "p": [MAIN, CORP_MEMBER]},
+    )
+    assert "deal-more" not in plain.text
+
+
+@respx.mock
+async def test_deal_chip_flags(client, chain_db):  # noqa: F811
+    """The folded deal chips carry the eligibility flag vocabulary — a
+    flag, never a gate (the never-silently-assigned rule): an
+    unlocated participant's chip shows the remote verdict beside
+    their name (this fixture's honest state), and a participant who
+    fails a node's gate renders an inert chip with the gap count in
+    its hover."""
     await _login(client)
     response = await client.get(
         "/planner/plan",
         params={"target": 644, "qty": 10, "p": [MAIN, OUT_OF_CORP]},
     )
     assert response.status_code == 200
-    section = response.text.split('id="job-allocation"', 1)[1]
+    section = response.text.split('data-section="Reverse chain"', 1)[1]
     assert "Outsider" in section
-    assert "out-of-corp" in section
-
-
-@respx.mock
-async def test_allocation_fragment_redeals(client, chain_db):  # noqa: F811
-    """The fetch path: the fragment route returns the re-dealt section
-    as JSON (html + the page query string + the state pairs for the
-    export form's hidden inputs)."""
-    await _login(client)
-    page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
-    href = _cpg_deal_href(page.text)
-    fragment_url = href.replace("/planner/plan", "/planner/allocation")
-
-    response = await client.get(fragment_url, headers={"X-Requested-With": "fetch"})
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert 'id="job-allocation"' in payload["html"]
-    assert "deal=20410" in payload["qs"]
-    assert ["mode", "efficiency"] not in payload["pairs"]
-    assert ["deal", re.search(r"deal=(20410\.\d+-5678)", payload["qs"]).group(1)] in (
-        payload["pairs"]
-    )
-    cpg = re.search(r"Capital Power Generator</td>.*?</tr>", payload["html"], re.S)
-    lines = re.findall(r'<div class="assignment-row">.*?</div>', cpg.group(0), re.S)
-    joined = "".join(lines)
-    assert "Test Pilot" in joined
-    assert "Corp Mate" not in joined
+    assert "location-unknown" in section
+    assert 'deal-chip ineligible' in section
 
 
 # --- The export snapshot and the pinned detail ----------------------------------------
@@ -245,8 +323,13 @@ async def test_export_persists_assignments(client, chain_db, db_session):  # noq
 
 @respx.mock
 async def test_plan_detail_renders_pinned_allocation(client, chain_db):  # noqa: F811
-    """The detail renders the pinned assignments read-only — the same
-    section shape, no chips, no fragment wiring."""
+    """The detail renders the pinned assignment facts in the Wave
+    installs section (the owner's 2026-12-04 review call: the detail's
+    Job allocation section dropped — the phase tree and install cards
+    carry the who-builds-what) — the distribution mode reads in the
+    section meta, the assigned work shows as install cards, and the
+    reaction node nobody gates onto surfaces unassigned. No chips, no
+    mode links, no fragment wiring."""
     await _login(client)
     response = await client.post(
         "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
@@ -257,10 +340,11 @@ async def test_plan_detail_renders_pinned_allocation(client, chain_db):  # noqa:
 
     assert response.status_code == 200
     text = response.text
-    assert "Job allocation" in text
-    section = text.split("Job allocation", 1)[1]
-    assert "assignment-row" in section
-    assert "Test Pilot" in section
+    assert "Job allocation" not in text
+    assert 'id="wave-installs"' in text
+    section = text.split('id="wave-installs"', 1)[1].split("Raw materials", 1)[0]
+    assert "Pinned at export under the throughput distribution" in section
+    assert "Test Pilot" in section  # the install cards carry the split
     # Read-only: no deal chips, no mode links, no fragment wiring.
     assert "deal-chip" not in section
     assert "mode-chip" not in section

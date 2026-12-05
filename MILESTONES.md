@@ -71,7 +71,7 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c slice 1 — the scheduler core — built 2026-12-04 on the m9-9c-scheduler branch awaiting review**, the Reactions-skill correction riding it (the station_id sync fix and the SQLite WAL/maintenance hardening landed as their own operational PR — see M15's operational-hardening note); the pickup decisions and golden values recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c slice 1 complete — 2026-12-04, PR #148** — the scheduler core, the Reactions-skill correction riding it; **9c slice 2 — the wave surfaces — built 2026-12-04 on the m9-9c-surfaces branch awaiting review**, the settle decisions recorded in the M9 section); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
 **Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
@@ -97,11 +97,11 @@ the scheduler core — is built on the m9-9c-scheduler branch** (the
 Reactions-skill correction landed with it; see the 9c slice note; the
 same day's operational fixes — the SQLite WAL hardening, read-only
 maintenance mode, and the corp-jobs station_id mapping — landed as
-their own PR, recorded in the M15 section). **Next up: 9c slice 2 —
-the real wave surfaces** (the plan_detail
-wave bar stops being illustrative, wave paging goes real, the
-per-character install lists reading the pinned assignments, inside
-the collapsible-section layout and the chip vocabulary).
+their own PR, recorded in the M15 section). **9c slice 2 — the real
+wave surfaces — is built on the m9-9c-surfaces branch** (the bar, the
+pager, the install cards, and the window parameter; see the 9c slice
+2 note). **Next up: the M6-deferred active-plan lifecycle variant**
+(whether it rides M9's tail or follows is the decision at its pickup).
 M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
@@ -2734,6 +2734,307 @@ own operational PR — see the M15 section's operational-hardening
 note; the roster's availability toggles were applied live by exact
 ids at the owner's direction, the five non-blitz-and-blitz-holdings
 characters off.)
+
+**9c slice 2 — the wave surfaces (built 2026-12-04 on the
+m9-9c-surfaces branch)**: the scheduler's output on both plan surfaces
+— the plan detail's bar stops being illustrative and renders the real
+decomposition, wave paging goes real, and the per-character install
+lists render from the pinned assignments. **Four settle decisions at
+slice start, all as recommended**: (1) the **now-line anchors on
+`activated_at`** — the plan activates when its first job installs,
+which is wave 1 at hour 0, so wall-clock elapsed since activation IS
+the schedule's now (drafts read day 0; drift between the model and
+actually-installed jobs shows as the now-line running past or ahead of
+the wave fills — the information the bar should surface); (2) the **6h
+window is a persisted plan parameter** (migration 0026,
+`build_plans.window_hours` server-default 6 — the assignment_mode
+precedent: a `win` URL param on the calculated page's chip row, only
+non-default values serializing, riding the export so the plan of
+record's wave grid is a fact of the plan, not of the viewer;
+`schedule_plan` reads the pinned column, the argument overrides for
+what-ifs); (3) **early start is derived, never a control** — a future
+wave's job whose node the refresh materialized ready reads *eligible
+for early start*, a node already running reads *pre-started* (the sync
+saw the install); the mockup's button predates the correlation
+machinery and is dropped — the in-game install IS the action; (4)
+**purchases renumber honestly** — the M6 amend rule stands, the
+schedule re-derives on render, and the pager (view-only `wave` URL
+state) defaults to the time-anchored current wave so a stale page
+number lands on the current wave after a re-derivation, never a
+dangling reference. The surfaces, `app/wave_views.py` (the
+presentation twin of scheduler.py) + the shared `_waves.html` macros:
+the **wave bar** above the sections on both pages (phase segments
+sized by their share of the chain end, hatched dead zones in the gaps,
+the containing segment filled to now, the now-line — the fill edge and
+the now-line coincide by construction, both derived from one now
+against one timeline; a now inside a dead zone renders no current
+segment), the **Wave installs section** (the `‹ Wave ## ›` pager with
+the current wave default and past/current/future meta, per-character
+install cards — the paged wave's job tiles grouped by slot pool with
+live budget lines from `character_slots`, the next-up queue from the
+install lists showing next/then/+N, the derived early-start states,
+and the unschedulable surfaced with honest reasons: no pool, no free
+slot, or not a plan participant), and the **window chips** on the
+calculated page (4/6/8/12 h, the mode-control precedent). The 9b fetch
+path grew with it: the allocation fragment re-derives the wave
+surfaces and returns them as their own HTML, so a chip re-deal swaps
+the bar and section in place — the schedule shown is always the deal
+shown. Purchased nodes drop out of the calendar (slice 1's filter) and
+pre-9b plans — no assignment rows — render no wave surfaces at all,
+computed-on-render's honest empty state. **One deliberate mockup
+deviation, flagged for review**: the bar segments at PHASE
+granularity, not the mockups' W1..Wn — the reference's illustration
+was the one-wave-per-phase case, and a live plan's reaction phases
+span many waves (the live ×100 reads 42), so the phase spans carry the
+wave counts in their titles and the pager owns wave granularity; the
+legend renders as a native `<details>` under the bar (no JS), and the
+next-up queue is a list under a card's tiles rather than inside idle
+slot tiles. Twenty-three tests (`tests/test_wave_surface.py`): the
+pure builders (segments/dead zones/shares, the now-line-fill
+coincidence, the dead-zone now, current-wave derivation, pager
+clamping and ride-along, cards and queue tails, the derived
+early-start states, unscheduled reasons, the empty state), the window
+parameter (state serialization, export persistence, the 8h-grid golden
+over `schedule_chain`, `schedule_plan` at the pinned window), and both
+routes (the calculated page's sections and chips, the fragment's wave
+payload, the detail's real waves, the activation-anchored now-line at
+a hand-derivable schedule, paging, the empty pre-9b plan, the derived
+early-start states live). Suite stands at 686. **Live-validated read-only
+on the dev deployment**: the calculated path over the real pool
+(Typhoon ×100, three available characters) reads 217 jobs / 8 waves /
+4.7d at the registry defaults with clean dead zones and 10/10 live
+budgets, and the fill-edge/now-line coincidence closes exactly; every
+existing dev plan is a pre-9b export, so the detail's empty state is
+what renders until one is re-exported (migration 0026 backfilled
+`window_hours` 6 across all six — the plans listing confirms).
+
+**The review round (2026-12-04, owner directions, all landed)**: (1)
+**the now-line re-anchors at each phase's observed start** —
+`anchored_now_hours` (wave_views) maps wall clock to schedule hours
+PIECEWISE: 1:1 from `activated_at`, then 1:1 from each phase's
+earliest correlated job start, so a phase that began late shifts the
+timeline after it instead of the line sliding linearly along the
+model (a missed phase start reads as the line running into the next
+phase's span; a later phase's observation can never run the clock
+backwards; phases with no observation inherit the previous anchor).
+(2) **the plan detail's Job allocation section dropped** (the owner's
+duplication call, as recommended): the phase tree and the install
+cards carry the who-builds-what, so what survives moves into the Wave
+installs section — the distribution mode in the meta line and an
+unassigned table (nodes with no eligible builder at export never
+wave); unassigned surfaces only when the export ran the assignment
+engine at all (assignment rows exist — a pre-9b plan has no rows
+because it predates the engine, never because nobody was eligible).
+The calculated page keeps both sections: the allocation chips are the
+editing surface. (3) The wave legend moved down (the now-caption
+overlapped the tab). (4) The drop-panels size to their content
+(`width: max-content` — the cost-basis options' descriptive text was
+wrapping hard at the 18rem floor). (5) The Time sections' meta lines
+now name the solo-serial reading ("one character building alone,
+never the distributed timeline") and point at the wave bar for the
+plan's wall time — the two numbers can no longer be mistaken for each
+other. Test discovery of record: a correlated ACTIVE job on the
+fixture's budget-1 character eats the reaction slot at the
+computed-on-render occupancy read, shrinking the schedule — the
+re-anchor test's observed job is DELIVERED (a delivered job holds no
+slot). Suite 688.
+
+**The second review round (2026-12-04, owner directions, all landed)**:
+(1) the wave bar's terminal **"100%" dropped** (it crowded the last
+phase label) and the now-caption reads the **day alone** ("day 1.6",
+no "now" prefix — the yellow dashed line says now, and the bare label
+keeps the left-edge caption clear of the sidebar). (2) **The overview
+tile carries the wall time**: "Wall time, wave-scheduled · the plan as
+designed" — the wave schedule's chain end (participants + waves at
+current skills and live slots), replacing the solo-serial chain time
+as the headline number on both plan surfaces; a plan with no
+assignment to schedule keeps the labeled "Chain time, serial"
+fallback. (3) **The drop-panels hardened for wide font renderings**:
+options render one line (`white-space: nowrap`, so the panel's
+max-content sizing is exact — a wider font widens the panel instead
+of wrapping the row) and the cap rose to 40rem (the buy-order input
+row was still wrapping at the 32rem cap on the owner's rendering;
+verified by headless-Chrome measurement under simulated wide glyphs).
+(4) **The dead-time question answered, no code needed**: starting the
+next phase inside a dead zone does NOT confuse the system — the
+schedule is a model computed on render (nothing persisted to drift),
+the early install arrives via job correlation, the round-1 re-anchor
+mechanism maps the timeline from the phase's OBSERVED start (an early
+start reads as the now-line sitting ahead in the next phase's span —
+the mirror of the late read), the future wave's tiles read
+pre-started, and the early job's slot occupancy rides the
+computed-on-render budgets so the re-derivation accounts for it; wave
+renumbering after the re-derivation lands on the current-wave default
+(the settled pager rule). (5) **Plan job-completion notifications
+added to TODO** (the owner's direction): the nudge that a window's
+deliveries landed so the next installs go in — data basis exists (the
+refresh tick's correlation + the wave schedule's install lists);
+pickup calls are the delivery channel, per-character vs per-plan
+scoping, and the quiet rules. Suite 688.
+
+**The ordering round (2026-12-04, owner direction)**: the plan detail's
+sections reordered as the EXECUTION story — Reverse chain (what's being
+built, live states) → **Wave installs** (what to install now and next —
+moved up beside the chain, open by default: the working section)
+→ Raw materials — acquisition (what still needs acquiring; stepped
+back to closed, its count line still informing) → the draft-only
+support sections (Required blueprints, Time) → Market → LP. The wave
+bar stays above the sections. The calculated page keeps its
+planning-story order (allocation editing before its schedule preview)
+— there is nothing executing there yet. The section-order and defaults
+are test-pinned.
+
+**The planner workflow review (2026-12-04, owner direction — both
+planning pages reordered against their stated stories)**: the ENTRY
+page (`/planner`) tells the feasibility story — **1 · Find a target →
+2 · Target build → 3 · Requirements** (the three tiers, MOVED UP ahead
+of the setup controls, with the owned-copies table folded in as its
+final sub-block: what the target takes, what's missing, what the pool
+holds) **→ 4 · Plan setup** (participants, facilities, sell-side
+market, material sources — the editable planning inputs, one card) →
+Calculate. The tiers lead because the page's job is "does this target
+make sense, and what would we need" — the setup controls follow. The
+CALCULATED page (`/planner/plan`) tells the tuning story: tiles and
+the wave bar, a new **plan-setup summary line** under the tiles
+(facilities, participants, material sources, and market in one read —
+the owner's "understanding build locations, participants, sources
+before committing"; the entry is one click away for adjustments — this
+filled a real gap: the page never surfaced its own planning inputs),
+then Reverse chain → Invention plan → **Time** (participants
+eligibility, moved up to explain the chips that follow) → **Job
+allocation → Wave installs** (the deal and its schedule, the editable
+surfaces) → Raw materials → Required blueprints → Market → LP.
+Defaults unchanged there (chain + acquisition open — the page is
+visited once per plan, not worked daily like the detail's waves).
+Both orders are test-pinned. **Flagged, not built**: the entry page
+carries no aggregate input-COST readout (BPC contract peeks aside, the
+"does it make sense" number is the calculated page's Market panel
+after Calculate — a from-zero estimate at entry would need the market
+math pre-calculation), and skill-gap surfacing at entry is
+target-gate-only (per-node gaps and training recommendations are the
+capability report's / M13's).
+
+**The workflow-bar round (2026-12-04, owner directions, both landed)**:
+(1) the **planning-journey position bar** — `‹_workflow_bar.html›`'s
+macro, hollow dots joined by lines with the current position filled
+cyan and a one-line readout at the right end: *Planner → Build plan →
+Plan of record*. It rides the entry page (position 1, "find a target,
+review its requirements, set the plan setup") and the calculated page
+(position 2, "tune the deal and schedule, then Render plan"); the
+rendered plan deliberately carries none — it IS the final position,
+and a Re-run/Branch simply re-enters the journey at the page it lands
+on. `aria-current="step"` marks the position for assistive tech.
+(2) the **facility field hints split to two lines by design**
+(identity · security on the first, rigs · tax on the second) — the
+single-line hint sat right at the grid column's edge and crammed on
+wider font renderings; the deliberate break keeps every line
+comfortably short at any column width (verified by headless-Chrome
+measurement at narrow and wide viewports). Suite 688.
+
+**The deal-fold round (2026-12-04, owner direction — the calculated
+page's final shape)**: the **Job allocation section dissolved into the
+Reverse chain's node rows** — each node row's second line is the deal
+(the per-node character chips, the dealt assignment lines, and the
+unassigned badge for nodes no eligible builder covers), the
+**distribution mode chips and a live wall-time readout** sit in the
+chain's tools strip beside Collapse all (flipping Throughput /
+Efficiency shows the new wall time beside the control), and the
+**per-character rollup moved into the participants table** (retitled
+Time → Participants on both plan surfaces; mfg/reaction jobs · runs
+columns beside the eligibility reads). The chips are plain native
+links riding planner.js's existing in-main swap — same page, kept
+scroll, the unsaved-plan guard passes same-pathname links — so every
+re-deal re-renders the whole page state and the wall-time tile, the
+Participants loads, and the export form always agree; the special-
+purpose allocation fragment route, `_allocation_section.html`, and
+`assignment.js` are deleted. **The Wave installs section left the
+calculated page** (rendered-plan-only — the owner's call: install
+cards are execution output), while **the wave bar STAYS as tuning
+feedback** with the window chips in its header, gaining a **24h chip**
+for once-a-day logins (WINDOW_CHOICES 4/6/8/12/24). Test discovery of
+record: the old out-of-corp chip-flag assertion matched the deleted
+section's help text, never a rendered flag (the fixture's out-of-corp
+character fails every node gate, so their chip renders inert) — the
+flag precedence is now pinned at the unit level
+(`test_assignment_flag_precedence`) and the route test asserts the
+honest rendered vocabulary. **The scale guard rode the same round**
+(the owner's busyness concern): the chips that ARE the deal stay
+inline, but the participants NOT in a node's split (excluded or
+ineligible) collapse behind a native **"+N more" disclosure** past an
+inline threshold of three (`INLINE_OTHER_CHIPS` in the planner routes;
+the assigned set is naturally bounded by the node's job count, the
+not-assigned set grows with the roster) — a large roster never wraps
+every node row into walls of chips, and small pools render exactly as
+before. **The bar-legibility round rode it** (the owner's catch, at
+Caracal Navy Issue ×3 / 4h windows — a chain whose phases are each
+shorter than one window, so dead zones own 80% of the timeline and
+phase 1 renders 0.95% wide): (1) **tick labels center under their
+segments** — a hairline phase's nowrap label used to overflow
+rightward over the dead zone's tick, so "P1" read as the dead segment
+beside it (the hover confusion); (2) the **phase tint rose 0.07 →
+0.12** — against the app's dark background the mockup's faint cyan
+vanished beside the strong dead-zone hatch, so phases didn't read as
+filled blocks; (3) the **legend's current swatch carries the partial
+fill** — the mockup's own documented seg-fill reuse, never implemented
+— so current reads distinct from ahead (on the calculated page
+nothing is ever current at day 0; the vocabulary matters on the
+detail). The proportional widths are untouched — a min-width fudge
+would break the now-line/fill-edge coincidence. **The continuous
+window rode it** (the owner's short-build direction): **`win=0` is the
+continuous mode** — no login grid, installs go in the moment slots
+free. The scheduler's placement advances completion-event to
+completion-event instead of window-boundary to window-boundary
+(`_snap_up` passes through, the tick advance jumps to the next freeing
+end time; a remaining queue is always blocked by a running job so the
+event always exists), phases start exactly where the previous ended
+(zero dead zones), and the wall time collapses to the work itself —
+the CNI ×3 case that prompted it reads 14.27h at 4h windows vs
+**3.25h continuous** (7.6h of window-waiting gone). The chip row gains
+the **continuous** chip (labeled, never "0 h"; per-chip hovers
+explain the semantics), the bar title reads "continuous",
+`parse_window_hours` accepts 0–48, and the falsy-zero trap is fixed
+and pinned (`plan.window_hours or default` read 6 for a persisted 0 —
+`schedule_plan` now checks None explicitly). Waves become event
+batches (more of them, each smaller). **The readouts round rode it**
+(owner directions): (1) **Est. ISK per wall-hour** — a summary tile on
+both plan surfaces (the calculated page's from-zero profit ÷ the
+wave-scheduled wall time; the rendered plan's running estimate ÷ its
+wall time — each page's own profit semantics), green/pink by sign,
+"waiting on prices or a schedule" when either input is missing; (2)
+the **wall-time tile carries the work/dead split** ("Wall time,
+wave-scheduled — work 3.3 h + dead 0 d · target job …", dead = the
+inter-phase gaps, zero in continuous mode) with the split also in the
+tuning strip readout's hover; (3) the **wave bar's phase separators
+fixed** (the owner's clarified catch): they were 1px of BACKGROUND
+color, invisible wherever same-tint segments sat adjacent — worst in
+continuous mode, where no dead zones break the phases up and the bar
+read as one block — now the track border's own muted tone (--faint).
+**The profit-semantics correction rode it** (the owner's 2026-12-04
+call, SUPERSEDING M10's shortfall-counted running estimate — not
+counting materials already held inflated the estimate; found live on
+the CNI plan: 17M Tritanium and 43M Pyerite on hand hid ~35M of input
+value against a 119.7M sell): `ChainEconomics` gains
+`raw_total_cost`/`input_total_cost` (every raw requirement at FULL
+need — only the raw loop was ever stock-affected, so both numbers come
+out of one walk) and **the profit counts the TOTAL bill** — sell −
+total inputs − install (the percentile range too). The detail's Market
+panel shows BOTH: "Input cost, remaining" (the stock-credited
+shopping read, what's still to acquire — the old number, now named)
+and "Input cost, total" (the from-zero bill, which the profit counts);
+the panel meta and totals line spell the equation. The calculated
+page is unchanged in effect (its walk was already from-zero, so
+remaining == total there). The burn-down ledger remains M16's — what
+we hold reconciles against the books there. Suite 690. **The
+verdict-chip height fix closed the round** (the owner's catch, plan
+8's Dysporite — the locked Purchase chip on an unnecessary row
+rendered 32px against the stage-chip's 21): the chip-vocabulary round
+introduced `.verdict-chip` without joining the chip-scale
+`height: auto` opt-out from the global `button { height: 2rem }`
+control-height rule — one list entry, and the Market panel's doubled
+verdict chips fixed with it. Found by measurement (the
+crafted-session headless harness — the computed-style diff isolated
+the global rule; the first theory, Chrome's inline-block button
+strut, was wrong and reverted). Suite 690.
 
 **Scope**
 

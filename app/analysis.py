@@ -115,11 +115,13 @@ class ChainEconomics:
     verdicts: tuple[NodeVerdict, ...]
     raw_gaps: tuple[RawGapCost, ...]
     input_cost: float | None
+    input_total_cost: float | None
     input_missing_types: int
     install_cost: float | None
     install_missing_nodes: int
     buy_verdict_cost: float
     raw_gap_cost: float
+    raw_total_cost: float
     invention_cost: float
     target_ask: float | None
     sell_value: float | None
@@ -256,6 +258,7 @@ def chain_economics(
     raw_tally: dict[int, int] = {}
     buy_verdict_cost = 0.0
     raw_gap_cost = 0.0
+    raw_total_cost = 0.0
     invention_cost_total = 0.0
     input_missing = 0
     install_total = 0.0
@@ -315,6 +318,7 @@ def chain_economics(
         else:
             cost = unit * gap
             raw_gap_cost += cost
+            raw_total_cost += unit * need
         raw_gaps.append(
             RawGapCost(
                 type_id=type_id,
@@ -326,6 +330,7 @@ def chain_economics(
             )
         )
     input_cost = buy_verdict_cost + raw_gap_cost + invention_cost_total
+    input_total_cost = buy_verdict_cost + raw_total_cost + invention_cost_total
 
     sell_value = target_ask * chain.units if target_ask is not None else None
     profit = margin = None
@@ -334,21 +339,27 @@ def chain_economics(
         and input_missing == 0
         and install_missing == 0
     ):
-        profit = sell_value - input_cost - install_total
+        # The profit counts the TOTAL bill (the owner's 2026-12-04
+        # direction): sell − total inputs − install. The remaining
+        # spend stays a separate readout — not counting held
+        # materials inflated the estimate.
+        profit = sell_value - input_total_cost - install_total
         margin = (profit / sell_value * 100) if sell_value else None
     profit_low = profit_high = None
     if sell_range is not None and input_missing == 0 and install_missing == 0:
-        profit_low = sell_range[0] * chain.units - input_cost - install_total
-        profit_high = sell_range[1] * chain.units - input_cost - install_total
+        profit_low = sell_range[0] * chain.units - input_total_cost - install_total
+        profit_high = sell_range[1] * chain.units - input_total_cost - install_total
     return ChainEconomics(
         verdicts=tuple(verdicts),
         raw_gaps=tuple(raw_gaps),
         input_cost=input_cost if input_missing == 0 else None,
+        input_total_cost=input_total_cost if input_missing == 0 else None,
         input_missing_types=input_missing,
         install_cost=install_total if install_missing == 0 else None,
         install_missing_nodes=install_missing,
         buy_verdict_cost=buy_verdict_cost,
         raw_gap_cost=raw_gap_cost,
+        raw_total_cost=raw_total_cost,
         invention_cost=invention_cost_total,
         target_ask=target_ask,
         sell_value=sell_value,
