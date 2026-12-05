@@ -1,11 +1,15 @@
-"""The plan screens' collapsible sections (the M9-era length
-cleanup): every h2 section renders as a details whose summary carries
-the heading, a chevron, and a one-line count — the chain and the
+"""The plan screens' collapsible sections and the detail page's tab
+strip. The calculated page keeps the M9-era collapsible sections:
+every h2 section renders as a details whose summary carries the
+heading, a chevron, and a one-line count — the chain and the
 acquisition table default open, the rest closed — with open/closed
-remembered per browser (plan-sections.js) and Expand-all / Collapse-all
-chips in the phase panels. Content stays in the DOM either way, so
-every existing content assertion is unaffected; these tests pin the
-collapse structure and the defaults."""
+remembered per browser (plan-sections.js) and Expand-all /
+Collapse-all chips in the phase panels. The plan DETAIL renders the
+same panels as tabs under the wave bar (the owner's 2026-12-05
+layout call): the URL's `tab` picks the visible one, the first tab
+is the loading default, and every panel stays in the DOM (hidden,
+never absent — the collapsible-sections rule, so content assertions
+are unaffected either way)."""
 
 import re
 from urllib.parse import parse_qs, urlparse
@@ -31,6 +35,21 @@ def _section_state(text: str, key: str) -> bool | None:
     match = re.search(
         r'<details class="plan-section"(?: id="[^"]*")? '
         r'data-section="' + re.escape(key) + r'"( open)?>',
+        text,
+    )
+    if match is None:
+        return None
+    return match.group(1) is not None
+
+
+def _panel_hidden(text: str, panel_id: str) -> bool | None:
+    """Whether one detail tab panel renders hidden (None when absent).
+    Every panel stays in the DOM; `hidden` is the only difference
+    between the visible tab and the rest."""
+    match = re.search(
+        r'<section class="plan-tab-panel" id="'
+        + re.escape(panel_id)
+        + r'"( hidden)?>',
         text,
     )
     if match is None:
@@ -81,7 +100,7 @@ async def test_calculated_page_section_defaults(client, chain_db):  # noqa: F811
 
 
 @respx.mock
-async def test_plan_detail_section_defaults(client, chain_db):  # noqa: F811
+async def test_plan_detail_tab_defaults(client, chain_db):  # noqa: F811
     await _login(client)
     export = await client.post(
         "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
@@ -92,31 +111,129 @@ async def test_plan_detail_section_defaults(client, chain_db):  # noqa: F811
 
     assert response.status_code == 200
     text = response.text
-    # The execution story (the owner's 2026-12-04 ordering call): the
-    # chain and the waves open — what's being built, then what to
-    # install — everything else closed (the acquisition table stepped
-    # back to closed; its count line still informs). The same keys as
-    # the calculated page — one remembered preference per section
-    # covers both surfaces.
-    assert _section_state(text, "Reverse chain") is True
-    assert _section_state(text, "Wave installs") is True
-    assert _section_state(text, "Raw materials — acquisition") is False
-    assert _section_state(text, "Required blueprints") is False
-    assert _section_state(text, "Participants") is False
+    # The tab strip replaces the collapsible sections from Reverse
+    # chain down; the loading default is the FIRST tab — the chain,
+    # the page's content — with every panel in the DOM (hidden, never
+    # absent). The tab ORDER is the execution story: chain, waves,
+    # acquisition, then the draft-only support tabs.
+    assert 'class="plan-tabs"' in text
+    labels = re.findall(
+        r'class="plan-tab(?: selected)?" href="[^"]*"[^>]*>([\w ]+)</a>', text
+    )
+    assert labels[:2] == ["Reverse chain", "Wave installs"]
+    assert "Raw materials" in labels
+    assert "Required blueprints" in labels
+    assert "Participants" in labels
+    # First tab selected, its panel visible, every other panel hidden.
+    selected = f'class="plan-tab selected" href="/plans/{plan_id}"'
+    assert selected in text
+    assert _panel_hidden(text, "plan-tab-chain") is False
+    assert _panel_hidden(text, "wave-installs") is True
+    assert _panel_hidden(text, "plan-tab-materials") is True
+    assert _panel_hidden(text, "plan-tab-blueprints") is True
+    assert _panel_hidden(text, "plan-tab-participants") is True
+    # The tabs are bare names — never count-bearing summaries (the
+    # owner's 2026-12-05 call; the counts live in the panels).
+    assert "plan-tab-count" not in text
+    # The first tab's href serializes to nothing (absence-means-
+    # default keeps links honest); the others carry the tab param.
+    assert f'href="/plans/{plan_id}?tab=materials"' in text
+    assert f'href="/plans/{plan_id}?tab=blueprints"' in text
+    assert f'href="/plans/{plan_id}?tab=participants"' in text
     # The detail's Job allocation section is gone (the owner's
     # 2026-12-04 review call — the phase tree and the install cards
     # carry the who-builds-what).
     assert "Job allocation" not in text
-    # The section ORDER is the story: chain, waves, acquisition, then
-    # the draft-only support sections.
-    assert text.index('data-section="Reverse chain"') < text.index(
-        'data-section="Wave installs"'
-    )
-    assert text.index('data-section="Wave installs"') < text.index(
-        'data-section="Raw materials — acquisition"'
-    )
-    assert text.index('data-section="Raw materials — acquisition"') < text.index(
-        'data-section="Required blueprints"'
-    )
+    # No collapsible sections remain on the detail (the calculated
+    # page keeps them); the phase tree's bulk chip still works inside
+    # the tab panel.
+    assert 'class="plan-section"' not in text
     assert '>Collapse all</button>' in text
     assert "plan-sections.js" in text
+
+
+@respx.mock
+async def test_plan_detail_tab_param_selects_the_panel(client, chain_db):  # noqa: F811
+    """The URL's `tab` picks the visible panel: an explicit tab
+    renders selected with its panel visible and the chain hidden; an
+    unknown key falls back to the first tab — a stale link
+    re-resolves, never errors."""
+    await _login(client)
+    export = await client.post(
+        "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
+    )
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1])
+
+    market = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert market.status_code == 200
+    assert _panel_hidden(market.text, "plan-tab-market") is False
+    assert _panel_hidden(market.text, "plan-tab-chain") is True
+    # The selected tab's own link keeps the param (the other tabs
+    # re-serialize it too — the viewed state rides every link).
+    assert f'href="/plans/{plan_id}?tab=market"' in market.text
+
+    unknown = await client.get(f"/plans/{plan_id}", params={"tab": "nonsense"})
+    assert unknown.status_code == 200
+    assert _panel_hidden(unknown.text, "plan-tab-chain") is False
+    assert _panel_hidden(unknown.text, "plan-tab-materials") is True
+
+
+@respx.mock
+async def test_sourcing_action_lands_on_the_acted_from_tab(
+    client, chain_db  # noqa: F811
+):  # noqa: F811
+    """The land-where-you-acted rule's tab half: a marking form
+    carrying the tab rides it through the 303 and the fetch path's
+    final URL (a chip flipped on the Market tab never yanks the
+    viewer to the chain); a form without the field (a stale page)
+    lands on the first tab, never errors."""
+    from sqlalchemy import select
+
+    from app.models import BuildPlanNode
+
+    await _login(client)
+    export = await client.post(
+        "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
+    )
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1])
+    node = (
+        await chain_db.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id, BuildPlanNode.type_id == 20410
+            )
+        )
+    ).scalar_one()
+
+    # The fetch path: the direct render shows the acted-from tab, and
+    # the final URL names it (the history entry).
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": node.id, "sourcing": "purchase", "tab": "market"},
+        headers={"X-Requested-With": "fetch"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 200
+    assert response.headers["X-Final-Url"] == f"/plans/{plan_id}?tab=market"
+    assert _panel_hidden(response.text, "plan-tab-market") is False
+    assert _panel_hidden(response.text, "plan-tab-chain") is True
+
+    # The no-script path: the 303 carries the tab back.
+    native = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": node.id, "sourcing": "build", "tab": "market"},
+        follow_redirects=False,
+    )
+    assert native.status_code == 303
+    assert native.headers["location"] == (
+        f"/plans/{plan_id}?tab=market#phase-row-{node.phase}"
+    )
+
+    # A stale form (no tab field) lands on the first tab — the chain
+    # serializes to nothing (absence-means-default).
+    stale = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": node.id, "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    assert stale.status_code == 303
+    assert stale.headers["location"] == f"/plans/{plan_id}#phase-row-{node.phase}"

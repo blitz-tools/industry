@@ -3,13 +3,20 @@
 // section's data-section so the calculated page and the plan detail
 // share one preference per section. Panels holding many
 // sub-collapsibles (the phase tree) carry Expand-all / Collapse-all
-// chips. Listeners live at document level (the structures-page rule)
+// chips — scoped to whichever wrapper holds them, a collapsible
+// section (the calculated page) or a tab panel (the detail's tab
+// layout; the panels render inside either wrapper unchanged).
+// Listeners live at document level (the structures-page rule)
 // so swapped-in content — the job-allocation fragment — needs no
 // rebinding; window.applyPlanSectionStates re-applies remembered
 // state after a swap.
 
 (() => {
   const keyFor = (section) => `plan-section-open:${section.dataset.section}`;
+
+  // The bulk chip's scope: the wrapper the phase rows live in.
+  const chipScope = (element) =>
+    element.closest(".plan-section, .plan-tab-panel");
 
   // Remember on toggle. The toggle event doesn't bubble — capture it.
   document.addEventListener(
@@ -44,7 +51,7 @@
   document.addEventListener("click", (event) => {
     const chip = event.target.closest("button.section-bulk");
     if (!chip) return;
-    const section = chip.closest(".plan-section");
+    const section = chipScope(chip);
     if (!section) return;
     const open = chip.dataset.open === "1";
     section.querySelectorAll("details.phase-row").forEach((row) => {
@@ -60,13 +67,16 @@
       const target = event.target;
       if (!(target instanceof HTMLDetailsElement)) return;
       if (!target.classList.contains("phase-row")) return;
-      const section = target.closest(".plan-section");
+      const section = chipScope(target);
       if (section) syncBulkChip(section);
     },
     true
   );
 
-  // Apply remembered state over the server-rendered defaults.
+  // Apply remembered state over the server-rendered defaults. The tab
+  // panels carry no remembered state of their own (the tab is URL
+  // state), but their bulk chips sync here so a swap that restores
+  // collapsed phase rows never leaves the label stale.
   window.applyPlanSectionStates = () => {
     document.querySelectorAll("details.plan-section").forEach((section) => {
       let saved = null;
@@ -77,6 +87,9 @@
       }
       if (saved !== null) section.open = saved === "true";
       syncBulkChip(section);
+    });
+    document.querySelectorAll(".plan-tab-panel").forEach((panel) => {
+      syncBulkChip(panel);
     });
   };
   window.applyPlanSectionStates();

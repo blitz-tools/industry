@@ -342,7 +342,8 @@ async def test_plan_detail_renders_pinned_allocation(client, chain_db):  # noqa:
     text = response.text
     assert "Job allocation" not in text
     assert 'id="wave-installs"' in text
-    section = text.split('id="wave-installs"', 1)[1].split("Raw materials", 1)[0]
+    section = text.split('id="wave-installs"', 1)[1]
+    section = section.split('id="plan-tab-materials"', 1)[0]
     assert "Pinned at export under the throughput distribution" in section
     assert "Test Pilot" in section  # the install cards carry the split
     # Read-only: no deal chips, no mode links, no fragment wiring.

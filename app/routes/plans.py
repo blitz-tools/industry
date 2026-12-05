@@ -81,6 +81,137 @@ def _int_field(form, key: str) -> int | None:
     return int(raw) if raw.isdigit() else None
 
 
+# The detail page's first tab — Reverse chain, the loading default.
+DETAIL_TAB_DEFAULT = "chain"
+
+
+def _form_tab(form) -> str | None:
+    """A marking form's tab field (the land-where-you-acted rule's tab
+    half): the panel the viewer acted from, None when the form is a
+    stale page that predates the tabs. The detail render validates the
+    value — an unknown key falls back to the first tab, never errors."""
+    raw = (form.get("tab") or "").strip()
+    return raw or None
+
+
+def _detail_tab_href(base_href: str, key: str, show_all: bool, basis) -> str:
+    """One tab link: the viewed state rides (the cost-basis
+    ride-along rule), the tab param prepends — except the first tab,
+    whose key serializes to nothing (absence-means-default keeps
+    links honest)."""
+    pairs = [] if key == DETAIL_TAB_DEFAULT else [("tab", key)]
+    if show_all:
+        pairs.append(("all", "1"))
+    pairs += cost_basis_pairs(basis)
+    return base_href + (("?" + urlencode(pairs)) if pairs else "")
+
+
+def _detail_tabs(
+    *,
+    base_href: str,
+    show_all: bool,
+    basis,
+    tab: str | None,
+    waves,
+    market_panel,
+    lp_view,
+    plan_status: str,
+) -> tuple[list[dict], str]:
+    """The detail page's tab strip (the owner's 2026-12-05 layout
+    call): the panels from Reverse chain down, in page order, each
+    carrying just its name and href (the owner's call — the tabs are
+    labels, never count-bearing summaries); the draft-only and
+    data-dependent panels surface as tabs only when they render. The
+    URL's `tab` picks the visible one; an absent, unknown, or
+    no-longer-present value means the first tab (the loading
+    default). Every panel stays in the DOM regardless (the
+    collapsible-sections rule: hidden, never absent)."""
+    entries: list[dict] = [
+        {
+            "key": DETAIL_TAB_DEFAULT,
+            "label": "Reverse chain",
+            "title": (
+                "The snapshotted chain from raw terminators to the"
+                " target — runs and quantities frozen at export."
+            ),
+        },
+    ]
+    if waves and (
+        waves.get("pager") or waves.get("unscheduled") or waves.get("unassigned")
+    ):
+        entries.append(
+            {
+                "key": "installs",
+                "label": "Wave installs",
+                "title": (
+                    "The scheduler's decomposition — each character's"
+                    " installs per wave, computed on render."
+                ),
+            }
+        )
+    entries.append(
+        {
+            "key": "materials",
+            "label": "Raw materials",
+            "title": (
+                "Chain terminators summed across all phases, measured"
+                " against the pool."
+            ),
+        }
+    )
+    if plan_status == "draft":
+        entries.append(
+            {
+                "key": "blueprints",
+                "label": "Required blueprints",
+                "title": (
+                    "The blueprints the chain needs against the pool's"
+                    " originals and BPCs."
+                ),
+            }
+        )
+        entries.append(
+            {
+                "key": "participants",
+                "label": "Participants",
+                "title": (
+                    "Participants pinned at export — time multipliers"
+                    " and the nodes their skills gate."
+                ),
+            }
+        )
+    if market_panel:
+        entries.append(
+            {
+                "key": "market",
+                "label": "Market",
+                "title": (
+                    "Per-commodity build-vs-buy verdicts at the pinned"
+                    " market — the running estimate."
+                ),
+            }
+        )
+    if lp_view:
+        entries.append(
+            {
+                "key": "lp",
+                "label": "LP acquisition",
+                "title": (
+                    "The pinned participants' live loyalty balances"
+                    " against the pinned offers."
+                ),
+            }
+        )
+    keys = {entry["key"] for entry in entries}
+    active = tab if tab is not None and tab in keys else entries[0]["key"]
+    for entry in entries:
+        entry["href"] = _detail_tab_href(
+            base_href, entry["key"], show_all, basis
+        )
+        entry["selected"] = entry["key"] == active
+    return entries, active
+
+
 @router.get("/plans")
 async def plans_page(request: Request, db: DbDep):
     """The plan home: stat tiles over the snapshots and the plan table
@@ -115,6 +246,7 @@ async def _plan_detail_response(
     show_all: bool = False,
     basis=None,
     wave: int | None = None,
+    tab: str | None = None,
 ):
     """The detail page's full render (the GET route and the marking
     actions' fetch path share it — one round trip instead of a 303 the
@@ -137,9 +269,13 @@ async def _plan_detail_response(
     # redirects — the panel a viewer acted from is the panel they
     # land on.
     cost_basis = basis if basis is not None else parse_cost_basis(request.query_params)
-    toggle_params = (("all", "1"),) if not show_all else ()
-    toggle_params += tuple(cost_basis_pairs(cost_basis))
-    toggle_href = base_href + (("?" + urlencode(toggle_params)) if toggle_params else "")
+    # The acquisition toggle lives on the materials tab, so its link
+    # carries the tab (the land-where-you-acted rule's tab half).
+    toggle_params = [("tab", "materials")]
+    if not show_all:
+        toggle_params.append(("all", "1"))
+    toggle_params += cost_basis_pairs(cost_basis)
+    toggle_href = base_href + "?" + urlencode(toggle_params)
     # Snapshot rollups (display-only JSON blobs parsed once per render).
     install_totals = [json.loads(node.install_json).get("total") for node in nodes]
     copy_facility = (
@@ -315,7 +451,11 @@ async def _plan_detail_response(
         for node in nodes
         if node.sourcing == "build"
     }
-    pager_params = (("all", "1"),) if show_all else ()
+    # The pager lives on the installs tab — its links carry the tab
+    # so paging never leaves the panel (the same ride-along rule).
+    pager_params = [("tab", "installs")]
+    if show_all:
+        pager_params.append(("all", "1"))
     pager_params += tuple(cost_basis_pairs(cost_basis))
     waves = await wave_surface_view(
         db,
@@ -347,6 +487,19 @@ async def _plan_detail_response(
         and waves
         and waves["end_hours"] > 0
         else None
+    )
+    # The tab strip: every panel from Reverse chain down, the active
+    # tab validated against what renders (an unknown or stale key
+    # falls back to the first tab, never errors).
+    tabs, active_tab = _detail_tabs(
+        base_href=base_href,
+        show_all=show_all,
+        basis=cost_basis,
+        tab=tab,
+        waves=waves,
+        market_panel=market_panel,
+        lp_view=lp_view,
+        plan_status=plan.status,
     )
     return templates.TemplateResponse(
         request,
@@ -399,6 +552,8 @@ async def _plan_detail_response(
             "waves": waves,
             "isk_per_hour": isk_per_hour,
             "notifications": notifications,
+            "tabs": tabs,
+            "active_tab": active_tab,
         },
     )
 
@@ -534,13 +689,18 @@ async def plan_notification_read(
     rule's other half): marks it read, in place — the event's facts
     stay queryable, only the box goes. A notification of another plan
     is a no-op redirect (the id is server-side matched against the
-    plan's own rows, never trusted from the path alone)."""
+    plan's own rows, never trusted from the path alone). The viewed
+    tab rides the form and the redirect (the land-where-you-acted
+    rule) — dismissing a box never yanks the viewer to another
+    panel."""
 
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
+    form = await request.form()
+    tab = _form_tab(form)
     notification = await db.get(BuildPlanNotification, notification_id)
     if (
         notification is not None
@@ -549,7 +709,10 @@ async def plan_notification_read(
     ):
         notification.read_at = utc_now()
         await db.commit()
-    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+    target = f"/plans/{plan.id}"
+    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+        target += f"?tab={tab}"
+    return RedirectResponse(target, status_code=303)
 
 
 @router.post("/plans/{plan_id}/deactivate")
@@ -647,21 +810,26 @@ async def plan_detail_page(
     plan_id: int,
     show_all: bool = Query(False, alias="all"),
     wave: int | None = Query(None),
+    tab: str | None = Query(None),
 ):
     """The plan of record, ordered as the execution story (the owner's
-    2026-12-04 ordering call): snapshot tiles and the wave bar (the
-    at-a-glance schedule), the Reverse chain with live stage states
-    (materialized by the refresh tick) and the Purchase⇄Build chips
-    (locked where the FRESH blueprint gate is missing — pool blueprint
-    existence, the same read the refresh runs), the Wave installs
-    section — the scheduler's real decomposition, computed on render,
-    `wave` paging the pager view-only — then the acquisition table
-    (gaps-only by default, availability as last materialized), and the
-    draft-only blueprint and time support sections. Every phase row
-    renders expanded — the phases are the page's content, and the
-    scripted marking swap remembers collapses within a visit."""
+    2026-12-04 ordering call, the 2026-12-05 tab layout): snapshot
+    tiles and the wave bar (the at-a-glance schedule) stay on the
+    page; from the Reverse chain down, the panels render as tabs under
+    the wave bar — the chain with live stage states (materialized by
+    the refresh tick) and the Purchase⇄Build chips (locked where the
+    FRESH blueprint gate is missing — pool blueprint existence, the
+    same read the refresh runs), the Wave installs tab (the
+    scheduler's real decomposition, computed on render, `wave` paging
+    the pager view-only), the acquisition table (gaps-only by
+    default, availability as last materialized), and the draft-only
+    blueprint and time support tabs. `tab` picks the visible panel
+    (the first tab is the loading default); every panel stays in the
+    DOM. Every phase row renders expanded — the phases are the
+    content, and the scripted marking swap remembers collapses within
+    a visit."""
     return await _plan_detail_response(
-        request, db, plan_id, show_all=show_all, wave=wave
+        request, db, plan_id, show_all=show_all, wave=wave, tab=tab
     )
 
 
@@ -688,13 +856,18 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     target = (form.get("sourcing") or "").strip()
     if target not in ("build", "purchase"):
         return RedirectResponse(f"/plans/{plan.id}", status_code=303)
-    # The viewed cost basis rides the redirects back to the detail —
-    # landing at the ask-walk default after acting at the split reads
-    # as the basis being ignored. Every marking form carries the viewed
-    # state; a form without the fields (a stale page) lands at the
-    # default, never errors.
+    # The viewed cost basis and the tab the action came from ride
+    # the redirects back to the detail — landing at the ask-walk
+    # default (or the first tab) after acting at the split (or from
+    # the Market panel) reads as the view being ignored. Every marking
+    # form carries the viewed state; a form without the fields (a
+    # stale page) lands at the defaults, never errors.
     basis = parse_cost_basis(form)
-    view_qs = urlencode(cost_basis_pairs(basis))
+    tab = _form_tab(form)
+    view_pairs = cost_basis_pairs(basis)
+    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+        view_pairs.append(("tab", tab))
+    view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""
     read = await plan_read(db, plan.id)
     assert read is not None  # the row loaded above
@@ -743,7 +916,9 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     # entry must never be the action URL — the /plans/{id}/{action}
     # pin). The no-script path keeps the anchor-landing redirect.
     if request.headers.get("X-Requested-With") == "fetch":
-        response = await _plan_detail_response(request, db, plan.id, basis=basis)
+        response = await _plan_detail_response(
+            request, db, plan.id, basis=basis, tab=tab
+        )
         if not isinstance(response, RedirectResponse):
             response.headers["X-Final-Url"] = f"/plans/{plan.id}{view_qs}"
             return response
