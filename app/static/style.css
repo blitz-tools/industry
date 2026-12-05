@@ -3167,6 +3167,13 @@ main.is-loading::after {
   color: var(--muted);
 }
 
+/* The pending invention re-arm: a scheduled-with-cause proposal, not
+   an installed batch — yellow border (the advisory tone), the cancel
+   ✕ riding its corner (the notification-dismiss pattern). */
+.slot.rearm-pending {
+  border-color: var(--yellow);
+}
+
 /* The queue tail under a card's tiles: the install list's next jobs
    (next, then, and a count for anything deeper). */
 .next-up-list {

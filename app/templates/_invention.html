@@ -1,0 +1,146 @@
+{# M9's lifecycle variant, slice 2: the invention retry loop's surfaces,
+   shared between the Wave installs tab (`installs_group` — the batch
+   cards beside the install cards, the pending re-arm cancellable) and
+   the plan detail's Invention tab (`panel` — the overlay facts, the
+   batch ledger, the budget, and the exhaustion prompt's decision row).
+   The view dict is app/invention_loop.py's invention_loop_view output;
+   static scaffolding throughout — the text is fixed, the values ride
+   in (the no-editorial-prose rule). #}
+
+{# One batch card's body (no wrapper — the installs group's grid tile
+   and the cancellable pending card both wrap it): the proposal vs
+   what installed, the successes against the target, the p_eff
+   breakdown with the decryptor's multiplier (the display decision of
+   record), the per-job rows, and the status line. #}
+{% macro _batch_body(bp, batch) %}
+<div class="slot-head">
+  <img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt="">
+  <span class="slot-name">{{ bp.blueprint_name }} — batch {{ batch.seq }}</span>
+</div>
+<span class="slot-meta">{{ '{:,}'.format(batch.attempts) }} attempt{{ 's' if batch.attempts != 1 }} proposed{% if batch.attempts_installed and batch.attempts_installed != batch.attempts %} · {{ '{:,}'.format(batch.attempts_installed) }} installed{% endif %}{% if batch.successes is not none %} · {{ batch.successes }} of {{ batch.successes_target }} {{ 'success' if batch.successes_target == 1 else 'successes' }}{% endif %}</span>
+<span class="slot-meta">p {{ '%.2f' | format(batch.probability_base) }}{% if batch.probability_multiplier %} × {{ '%.1f' | format(batch.probability_multiplier) }}{% endif %} → {{ '%.2f' | format(batch.probability) }}{% if batch.confidence_pct is not none %} · P(≥{{ batch.successes_target }}) {{ batch.confidence_pct }}%{% endif %}</span>
+{% if batch.cause %}<span class="slot-meta">{{ batch.cause }}</span>{% endif %}
+{% if batch.jobs %}
+<span class="slot-meta">{{ batch.jobs | length }} job{{ 's' if batch.jobs | length != 1 }} — {% for job in batch.jobs %}{{ job.installer }} ×{{ '{:,}'.format(job.runs) }}{% if job.status == 'delivered' %} ✓ {{ job.successes or 0 }}{% elif job.status == 'cancelled' %} ✕{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+{% endif %}
+<span class="slot-meta">{% if batch.status == 'settled' %}settled{% if batch.settled_day %} {{ batch.settled_day }}{% endif %}{% elif batch.status == 'installed' %}installed — {{ batch.in_flight }} attempt{{ 's' if batch.in_flight != 1 }} in flight{% elif batch.status == 'cancelled' %}cancelled{% if batch.cancelled_day %} {{ batch.cancelled_day }}{% endif %}{% else %}proposed — installs at the next login{% endif %}</span>
+{% endmacro %}
+
+{# The Wave installs tab's group: per invented blueprint, one tile per
+   batch plus the pending re-arm's cancellable card — the scheduled-
+   with-cause, cancellable wave of record (the settle decision: the
+   build wave numbering stays pure, so the re-arm presents here, never
+   in the pager). #}
+{% macro installs_group(invention, active_tab) %}
+{% for bp in invention.blueprints %}
+<div class="slot-group-label">Invention — {{ bp.blueprint_name }}</div>
+<div class="slot-grid">
+  {% for batch in bp.batches %}{% if batch.status != 'pending' %}
+  <div class="slot {{ 'done' if batch.status == 'settled' else ('running' if batch.status == 'installed' else 'ready') }}">{{ _batch_body(bp, batch) }}</div>
+  {% endif %}{% endfor %}
+  {% for batch in bp.batches %}{% if batch.status == 'pending' %}
+  {% if batch.seq > 1 %}
+  <form method="post" action="{{ bp.cancel_href }}" class="slot rearm-pending" style="position: relative;">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+    {{ _batch_body(bp, batch) }}
+    <button type="submit" class="icon-button" style="position: absolute; top: 0.25rem; right: 0.25rem;" title="Cancel this re-arm — the loop halts (resumable from the Invention tab); the remaining need stays visible." aria-label="Cancel re-arm">✕</button>
+  </form>
+  {% else %}
+  <div class="slot ready">{{ _batch_body(bp, batch) }}</div>
+  {% endif %}
+  {% endif %}{% endfor %}
+  {% if bp.exhausted %}
+  <div class="slot">
+    <div class="slot-head"><img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt=""><span class="slot-name">Budget exhausted</span></div>
+    <span class="slot-meta">{{ '{:,}'.format(bp.budget.spent) }} of {{ '{:,}'.format(bp.budget.ceiling) }} attempts spent — {{ bp.totals.remaining_successes }} {{ 'success' if bp.totals.remaining_successes == 1 else 'successes' }} still needed.</span>
+    <span class="slot-meta">The decision is on the <a href="?tab=invention">Invention tab</a> — extend, escalate decryptor, buy BPCs, or descope.</span>
+  </div>
+  {% elif bp.halted %}
+  <div class="slot">
+    <div class="slot-head"><img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt=""><span class="slot-name">Loop halted — {{ bp.halted }}</span></div>
+    <span class="slot-meta">Remaining need {{ '{:,}'.format(bp.totals.remaining_runs) }} run{{ 's' if bp.totals.remaining_runs != 1 }} stays visible on the <a href="?tab=invention">Invention tab</a>.</span>
+  </div>
+  {% endif %}
+</div>
+{% endfor %}
+{% endmacro %}
+
+{# The Invention tab's panel: per blueprint, the overlay's own facts,
+   the batch ledger, the running totals with banked surplus and
+   remaining need, the budget, and the decision row when the loop
+   pauses at exhaustion (or the halt fact when it has). #}
+{% macro panel(invention, active_tab) %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">The invention retry loop, counted from synced jobs: attempts install in batches, successes are checked against the target when a batch settles (every job delivered or cancelled — a failed attempt still delivers with zero successes), and the next batch re-arms sized to the remaining need at the confidence target. The binomial is memoryless — the re-arm is the same purchase the export made, never an escalation. The budget ceiling is twice the bought attempts: past it the loop stops and the decision is the owner's (extend / escalate decryptor / buy BPCs / descope — never auto-escalated). The target never silently shrinks; surplus BPC runs bank for future plans; provisioned-but-unconsumed materials stay visible when the loop halts short.</p>
+
+{% for bp in invention.blueprints %}
+{% set facts = bp.facts %}
+<h3 style="margin: 0.5rem 0 0.25rem;">{{ bp.blueprint_name }}</h3>
+<p class="meta-line" style="margin: 0 0 0.5rem;">Run need {{ '{:,}'.format(facts.runs_needed) }} · owned pool {{ '{:,}'.format(facts.owned_pool_runs) }} · shortfall {{ '{:,}'.format(facts.shortfall_runs) }} = {{ facts.successes_needed }} {{ 'success' if facts.successes_needed == 1 else 'successes' }} · source {{ bp.source_name }} (1 {{ bp.source_unit }} per attempt) · p {{ '%.2f' | format(facts.base_probability) }}{% if facts.decryptor_multiplier %} × {{ '%.1f' | format(facts.decryptor_multiplier) }} ({{ facts.decryptor }}){% endif %} → {{ '%.2f' | format(facts.probability) }}{% if facts.invented %} · BPC ME {{ facts.invented.me }} / TE {{ facts.invented.te }} / {{ facts.invented.runs }} run{{ 's' if facts.invented.runs != 1 }}{% endif %}{% if facts.window_label %} · {{ facts.window_label }} per attempt{% endif %}{% if facts.material_lines %} · per attempt: {% for name, quantity in facts.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %}{% endif %}</p>
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Batch</th>
+      <th class="num">Attempts</th>
+      <th class="num">Successes</th>
+      <th>Confidence</th>
+      <th>Jobs</th>
+      <th>Status</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for batch in bp.batches %}
+    <tr>
+      <td>Batch {{ batch.seq }}{% if batch.decryptor %} <span class="muted">· {{ batch.decryptor }}</span>{% endif %}{% if batch.cause %}<br><span class="muted" style="font-size: 0.78rem;">{{ batch.cause }}</span>{% endif %}</td>
+      <td class="num qty">{{ '{:,}'.format(batch.attempts) }}{% if batch.attempts_installed and batch.attempts_installed != batch.attempts %}<br><span class="muted" style="font-size: 0.78rem;">{{ '{:,}'.format(batch.attempts_installed) }} installed</span>{% endif %}</td>
+      <td class="num qty">{% if batch.successes is not none %}{{ batch.successes }} of {{ batch.successes_target }}{% else %}—{% endif %}</td>
+      <td class="muted">{% if batch.confidence_pct is not none %}P(≥{{ batch.successes_target }}) {{ batch.confidence_pct }}% at p {{ '%.2f' | format(batch.probability) }}{% else %}owner-installed — no proposal{% endif %}</td>
+      <td class="muted">{% if batch.jobs %}{% for job in batch.jobs %}{{ job.installer }} ×{{ '{:,}'.format(job.runs) }} ({{ job.status }}{% if job.status == 'delivered' and job.successes %} — {{ job.successes }} ✓{% endif %}){% if not loop.last %}<br>{% endif %}{% endfor %}{% else %}—{% endif %}</td>
+      <td>{% if batch.status == 'settled' %}<span class="badge owned">settled{% if batch.settled_day %} {{ batch.settled_day }}{% endif %}</span>{% elif batch.status == 'installed' %}<span class="badge bpc">installed</span>{% elif batch.status == 'cancelled' %}<span class="badge missing">cancelled</span>{% else %}<span class="badge">proposed</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<p class="meta-line" style="margin: 0.375rem 0 0.25rem;">Progress: {{ '{:,}'.format(bp.totals.attempts_total) }} attempt{{ 's' if bp.totals.attempts_total != 1 }} installed ({{ bp.totals.in_flight }} in flight) · {{ bp.totals.successes_total }} {{ 'success' if bp.totals.successes_total == 1 else 'successes' }} · {{ '{:,}'.format(bp.totals.banked_runs) }} BPC run{{ 's' if bp.totals.banked_runs != 1 }} banked against the {{ '{:,}'.format(facts.shortfall_runs) }}-run shortfall{% if bp.totals.remaining_runs %} · remaining need {{ '{:,}'.format(bp.totals.remaining_runs) }} run{{ 's' if bp.totals.remaining_runs != 1 }} ({{ bp.totals.remaining_successes }} {{ 'success' if bp.totals.remaining_successes == 1 else 'successes' }}){% else %} — target met{% if bp.totals.banked_runs > facts.shortfall_runs %}, ≈{{ '{:,}'.format(bp.totals.banked_runs - facts.shortfall_runs) }} surplus run{{ 's' if (bp.totals.banked_runs - facts.shortfall_runs) != 1 }} banked for future plans (never this target's){% endif %}{% endif %} · budget {{ '{:,}'.format(bp.budget.spent) }} of {{ '{:,}'.format(bp.budget.ceiling) }} attempts.</p>
+
+{% if bp.pending_seq %}
+{% if bp.pending_seq > 1 %}
+<form method="post" action="{{ bp.cancel_href }}" class="inline-form" style="display: flex; gap: 0.5rem; align-items: center; margin: 0.25rem 0 0;">
+  <input type="hidden" name="tab" value="{{ active_tab }}">
+  <span class="badge bpc">Re-arm proposed — batch {{ bp.pending_seq }}</span>
+  <button type="submit" class="icon-button" title="Cancel this re-arm — the loop halts (resumable below); the remaining need stays visible." aria-label="Cancel re-arm">✕</button>
+</form>
+{% else %}
+<p class="meta-line" style="margin: 0.25rem 0 0;"><span class="badge">Purchase pending — batch 1 installs at the next login</span></p>
+{% endif %}
+{% endif %}
+
+{% if bp.exhausted %}
+<div class="plan-notice" style="margin: 0.5rem 0 0;">
+  <div class="plan-notice-body">
+  <p><b>Invention budget exhausted</b> — {{ '{:,}'.format(bp.budget.spent) }} of {{ '{:,}'.format(bp.budget.ceiling) }} attempts spent, {{ bp.totals.remaining_successes }} {{ 'success' if bp.totals.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(bp.blocked_proposal.attempts) }} more attempts at the confidence target). The loop never auto-escalates spend — the choice is yours:</p>
+  <form method="post" action="{{ bp.decision_href }}" class="inline-form" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+    <input type="hidden" name="tab" value="{{ active_tab }}">
+    <button type="submit" name="decision" value="extend" class="chip-button" title="Arm the {{ '{:,}'.format(bp.blocked_proposal.attempts) }}-attempt re-arm beyond the ceiling — the armed batch is the extension's record; a further shortfall is a new decision.">Extend budget</button>
+    {% if bp.can_escalate %}
+    <button type="submit" name="decision" value="escalate" class="chip-button" title="Re-size the re-arm at the best-probability decryptor the plan's pin is not — probability buys attempts down, at ME/TE/runs cost.">Escalate decryptor</button>
+    {% endif %}
+    <button type="submit" name="decision" value="buy" class="chip-button" title="Halt the loop; acquisition moves to the contract market{% if bp.peek and bp.peek.bpc_contracts %} — {{ bp.peek.bpc_contracts }} BPC contract{{ 's' if bp.peek.bpc_contracts != 1 }} from {{ format_isk_compact(bp.peek.lowest_price) }} ({{ bp.peek.regions | join(', ') }}){% endif %}. The remaining need and stranded materials stay visible.">Buy BPCs</button>
+    <button type="submit" name="decision" value="descope" class="chip-button" title="Halt the loop — the invention target is dropped, never silently shrunk; the remaining need and stranded materials stay visible until the plan completes or is descoped.">Descope</button>
+  </form>
+  </div>
+</div>
+{% elif bp.halted %}
+<p class="meta-line" style="margin: 0.375rem 0 0.25rem;"><span class="badge missing">Loop halted — {{ bp.halted }}</span>{% if bp.stranded %} Stranded materials (provisioned, unconsumed): {% for name, quantity in bp.stranded %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %} — they stay plan-visible, never silently returned to the pool.{% endif %}</p>
+{% if bp.halted == 'cancelled' %}
+<form method="post" action="{{ bp.decision_href }}" class="inline-form" style="margin: 0.25rem 0 0;">
+  <input type="hidden" name="tab" value="{{ active_tab }}">
+  <button type="submit" name="decision" value="resume" class="chip-button" title="Re-engage the loop — arms a re-arm sized to the remaining need, within the budget ceiling.">Re-arm now</button>
+</form>
+{% endif %}
+{% elif bp.stranded %}
+<p class="meta-line" style="margin: 0.375rem 0 0;">Stranded materials (provisioned, unconsumed): {% for name, quantity in bp.stranded %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %}.</p>
+{% endif %}
+{% endfor %}
+{% endmacro %}
