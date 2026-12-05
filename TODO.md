@@ -99,6 +99,62 @@ Groundwork that already exists and applies broadly:
   faction-warfare system bonus, security status — M3's registry holds
   the facility facts). Natural pairing: M13's Reprocessing skill
   recommendations. Not scheduled — the owner sorts it later.
+- **Split market selections — a buy-side market beside the sell-side
+  market** (owner direction 2026-12-05): today ONE pinned market
+  serves both sides of the estimate — the sell side (the hub's lowest
+  ask for the finished product, the profit readout's basis) and the
+  buy side (the cost-basis walk pricing material inputs) both read
+  the same hub (`market_state` in `app/markets.py`, the `mkt` URL
+  param + Sell-side market selector on the planner entry, pinned at
+  export as `BuildPlan.market_json`). Wanted: **two independent plan
+  inputs** — the sell-side market (where the product is estimated to
+  sell, driving profit) and the buy-side market (where materials will
+  actually be sourced — commonly a different hub; buy minerals in
+  Jita, build and sell elsewhere). Flows through: the planner entry
+  gains a second selector; the export pins both (a second JSON column
+  or a shape change to the pin — expand-contract discipline); the
+  detail's Market panel, the acquisition table's market-floor reads,
+  and the multibuy export price at the BUY side while the sell tile
+  and profit read the SELL side; M12's margin snapshots (keyed per
+  pool + market + basis, `app/capability.py`) grow the second market
+  dimension. Data: M15's per-hub orders family already syncs multiple
+  hubs (`sync_hubs` staged rollout — The Forge seeded, expansions
+  rate-headroom-gated), so no new sync work — a second enabled hub is
+  the prerequisite to make the split meaningful.
+- **Sell-rate prediction + recommended run count per market** (owner
+  direction 2026-12-05): a target can clear the margin bar and still
+  be a poor build candidate because it barely sells. Two outputs from
+  the same math: (1) a **velocity read** — units-per-day (or -week)
+  a target actually trades at a market, from the synced daily candles
+  (`market_history`, append-only region × type × day, M15's history
+  family) with **saturation** context (outstanding sell volume on the
+  book, `market_orders`, against traded volume — a full book
+  lengthens the expected sell horizon); surfaced beside margins so a
+  profitable-but-slow target reads honestly, and feeding M12's
+  ranking (margin × velocity — the ranked-recs surface's natural
+  second sort key). (2) a **recommended run count** — given a target
+  market and a sell horizon (N days), build approximately what sells
+  in that window; a planner-entry suggestion against the target-count
+  stepper (advisory, never auto-applied — the count stays the owner's
+  input). Windowing is query-layer over the candles (the sync
+  shape's rule); pick the look-back window and smoothing at pickup.
+  Feeds the logistics workflow below.
+- **Post-completion logistics workflow** (owner direction
+  2026-12-05): where completed builds should go. After a Plan of
+  record reaches `complete`, a workflow that recommends **which
+  market to transport the finished product to**, ranked by estimated
+  sell price per market and tempered by the sell-rate/saturation
+  reads above (the destination with the best price × actual
+  absorption, not just the best headline price). Lives on the
+  terminal plan's detail surface (today read-only after completion) —
+  a logistics section naming destination markets, per-market
+  estimated proceeds and expected sell-through horizon, and the
+  transport leg itself (build location → destination hub; the actual
+  hauling is gameplay, the app recommends). Depends on: the
+  buy/sell market split (per-market sell reads), the sell-rate
+  prediction (absorption), and naturally pairs with M16's wallet
+  journal (realized revenue per destination closing the loop — the
+  estimate's counterpart).
 
 *(Documentation site landed 2026-11-17: mkdocs-material under `docs/`,
 deployed to GitHub Pages by the `Docs` workflow; README links to the
