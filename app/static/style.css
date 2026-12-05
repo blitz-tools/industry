@@ -2671,6 +2671,15 @@ main.is-loading::after {
   white-space: nowrap;
 }
 
+/* The verdict-chip is visual-only (the chip vocabulary): never the
+   boxed-button hover highlight — the green fill behind a blue
+   purchase chip read as an action (the owner's 2026-12-04 catch).
+   The variant's own color rule already out-ranks button:hover; only
+   the background needed neutralizing. */
+.verdict-chip:hover {
+  background: transparent;
+}
+
 .verdict-chip.build {
   border-color: var(--green);
   color: var(--green);
