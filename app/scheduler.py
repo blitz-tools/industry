@@ -52,8 +52,9 @@ import math
 from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import ACTIVITY_SLOT_POOLS, ACTIVITY_TIME_KEYS, ChainAllocation
@@ -63,9 +64,16 @@ from .industry import (
     character_slots,
     recipe_headers,
 )
-from .models import BuildPlan, BuildPlanAssignment, BuildPlanNode
+from .models import (
+    Blueprint,
+    BuildPlan,
+    BuildPlanAssignment,
+    BuildPlanNode,
+    Character,
+)
 from .planner import (
     SDE_ACTIVITY_KEYS,
+    copy_time_seconds,
     job_time_seconds,
     skill_time_multiplier,
 )
@@ -88,7 +96,10 @@ class SchedJob:
     """One job to place: its owner (a 9b assignment's dealt job), its
     node identity, and its duration in hours at the owner's skills.
     `job_lock` caps the node's concurrent jobs across every character
-    (the blueprint job-lock; None = uncapped)."""
+    (the blueprint job-lock; None = uncapped). `lock_scope` separates
+    the lock domains of one blueprint type: copy jobs ("copy") and
+    direct builds ("direct") each lock the BPOs separately, so a
+    hybrid node's copies never contend with its direct builds (9d)."""
 
     character_id: int
     type_id: int
@@ -98,13 +109,14 @@ class SchedJob:
     hours: float
     name: str | None = None
     job_lock: int | None = None
+    lock_scope: str = ""
 
 
 @dataclass(frozen=True)
 class InstallEntry:
     """One placed job: the wave it installed in (1-based, the wave
     pager's numbering) and both clock points in hours from chain
-    start."""
+    start. `lock_scope` mirrors SchedJob's (the job-lock domain)."""
 
     character_id: int
     type_id: int
@@ -116,19 +128,24 @@ class InstallEntry:
     wave: int
     install_hours: float
     end_hours: float
+    lock_scope: str = ""
 
 
 @dataclass(frozen=True)
 class Wave:
     """One install batch: everything installed at one window boundary.
     `end_hours` is the latest end among the wave's jobs (the deliver-
-    together readout)."""
+    together readout). `is_copy` marks a copy-track wave (9d): copy
+    installs ride the earliest waves beside the build phases, so the
+    phase spans exclude them (the bar is the serial build timeline;
+    copies read through the pager and the lead-time readout)."""
 
     index: int
     phase: int
     install_hours: float
     end_hours: float
     jobs: tuple[InstallEntry, ...]
+    is_copy: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,7 +167,9 @@ class WaveSchedule:
     """The scheduler's output: serial phase spans, the chronological
     waves, each character's install list in install order (the
     install-next source — the surface picks the first unfinished
-    batch), and the jobs that could not be placed."""
+    batch), the jobs that could not be placed, and — when the copy
+    layer provisioned anything (9d) — the per-node provisions (the
+    verdicts and BPC splits the copy readout renders)."""
 
     window_hours: float
     phases: tuple[PhaseSpan, ...]
@@ -158,6 +177,7 @@ class WaveSchedule:
     install_lists: dict[int, tuple[InstallEntry, ...]]
     unscheduled: tuple[SchedJob, ...]
     end_hours: float
+    copies: tuple = ()
 
 
 def _snap_up(hours: float, window: float) -> float:
@@ -188,14 +208,100 @@ def _pool_busy(
     )
 
 
-def _node_busy(entries: Sequence[InstallEntry], tick: float, type_id: int) -> int:
+def _node_busy(
+    entries: Sequence[InstallEntry],
+    tick: float,
+    type_id: int,
+    lock_scope: str = "",
+) -> int:
     """One node's installed jobs still running at `tick` — the blueprint
-    job-lock's occupancy."""
+    job-lock's occupancy, within one lock scope: copy jobs and direct
+    builds of the same type each lock the BPOs in their own domain
+    (9d), so a hybrid node's copies never contend with its builds."""
     return sum(
         1
         for entry in entries
-        if entry.end_hours > tick + _EPSILON and entry.type_id == type_id
+        if entry.end_hours > tick + _EPSILON
+        and entry.type_id == type_id
+        and entry.lock_scope == lock_scope
     )
+
+
+def _place_copy_track(
+    copy_jobs: Sequence[SchedJob],
+    ceilings: Mapping[int, Mapping[str, int]],
+    window_hours: float,
+) -> tuple[list[InstallEntry], list[SchedJob]]:
+    """The concurrent copy track (9d): copy jobs run beside the build
+    phases from hour 0 — research slots never contend with
+    manufacturing or reaction pools, so copies monetize the dead zones
+    before their consuming phases instead of extending the serial
+    walk. One copy job per BPO at a time (the job-lock, scope
+    "copy"); earliest-consuming-phase first; per-character FIFO like
+    the build track. Returns (placed, unschedulable) — a character
+    with no research budget surfaces their copies, never drops
+    them."""
+
+    ordered = sorted(
+        copy_jobs, key=lambda job: (job.phase, job.type_id, -job.runs)
+    )
+    queues: dict[int, deque[SchedJob]] = {}
+    for job in ordered:
+        queues.setdefault(job.character_id, deque()).append(job)
+    placed: list[InstallEntry] = []
+    tick = 0.0
+    while queues:
+        installed: list[InstallEntry] = []
+        for character_id in sorted(queues):
+            queue = queues[character_id]
+            budget = ceilings.get(character_id, {}).get("research")
+            while queue:
+                head = queue[0]
+                if budget is None or budget <= 0:
+                    break  # no research budget: never installs
+                if _pool_busy(placed, tick, character_id, "research") >= budget:
+                    break
+                if (
+                    head.job_lock is not None
+                    and _node_busy(
+                        placed, tick, head.type_id, head.lock_scope
+                    )
+                    >= head.job_lock
+                ):
+                    break
+                job = queue.popleft()
+                entry = InstallEntry(
+                    character_id=job.character_id,
+                    type_id=job.type_id,
+                    phase=job.phase,
+                    activity_id=job.activity_id,
+                    runs=job.runs,
+                    hours=job.hours,
+                    name=job.name,
+                    wave=0,  # the merge assigns the real wave number
+                    install_hours=tick,
+                    end_hours=tick + job.hours,
+                    lock_scope=job.lock_scope,
+                )
+                installed.append(entry)
+                placed.append(entry)
+            if not queue:
+                del queues[character_id]
+        if not installed:
+            break
+        if window_hours > 0:
+            tick += window_hours
+        else:
+            later = [
+                entry.end_hours
+                for entry in placed
+                if entry.end_hours > tick + _EPSILON
+            ]
+            if not later:
+                break
+            tick = min(later)
+    unscheduled = [job for queue in queues.values() for job in queue]
+    return placed, unscheduled
 
 
 def schedule_waves(
@@ -203,19 +309,39 @@ def schedule_waves(
     *,
     ceilings: Mapping[int, Mapping[str, int]],
     window_hours: float = WINDOW_HOURS,
+    copies: tuple = (),
 ) -> WaveSchedule:
     """Place the jobs on the calendar: serial phases in ascending build
     order (v1), waves at window boundaries, per-character FIFO queues
     over the given slot budgets. `ceilings` maps character → slot pool
     → concurrent-job budget (app/industry.py's character_slots
     `available` — live occupancy subtracted). Jobs with no pool or no
-    budget surface on `unscheduled`."""
+    budget surface on `unscheduled`. Copy jobs (activity 5) ride the
+    CONCURRENT copy track from hour 0 (9d) — research slots beside the
+    build phases, one copy job per BPO — and each build phase's start
+    waits out the copies its nodes provisioned."""
+
+    # The copy track places first: the build walk gates phase starts
+    # on its consumer deadlines.
+    copy_jobs = [job for job in jobs if job.activity_id == 5]
+    build_jobs = [job for job in jobs if job.activity_id != 5]
+    copy_entries: list[InstallEntry] = []
+    unscheduled: list[SchedJob] = []
+    copy_end: dict[int, float] = {}
+    if copy_jobs:
+        copy_entries, copy_leftover = _place_copy_track(
+            copy_jobs, ceilings, window_hours
+        )
+        unscheduled.extend(copy_leftover)
+        for entry in copy_entries:
+            copy_end[entry.phase] = max(
+                copy_end.get(entry.phase, 0.0), entry.end_hours
+            )
 
     # Split off the unschedulable first: they never join a queue, so
     # the placement loop always makes progress on what remains.
-    unscheduled: list[SchedJob] = []
     queues_by_phase: dict[int, dict[tuple[int, str], deque[SchedJob]]] = {}
-    for job in jobs:
+    for job in build_jobs:
         pool = _pool_of(job.activity_id)
         budget = ceilings.get(job.character_id, {}).get(pool) if pool else None
         if pool is None or not budget or budget <= 0:
@@ -231,7 +357,10 @@ def schedule_waves(
 
     for phase in sorted(queues_by_phase):
         queues = queues_by_phase[phase]
-        start = _snap_up(clock, window_hours)
+        # The phase waits out its nodes' copy queues (the BPCs must
+        # exist before the builds install) — the copy track's end for
+        # this phase, never earlier than the serial clock.
+        start = _snap_up(max(clock, copy_end.get(phase, 0.0)), window_hours)
         tick = start
         # Every placed entry, appended the moment it installs — the
         # occupancy counts read it live (a job occupies its slot and its
@@ -253,7 +382,10 @@ def schedule_waves(
                         break
                     if (
                         head.job_lock is not None
-                        and _node_busy(placed, tick, head.type_id) >= head.job_lock
+                        and _node_busy(
+                            placed, tick, head.type_id, head.lock_scope
+                        )
+                        >= head.job_lock
                     ):
                         break
                     job = queue.popleft()
@@ -268,6 +400,7 @@ def schedule_waves(
                         wave=len(waves) + 1,
                         install_hours=tick,
                         end_hours=tick + job.hours,
+                        lock_scope=job.lock_scope,
                     )
                     installed.append(entry)
                     placed.append(entry)
@@ -318,26 +451,210 @@ def schedule_waves(
         )
         clock = phase_end
 
-    end = clock
+    # Merge the copy track's installs into the wave list: copies
+    # sharing a build wave's install point join it (the recorded
+    # vocabulary — wave 1 is fuel-block jobs AND the copy jobs for
+    # later phases); copies at points no build wave uses become their
+    # own waves, chronologically interleaved. Copy waves carry the
+    # consuming phase for the pager's label but never join a phase
+    # span (the bar is the serial build timeline).
+    records: list[list] = [
+        [wave.install_hours, wave.phase, list(wave.jobs), False]
+        for wave in waves
+    ]
+    copy_by_tick: dict[float, list[InstallEntry]] = {}
+    for entry in copy_entries:
+        copy_by_tick.setdefault(entry.install_hours, []).append(entry)
+    for tick_value, riders in copy_by_tick.items():
+        host = next(
+            (record for record in records if record[0] == tick_value), None
+        )
+        if host is not None:
+            host[2].extend(riders)
+        else:
+            records.append([tick_value, riders[0].phase, list(riders), True])
+    records.sort(key=lambda record: (record[0], record[3]))
+
+    final_waves: list[Wave] = []
+    for index, (tick_value, phase, entries, is_copy) in enumerate(
+        records, start=1
+    ):
+        fixed = [replace(entry, wave=index) for entry in entries]
+        final_waves.append(
+            Wave(
+                index=index,
+                phase=phase,
+                install_hours=tick_value,
+                end_hours=max(entry.end_hours for entry in fixed),
+                jobs=tuple(fixed),
+                is_copy=is_copy,
+            )
+        )
+
+    # The install lists rebuild from the final waves (the copies are
+    # installs too — the install-next source counts them, in wave
+    # order per character); the phase spans re-read the renumbered
+    # build-wave indices (copy waves excluded).
+    install_lists = {}
+    for wave in final_waves:
+        for entry in wave.jobs:
+            install_lists.setdefault(entry.character_id, []).append(entry)
+    span_waves: dict[int, list[int]] = {}
+    for wave in final_waves:
+        if not wave.is_copy:
+            span_waves.setdefault(wave.phase, []).append(wave.index)
+    spans = tuple(
+        replace(span, waves=tuple(span_waves.get(span.phase, ())))
+        for span in phase_spans
+    )
+
+    end = max((wave.end_hours for wave in final_waves), default=clock)
     spans = tuple(
         (
             replace(span, share=(span.end_hours - span.start_hours) / end)
             if end > 0
             else span
         )
-        for span in phase_spans
+        for span in spans
     )
     return WaveSchedule(
         window_hours=window_hours,
         phases=spans,
-        waves=tuple(waves),
+        waves=tuple(final_waves),
         install_lists={
             character_id: tuple(entries)
             for character_id, entries in install_lists.items()
         },
         unscheduled=tuple(unscheduled),
         end_hours=end,
+        copies=copies,
     )
+
+
+# --- The copy layer's job builders and the two-pass helper (9d) ------------------
+
+
+def _copy_sched_jobs(node, provision) -> list[SchedJob]:
+    """The copy jobs a provision implies: one per BPC, activity 5 on
+    the research pool, riding the BPC's consuming character, locking
+    the BPOs (one copy job per BPO at a time — scope "copy", so
+    direct builds of the same type never contend with copies)."""
+    return [
+        SchedJob(
+            character_id=character,
+            type_id=node.type_id,
+            phase=node.phase,
+            activity_id=5,
+            runs=runs,
+            hours=runs * node.copy_per_run.get(character, 0.0),
+            name=f"Copy — {node.name or f'#{node.type_id}'}",
+            job_lock=node.bpos if node.bpos > 0 else None,
+            lock_scope="copy",
+        )
+        for character, runs in provision.bpcs
+    ]
+
+
+def _bpc_sched_jobs(node, provision) -> list[SchedJob]:
+    """The BPC-backed build jobs: the dealt jobs inside the copy
+    budget, activity 1, unlocked (each BPC is its own blueprint — the
+    provision's BPC count IS the parallelism)."""
+    return [
+        SchedJob(
+            character_id=character,
+            type_id=node.type_id,
+            phase=node.phase,
+            activity_id=1,
+            runs=runs,
+            hours=runs * node.build_per_run.get(character, 0.0),
+            name=node.name,
+        )
+        for character, runs in provision.bpcs
+    ]
+
+
+def _direct_sched_jobs(node, provision) -> list[SchedJob]:
+    """The direct-build jobs: the dealt jobs past the copy budget,
+    activity 1, locking the BPOs (one direct job per BPO at a time —
+    scope "direct", the hybrid rule's per-hour arithmetic)."""
+    return [
+        SchedJob(
+            character_id=character,
+            type_id=node.type_id,
+            phase=node.phase,
+            activity_id=1,
+            runs=runs,
+            hours=runs * node.build_per_run.get(character, 0.0),
+            name=node.name,
+            job_lock=node.bpos if node.bpos > 0 else None,
+            lock_scope="direct",
+        )
+        for character, runs in provision.direct
+    ]
+
+
+def _provisioned_jobs(
+    copyable: Sequence, phase_starts: Mapping[int, float]
+) -> tuple[list, list]:
+    """The two-pass helper's second half: provision every copyable
+    node against the pass-one phase starts (the dead zones), and
+    build its adjusted job list — copy jobs + BPC-backed builds +
+    locked direct builds. Returns (provisions, jobs)."""
+
+    from .copyplan import CopyNodeInput, provision_copy
+
+    provisions = []
+    jobs: list[SchedJob] = []
+    for node in copyable:
+        input = CopyNodeInput(
+            type_id=node.type_id,
+            phase=node.phase,
+            name=node.name,
+            runs=node.runs,
+            max_production_limit=node.mpl,
+            bpos=node.bpos,
+            dead_zone_hours=phase_starts.get(node.phase, 0.0),
+            dealt=node.dealt,
+            copy_per_run=node.copy_per_run,
+            build_per_run=node.build_per_run,
+        )
+        provision = provision_copy(input)
+        provisions.append(provision)
+        jobs.extend(_copy_sched_jobs(node, provision))
+        jobs.extend(_bpc_sched_jobs(node, provision))
+        jobs.extend(_direct_sched_jobs(node, provision))
+    return provisions, jobs
+
+
+async def _original_counts(
+    db: AsyncSession,
+    blueprint_type_ids: Sequence[int],
+    corporation_id: int | None,
+    character_ids: Sequence[int],
+) -> dict[int, int]:
+    """Originals held per blueprint type (the copy sources — a BPC
+    cannot copy), over the plan's corporation and participants (the
+    suggest_allocation owner scope)."""
+    if not blueprint_type_ids:
+        return {}
+    owners: list[tuple[str, int]] = []
+    if corporation_id is not None:
+        owners.append(("corporation", corporation_id))
+    owners.extend(("character", cid) for cid in character_ids)
+    conditions = [
+        (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
+        for owner_type, owner_id in owners
+    ]
+    rows = (
+        await db.execute(
+            select(Blueprint.type_id, func.count()).where(
+                Blueprint.type_id.in_(list(blueprint_type_ids)),
+                Blueprint.runs == -1,
+                or_(*conditions),
+            )
+        )
+    ).all()
+    return {type_id: count for type_id, count in rows}
 
 
 # --- The calculated side: ChainAllocation → jobs → waves ------------------------
@@ -392,11 +709,15 @@ async def schedule_chain(
     """The calculated side's orchestrator: the resolved chain's node
     times (NodeCalculation.per_run_seconds — un-skilled at the node's
     facility), the participants' live skill multipliers, and their live
-    slot budgets (occupancy subtracted), placed by the pure core."""
+    slot budgets (occupancy subtracted), placed by the pure core. The
+    copy layer (9d) provisions against the deal: manufacturing nodes
+    with a held original run the copy-vs-direct rule two-pass — pass
+    one places the build-only calendar (the dead zones), the provision
+    reads it, pass two places build + copy jobs together."""
 
     ids = [participant.character_id for participant in plan.participants]
     levels = await active_skill_levels(db, ids) if ids else {}
-    keys = ("manufacturing", "reactions")
+    keys = ("manufacturing", "reactions", "copying")
     multipliers = {
         character_id: {key: skill_time_multiplier(key, sheet) for key in keys}
         for character_id, sheet in levels.items()
@@ -412,6 +733,108 @@ async def schedule_chain(
         if node.calc is not None
     }
     jobs = allocation_jobs(allocation, per_run_seconds=per_run, multipliers=multipliers)
+
+    # The copy layer: manufacturing nodes with a held original and a
+    # copy duration, whose split carries a deal. Originals read from
+    # the synced table over the main's corporation and the pool.
+    copyable = []
+    candidates = [
+        node
+        for node in plan.chain.buildable_nodes
+        if node.calc is not None
+        and node.calc.has_original
+        and node.activity_id == 1
+    ]
+    if candidates:
+        main = (
+            await db.execute(select(Character).where(Character.is_main))
+        ).scalar_one_or_none()
+        originals = await _original_counts(
+            db,
+            [node.blueprint_type_id for node in candidates],
+            main.corporation_id if main is not None else None,
+            ids,
+        )
+        headers = await recipe_headers(
+            db, [node.blueprint_type_id for node in candidates]
+        )
+        split_by_key = {
+            (split.type_id, split.phase): split for split in allocation.splits
+        }
+        copy_structure = (
+            plan.copy_facility.structure_type
+            if plan.copy_facility is not None
+            else "station"
+        )
+        for node in candidates:
+            split = split_by_key.get((node.type_id, node.phase))
+            header = headers.get(node.blueprint_type_id)
+            if (
+                split is None
+                or split.basis == "unassigned"
+                or not split.assignments
+                or header is None
+                or not header.copy_duration_seconds
+            ):
+                continue
+            bpos = originals.get(node.blueprint_type_id, 0)
+            if bpos <= 0:
+                continue  # the original left the pool: the deal stands
+            characters = {a.character_id for a in split.assignments}
+            copyable.append(
+                SimpleNamespace(
+                    type_id=node.type_id,
+                    phase=node.phase,
+                    name=node.name,
+                    runs=node.runs or 0,
+                    mpl=node.max_production_limit,
+                    bpos=bpos,
+                    dealt=tuple(
+                        (a.character_id, tuple(a.run_sizes))
+                        for a in split.assignments
+                    ),
+                    copy_per_run={
+                        character: copy_time_seconds(
+                            header.copy_duration_seconds,
+                            1,
+                            structure_type=copy_structure,
+                            skill_multiplier=multipliers.get(character, {}).get(
+                                "copying", 1.0
+                            ),
+                            max_production_limit=node.max_production_limit,
+                        )
+                        / 3600.0
+                        for character in characters
+                    },
+                    build_per_run={
+                        character: per_run.get((node.type_id, node.phase), 0.0)
+                        * multipliers.get(character, {}).get("manufacturing", 1.0)
+                        / 3600.0
+                        for character in characters
+                    },
+                )
+            )
+
+    if copyable:
+        pass_one = schedule_waves(
+            jobs, ceilings=ceilings, window_hours=window_hours
+        )
+        phase_starts = {
+            span.phase: span.start_hours for span in pass_one.phases
+        }
+        provisions, provisioned = _provisioned_jobs(copyable, phase_starts)
+        copyable_keys = {(node.type_id, node.phase) for node in copyable}
+        jobs = [
+            job
+            for job in jobs
+            if (job.type_id, job.phase) not in copyable_keys
+        ] + provisioned
+        return schedule_waves(
+            jobs,
+            ceilings=ceilings,
+            window_hours=window_hours,
+            copies=tuple(provisions),
+        )
     return schedule_waves(jobs, ceilings=ceilings, window_hours=window_hours)
 
 
@@ -507,6 +930,7 @@ async def schedule_plan(
         )
 
     jobs: list[SchedJob] = []
+    dealt_by_node: dict[int, list[tuple[int, tuple[int, ...]]]] = {}
     for row in assignments:
         node = by_node.get(row.node_id)
         if node is None:
@@ -515,7 +939,9 @@ async def schedule_plan(
         multiplier = multipliers.get(row.character_id, {}).get(activity_key, 1.0)
         runs_at = per_run.get((node.type_id, node.phase), 0.0)
         lock = node.jobs if node.activity_id == 11 else None
-        for runs in json.loads(row.run_sizes_json):
+        sizes = tuple(json.loads(row.run_sizes_json))
+        dealt_by_node.setdefault(node.id, []).append((row.character_id, sizes))
+        for runs in sizes:
             jobs.append(
                 SchedJob(
                     character_id=row.character_id,
@@ -528,4 +954,91 @@ async def schedule_plan(
                     job_lock=lock,
                 )
             )
+
+    # The copy layer (9d): manufacturing nodes whose snapshot holds an
+    # original, with a copy duration and a deal, run the copy-vs-direct
+    # rule two-pass against the pinned copy facility. Originals read
+    # live from the synced table (a mid-flight sale degrades the node
+    # to its dealt jobs, never errors).
+    copyable = []
+    copy_candidates = [
+        node
+        for node in nodes
+        if node.activity_id == 1
+        and node.has_original
+        and (headers.get(node.type_id) or None) is not None
+        and (headers.get(node.type_id).copy_duration_seconds or None)
+        and dealt_by_node.get(node.id)
+    ]
+    if copy_candidates:
+        participant_ids = [
+            row["character_id"] for row in json.loads(plan.participants_json)
+        ]
+        originals = await _original_counts(
+            db,
+            [node.blueprint_type_id for node in copy_candidates],
+            plan.corporation_id,
+            participant_ids,
+        )
+        copy_structure = (facilities.get("copying") or {}).get(
+            "structure_type"
+        ) or "station"
+        for node in copy_candidates:
+            bpos = originals.get(node.blueprint_type_id, 0)
+            if bpos <= 0:
+                continue  # the original left the pool: the deal stands
+            dealt = tuple(dealt_by_node[node.id])
+            characters = {character for character, _sizes in dealt}
+            header = headers[node.type_id]
+            copyable.append(
+                SimpleNamespace(
+                    type_id=node.type_id,
+                    phase=node.phase,
+                    name=node.name,
+                    runs=node.runs,
+                    mpl=node.max_production_limit,
+                    bpos=bpos,
+                    dealt=dealt,
+                    copy_per_run={
+                        character: copy_time_seconds(
+                            header.copy_duration_seconds,
+                            1,
+                            structure_type=copy_structure,
+                            skill_multiplier=skill_time_multiplier(
+                                "copying", levels.get(character, {})
+                            ),
+                            max_production_limit=node.max_production_limit,
+                        )
+                        / 3600.0
+                        for character in characters
+                    },
+                    build_per_run={
+                        character: per_run.get((node.type_id, node.phase), 0.0)
+                        * multipliers.get(character, {}).get("manufacturing", 1.0)
+                        / 3600.0
+                        for character in characters
+                    },
+                )
+            )
+
+    if copyable:
+        pass_one = schedule_waves(
+            jobs, ceilings=ceilings, window_hours=effective_window
+        )
+        phase_starts = {
+            span.phase: span.start_hours for span in pass_one.phases
+        }
+        provisions, provisioned = _provisioned_jobs(copyable, phase_starts)
+        copyable_keys = {(node.type_id, node.phase) for node in copyable}
+        jobs = [
+            job
+            for job in jobs
+            if (job.type_id, job.phase) not in copyable_keys
+        ] + provisioned
+        return schedule_waves(
+            jobs,
+            ceilings=ceilings,
+            window_hours=effective_window,
+            copies=tuple(provisions),
+        )
     return schedule_waves(jobs, ceilings=ceilings, window_hours=effective_window)

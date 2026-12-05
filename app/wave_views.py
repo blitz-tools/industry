@@ -40,6 +40,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .assignment import size_mix
 from .industry import ACTIVITY_SLOT_POOLS, character_slots
 from .scheduler import WaveSchedule
 from .templates import format_duration
@@ -172,10 +173,14 @@ def _tile_state(
     correlation read has one). Node state wins where the refresh
     materialized it (running/delivered reality beats the model's
     clock); past waves read installed; a ready node in a future wave
-    reads eligible for early start (the derived settle decision)."""
+    reads eligible for early start (the derived settle decision).
+    Copy tiles (activity 5) never read the node views — a copy job's
+    readiness is its own (the BPC exists when the copy delivers)."""
 
     future = entry.install_hours > now_hours + _EPSILON
     past = entry.end_hours <= now_hours + _EPSILON
+    if entry.activity_id == 5:
+        node_view = None
     if node_view is not None:
         state = node_view.get("state")
         if state == "complete":
@@ -502,6 +507,23 @@ async def wave_surface_view(
             }
         )
 
+    # The copy plan (9d): per provisioned node the verdict, the BPC
+    # split, and the lead time — the extended copy readout the settle
+    # decision added beside the wave job requests.
+    copy_rows = [
+        {
+            "name": provision.name or f"#{provision.type_id}",
+            "verdict": provision.verdict,
+            "copy_runs": provision.copy_runs,
+            "direct_runs": provision.direct_runs,
+            "bpc_count": len(provision.bpcs),
+            "bpc_mix": size_mix([runs for _character, runs in provision.bpcs]),
+            "lead_label": format_duration(provision.copy_seconds_total),
+            "queue_label": format_duration(int(provision.copy_hours * 3600)),
+        }
+        for provision in getattr(schedule, "copies", ())
+    ]
+
     return {
         "window_hours": schedule.window_hours,
         "window_label": window_label(schedule.window_hours),
@@ -519,6 +541,7 @@ async def wave_surface_view(
         "pager": pager,
         "cards": cards,
         "unscheduled": unscheduled,
+        "copy_rows": copy_rows,
         "assignment_mode": assignment_mode,
         "unassigned": unassigned,
         "total_jobs": sum(len(wave.jobs) for wave in schedule.waves),
