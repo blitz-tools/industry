@@ -197,8 +197,12 @@
   </div>
 </section>
 
-<!-- 4 · Plan setup (the editable planning inputs) -->
-<section class="card">
+<!-- 4 · Plan setup (the editable planning inputs). overflow-visible:
+     the Material sources select is the card's last row, and its
+     drop panel opens past the card's bottom edge — .card's
+     overflow: hidden clipped it to nothing (the markets/structures
+     form-card precedent). -->
+<section class="card overflow-visible">
   <div class="card-body">
     <h2>4 · Plan setup</h2>
     <p class="card-sub">Who may build, where each activity runs, where the product sells, and which hangars count as stock — the inputs the calculation resolves against, set before Calculate.</p>
