@@ -442,6 +442,14 @@ a:hover {
   font-variant-numeric: tabular-nums;
 }
 
+/* The axis names above the tick values (owner direction 2026-12-06):
+   one step more present than a tick — the muted tone, a hair larger,
+   never tabular (they name, they don't measure). */
+.chart-axis {
+  fill: var(--muted);
+  font-size: 0.78rem;
+}
+
 .chart-end {
   fill: var(--text);
   font-size: 0.78rem;
@@ -480,9 +488,17 @@ a:hover {
   border-radius: 1px;
 }
 
+/* The framed plot area (owner direction 2026-12-06): the same thin
+   border the information panels wear, defining the chart's space on
+   the card. The tooltip layer positions against the figure, so
+   observability.js adds the svg's offsetLeft (padding + border) to
+   keep the crosshair and the tooltip anchored together. */
 .chart-figure {
   position: relative;
   margin: 0.5rem 0 0;
+  padding: 0.75rem 0.75rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
 .chart-figure svg.line-chart {
@@ -2512,6 +2528,17 @@ button.primary:hover,
   flex-direction: column;
   gap: 3px;
   min-width: 7rem;
+}
+
+/* The headroom meters share one grid (owner direction 2026-12-06):
+   every cell EQUAL — grid tracks, not content. A wrapped flex row
+   stretched its last-row cells wider than the rest; auto-fit tracks
+   keep the whole set uniform at any count. */
+.meter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: 1.5rem;
+  margin-top: 0.75rem;
 }
 
 .meter {

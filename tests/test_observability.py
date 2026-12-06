@@ -838,6 +838,14 @@ async def test_admin_observability_page_renders(app, client, db_session):
     assert "application/json" in text
     assert "Table view" in text
     assert 'class="sparkline"' in text
+    # Named axes (owner direction 2026-12-06): both carry their label
+    # above the tick values, in the axis class.
+    assert 'class="chart-axis">duration (s)</text>' in text
+    assert 'class="chart-axis">run time</text>' in text
+    assert 'class="chart-tick"' in text  # the tick values beside the names
+    # The headroom meters share one equal-track grid.
+    assert 'class="meter-grid"' in text
+    assert 'style="min-width: 22rem' not in text
     assert "never rides its rate limits" in text
     assert "just now" in text  # format_age, never a raw datetime
     assert "resets" not in text  # the group family has no reset header

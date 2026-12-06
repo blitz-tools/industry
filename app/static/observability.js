@@ -97,11 +97,19 @@ window.initObservabilityCharts = () => {
       });
       tooltip.hidden = false;
       const scale = view.width / svg.getBoundingClientRect().width;
+      // The tooltip positions against the figure (its offsetParent),
+      // the crosshair against the svg — the framed figure's padding
+      // and border sit between them, so the svg's own offsets close
+      // the gap and the two stay anchored together.
       const left = Math.min(
-        Math.max(anchor.point.x / scale + 12, 0),
-        Math.max(svg.getBoundingClientRect().width - tooltip.offsetWidth - 8, 0)
+        Math.max(anchor.point.x / scale + 12 + svg.offsetLeft, 0),
+        Math.max(
+          svg.offsetLeft + svg.getBoundingClientRect().width - tooltip.offsetWidth - 8,
+          0
+        )
       );
       tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${svg.offsetTop}px`;
     };
 
     svg.addEventListener("pointermove", (event) => render(toViewX(event.clientX)));

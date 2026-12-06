@@ -133,16 +133,16 @@
     Retry-After honored on 429s.</p>
 
     {% if headroom or error_limit_pct is not none %}
-    <div style="display: flex; gap: 1.5rem; flex-wrap: wrap; margin-top: 0.75rem;">
+    <div class="meter-grid">
       {% for group in headroom %}
-      <div class="meter-cell" style="min-width: 22rem; flex: 1;">
+      <div class="meter-cell">
         <div class="meter"><div class="meter-fill{% if group.meter_class %} {{ group.meter_class }}{% endif %}" style="width: {{ group.pct_used or 0 }}%;"></div></div>
         <span class="meter-pct">ESI {{ group.group }} group — {% if group.pct_used is not none %}{{ group.pct_used }}% of window used ({{ group.max_tokens - group.remaining }}/{{ group.max_tokens }} tokens){% else %}{{ group.remaining if group.remaining is not none else '—' }} tokens remaining (limit {{ group.limit_raw or 'unknown' }}){% endif %}</span>
         {% if group.spark %}{{ group.spark }}{% endif %}
       </div>
       {% endfor %}
       {% if error_limit_pct is not none %}
-      <div class="meter-cell" style="min-width: 22rem; flex: 1;">
+      <div class="meter-cell">
         <div class="meter"><div class="meter-fill{% if error_meter_class %} {{ error_meter_class }}{% endif %}" style="width: {{ error_limit_pct }}%;"></div></div>
         <span class="meter-pct">legacy error-limit budget — {{ error_limit_pct }}% used ({{ error_limit.error_limit_remain }}/{{ error_limit_budget }} remaining)</span>
         {{ error_spark }}

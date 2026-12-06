@@ -500,7 +500,13 @@ async def _observability_data(db: DbDep, settings) -> dict:
         if durations.get(kind)
     ]
     duration_chart = Markup(
-        line_chart(duration_series, y_unit=" s", value_format="{:.2f}")
+        line_chart(
+            duration_series,
+            y_unit=" s",
+            value_format="{:.2f}",
+            x_label="run time",
+            y_label="duration (s)",
+        )
     )
     duration_chart_json = json.dumps(
         chart_data(duration_series, y_unit=" s", value_format="{:.2f}")
