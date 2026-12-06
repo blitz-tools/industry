@@ -251,6 +251,19 @@ a:hover {
   font-size: 0.875rem;
 }
 
+/* The wallets page's reconciliation config: the Save button gets its
+   own breathing room, and the form closes with a separation line so
+   the journal toolbar below reads as the next section. */
+.division-config {
+  margin: 0 0 1.75rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.division-config button {
+  margin-top: 0.75rem;
+}
+
 /* --- Character grid ---------------------------------------------------- */
 
 .grid {

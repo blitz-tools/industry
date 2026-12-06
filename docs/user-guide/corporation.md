@@ -69,6 +69,17 @@ after ESI's own journal window prunes them (ESI serves a bounded recent
 window, roughly a few weeks). The initial sync backfills what ESI still
 serves; older history was never fetchable.
 
-Association with jobs and plans — the realized-cost ledger, tagging
-reference-less expenses, and the per-division reconciliation opt-in —
-rides the remaining M16 slices; the browser is read-only for now.
+**Reconciliation is opt-in.** Each division carries a *Reconcile*
+checkbox (off by default — a division stays a pure wallet until it's
+checked) and a *Baseline* date: entries dated on or before the baseline
+are dismissed from the association without being deleted (the whole
+journal stays queryable). Industry fee entries carry the job's id, so a
+checked division's fees join the plan that claimed the job — the
+journal's **Job** column names the job and its plan, and the plan
+detail's Market panel counts the actual install cost against the
+estimate (the tile flips to the actual once every claimed job's fees
+are recorded). The journal filter's *Job-linked* / *Not job-linked*
+options slice on the same join.
+
+Tagging reference-less expenses and revenues against plans — the
+realized ledger's curated half — rides the remaining M16 slices.

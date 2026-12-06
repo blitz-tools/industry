@@ -5,7 +5,7 @@ division-name enrichment behind its own scope, and party-name
 resolution through the batched universe-names call. The browser page
 rides slice 1b; these tests exercise the sync foundation alone."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import httpx
 import respx
@@ -513,10 +513,60 @@ async def _seed_wallet_world(db_session) -> None:
     named — the divisions scope landed), and journal rows in the live
     shapes: the fee pair (context_id = Job ID, third-party structure
     owner), a player donation with a reason comment, a rostered-
-    character counterparty, and a division-2 revenue entry."""
+    character counterparty, and a division-2 revenue entry. The fee
+    job is synced and claimed by a minimal plan, so the Job column
+    shows the derived association."""
+    from app.models import (
+        BuildPlan,
+        BuildPlanJob,
+        BuildPlanNode,
+        IndustryJob,
+    )
+
     now = utc_now()
+    plan = BuildPlan(
+        name="Typhoon ×10",
+        target_type_id=644,
+        target_name="Typhoon",
+        units=10,
+        status="active",
+        corporation_id=CORP_ID,
+        participants_json="[]",
+        facilities_json="{}",
+        source_query="",
+        cycles_json="[]",
+    )
+    db_session.add(plan)
+    await db_session.flush()
+    node = BuildPlanNode(
+        plan_id=plan.id,
+        phase=1,
+        type_id=644,
+        name="Typhoon",
+        qty=10,
+        runs=10,
+        jobs=1,
+        activity_id=1,
+        blueprint_type_id=999,
+        products_per_run=1,
+        me=0,
+        te=0,
+        job_seconds=3600,
+        total_seconds=3600,
+        install_json="{}",
+        skills_json="[]",
+        materials_json="[]",
+    )
+    job = IndustryJob(
+        owner_type="corporation", owner_id=CORP_ID, job_id=FEE_JOB_ID,
+        installer_id=ALPHA, activity_id=1, blueprint_type_id=999,
+        runs=10, successful_runs=None, status="active",
+        start_date=now - timedelta(days=2), end_date=None,
+        completed_date=None, station_id=None,
+    )
     db_session.add_all(
         [
+            node,
             WalletBalance(
                 owner_type="corporation", owner_id=CORP_ID, division=1,
                 balance=1234.56,
@@ -533,6 +583,7 @@ async def _seed_wallet_world(db_session) -> None:
                 owner_type="corporation", owner_id=CORP_ID, division=2,
                 name="Industry", reconcile=False,
             ),
+            job,
             WalletJournal(
                 owner_type="corporation", owner_id=CORP_ID, division=1,
                 entry_id=101, date=now - timedelta(days=2),
@@ -572,6 +623,16 @@ async def _seed_wallet_world(db_session) -> None:
                 corporation_id=PARTY_CORP, name="Oblivion Watch"
             ),
         ]
+    )
+    await db_session.flush()
+    db_session.add(
+        BuildPlanJob(
+            plan_id=plan.id,
+            node_id=node.id,
+            owner_type="corporation",
+            owner_id=CORP_ID,
+            job_id=FEE_JOB_ID,
+        )
     )
     await db_session.commit()
 
@@ -645,3 +706,85 @@ async def test_corp_wallets_page_gated(client, db_session):
 
     assert response.status_code == 302
     assert response.headers["location"] == "/corp"
+
+
+@respx.mock
+async def test_corp_wallets_page_context_labels(client, db_session):
+    """The Job column reads the derived association: the fee pair's
+    context_id joins the synced job and its claim, labeling with the
+    job id and the claiming plan; entries without a job context read
+    the em dash."""
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    _mock_common()
+
+    response = await client.get("/corp/wallets")
+
+    assert response.status_code == 200
+    assert f"Job {FEE_JOB_ID} · Typhoon ×10" in response.text
+
+
+@respx.mock
+async def test_corp_wallets_page_association_filter(client, db_session):
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    _mock_common()
+
+    response = await client.get("/corp/wallets?assoc=job")
+
+    assert response.status_code == 200
+    assert "Job fee" in response.text
+    assert "Alpha Pilot transferred ISK" not in response.text
+    assert "Contract payment" not in response.text
+
+    response = await client.get("/corp/wallets?assoc=unlinked")
+
+    assert response.status_code == 200
+    assert "Alpha Pilot transferred ISK" in response.text
+    assert "Contract payment" in response.text
+    assert "Job fee" not in response.text
+
+
+@respx.mock
+async def test_corp_wallets_division_config_save(client, db_session):
+    """The reconciliation opt-in round-trips: checking a division and
+    setting a baseline date persists (the date is inclusive — the
+    cutoff sits at the day's end); an unchecked box or an empty date
+    clears. The form never errors — malformed dates clear."""
+    from app.models import WalletDivision
+
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    _mock_common()
+
+    response = await client.post(
+        "/corp/wallets/divisions",
+        data={"reconcile-1": "1", "baseline-1": "2026-11-01"},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/corp/wallets"
+    division = await db_session.get(WalletDivision, ("corporation", CORP_ID, 1))
+    assert division.reconcile is True
+    assert division.baseline_at == datetime(2026, 11, 1, 23, 59, 59)
+    other = await db_session.get(WalletDivision, ("corporation", CORP_ID, 2))
+    assert other.reconcile is False
+    assert other.baseline_at is None
+
+    # The config form renders the saved state (checkbox checked, the
+    # date filled).
+    page = await client.get("/corp/wallets")
+    assert 'name="reconcile-1" value="1" checked' in page.text
+    assert 'value="2026-11-01"' in page.text
+
+    # Unchecking and clearing the date round-trips back to off.
+    response = await client.post(
+        "/corp/wallets/divisions",
+        data={"reconcile-1": "", "baseline-1": "not-a-date"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    await db_session.refresh(division)
+    assert division.reconcile is False
+    assert division.baseline_at is None

@@ -47,6 +47,14 @@ Groundwork that already exists and applies broadly:
 
 ## In queue
 
+- **Navbar height on 1080p — scrolling or dynamic padding** (owner
+  note, 2026-12-06, after the M16 wallet slices): the navbar has grown
+  too tall for a 1080p monitor — the Observability section is not
+  visible unless already-expanded nav menus are closed up (a valid
+  workaround for now). Wanted: a scrolling system for the sidebar
+  (its own overflow-y region) or adjusted/dynamic padding so every
+  section fits or scrolls into view at 1080p. Pickup after the wallet
+  slices complete.
 - **Least-privilege scope refinement — audit the ESI scopes non-main
   characters actually need** (owner direction 2026-12-06, from the M16
   wallet work; deferred by owner decision — capture now, build later):

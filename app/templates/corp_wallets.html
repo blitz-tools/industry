@@ -26,6 +26,29 @@
   </div>
   {% endfor %}
 </div>
+
+<form method="post" action="/corp/wallets/divisions" class="division-config">
+  <table class="asset-table corp-data-table">
+    <thead>
+      <tr>
+        <th>Division</th>
+        <th>Reconcile</th>
+        <th>Baseline</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for card in divisions %}
+      <tr>
+        <td>{{ card.label }}</td>
+        <td><input type="checkbox" name="reconcile-{{ card.division }}" value="1"{% if card.reconcile %} checked{% endif %} aria-label="Reconcile {{ card.label }} against jobs and plans"></td>
+        <td><input type="date" name="baseline-{{ card.division }}" value="{{ card.baseline_date or '' }}" aria-label="Baseline cutoff for {{ card.label }}"></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="stat-note">Reconciliation is opt-in — a division stays a pure wallet until checked. The baseline dismisses entries dated on or before it (history stays queryable, it just stops counting).</p>
+  <button type="submit">Save reconciliation</button>
+</form>
 {% endif %}
 
 <div class="assets-toolbar">
@@ -41,6 +64,11 @@
         <option value="">All directions</option>
         <option value="expense"{% if direction == 'expense' %} selected{% endif%}>Expenses</option>
         <option value="revenue"{% if direction == 'revenue' %} selected{% endif%}>Revenue</option>
+      </select>
+      <select name="assoc" aria-label="Filter by job association">
+        <option value="">All entries</option>
+        <option value="job"{% if association == 'job' %} selected{% endif%}>Job-linked</option>
+        <option value="unlinked"{% if association == 'unlinked' %} selected{% endif%}>Not job-linked</option>
       </select>
     </div>
     <noscript><button type="submit" class="button">Apply</button></noscript>
@@ -63,6 +91,7 @@
       <th>Description</th>
       <th>Counterparty</th>
       <th>Reason</th>
+      <th>Job</th>
       <th class="num">Amount</th>
       <th class="num">Balance</th>
     </tr>
@@ -76,6 +105,7 @@
       <td class="type-name">{{ row.description }}</td>
       <td>{{ row.counterparty_label }}</td>
       <td>{{ row.reason or '—' }}</td>
+      <td>{{ row.context_label or '—' }}</td>
       <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
       <td class="num">{{ '{:,.2f}'.format(row.balance) }}</td>
     </tr>
