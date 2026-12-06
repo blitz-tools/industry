@@ -36,6 +36,7 @@ from ..models import (
     DataSync,
     IndustryJob,
     Skill,
+    SkillQueue,
     UniverseGroup,
     UniverseType,
 )
@@ -52,6 +53,7 @@ CORP_BLUEPRINTS_SCOPE = "esi-corporations.read_blueprints.v1"
 CORP_JOBS_SCOPE = "esi-industry.read_corporation_jobs.v1"
 CHAR_BLUEPRINTS_SCOPE = "esi-characters.read_blueprints.v1"
 SKILLS_SCOPE = "esi-skills.read_skills.v1"
+SKILLQUEUE_SCOPE = "esi-skills.read_skillqueue.v1"
 CHAR_JOBS_SCOPE = "esi-industry.read_character_jobs.v1"
 LOYALTY_SCOPE = "esi-characters.read_loyalty.v1"
 LOCATION_SCOPE = "esi-location.read_location.v1"
@@ -61,6 +63,7 @@ KIND_CORP_BLUEPRINTS = "corp-blueprints"
 KIND_CORP_JOBS = "corp-jobs"
 KIND_CHAR_BLUEPRINTS = "char-blueprints"
 KIND_CHAR_SKILLS = "char-skills"
+KIND_CHAR_SKILL_QUEUE = "char-skill-queue"
 KIND_CHAR_JOBS = "char-jobs"
 KIND_CHAR_LOYALTY = "char-loyalty"
 KIND_CHAR_LOCATION = "char-location"
@@ -177,6 +180,7 @@ async def _sync_one_character(
     for kind, fetch in (
         (KIND_CHAR_BLUEPRINTS, _sync_character_blueprints),
         (KIND_CHAR_SKILLS, _sync_character_skills),
+        (KIND_CHAR_SKILL_QUEUE, _sync_character_skill_queue),
         (KIND_CHAR_LOYALTY, _sync_character_loyalty),
         (KIND_CHAR_JOBS, _sync_character_jobs),
         (KIND_CHAR_LOCATION, _sync_character_location),
@@ -532,6 +536,65 @@ async def _sync_character_skills(
     if outcome.status == "synced":
         # Skill names for the page, best-effort (see blueprints above).
         await resolver.ensure_types({skill["skill_id"] for skill in sheet})
+    return outcome
+
+
+async def _sync_character_skill_queue(
+    db: AsyncSession,
+    esi: ESIClient,
+    resolver: UniverseResolver,
+    character: Character,
+) -> SyncOutcome:
+    """Character skill-queue snapshot: the queued level steps in
+    position order, one unpaginated GET (not paginated). M13's training
+    surface reads it — a queued step reaching a requirement is
+    "training", not a gap. The queue can hold skills absent from the
+    sheet (training from level 0), so the type-ensure pass matters more
+    here than on the sheet itself."""
+    entries: list[dict[str, Any]] = []
+
+    async def replace() -> int:
+        rows = await esi.get(character, "/characters/{character_id}/skillqueue/")
+        entries.extend(rows if isinstance(rows, list) else [])
+        values = [
+            {
+                "character_id": character.character_id,
+                "skill_id": row["skill_id"],
+                "finished_level": row.get("finished_level", 0),
+                # ESI's position is authoritative; the index is the
+                # shape-faithful fallback (the dashboard's live read
+                # sorts by it the same way).
+                "queue_position": row.get("queue_position", position),
+                "start_date": _parse_esi_datetime(row.get("start_date")),
+                "finish_date": _parse_esi_datetime(row.get("finish_date")),
+                "level_start_sp": row.get("level_start_sp"),
+                "level_end_sp": row.get("level_end_sp"),
+            }
+            for position, row in enumerate(entries)
+        ]
+        await db.execute(
+            delete(SkillQueue).where(
+                SkillQueue.character_id == character.character_id
+            )
+        )
+        if values:
+            await db.execute(insert(SkillQueue), values)
+        return len(entries)
+
+    outcome = await _sync_data_kind(
+        db,
+        kind=KIND_CHAR_SKILL_QUEUE,
+        holder=character,
+        owner_type=OWNER_CHARACTER,
+        owner_id=character.character_id,
+        owner_name=character.name,
+        scope=SKILLQUEUE_SCOPE,
+        replace=replace,
+    )
+    if outcome.status == "synced":
+        # Queue entries name skills the sheet may not hold yet — the
+        # training page's rows join universe_types for names.
+        await resolver.ensure_types({row["skill_id"] for row in entries})
     return outcome
 
 

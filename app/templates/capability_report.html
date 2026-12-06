@@ -115,9 +115,8 @@
           <td style="text-align: right;">
             <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem;">
               <span style="white-space: nowrap;">
-                <button class="chip-button" type="button" disabled
-                        style="opacity: 0.5; cursor: not-allowed;"
-                        title="Not yet implemented — arrives with the skill-analysis milestone: a per-character training plan that closes this gap, which character trains this skill toward this target's required level, ranked by impact on the build.">Train →</button>
+                <a class="chip-button" title="The skill planner: per-character plans that close this gap, this skill focused, at this target's required level."
+                   href="/training?target={{ match.target_type_id }}&amp;skill={{ row.skill_id }}{{ '&' + pool_qs if pool_qs else '' }}">Train →</a>
               </span>
               <span style="white-space: nowrap;">
                 <button class="chip-button" type="button" disabled

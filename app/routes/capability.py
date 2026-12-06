@@ -614,6 +614,7 @@ async def capability_report(
 
     skill_rows = [
         {
+            "skill_id": state.skill_id,
             "name": state.name,
             "required_level": state.required_level,
             "held": (

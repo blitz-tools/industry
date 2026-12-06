@@ -1,0 +1,170 @@
+"""The skill planner (M13): per-character training plans toward a
+target build.
+
+A standalone surface (the pickup call, 2026-12-06) echoing the
+planner's target picker and the capability pages' pool vocabulary —
+the same pool param shape (`pool=corp|roster|custom&chars=`) the gap
+report carries, so its Train chips deep-link here with the pool
+intact. The plan per character is the eligibility half: the gap
+between their synced skills and the chain's requirements, read beside
+their synced skill queue (a queued step reaching a requirement is
+"training", not a gap). The efficiency half (skills ranked by impact
+on the target's overall efficiency) is the milestone's second slice.
+
+Page renders are DB-pure like the gap report: the match re-runs live
+per visit, joining synced skills, queues, and the SDE mirror. No ESI.
+"""
+
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+
+from ..capability import match_target, resolve_pool
+from ..deps import DbDep, is_authenticated
+from ..models import Character, UniverseCorporation
+from ..templates import templates
+from ..training import character_training
+from .capability import (
+    POOL_CORP,
+    POOL_CUSTOM,
+    POOL_ROSTER,
+    _participants,
+    _pool_qs,
+)
+
+router = APIRouter()
+
+
+def _login() -> RedirectResponse:
+    return RedirectResponse("/", status_code=302)
+
+
+@router.get("/training")
+async def training_page(
+    request: Request,
+    db: DbDep,
+    target: int | None = None,
+    pool: str = POOL_CORP,
+    chars: str | None = None,
+    skill: int | None = None,
+):
+    """The skill planner entry. `target` selects the build the plans
+    aim at (the catalog search's pick; None renders the bare picker);
+    `pool`/`chars` carry the gap report's pool vocabulary; `skill` is
+    the gap report's Train-chip focus — that skill's rows sort first
+    on every character card. An invalid target bounces to the bare
+    page (search only offers catalog products)."""
+    if not is_authenticated(request):
+        return _login()
+    if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
+        pool = POOL_CORP
+    participants = await _participants(db, pool, chars)
+
+    match = None
+    views = None
+    focused_skill = None
+    if target is not None:
+        match = await match_target(db, target, participants=participants)
+        if match is None:
+            return RedirectResponse("/training", status_code=302)
+
+    roster = (
+        (
+            await db.execute(
+                select(Character).order_by(
+                    Character.is_main.desc(), Character.name
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    if match is not None:
+        # The pool's character rows (corp default = the main's
+        # corporation, mirroring match_target's own resolution).
+        pool_ids = set(
+            (await resolve_pool(db, participants)).ids
+        )
+        pool_characters = [
+            character for character in roster if character.character_id in pool_ids
+        ]
+        views = await character_training(db, match, pool_characters)
+        # The Train chip's focus: rows for that skill sort first on
+        # every card (state order holds within the focus boundary).
+        if skill is not None and any(
+            state.skill_id == skill for state in match.skill_states
+        ):
+            focused_skill = skill
+            for view in views:
+                view.rows.sort(key=lambda row: row.skill_id != skill)
+
+    # The pool picker's custom chip row (the capability page's shape —
+    # each character toggles in and out; links, so the no-script path
+    # works).
+    selected = set(participants or [])
+    selected_ids = sorted(selected)
+    chips = []
+    for character in roster:
+        if character.character_id in selected:
+            toggled = [
+                cid for cid in selected_ids if cid != character.character_id
+            ]
+        else:
+            toggled = selected_ids + [character.character_id]
+        chip_chars = ",".join(str(cid) for cid in sorted(toggled))
+        target_part = f"target={target}&" if target is not None else ""
+        chips.append(
+            {
+                "name": character.name,
+                "included": character.character_id in selected,
+                "href": (
+                    f"/training?{target_part}pool=custom&chars={chip_chars}"
+                ),
+            }
+        )
+
+    corp_name = None
+    main = next((c for c in roster if c.is_main), None)
+    if main is not None and main.corporation_id is not None:
+        corp_name = (
+            await db.execute(
+                select(UniverseCorporation.name).where(
+                    UniverseCorporation.corporation_id == main.corporation_id
+                )
+            )
+        ).scalar_one_or_none()
+
+    return templates.TemplateResponse(
+        request,
+        "training.html",
+        {
+            "authenticated": True,
+            "active": "training",
+            "match": match,
+            "views": views,
+            "target": target,
+            "focused_skill": focused_skill,
+            "focused_skill_name": (
+                next(
+                    (
+                        state.name
+                        for state in match.skill_states
+                        if state.skill_id == focused_skill
+                    ),
+                    None,
+                )
+                if match is not None and focused_skill is not None
+                else None
+            ),
+            "pool_mode": pool,
+            "pool_qs": _pool_qs(pool, participants),
+            "chars_param": (
+                ",".join(str(i) for i in sorted(participants or []))
+                if pool == POOL_CUSTOM
+                else ""
+            ),
+            "chips": chips,
+            "corp_name": corp_name,
+        },
+    )

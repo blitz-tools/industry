@@ -1,0 +1,256 @@
+"""The skill planner (M13 slice 1): the /training surface and the
+analysis under it. The eligibility half only — per-character required-
+skill reads against synced sheets and synced queues (the
+training/queued-short/gap states, the queue's head line, the
+not-synced honesty read), the pool vocabulary shared with the gap
+report, the Train chips' focus param, and the gap report's now-live
+Train links. The planner_db fixture seeds the world; SSO login drives
+the shared callback."""
+
+from datetime import timedelta
+from urllib.parse import parse_qs, urlparse
+
+import respx
+
+from app.db import utc_now
+from app.models import DataSync, SkillQueue
+from tests.conftest import token_response
+from tests.test_planner_plan import (  # noqa: F401  (fixture)
+    CORP_MEMBER,
+    MAIN,
+    OUT_OF_CORP,
+    planner_db,
+)
+
+SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
+TYPHOON = 644  # the fixture's catalog product (Typhoon Blueprint 998)
+INDUSTRY = 3380  # required level 1
+ADVANCED_INDUSTRY = 22242  # required level 3 (the gap-maker)
+
+QUEUE_KIND = "char-skill-queue"
+
+
+async def _login(client):
+    respx.post(SSO_TOKEN_URL).respond(json=token_response())
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+def _queue_row(
+    character_id: int,
+    skill_id: int,
+    finished_level: int,
+    *,
+    position: int = 0,
+    finish: timedelta | None = timedelta(days=2),
+) -> SkillQueue:
+    now = utc_now()
+    return SkillQueue(
+        character_id=character_id,
+        skill_id=skill_id,
+        finished_level=finished_level,
+        queue_position=position,
+        start_date=now - timedelta(days=1),
+        finish_date=now + finish if finish is not None else None,
+        level_start_sp=1000,
+        level_end_sp=2000,
+    )
+
+
+async def _seed_queues(db):
+    """MAIN: a queue past every requirement (the head line's subject).
+    OUT_OF_CORP: a queue that reaches the requirement (the training
+    state). CORP_MEMBER: nothing — no rows AND no sync record, the
+    not-synced read."""
+    db.add_all(
+        [
+            _queue_row(MAIN, ADVANCED_INDUSTRY, 4, position=0),
+            _queue_row(OUT_OF_CORP, ADVANCED_INDUSTRY, 3, position=0),
+        ]
+    )
+    for character_id in (MAIN, OUT_OF_CORP):
+        db.add(
+            DataSync(
+                kind=QUEUE_KIND,
+                owner_type="character",
+                owner_id=character_id,
+                status="ok",
+                synced_at=utc_now(),
+            )
+        )
+    await db.commit()
+
+
+# --- The queue-reach read (pure) -----------------------------------------------
+
+
+class _Step:
+    """The SkillQueue shape _queue_reach reads (position, level, date)."""
+
+    def __init__(self, level, position=0, finish=None):
+        self.skill_id = ADVANCED_INDUSTRY
+        self.finished_level = level
+        self.queue_position = position
+        self.finish_date = finish
+
+
+def _queue_reach(steps, held, required):
+    from app.training import _queue_reach
+
+    return _queue_reach(steps, held, required)
+
+
+def test_queue_reach_reaching_step_is_the_earliest():
+    """A queue training past the requirement names the first step that
+    REACHES it (level 4 of a 4-and-5 queue), not the queue's end — the
+    requirement is met when that step lands."""
+    from datetime import datetime
+
+    early, late = datetime(2026, 12, 8), datetime(2026, 12, 20)
+    steps = [
+        _Step(4, position=0, finish=early),
+        _Step(5, position=1, finish=late),
+    ]
+    queued_to, finishes = _queue_reach(steps, held=2, required=4)
+    assert queued_to == 4
+    assert finishes == early
+
+
+def test_queue_reach_short_names_the_furthest_step():
+    """A queue that stops below the requirement names how far it gets —
+    the training-short read, never a silent gap."""
+    from datetime import datetime
+
+    finish = datetime(2026, 12, 8)
+    steps = [_Step(3, position=0, finish=finish)]
+    queued_to, reaches = _queue_reach(steps, held=1, required=4)
+    assert queued_to == 3
+    assert reaches == finish
+
+
+def test_queue_reach_nothing_ahead_is_none():
+    assert _queue_reach([], held=0, required=4) == (None, None)
+    # Steps at or below the held level are behind the character, not
+    # ahead of them.
+    assert _queue_reach([_Step(2, finish=None)], held=3, required=4) == (None, None)
+
+
+def test_queue_reach_paused_step_carries_no_date():
+    """A paused queue's entries have no finish date — the read still
+    names the level, the date stays None."""
+    steps = [_Step(4, position=0, finish=None)]
+    queued_to, finishes = _queue_reach(steps, held=0, required=4)
+    assert queued_to == 4
+    assert finishes is None
+
+
+# --- The surface ----------------------------------------------------------------
+
+
+@respx.mock
+async def test_training_requires_auth(client):
+    response = await client.get("/training", follow_redirects=False)
+    assert response.status_code == 302
+
+
+@respx.mock
+async def test_training_without_target_renders_the_picker(client, planner_db):  # noqa: F811
+    await _login(client)
+
+    response = await client.get("/training")
+
+    assert response.status_code == 200
+    assert "Skill Planner" in response.text
+    assert 'id="target-search"' in response.text
+    assert "No target selected" in response.text
+
+
+@respx.mock
+async def test_training_invalid_target_bounces(client, planner_db):  # noqa: F811
+    await _login(client)
+
+    response = await client.get("/training?target=999999", follow_redirects=False)
+
+    assert response.status_code == 302
+    assert response.headers["location"] == "/training"
+
+
+@respx.mock
+async def test_training_per_character_states(client, planner_db):  # noqa: F811
+    await _login(client)
+    await _seed_queues(planner_db)
+
+    response = await client.get(f"/training?target={TYPHOON}")
+
+    assert response.status_code == 200
+    # The pool summary: two required skills, two characters in pool.
+    assert "2 required skills" in response.text
+    assert "2 characters in pool" in response.text
+
+    # MAIN: every requirement held (22242 at 3 meets the level-3
+    # requirement), with the queue's head line naming what trains now.
+    assert "now training: Advanced Industry → 4" in response.text
+    assert "2 of 2 requirements held" in response.text
+    assert "No requirements beyond this character's skills." in response.text
+
+    # CORP_MEMBER: the 22242 gap reads with the not-synced queue note
+    # (no rows, no sync record — an unknown queue, never an empty one).
+    assert "queue not synced" in response.text
+    assert "1 of 2 requirements held" in response.text
+    assert ">gap<" in response.text
+
+    # OUT_OF_CORP is outside the corp-default pool.
+    assert "Outsider" not in response.text
+
+
+@respx.mock
+async def test_training_roster_pool_and_training_state(client, planner_db):  # noqa: F811
+    await _login(client)
+    await _seed_queues(planner_db)
+
+    response = await client.get(f"/training?target={TYPHOON}&pool=roster")
+
+    assert response.status_code == 200
+    assert "3 characters in pool" in response.text
+    # OUT_OF_CORP: the queued step reaches the requirement — training
+    # with its finish date, not a gap.
+    assert ">training<" in response.text
+    assert "queue empty" not in response.text
+
+
+@respx.mock
+async def test_training_focus_skill_orders_rows(client, planner_db):  # noqa: F811
+    await _login(client)
+    await _seed_queues(planner_db)
+
+    response = await client.get(
+        f"/training?target={TYPHOON}&skill={ADVANCED_INDUSTRY}"
+    )
+
+    assert response.status_code == 200
+    assert "focused: Advanced Industry" in response.text
+    # The focused skill's row leads Corp Mate's table (the state order
+    # holds behind the focus boundary): the gap row for 22242 comes
+    # before the held Industry row's summary line.
+    card = response.text.split("Corp Mate", 1)[1]
+    gap_at = card.find(">gap<")
+    held_line_at = card.find("requirement already held")
+    assert 0 < gap_at < held_line_at
+
+
+@respx.mock
+async def test_gap_report_train_chips_link_the_surface(client, planner_db):  # noqa: F811
+    await _login(client)
+
+    response = await client.get(f"/capability/report/{TYPHOON}")
+
+    assert response.status_code == 200
+    # The formerly staged-disabled Train chips are live links into the
+    # skill planner, the gap's skill focused (the Farm chips stay
+    # staged-disabled — M14).
+    assert (
+        f'href="/training?target={TYPHOON}&amp;skill={ADVANCED_INDUSTRY}"'
+        in response.text
+    )
+    assert "arrives with the skill-analysis milestone" not in response.text

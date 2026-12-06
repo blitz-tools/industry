@@ -4138,6 +4138,22 @@ data: the ten chain targets' real positions.
 *In-corp efficiency gains: close the gaps the M12 report finds by
 training the roster toward the target.*
 
+**Picked at the fork 2026-12-06** (the owner's call, over M14 —
+capsuleer bidding stays blocked on the multi-user platform track).
+**Pickup decisions the same day**: the Skill Planner is a **standalone
+page** (`/training`, Industry nav group) reusing the planner's target
+search and the gap report's pool vocabulary — not a planner mode; the
+multi-character optimizer is **per-character plans first** (the
+earliest-satisfaction cross-character split defers to a later slice,
+after the empirical efficiency mapping has run); the training
+recommendations are **queue-aware against a new synced skill-queue
+table** (the scope was already registered roster-wide; the milestone
+text's "skill queue data already synced" assumed a table that did not
+exist — slice 1 adds it as the `char-skill-queue` kind riding the
+per-character pass); and the gap report's Train chips **activate in
+slice 1** (they deep-link `/training?target=&skill=` with the pool
+intact).
+
 **Scope**
 
 - Per-character skill plans for a selected target build: the gap
