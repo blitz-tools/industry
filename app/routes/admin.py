@@ -23,7 +23,7 @@ import json
 from datetime import timedelta
 
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
 from sqlalchemy import func, select
 
@@ -312,15 +312,13 @@ def _format_bytes(value: int | None) -> str:
     return f"{value / 1024 / 1024 / 1024:.2f} GB"
 
 
-@router.get("/admin/sync")
-async def admin_sync_page(request: Request, db: DbDep):
-    """Observability: every sync kind's latest run (status, duration,
+async def _observability_data(db: DbDep, settings) -> dict:
+    """The observability page's whole render context (DB-pure like
+    every render): every sync kind's latest run (status, duration,
     staleness) across the public, character, and corporation sections,
     plus per-group ESI rate-limit headroom and the legacy error-limit
-    budget. DB-pure like every render."""
-    if not is_authenticated(request):
-        return RedirectResponse("/", status_code=302)
-    settings = request.app.state.settings
+    budget. Shared by the page route and the periodic-redraw fragment
+    (the panels route) so both render the same data."""
     world_fresh_after = timedelta(minutes=2 * settings.world_sync_interval_minutes)
     assets_fresh_after = timedelta(minutes=2 * settings.assets_sync_interval_minutes)
     now = utc_now()
@@ -529,17 +527,12 @@ async def admin_sync_page(request: Request, db: DbDep):
         "tables": stats["tables"],
     }
 
-    return templates.TemplateResponse(
-        request,
-        "admin_observability.html",
-        {
-            "authenticated": True,
-            "active": "admin-observability",
-            "families": families,
-            "character_groups": character_groups,
-            "corp_groups": corp_groups,
-            "structure_groups": structure_groups,
-            "headroom": headroom,
+    return {
+        "families": families,
+        "character_groups": character_groups,
+        "corp_groups": corp_groups,
+        "structure_groups": structure_groups,
+        "headroom": headroom,
             # The sync band's input set, sync-side view: every market
             # hub with its enabled/scope state, plus the contracts
             # family's per-hub rows (one pass covers every enabled hub,
@@ -628,8 +621,44 @@ async def admin_sync_page(request: Request, db: DbDep):
             "database": database,
             "interval_minutes": settings.world_sync_interval_minutes,
             "assets_interval_minutes": settings.assets_sync_interval_minutes,
+        }
+
+
+@router.get("/admin/sync")
+async def admin_sync_page(request: Request, db: DbDep):
+    """Observability: the central page over the one stored telemetry
+    dataset. The panels below the header live in their own partial and
+    redraw in place on a timer (observability.js fetching the fragment
+    route below) — no full page refresh, no scroll jump, the admin's
+    open/closed owner panels remembered across redraws through the
+    localStorage convention."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    context = await _observability_data(db, request.app.state.settings)
+    return templates.TemplateResponse(
+        request,
+        "admin_observability.html",
+        {
+            "authenticated": True,
+            "active": "admin-observability",
+            **context,
         },
     )
+
+
+@router.get("/admin/sync/panels")
+async def admin_sync_panels(request: Request, db: DbDep):
+    """The observability panels as a bare fragment — the periodic
+    redraw's fetch target (same data builder as the page, the same
+    fetch-target contract as the asset fragments: 401 HTML on auth
+    failure, never a redirect the fetch would follow)."""
+    if not is_authenticated(request):
+        return HTMLResponse(
+            "<p class='warn'>Not authorized — reload the page to sign in.</p>",
+            status_code=401,
+        )
+    context = await _observability_data(db, request.app.state.settings)
+    return templates.TemplateResponse(request, "_obs_panels.html", context)
 
 
 @router.post("/admin/sync/run")

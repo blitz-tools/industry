@@ -1164,6 +1164,20 @@ button.danger:hover {
   cursor: pointer;
 }
 
+/* The observability page's periodic-redraw chip (2026-12-06): Live
+   reads cyan (the selected-chip vocabulary), Paused stays muted, and a
+   failed redraw turns the chip pink until the next one lands (the
+   last content stays on screen — the flag is the only change). */
+.obs-live[data-live="true"] {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.obs-live[data-stale] {
+  border-color: var(--pink);
+  color: var(--pink);
+}
+
 /* M8: a decryptor chip with enough owned stock for its attempt count
    reads green (the owned-badge color) — the inventory highlight. The
    owned count rides the label; the hover title carries the math. */

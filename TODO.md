@@ -238,7 +238,14 @@ restart = startup-tick convergence).
 
 ### Observability — central page, storage, tracing
 
-(direction 2026-11-22, from the M15 sync-panel design)
+(direction 2026-11-22, from the M15 sync-panel design; **the page
+redraws live — owner direction 2026-12-06**: the panels fetch a bare
+fragment (`GET /admin/sync/panels`, the page's own data builder) and
+swap in place every 30 seconds — no page refresh, the scroll never
+moves, open/closed owner panels survive via their remembered state,
+hidden tabs skip the fetch, and a Live/Paused chip (localStorage)
+toggles the timer; a failed fetch keeps the last content and flags
+the chip pink until the next redraw lands)
 
 - **Admin > Observability** is the central page: all available
   observability data in one place — sync status per family, ESI
