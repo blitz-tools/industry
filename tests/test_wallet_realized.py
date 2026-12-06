@@ -1,0 +1,260 @@
+"""The automatic job association (M16 slice 2): industry fee entries
+carry the Job ID in context_id, and the derived three-way join —
+journal ⋈ industry_jobs ⋈ the CURRENT build_plan_jobs claims —
+attributes actual install cost per plan. Real exported plans over the
+golden chain (nodes carry install_json, claims come from the real
+matcher), so the claim-rewrite invariance is proven through the real
+refresh path: a claim moving between plans moves the fees on the next
+read, because nothing is stored against the fee."""
+
+from datetime import timedelta
+
+from app.db import utc_now
+from app.models import WalletDivision, WalletJournal
+from app.plans import refresh_job_claims
+from app.wallet import job_fee_entries, plan_install_actuals
+from tests.test_planner_chain import (  # noqa: F401 (fixtures)
+    CARBIDE,
+    FUEL,
+    chain_db,
+)
+from tests.test_planner_plan import planner_db  # noqa: F401 (fixture)
+from tests.test_plans_correlation import (
+    CORP,
+    FUEL_BP,
+    REACTION_BP,
+    _export,
+    _job,
+    _node,
+)
+
+# Journal entry ids per test world (unique across the file).
+_entry_seq = iter(range(700_000, 800_000))
+
+
+def _fee(
+    job_id: int | None,
+    amount: float,
+    *,
+    ref_type: str = "manufacturing",
+    division: int = 1,
+    days_ago: float = 1,
+) -> WalletJournal:
+    """A fee-shaped journal row: context_id carries the Job ID."""
+    return WalletJournal(
+        owner_type="corporation",
+        owner_id=CORP,
+        division=division,
+        entry_id=next(_entry_seq),
+        date=utc_now() - timedelta(days=days_ago),
+        ref_type=ref_type,
+        description="fee",
+        reason=None,
+        amount=amount,
+        balance=0.0,
+        context_id=job_id,
+        first_party_id=CORP,
+        second_party_id=None,
+    )
+
+
+async def _seed_divisions(
+    db, *, reconcile: bool = True, baseline_days_ago: float | None = None
+) -> None:
+    db.add(
+        WalletDivision(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            name=None,
+            reconcile=reconcile,
+            baseline_at=(
+                utc_now() - timedelta(days=baseline_days_ago)
+                if baseline_days_ago is not None
+                else None
+            ),
+        )
+    )
+    # Division 2: never reconciled (the opt-in stays off for it).
+    db.add(
+        WalletDivision(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=2,
+            name=None,
+            reconcile=False,
+            baseline_at=None,
+        )
+    )
+    await db.flush()
+
+
+async def _export_and_claim_two_nodes(db):
+    """A plan over the golden chain with two claimed nodes: one
+    manufacturing (fuel blocks) and one reaction (carbide), each with
+    its synced industry job claimed by the real matcher."""
+    plan = await _export(db)
+    fuel_job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    reaction_job = _job(blueprint_type_id=REACTION_BP, activity_id=9)
+    db.add_all([fuel_job, reaction_job])
+    await refresh_job_claims(db)
+    await db.commit()
+    fuel = await _node(db, plan.id, FUEL)
+    carbide = await _node(db, plan.id, CARBIDE)
+    return plan, fuel, carbide, fuel_job, reaction_job
+
+
+async def test_fees_attribute_per_plan_and_node(chain_db):  # noqa: F811
+    plan, fuel, carbide, fuel_job, reaction_job = (
+        await _export_and_claim_two_nodes(chain_db)
+    )
+    await _seed_divisions(chain_db)
+    # The live fee-pair shape: manufacturing + industry_job_tax sharing
+    # the Job ID; the reaction job's fee; and a same-job fee in the
+    # unreconciled division 2 (the opt-in gate excludes it).
+    chain_db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0, ref_type="manufacturing"),
+            _fee(fuel_job.job_id, -10.0, ref_type="industry_job_tax"),
+            _fee(reaction_job.job_id, -25.0, ref_type="industry_job_tax"),
+            _fee(fuel_job.job_id, -999.0, division=2),
+        ]
+    )
+    await chain_db.commit()
+
+    actuals = await plan_install_actuals(chain_db, plan)
+
+    assert actuals["claimed_jobs"] == 2
+    assert actuals["entry_count"] == 3
+    assert actuals["fee_jobs"] == 2
+    assert actuals["actual_total"] == 135.0
+    assert actuals["per_node"][fuel.id] == {
+        "actual": 110.0,
+        "jobs": 1,
+        "entries": 2,
+    }
+    assert actuals["per_node"][carbide.id] == {
+        "actual": 25.0,
+        "jobs": 1,
+        "entries": 1,
+    }
+
+    entries = await job_fee_entries(chain_db, CORP)
+    assert len(entries) == 3
+    assert {row.plan_id for row in entries} == {plan.id}
+    assert {row.job_id for row in entries} == {fuel_job.job_id, reaction_job.job_id}
+
+
+async def test_association_requires_the_division_opt_in(chain_db):  # noqa: F811
+    """Association is never required (owner direction): with the
+    division's reconcile flag off, fees and claims both exist but
+    nothing associates."""
+    plan, fuel, carbide, fuel_job, reaction_job = (
+        await _export_and_claim_two_nodes(chain_db)
+    )
+    await _seed_divisions(chain_db, reconcile=False)
+    chain_db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0),
+            _fee(reaction_job.job_id, -25.0, ref_type="industry_job_tax"),
+        ]
+    )
+    await chain_db.commit()
+
+    actuals = await plan_install_actuals(chain_db, plan)
+
+    assert actuals["claimed_jobs"] == 2  # claims exist…
+    assert actuals["actual_total"] == 0.0  # …but associate nothing
+    assert actuals["entry_count"] == 0
+    assert actuals["per_node"] == {}
+    assert await job_fee_entries(chain_db, CORP) == []
+
+
+async def test_baseline_dismisses_history(chain_db):  # noqa: F811
+    """The per-division baseline cutoff: entries dated at or before it
+    are dismissed from the association without deleting rows."""
+    plan, fuel, carbide, fuel_job, reaction_job = (
+        await _export_and_claim_two_nodes(chain_db)
+    )
+    # Baseline two days back: the 3-day-old fee is history, the
+    # 1-day-old one counts.
+    await _seed_divisions(chain_db, baseline_days_ago=2)
+    chain_db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0, days_ago=3),
+            _fee(fuel_job.job_id, -10.0, ref_type="industry_job_tax", days_ago=1),
+        ]
+    )
+    await chain_db.commit()
+
+    actuals = await plan_install_actuals(chain_db, plan)
+
+    assert actuals["entry_count"] == 1
+    assert actuals["actual_total"] == 10.0
+
+
+async def test_claim_rewrite_moves_the_fees(chain_db):  # noqa: F811
+    """The derived association's invariance: claims are wholesale-
+    rewritten every refresh, and the fees follow the claim — nothing
+    was stored against the fee, so a job moving plans moves its
+    actuals on the next read."""
+    older = await _export(chain_db)
+    newer = await _export(chain_db)
+    older.created_at = older.created_at - timedelta(days=1)
+    job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    chain_db.add(job)
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    chain_db.add(_fee(job.job_id, -100.0))
+    await chain_db.commit()
+
+    # The one-claim rule gives the job to the older plan.
+    before = await plan_install_actuals(chain_db, older)
+    assert before["actual_total"] == 100.0
+    assert (await plan_install_actuals(chain_db, newer))["actual_total"] == 0.0
+
+    # Abandon the older plan and re-run the real rewrite: the claim
+    # moves to the live plan, and the fee follows with it.
+    older.status = "abandoned"
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    assert (await plan_install_actuals(chain_db, older))["actual_total"] == 0.0
+    after = await plan_install_actuals(chain_db, newer)
+    assert after["actual_total"] == 100.0
+    assert after["fee_jobs"] == 1
+
+
+async def test_non_fee_and_unclaimed_contexts_stay_out(chain_db):  # noqa: F811
+    """The pre-filter and the join gate: a donation citing a claimed
+    job's id never associates (ref_type), a fee for an unclaimed job
+    joins no claim, and a fee citing an unknown id joins no job."""
+    plan, fuel, carbide, fuel_job, reaction_job = (
+        await _export_and_claim_two_nodes(chain_db)
+    )
+    unclaimed = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    # Same blueprint and activity as the claimed one — but installed
+    # before the plan was exported, so the matcher never claims it.
+    unclaimed.start_date = plan.created_at - timedelta(days=30)
+    chain_db.add(unclaimed)
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    chain_db.add_all(
+        [
+            _fee(
+                fuel_job.job_id,
+                -5_000_000.0,
+                ref_type="player_donation",
+            ),
+            _fee(unclaimed.job_id, -100.0),
+            _fee(424_242_424, -50.0),
+        ]
+    )
+    await chain_db.commit()
+
+    assert await job_fee_entries(chain_db, CORP) == []
+    actuals = await plan_install_actuals(chain_db, plan)
+    assert actuals["claimed_jobs"] == 2
+    assert actuals["actual_total"] == 0.0
