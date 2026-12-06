@@ -12,6 +12,7 @@
 
     const dropdown = document.getElementById("target-autocomplete");
     let choices = [];
+    let capped = false;
     let activeIndex = -1;
     let debounce = null;
 
@@ -50,6 +51,7 @@
       footer.className = "autocomplete-footer";
       footer.textContent =
         choices.length + " match" + (choices.length === 1 ? "" : "es") +
+        (capped ? " shown — refine the query for the rest" : "") +
         " · the planner's catalog search feed";
       dropdown.append(footer);
       dropdown.hidden = choices.length === 0;
@@ -82,7 +84,9 @@
             { headers: { "X-Requested-With": "fetch" } }
           );
           if (!response.ok) return;
-          choices = (await response.json()).entries || [];
+          const body = await response.json();
+          choices = body.entries || [];
+          capped = Boolean(body.capped);
           render();
         } catch {
           // Network hiccup: keep the previous dropdown state.

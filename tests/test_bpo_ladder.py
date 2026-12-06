@@ -20,6 +20,7 @@ from app.bpo_ladder import (
     PRIORITY_HIGH,
     PRIORITY_LOW,
     PRIORITY_MEDIUM,
+    BpoLadder,
     LadderRung,
     _prioritize,
     bpo_ladder,
@@ -541,3 +542,35 @@ async def test_ladder_pool_relative_ownership(planner_db):  # noqa: F811
     (rung,) = ladder.rungs
     assert rung.owned_originals == 0
     assert rung.to_acquire == 1
+
+
+def test_total_cost_sums_priced_rungs():
+    """The ladder's cost total (2026-12-06 review direction): unit cost
+    × BPOs to acquire over the PRICED rungs — a partial sum when a
+    rung lacks a price (the install_total convention), None when
+    nothing is priced. Rungs acquiring nothing add nothing."""
+    def rung(name, cost, to_acquire=1):
+        return LadderRung(
+            blueprint_type_id=0, name=name, owned_originals=0,
+            min_useful=1, to_acquire=to_acquire, one_bpo_max_units=None,
+            slot_ceiling=1, days_saved=1.0, unit_cost=cost,
+        )
+
+    ladder = BpoLadder(
+        target_type_id=1, target_name="T", units=1, chain_end_days=1.0,
+        rungs=[
+            rung("Two dear", 500.0, to_acquire=2),   # 1000
+            rung("One cheap", 100.0),                # 100
+            rung("Unpriced", None),                  # partial-sum hole
+            rung("Nothing to acquire", 50.0, to_acquire=0),
+        ],
+    )
+    assert ladder.total_cost == pytest.approx(1100.0)
+    assert ladder.priced_rungs == 3
+
+    empty = BpoLadder(
+        target_type_id=1, target_name="T", units=1, chain_end_days=1.0,
+        rungs=[rung("Unpriced", None)],
+    )
+    assert empty.total_cost is None
+    assert empty.priced_rungs == 0

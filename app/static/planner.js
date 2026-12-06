@@ -15,6 +15,7 @@ window.initPlannerPage = () => {
   // --- Autocomplete (the planner's search) --------------------------------
   const dropdown = document.getElementById("target-autocomplete");
   let choices = [];
+  let capped = false;
   let activeIndex = -1;
   let debounce = null;
 
@@ -72,6 +73,7 @@ window.initPlannerPage = () => {
     footer.className = "autocomplete-footer";
     footer.textContent =
       choices.length + " match" + (choices.length === 1 ? "" : "es") +
+      (capped ? " shown — refine the query for the rest" : "") +
       " · icons from the SDE mirror; blueprint ownership from the live blueprints table";
     dropdown.append(footer);
     dropdown.hidden = choices.length === 0;
@@ -107,7 +109,9 @@ window.initPlannerPage = () => {
           { headers: { "X-Requested-With": "fetch" } }
         );
         if (!response.ok) return;
-        choices = (await response.json()).entries || [];
+        const body = await response.json();
+        choices = body.entries || [];
+        capped = Boolean(body.capped);
         render();
       } catch {
         // Network hiccup: keep the previous dropdown state.

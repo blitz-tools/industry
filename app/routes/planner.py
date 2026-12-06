@@ -123,6 +123,11 @@ from ..wave_views import (
 
 router = APIRouter()
 
+# The search feed's result cap: every match returns (the dropdown
+# scrolls), with anything past the cap stated in the footer as a
+# truncation, never silence.
+SEARCH_RESULT_LIMIT = 200
+
 # Node activity → the mockup's activity-tag class and text.
 _ACTIVITY_TAGS = {1: ("mfg", "manufacture"), 11: ("rxn", "reaction")}
 
@@ -688,12 +693,20 @@ async def planner_page(
 @router.get("/planner/search")
 async def planner_search(request: Request, db: DbDep, q: str = "", owned: bool = False):
     """The autocomplete's JSON feed: catalog entries with the owned
-    overlay counts the rows badge against."""
+    overlay counts the rows badge against. Every matching product
+    returns (the 2026-12-06 review direction) — the dropdown scrolls —
+    capped at SEARCH_RESULT_LIMIT with the cap stated in the footer so
+    a broad two-character query reads as truncated, never complete."""
     if not is_authenticated(request):
         return JSONResponse({"entries": []}, status_code=403)
-    entries = await search_catalog(db, q, limit=10, owned_only=owned)
+    entries = await search_catalog(
+        db, q, limit=SEARCH_RESULT_LIMIT, owned_only=owned
+    )
     return JSONResponse(
         {
+            # The footer's truncation note reads this, not a magic
+            # number mirrored in the page scripts.
+            "capped": len(entries) == SEARCH_RESULT_LIMIT,
             "entries": [
                 {
                     "type_id": entry.type_id,

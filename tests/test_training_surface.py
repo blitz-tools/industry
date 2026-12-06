@@ -247,13 +247,14 @@ async def test_gap_report_train_chips_link_the_surface(client, planner_db):  # n
 
     assert response.status_code == 200
     # The formerly staged-disabled Train chips are live links into the
-    # skill planner, the gap's skill focused (the Farm chips stay
-    # staged-disabled — M14).
+    # skill planner, the gap's skill focused (the Farm chip is gone
+    # entirely — the 2026-12-06 review round).
     assert (
         f'href="/training?target={TYPHOON}&amp;skill={ADVANCED_INDUSTRY}"'
         in response.text
     )
     assert "arrives with the skill-analysis milestone" not in response.text
+    assert "Farm" not in response.text
 
 
 # --- The efficiency ranking (slice 2) -------------------------------------------

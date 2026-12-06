@@ -327,7 +327,7 @@ async def import_candidates(db: AsyncSession) -> list[ImportCandidate]:
 
 
 async def system_suggestions(
-    db: AsyncSession, esi: ESIClient, query: str, *, limit: int = 8
+    db: AsyncSession, esi: ESIClient, query: str, *, limit: int = 25
 ) -> list[dict]:
     """Type-ahead over the systems the app has resolved (local only —
     ESI's /search/ route is gone, so systems outside the synced

@@ -81,6 +81,10 @@ async def test_planner_search_feed(client, planner_db):  # noqa: F811
     assert typhoon["type_id"] == 644
     assert typhoon["blueprint_name"] == "Typhoon Blueprint"
     assert typhoon["owned_originals"] == 1
+    # The truncation flag the dropdown's footer reads (2026-12-06
+    # review direction: every match returns, the box scrolls, a capped
+    # result set states itself).
+    assert (response.json())["capped"] is False
 
     # Match From Inventory filters to owned products.
     response = await client.get(
