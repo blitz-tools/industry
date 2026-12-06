@@ -243,6 +243,50 @@ class ESIClient:
             page += 1
         return items
 
+    async def iter_paginated(
+        self,
+        character: Character,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        start_page: int = 1,
+    ):
+        """Yield each page of an authenticated paginated endpoint in
+        page order — the streaming twin of get_paginated for endpoints
+        whose full set is too large (or unbounded) to walk to the end;
+        the caller breaks when its own condition holds (the wallet
+        journal's incremental-by-entry-id walk stops at known ids).
+        `start_page` resumes a size-capped walk deeper (the journal
+        backfill's page marker) — X-Pages is read from whichever page
+        arrives first. A 404 past the first fetched page ends the walk
+        instead of raising (see iter_public_paginated — the shrink
+        signal); a 404 ON the first fetched page is a bad path and
+        raises."""
+        path = path.format(character_id=character.character_id)
+        page = max(1, start_page)
+        total_pages = page
+        while page <= total_pages:
+            try:
+                body, headers = await self._get_core(
+                    path,
+                    {**(params or {}), "page": page},
+                    owner_id=character.character_id,
+                    character=character,
+                )
+            except ESIStatusError as exc:
+                if exc.status_code == 404 and page > start_page:
+                    return  # the set shrank mid-walk — end gracefully
+                raise
+            yield body
+            if page == start_page:
+                try:
+                    total_pages = max(1, int(headers.get("x-pages", "1")))
+                except (TypeError, ValueError):
+                    total_pages = page
+                if total_pages < page:
+                    return  # the set shrank below the resume point
+            page += 1
+
     async def iter_public_paginated(
         self,
         path: str,

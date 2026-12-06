@@ -96,7 +96,9 @@ ALL_CORP_SCOPES = (
     "publicData esi-characters.read_corporation_roles.v1 "
     "esi-assets.read_corporation_assets.v1 "
     "esi-corporations.read_blueprints.v1 "
-    "esi-industry.read_corporation_jobs.v1"
+    "esi-industry.read_corporation_jobs.v1 "
+    "esi-wallet.read_corporation_wallets.v1 "
+    "esi-corporations.read_divisions.v1"
 )
 
 
@@ -384,12 +386,22 @@ async def test_every_sync_kind_writes_sync_runs(app, db_session):
     ):
         respx.get(f"{base}/characters/{CHAR_ID}/{path}/").respond(json=[])
     respx.get(f"{base}/characters/{CHAR_ID}/skills/").respond(json={"skills": []})
-    # Corporation kinds: the role gate plus the three corp endpoints.
+    # Corporation kinds: the role gate plus the corp endpoints,
+    # wallets included (one division, an empty journal page).
     respx.get(f"{base}/characters/{MAIN_ID}/roles/").respond(
         json={"roles": ["Director"]}
     )
     for path in ("assets", "blueprints", "industry/jobs"):
         respx.get(f"{base}/corporations/{CORP_ID}/{path}/").respond(json=[])
+    respx.get(f"{base}/corporations/{CORP_ID}/wallets/").respond(
+        json=[{"division": 1, "balance": 0.0}]
+    )
+    respx.get(f"{base}/corporations/{CORP_ID}/wallets/1/journal/").respond(
+        json=[], headers={"X-Pages": "1"}
+    )
+    respx.get(f"{base}/corporations/{CORP_ID}/divisions/").respond(
+        json={"wallet": []}
+    )
 
     esi = _make_esi(app, db_session)
     resolver = UniverseResolver(db_session, esi, settings=TEST_SETTINGS)
@@ -413,7 +425,13 @@ async def test_every_sync_kind_writes_sync_runs(app, db_session):
         assert run is not None, kind
         assert run.status == "ok"
         assert run.duration_ms is not None and run.duration_ms >= 0
-    for kind in ("corp-assets", "corp-blueprints", "corp-jobs"):
+    for kind in (
+        "corp-assets",
+        "corp-blueprints",
+        "corp-jobs",
+        "corp-wallets",
+        "corp-wallet-journal",
+    ):
         run = by_key.get((kind, "corporation", CORP_ID))
         assert run is not None, kind
         assert run.status == "ok"

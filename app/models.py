@@ -1168,3 +1168,104 @@ class CapabilityMatchRow(Base, TimestampMixin):
     margin_unpriced: Mapped[int] = mapped_column(nullable=False, default=0)
     margin_output: Mapped[int | None] = mapped_column(nullable=True)
     margin_stub: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+
+class WalletBalance(Base, TimestampMixin):
+    """One division's wallet balance, verbatim from
+    /corporations/{id}/wallets/ (M16's wallet sync). Snapshot-replaced
+    per owner per sync — the current balances, never history (the
+    journal's running-balance column is the historical view)."""
+
+    __tablename__ = "wallet_balances"
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    division: Mapped[int] = mapped_column(primary_key=True)
+    balance: Mapped[float] = mapped_column(Float, nullable=False)
+
+
+class WalletJournal(Base, TimestampMixin):
+    """One wallet journal entry, verbatim from
+    /corporations/{id}/wallets/{division}/journal/. Append-only: rows
+    insert-if-absent on (owner, division, entry id) and are never
+    rewritten or pruned by sync — this table IS M16's realized-cost
+    record. `context_id` carries the industry Job ID on fee entries
+    (the automatic job association's join key); `reason` is the
+    player-provided comment (the tag-suggestion prefill). Division sits
+    in the primary key so overlapping entry ids across divisions can
+    never collide. A future admin prune of baselined, unassociated
+    entries older than N years is the growth escape valve."""
+
+    __tablename__ = "wallet_journal"
+    __table_args__ = (
+        Index("ix_wallet_journal_owner_date", "owner_type", "owner_id", "date"),
+        Index("ix_wallet_journal_context", "owner_type", "owner_id", "context_id"),
+        Index(
+            "ix_wallet_journal_division",
+            "owner_type",
+            "owner_id",
+            "division",
+            "date",
+        ),
+    )
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    division: Mapped[int] = mapped_column(primary_key=True)
+    entry_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    date: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    # ESI has used both spellings across versions; the sync stores
+    # whichever the row carries.
+    ref_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Signed: expenses negative, revenue positive.
+    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    balance: Mapped[float] = mapped_column(Float, nullable=False)
+    context_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    first_party_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    second_party_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+
+class WalletJournalSync(Base, TimestampMixin):
+    """One division's journal-sync marker (the incremental walk's
+    state): `backfill_complete` flips when the first sync has walked to
+    the retention cutoff (or ESI's end), `backfill_page` is the deepest
+    page a size-capped backfill reached so the next pass resumes deeper
+    instead of re-walking, and `synced_at` advances every pass. Sync
+    machinery like sync_runs, not consumer data."""
+
+    __tablename__ = "wallet_journal_syncs"
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    division: Mapped[int] = mapped_column(primary_key=True)
+    backfill_complete: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    backfill_page: Mapped[int] = mapped_column(nullable=False, default=0)
+    synced_at: Mapped[datetime] = mapped_column(
+        DateTime(), nullable=False, default=utc_now
+    )
+
+
+class WalletDivision(Base, TimestampMixin):
+    """One division's owner-facing config (M16): the corp-renamed name
+    (from esi-corporations.read_divisions.v1 when the grant holds it;
+    NULL renders the fallback label — division 1 is Master by game
+    rule), the reconciliation opt-in (`reconcile` — association with
+    jobs/plans is never required; off means the wallet surfaces stay a
+    pure read-only browser), and the baseline cutoff (`baseline_at` —
+    entries dated at or before it are excluded from unreconciled
+    counts and tagging offers, the bulk dismissal of history)."""
+
+    __tablename__ = "wallet_divisions"
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    division: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    reconcile: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    baseline_at: Mapped[datetime | None] = mapped_column(
+        DateTime(), nullable=True
+    )

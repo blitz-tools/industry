@@ -18,10 +18,11 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, insert, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings, maintenance_mode
@@ -37,8 +38,13 @@ from ..models import (
     IndustryJob,
     Skill,
     SkillQueue,
+    UniverseCorporation,
     UniverseGroup,
     UniverseType,
+    WalletBalance,
+    WalletDivision,
+    WalletJournal,
+    WalletJournalSync,
 )
 from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
 from .roles import check_corp_access
@@ -51,6 +57,12 @@ ASSETS_SCOPE = "esi-assets.read_assets.v1"
 CORP_ASSETS_SCOPE = "esi-assets.read_corporation_assets.v1"
 CORP_BLUEPRINTS_SCOPE = "esi-corporations.read_blueprints.v1"
 CORP_JOBS_SCOPE = "esi-industry.read_corporation_jobs.v1"
+CORP_WALLETS_SCOPE = "esi-wallet.read_corporation_wallets.v1"
+# Division NAMES are optional enrichment: the balances and journal key
+# by division number alone. Registered on the portal 2026-12-06; older
+# grants lack it and the wallet surfaces render fallback labels until
+# the main re-authorizes.
+CORP_DIVISIONS_SCOPE = "esi-corporations.read_divisions.v1"
 CHAR_BLUEPRINTS_SCOPE = "esi-characters.read_blueprints.v1"
 SKILLS_SCOPE = "esi-skills.read_skills.v1"
 SKILLQUEUE_SCOPE = "esi-skills.read_skillqueue.v1"
@@ -61,6 +73,8 @@ LOCATION_SCOPE = "esi-location.read_location.v1"
 # data_syncs kinds for the data this module syncs.
 KIND_CORP_BLUEPRINTS = "corp-blueprints"
 KIND_CORP_JOBS = "corp-jobs"
+KIND_CORP_WALLETS = "corp-wallets"
+KIND_CORP_WALLET_JOURNAL = "corp-wallet-journal"
 KIND_CHAR_BLUEPRINTS = "char-blueprints"
 KIND_CHAR_SKILLS = "char-skills"
 KIND_CHAR_SKILL_QUEUE = "char-skill-queue"
@@ -90,6 +104,17 @@ _sync_lock = asyncio.Lock()
 
 # Containers can nest (ship in a hangar, crate in a ship); cap the walk.
 MAX_CHAIN_DEPTH = 10
+
+# The journal's initial backfill reaches one year back (owner decision,
+# 2026-12-06: far enough to cover every plan the app has tracked plus
+# margin; older history stays out unless it was fetched). The page cap
+# is the pathology bound for one pass — a backfill that hits it stores
+# its deepest page and resumes there next pass.
+WALLET_BACKFILL_DAYS = 365
+MAX_JOURNAL_PAGES = 50
+# Party-name resolution budget per journal pass (one batched
+# /universe/names/ call covers up to this many ids).
+WALLET_NAMES_BATCH = 500
 
 OWNER_CHARACTER = "character"
 OWNER_CORPORATION = "corporation"
@@ -1085,12 +1110,34 @@ async def _sync_corporation_locked(
             detail,
             duration_ms=duration_ms,
         )
+        await _record_data_sync(
+            db,
+            KIND_CORP_WALLETS,
+            OWNER_CORPORATION,
+            corp_id,
+            status,
+            detail,
+            duration_ms=duration_ms,
+        )
+        await _record_data_sync(
+            db,
+            KIND_CORP_WALLET_JOURNAL,
+            OWNER_CORPORATION,
+            corp_id,
+            status,
+            detail,
+            duration_ms=duration_ms,
+        )
         return [SyncOutcome(corp_id, label, status, detail=detail)]
 
     return [
         await _sync_corp_assets(db, esi, resolver, main, corp_id, label),
         await _sync_corp_blueprints(db, esi, resolver, main, corp_id, label),
         await _sync_corp_jobs(db, esi, main, corp_id, label),
+        # Balances before journal: the journal walk reads the division
+        # set the balances snapshot establishes.
+        await _sync_corp_wallets(db, esi, main, corp_id, label),
+        await _sync_corp_wallet_journal(db, esi, main, corp_id, label),
     ]
 
 
@@ -1261,6 +1308,329 @@ async def _sync_corp_jobs(
         scope=CORP_JOBS_SCOPE,
         replace=replace,
     )
+
+
+def _wallet_balance_values(
+    owner_type: str, owner_id: int, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """ESI wallet rows ({division, balance} — keyed by division NUMBER
+    only; names are separate enrichment) to owner-keyed table values."""
+    return [
+        {
+            "owner_type": owner_type,
+            "owner_id": owner_id,
+            "division": row["division"],
+            "balance": row.get("balance", 0.0),
+        }
+        for row in rows
+    ]
+
+
+def _journal_values(
+    owner_type: str, owner_id: int, division: int, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """ESI journal rows to owner-keyed table values. Rows without an id
+    or a parseable date are skipped (a malformed row never poisons the
+    append-only table). `ref_type` accepts both ESI spellings."""
+    values = []
+    for row in rows:
+        entry_id = row.get("id")
+        date = _parse_esi_datetime(row.get("date"))
+        if entry_id is None or date is None:
+            continue
+        values.append(
+            {
+                "owner_type": owner_type,
+                "owner_id": owner_id,
+                "division": division,
+                "entry_id": entry_id,
+                "date": date,
+                "ref_type": row.get("ref_type") or row.get("type") or "",
+                "description": row.get("description") or "",
+                "reason": row.get("reason"),
+                "amount": row.get("amount", 0.0),
+                "balance": row.get("balance", 0.0),
+                "context_id": row.get("context_id"),
+                "first_party_id": row.get("first_party_id"),
+                "second_party_id": row.get("second_party_id"),
+            }
+        )
+    return values
+
+
+async def _sync_corp_wallets(
+    db: AsyncSession,
+    esi: ESIClient,
+    main: Character,
+    corp_id: int,
+    label: str,
+) -> SyncOutcome:
+    """Corporation wallet balances snapshot (role gate already passed).
+    Also seeds a wallet_divisions config row per division seen, so the
+    reconciliation surface has rows to toggle; division NAMES are
+    best-effort enrichment after a successful sync (they need the
+    divisions scope — without it the surfaces render fallback labels)."""
+
+    async def replace() -> int:
+        rows = await esi.get(main, f"/corporations/{corp_id}/wallets/")
+        values = _wallet_balance_values(OWNER_CORPORATION, corp_id, rows)
+        await db.execute(
+            delete(WalletBalance).where(
+                WalletBalance.owner_type == OWNER_CORPORATION,
+                WalletBalance.owner_id == corp_id,
+            )
+        )
+        if values:
+            await db.execute(insert(WalletBalance), values)
+            # Config rows seed insert-if-absent: names, reconcile flags
+            # and baselines are owner decisions and survive the snapshot.
+            await db.execute(
+                sqlite_insert(WalletDivision)
+                .on_conflict_do_nothing()
+                .values(
+                    [
+                        {
+                            "owner_type": OWNER_CORPORATION,
+                            "owner_id": corp_id,
+                            "division": value["division"],
+                            "reconcile": False,
+                        }
+                        for value in values
+                    ]
+                )
+            )
+        return len(rows)
+
+    outcome = await _sync_data_kind(
+        db,
+        kind=KIND_CORP_WALLETS,
+        holder=main,
+        owner_type=OWNER_CORPORATION,
+        owner_id=corp_id,
+        owner_name=label,
+        scope=CORP_WALLETS_SCOPE,
+        replace=replace,
+    )
+    if outcome.status == "synced":
+        await _refresh_wallet_division_names(db, esi, main, corp_id)
+    return outcome
+
+
+async def _refresh_wallet_division_names(
+    db: AsyncSession,
+    esi: ESIClient,
+    main: Character,
+    corp_id: int,
+) -> None:
+    """Best-effort division-name enrichment: needs the divisions scope
+    on the main's grant (portal-registered 2026-12-06; older grants lack
+    it). Silent no-op without the scope, silent failure on ESI errors —
+    the balances and journal are complete without names."""
+    if CORP_DIVISIONS_SCOPE not in main.scopes.split():
+        return
+    try:
+        payload = await esi.get(main, f"/corporations/{corp_id}/divisions/")
+    except ESIError:
+        return
+    for row in payload.get("wallet", []):
+        await db.execute(
+            sqlite_insert(WalletDivision)
+            .values(
+                {
+                    "owner_type": OWNER_CORPORATION,
+                    "owner_id": corp_id,
+                    "division": row["division"],
+                    "name": row.get("name"),
+                    "reconcile": False,
+                }
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    "owner_type",
+                    "owner_id",
+                    "division",
+                ],
+                set_={"name": row.get("name")},
+            )
+        )
+    await db.commit()
+
+
+async def _sync_corp_wallet_journal(
+    db: AsyncSession,
+    esi: ESIClient,
+    main: Character,
+    corp_id: int,
+    label: str,
+) -> SyncOutcome:
+    """Corporation wallet journal, append-only and incremental by entry
+    id (role gate already passed). Journals are unbounded and newest-
+    first, so the walk streams pages (iter_paginated) and breaks on the
+    caller's conditions instead of fetching everything:
+
+    - backfilling (first sync per division): stop at the retention
+      cutoff (every entry on the page older than WALLET_BACKFILL_DAYS)
+      or ESI's natural end — both mark the backfill complete — or the
+      page cap, which stores the deepest page and resumes there next
+      pass (new entries land at the top and only shift older entries
+      deeper, so resuming at the marker never skips anything);
+    - incremental (backfill complete): stop at the first fully-known
+      page (deeper pages are known too — entries only shift down as new
+      ones land).
+
+    Append-only inserts are idempotent, so per-page insert-then-fetch-
+    next is safe despite ETagCache.store() committing the shared session
+    mid-walk — a deliberate exception to the module's snapshot-replace-
+    last rule (a mid-walk failure leaves a prefix the next pass
+    completes)."""
+
+    async def replace() -> int:
+        now = utc_now()
+        appended = 0
+        divisions = (
+            await db.execute(
+                select(WalletBalance.division).where(
+                    WalletBalance.owner_type == OWNER_CORPORATION,
+                    WalletBalance.owner_id == corp_id,
+                )
+            )
+        ).scalars().all()
+        for division in sorted(divisions):
+            marker = await db.get(
+                WalletJournalSync, (OWNER_CORPORATION, corp_id, division)
+            )
+            if marker is None:
+                marker = WalletJournalSync(
+                    owner_type=OWNER_CORPORATION,
+                    owner_id=corp_id,
+                    division=division,
+                    backfill_complete=False,
+                    backfill_page=0,
+                    synced_at=now,
+                )
+                db.add(marker)
+            backfilling = not marker.backfill_complete
+            cutoff = now - timedelta(days=WALLET_BACKFILL_DAYS) if backfilling else None
+            start_page = marker.backfill_page + 1 if backfilling else 1
+            complete = not backfilling
+            page_count = 0
+            async for page in esi.iter_paginated(
+                main,
+                f"/corporations/{corp_id}/wallets/{division}/journal/",
+                start_page=start_page,
+            ):
+                page_count += 1
+                values = _journal_values(OWNER_CORPORATION, corp_id, division, page)
+                if values:
+                    result = await db.execute(
+                        sqlite_insert(WalletJournal)
+                        .on_conflict_do_nothing()
+                        .values(values)
+                    )
+                    appended += result.rowcount or 0
+                    if cutoff is not None and all(
+                        value["date"] <= cutoff for value in values
+                    ):
+                        # Reached the retention cutoff — the backfill is
+                        # done; deeper pages are older still.
+                        complete = True
+                        break
+                    if not backfilling and (result.rowcount or 0) == 0:
+                        # A fully-known page: deeper pages are known too.
+                        break
+                if page_count >= MAX_JOURNAL_PAGES:
+                    break
+            else:
+                # ESI's natural end: walked every page there is.
+                complete = True
+            if backfilling:
+                marker.backfill_complete = complete
+                # Resume next pass where this one stopped; reset once
+                # complete (incremental walks always start at page 1).
+                marker.backfill_page = (
+                    marker.backfill_page + page_count if not complete else 0
+                )
+            marker.synced_at = now
+            await db.flush()
+        return appended
+
+    outcome = await _sync_data_kind(
+        db,
+        kind=KIND_CORP_WALLET_JOURNAL,
+        holder=main,
+        owner_type=OWNER_CORPORATION,
+        owner_id=corp_id,
+        owner_name=label,
+        scope=CORP_WALLETS_SCOPE,
+        replace=replace,
+    )
+    if outcome.status == "synced":
+        # Party names are enrichment, never worth an error status.
+        await _resolve_journal_parties(db, esi, corp_id)
+    return outcome
+
+
+async def _resolve_journal_parties(
+    db: AsyncSession, esi: ESIClient, corp_id: int
+) -> None:
+    """Best-effort party-name resolution for the journal's first/second
+    party ids: one batched POST /universe/names/ per pass over ids not
+    yet named, upserting corporation results into universe_corporations
+    (the render-side join target). Rostered characters join through the
+    characters table at render; ids the batch can't name degrade to
+    #<id>. Bounded by WALLET_NAMES_BATCH so one pass never spends the
+    error budget on names."""
+    party_ids = set(
+        (
+            await db.execute(
+                select(WalletJournal.first_party_id).where(
+                    WalletJournal.owner_type == OWNER_CORPORATION,
+                    WalletJournal.owner_id == corp_id,
+                    WalletJournal.first_party_id.is_not(None),
+                )
+            )
+        ).scalars()
+    )
+    party_ids.update(
+        (
+            await db.execute(
+                select(WalletJournal.second_party_id).where(
+                    WalletJournal.owner_type == OWNER_CORPORATION,
+                    WalletJournal.owner_id == corp_id,
+                    WalletJournal.second_party_id.is_not(None),
+                )
+            )
+        ).scalars()
+    )
+    known = set(
+        (
+            await db.execute(select(UniverseCorporation.corporation_id))
+        ).scalars()
+    )
+    known.update(
+        (await db.execute(select(Character.character_id))).scalars()
+    )
+    unresolved = sorted(party_ids - known)[:WALLET_NAMES_BATCH]
+    if not unresolved:
+        return
+    try:
+        names = await esi.post_public("/universe/names/", json_body=unresolved)
+    except ESIError:
+        return
+    for row in names:
+        if row.get("category") == "corporation":
+            await db.execute(
+                sqlite_insert(UniverseCorporation)
+                .values(
+                    corporation_id=row["id"],
+                    name=row.get("name", ""),
+                )
+                .on_conflict_do_update(
+                    index_elements=["corporation_id"],
+                    set_={"name": row.get("name", "")},
+                )
+            )
+    await db.commit()
 
 
 def _parse_esi_datetime(value: str | None):
