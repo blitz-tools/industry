@@ -66,7 +66,12 @@ from ..industry import (
 from ..models import Character, DataSync, WalletDivision
 from ..paging import pager_entries, pager_window
 from ..templates import templates
-from ..wallet import wallet_divisions_view, wallet_journal_page
+from ..wallet import (
+    wallet_divisions_view,
+    wallet_flow_chart,
+    wallet_flow_series,
+    wallet_journal_page,
+)
 from . import trusted_target
 
 router = APIRouter()
@@ -456,6 +461,8 @@ async def corp_wallets_page(
         association = None
 
     divisions = await wallet_divisions_view(db, corporation_id or 0)
+    series = await wallet_flow_series(db, corporation_id or 0, division=division)
+    chart = wallet_flow_chart(series) if series else None
     page_size = request.app.state.settings.assets_page_size
     rows, total, used_page = await wallet_journal_page(
         db,
@@ -492,6 +499,7 @@ async def corp_wallets_page(
             "division": division,
             "direction": direction,
             "association": association,
+            "chart": chart,
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
         },

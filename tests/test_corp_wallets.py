@@ -5,9 +5,10 @@ division-name enrichment behind its own scope, and party-name
 resolution through the batched universe-names call. The browser page
 rides slice 1b; these tests exercise the sync foundation alone."""
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
+import pytest
 import respx
 from sqlalchemy import func, select
 
@@ -21,6 +22,7 @@ from app.models import (
     WalletJournal,
     WalletJournalSync,
 )
+from app.wallet import wallet_flow_chart, wallet_flow_series
 from tests.conftest import TEST_SETTINGS
 
 ROLES_URL = "https://esi.test/latest/characters/1234/roles/"
@@ -788,3 +790,169 @@ async def test_corp_wallets_division_config_save(client, db_session):
     await db_session.refresh(division)
     assert division.reconcile is False
     assert division.baseline_at is None
+
+
+# --- Flow chart -----------------------------------------------------------------
+
+
+def _flow_entry(entry_id: int, days_ago: float, amount: float, *, division: int = 1):
+    return WalletJournal(
+        owner_type="corporation",
+        owner_id=CORP_ID,
+        division=division,
+        entry_id=entry_id,
+        date=utc_now() - timedelta(days=days_ago),
+        ref_type="player_donation",
+        description="flow",
+        reason=None,
+        amount=amount,
+        balance=0.0,
+        context_id=None,
+        first_party_id=CORP_ID,
+        second_party_id=None,
+    )
+
+
+async def test_wallet_flow_series_buckets_daily(db_session):
+    """Same-day entries fold into one bucket with signed sums split
+    into revenue and expense; the span picks the daily granularity."""
+    db_session.add_all(
+        [
+            _flow_entry(1, 0, 100.0),
+            _flow_entry(2, 0, -40.0),
+            _flow_entry(3, 1, 250.0),
+        ]
+    )
+    await db_session.commit()
+
+    series = await wallet_flow_series(db_session, CORP_ID)
+
+    assert series is not None
+    assert series["size"] == "day"
+    assert len(series["buckets"]) == 2
+    # Date-ordered: yesterday's lone deposit, then today's pair.
+    first, second = series["buckets"]
+    assert first == {
+        "key": first["key"],
+        "revenue": 250.0,
+        "expense": 0.0,
+        "net": 250.0,
+    }
+    assert second["revenue"] == 100.0
+    assert second["expense"] == 40.0
+    assert second["net"] == 60.0
+
+
+async def test_wallet_flow_series_window_and_granularity(db_session):
+    """The default 90-day window (measured back from the newest entry)
+    drops older history; a wider window keeps it and the span picks
+    the weekly granularity. The division filter narrows the series; an
+    empty selection reads None."""
+    db_session.add_all(
+        [
+            _flow_entry(1, 0, 100.0),
+            _flow_entry(2, 200, 200.0),
+            _flow_entry(3, 0, -10.0, division=2),
+        ]
+    )
+    await db_session.commit()
+
+    # Default window: the 200-day-old entry is outside it.
+    series = await wallet_flow_series(db_session, CORP_ID)
+
+    assert series is not None
+    assert series["size"] == "day"
+    assert len(series["buckets"]) == 1
+    assert series["buckets"][0]["revenue"] == 100.0
+
+    # A wider window keeps the old entry; the 200-day span buckets
+    # weekly.
+    wide = await wallet_flow_series(db_session, CORP_ID, window_days=365)
+
+    assert wide is not None
+    assert wide["size"] == "week"
+    assert len(wide["buckets"]) == 2
+
+    filtered = await wallet_flow_series(db_session, CORP_ID, division=2)
+
+    assert filtered is not None
+    assert len(filtered["buckets"]) == 1
+    assert filtered["buckets"][0]["expense"] == 10.0
+
+    assert await wallet_flow_series(db_session, CORP_ID, division=3) is None
+
+
+def test_wallet_flow_chart_geometry():
+    """The geometry slots: proportional baseline, one bar per nonzero
+    side, the net line, clean axis ticks. Degenerate (all-zero) reads
+    None — no chart, not a broken one."""
+    series = {
+        "size": "day",
+        "buckets": [
+            {
+                "key": date(2026, 12, 1),
+                "revenue": 100.0,
+                "expense": 0.0,
+                "net": 100.0,
+            },
+            {
+                "key": date(2026, 12, 2),
+                "revenue": 0.0,
+                "expense": 50.0,
+                "net": -50.0,
+            },
+        ],
+    }
+
+    chart = wallet_flow_chart(series)
+
+    assert chart is not None
+    # Revenue peaks twice the expense peak: the baseline sits 2/3 of
+    # the way down the plot.
+    top, bottom = 14.0, 180.0 - 28.0
+    assert chart["baseline_y"] == pytest.approx(
+        top + (bottom - top) * (100.0 / 150.0)
+    )
+    assert {bar["kind"] for bar in chart["bars"]} == {"revenue", "expense"}
+    assert chart["line_d"].startswith("M")
+    assert chart["end_label"] == "-50 Ƶ"
+    labels = [tick["label"] for tick in chart["y_ticks"]]
+    assert "0" in labels
+    assert chart["hits"][0]["label"] == "2026-12-01"
+
+    degenerate = {
+        "size": "day",
+        "buckets": [
+            {"key": date(2026, 12, 1), "revenue": 0.0, "expense": 0.0, "net": 0.0},
+        ],
+    }
+    assert wallet_flow_chart(degenerate) is None
+
+
+@respx.mock
+async def test_corp_wallets_page_renders_the_chart(client, db_session):
+    """The chart rides the page: the legend, the SVG with its hit
+    lanes (aria labels carrying every series' value — the keyboard/
+    screen-reader readout), and the division filter scoping it like
+    the table."""
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    _mock_common()
+
+    response = await client.get("/corp/wallets")
+
+    assert response.status_code == 200
+    assert "data-wallet-chart" in response.text
+    assert ">Revenue</span>" in response.text
+    # The fee day: 57.6M + 4.1M expenses, no revenue.
+    assert "net -61.7M Ƶ" in response.text
+    # The contract day: +250M revenue, -50M donation.
+    assert "net +200.0M Ƶ" in response.text
+    assert "/static/wallet-chart.js" in response.text
+
+    response = await client.get("/corp/wallets?division=2")
+
+    assert response.status_code == 200
+    assert "data-wallet-chart" in response.text
+    assert "net +250.0M Ƶ" in response.text
+    assert "net -61.7M Ƶ" not in response.text
