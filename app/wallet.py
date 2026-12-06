@@ -6,9 +6,18 @@ with counterparty labels (rostered characters join through the
 characters table, corporations through the universe cache the journal
 sync fills; everything else degrades to #<id>).
 
-Reconciliation state — the per-entry tags, the division opt-in, the
-baseline cutoff — rides the later slices; this module starts as the
-read-only browser's data source. Page renders never touch ESI."""
+The automatic job association (slice 2): industry fee entries carry
+the Job ID in context_id, so a live three-way join — journal ⋈
+industry_jobs ⋈ the CURRENT build_plan_jobs claims — attributes
+actual install cost per plan. The association is DERIVED, never
+stored: claims are wholesale-rewritten every refresh
+(_rewrite_job_claims), so a stored fee→plan row would go stale the
+moment a claim moves; deriving through the live claims keeps fees
+following their jobs automatically. Association is opt-in per division
+(the reconcile flag) with the baseline cutoff dismissing history —
+owner direction 2026-12-06.
+
+Page renders never touch ESI."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -18,7 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.assets import OWNER_CORPORATION
 from .models import (
+    BuildPlan,
+    BuildPlanJob,
     Character,
+    IndustryJob,
     UniverseCorporation,
     WalletBalance,
     WalletDivision,
@@ -234,3 +246,172 @@ async def wallet_journal_page(
         for row in rows
     ]
     return page_rows, total or 0, used_page
+
+
+# The journal ref types whose entries are industry fees. These carry
+# the Job ID in context_id (live-verified 2026-12-06: the
+# manufacturing + industry_job_tax pairs for jobs 679092770/837/893,
+# copying fees alongside). The context_id→industry_jobs join is the
+# authoritative association gate; this set is the defensive pre-filter
+# — a non-fee entry whose context_id collides with a job id (a
+# withdrawal citing a character id in the job-id range, say) never
+# associates. A missing activity fee is a table edit.
+JOB_FEE_REF_TYPES = frozenset(
+    {
+        "manufacturing",
+        "industry_job_tax",
+        "copying",
+        "invention",
+        "reactions",
+    }
+)
+
+
+@dataclass(frozen=True)
+class JobFeeRow:
+    """One fee entry associated to a plan claim: the entry's facts plus
+    the job and the claiming plan/node it attributes to. Job ids are
+    globally unique, so the industry_jobs join matches any owner row
+    (a member-installed corp job syncs under both the corporation and
+    the installer's character key; each claimed row attributes)."""
+
+    entry_id: int
+    division: int
+    date: datetime
+    ref_type: str
+    amount: float
+    job_id: int
+    plan_id: int
+    node_id: int
+
+
+def _fee_claims_query(corporation_id: int):
+    """The live three-way association: fee entries from
+    reconcile-enabled divisions past their baseline, joined through
+    industry_jobs (context_id = job id) to the current plan claims."""
+    return (
+        select(
+            WalletJournal.entry_id,
+            WalletJournal.division,
+            WalletJournal.date,
+            WalletJournal.ref_type,
+            WalletJournal.amount,
+            IndustryJob.job_id,
+            BuildPlanJob.plan_id,
+            BuildPlanJob.node_id,
+        )
+        .join(
+            WalletDivision,
+            (WalletDivision.owner_type == WalletJournal.owner_type)
+            & (WalletDivision.owner_id == WalletJournal.owner_id)
+            & (WalletDivision.division == WalletJournal.division),
+        )
+        .join(
+            IndustryJob, IndustryJob.job_id == WalletJournal.context_id
+        )
+        .join(
+            BuildPlanJob,
+            (BuildPlanJob.owner_type == IndustryJob.owner_type)
+            & (BuildPlanJob.owner_id == IndustryJob.owner_id)
+            & (BuildPlanJob.job_id == IndustryJob.job_id),
+        )
+        .where(
+            WalletJournal.owner_type == OWNER_CORPORATION,
+            WalletJournal.owner_id == corporation_id,
+            WalletJournal.ref_type.in_(JOB_FEE_REF_TYPES),
+            WalletDivision.reconcile.is_(True),
+            (WalletDivision.baseline_at.is_(None))
+            | (WalletJournal.date > WalletDivision.baseline_at),
+        )
+    )
+
+
+async def job_fee_entries(
+    db: AsyncSession, corporation_id: int
+) -> list[JobFeeRow]:
+    """Every fee entry whose context_id joins a synced industry job
+    claimed by a plan — the automatic association read. Fees for jobs
+    no plan claims join nothing and stay out (they surface in the
+    browser as job-linked, no plan claim)."""
+    rows = (
+        await db.execute(
+            _fee_claims_query(corporation_id).order_by(
+                WalletJournal.date.desc(), WalletJournal.entry_id
+            )
+        )
+    ).all()
+    return [
+        JobFeeRow(
+            entry_id=row.entry_id,
+            division=row.division,
+            date=row.date,
+            ref_type=row.ref_type,
+            amount=row.amount,
+            job_id=row.job_id,
+            plan_id=row.plan_id,
+            node_id=row.node_id,
+        )
+        for row in rows
+    ]
+
+
+async def plan_install_actuals(
+    db: AsyncSession, plan: BuildPlan
+) -> dict:
+    """The plan's actual install cost from the wallet: fee entries
+    whose jobs the plan currently claims (the derived association —
+    a claim moving between plans moves the fees on the next read).
+    Amounts are signed expenses, so actual = −Σ amount; the facility
+    tax paid to a third-party structure owner counts too (exactly the
+    tax the structure registry models). `claimed_jobs` is the plan's
+    total claim count — the "n of m jobs' fees recorded" denominator.
+    A plan with no corporation (or none reconciled) reads zeroed, never
+    None — absence of data and absence of fees render the same."""
+    actuals = {
+        "actual_total": 0.0,
+        "entry_count": 0,
+        "fee_jobs": 0,
+        "claimed_jobs": 0,
+        "per_node": {},
+    }
+    claimed = (
+        await db.execute(
+            select(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id)
+        )
+    ).scalars().all()
+    actuals["claimed_jobs"] = len(claimed)
+    corporation_id = plan.corporation_id
+    if not claimed or corporation_id is None:
+        return actuals
+
+    rows = (
+        await db.execute(
+            _fee_claims_query(corporation_id).where(
+                BuildPlanJob.plan_id == plan.id
+            )
+        )
+    ).all()
+    per_node: dict[int, dict] = {}
+    jobs: set[int] = set()
+    total = 0.0
+    for row in rows:
+        total += row.amount
+        jobs.add(row.job_id)
+        node = per_node.setdefault(
+            row.node_id, {"actual": 0.0, "jobs": set(), "entries": 0}
+        )
+        node["actual"] += row.amount
+        node["jobs"].add(row.job_id)
+        node["entries"] += 1
+    actuals["actual_total"] = -total
+    actuals["entry_count"] = len(rows)
+    actuals["fee_jobs"] = len(jobs)
+    actuals["per_node"] = {
+        node_id: {
+            "actual": -node["actual"],
+            "jobs": len(node["jobs"]),
+            "entries": node["entries"],
+        }
+        for node_id, node in per_node.items()
+    }
+    return actuals
