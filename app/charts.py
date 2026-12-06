@@ -50,7 +50,10 @@ ACCENT = "#66d9ef"
 
 # Shared plot geometry: line_chart and chart_data must agree exactly —
 # the tooltip layer maps pointer position onto the pixels drawn here.
-_LEFT, _RIGHT, _TOP, _BOTTOM = 40, 56, 10, 26
+# The top margin clears the y-axis label (owner direction 2026-12-06:
+# named axes, values on the ticks); the bottom clears the x ticks and
+# the x-axis label below them.
+_LEFT, _RIGHT, _TOP, _BOTTOM = 40, 56, 26, 40
 
 
 def sparkline(points: list[tuple[datetime, float]], *, unit: str = "") -> str:
@@ -147,6 +150,8 @@ def line_chart(
     value_format: str = "{:.2f}",
     width: int = 720,
     height: int = 200,
+    x_label: str = "",
+    y_label: str = "",
 ) -> str:
     """A multi-series time-series line chart as inline SVG.
 
@@ -154,7 +159,10 @@ def line_chart(
     Furniture (grid, axis text) wears the app's text/line tokens — CSS
     custom properties resolve inside inline SVG; marks never color text.
     The crosshair + tooltip layer (static/observability.js) reads the
-    JSON twin from chart_data(), which shares this layout."""
+    JSON twin from chart_data(), which shares this layout. The axes
+    carry names (`x_label`/`y_label`, owner direction 2026-12-06) above
+    the tick values — the y label sits over the plot's top-left corner,
+    the x label centers under the tick row."""
     if not any(entry["points"] for entry in series):
         return ""
     plot_w = width - _LEFT - _RIGHT
@@ -174,17 +182,28 @@ def line_chart(
             f' class="chart-tick">{tick:g}</text>'
         )
         tick += step
+    if y_label:
+        grid.append(
+            f'<text x="{_LEFT}" y="{_TOP - 9}" class="chart-axis">'
+            f"{y_label}</text>"
+        )
 
     # X ticks: five evenly spaced time labels; the format follows the
-    # span (intraday gets clock times, longer spans get dates).
+    # span (intraday gets clock times, longer spans get dates). The
+    # axis label centers below the tick row.
     span = x_max - x_min
     time_format = "%H:%M" if span < 48 * 3600 else "%b %d"
     x_ticks = [
-        f'<text x="{x_at(x_min + span * i / 4):.1f}" y="{height - 8}"'
+        f'<text x="{x_at(x_min + span * i / 4):.1f}" y="{height - 18}"'
         f' text-anchor="middle" class="chart-tick">'
         f'{datetime.fromtimestamp(x_min + span * i / 4).strftime(time_format)}</text>'
         for i in range(5)
     ]
+    if x_label:
+        x_ticks.append(
+            f'<text x="{_LEFT + plot_w / 2:.1f}" y="{height - 5}"'
+            f' text-anchor="middle" class="chart-axis">{x_label}</text>'
+        )
 
     lines = []
     end_labels = []

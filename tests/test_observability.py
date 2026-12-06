@@ -838,6 +838,14 @@ async def test_admin_observability_page_renders(app, client, db_session):
     assert "application/json" in text
     assert "Table view" in text
     assert 'class="sparkline"' in text
+    # Named axes (owner direction 2026-12-06): both carry their label
+    # above the tick values, in the axis class.
+    assert 'class="chart-axis">duration (s)</text>' in text
+    assert 'class="chart-axis">run time</text>' in text
+    assert 'class="chart-tick"' in text  # the tick values beside the names
+    # The headroom meters share one equal-track grid.
+    assert 'class="meter-grid"' in text
+    assert 'style="min-width: 22rem' not in text
     assert "never rides its rate limits" in text
     assert "just now" in text  # format_age, never a raw datetime
     assert "resets" not in text  # the group family has no reset header
@@ -903,6 +911,59 @@ async def test_admin_observability_page_empty(app, client):
     assert "never" in text
     assert "meter-fill" not in text
     assert "no observations yet" in text
+
+
+@respx.mock
+async def test_admin_observability_page_wraps_panels(app, client):
+    """The periodic-redraw substrate (owner direction 2026-12-06): the
+    page carries the #obs-panels wrapper around the shared partial and
+    the Live/Paused toggle chip beside Sync now; the panels markup
+    itself lives in the partial both surfaces render."""
+    await _login(client)
+
+    response = await client.get("/admin/sync")
+    assert response.status_code == 200
+    text = response.text
+    assert 'id="obs-panels"' in text
+    assert 'class="chip-button obs-live"' in text
+    assert "Live · 30s" in text  # the label's static server-rendered form
+    # The wrapper holds the panels (the partial's content), the page
+    # shell around it stays the page's own.
+    panels = text.split('id="obs-panels"', 1)[1]
+    assert "Sync families" in panels and "Rate-limit headroom" in panels
+
+
+@respx.mock
+async def test_admin_observability_panels_fragment(app, client, db_session):
+    """The redraw fetch target: the same data builder as the page
+    rendered as a bare fragment — the panel content without the page
+    shell (no <html>, no header, no script tag — the page owns the
+    script and re-runs the inits against the swapped nodes), and the
+    same fetch-target contract as the asset fragments (401 HTML on
+    auth failure, never a redirect a fetch would follow)."""
+    unauthenticated = await client.get("/admin/sync/panels")
+    assert unauthenticated.status_code == 401
+    assert "Not authorized" in unauthenticated.text
+
+    await _login(client)
+    respx.get(SYSTEMS_URL).respond(json=SYSTEMS_BODY, headers=RATE_HEADERS)
+    respx.get(PRICES_URL).respond(json=PRICES_BODY)
+    esi = _make_esi(app, db_session)
+    await sync_cost_indices(db_session, esi)
+    await sync_market_prices(db_session, esi)
+
+    response = await client.get("/admin/sync/panels")
+    assert response.status_code == 200
+    text = response.text
+    # The panel content — same markers the page test pins — but bare.
+    assert "Sync families" in text
+    assert "Cost indices" in text and "Market prices" in text
+    assert "Rate-limit headroom" in text
+    # No page shell: the fragment is swapped into #obs-panels' innerHTML.
+    assert "<html" not in text
+    assert "page-header" not in text
+    assert "observability.js" not in text
+    assert "<title>" not in text
 
 
 async def test_sqlite_stats_reads_pages_and_counts(db_session):

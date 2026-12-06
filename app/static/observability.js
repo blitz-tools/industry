@@ -97,11 +97,19 @@ window.initObservabilityCharts = () => {
       });
       tooltip.hidden = false;
       const scale = view.width / svg.getBoundingClientRect().width;
+      // The tooltip positions against the figure (its offsetParent),
+      // the crosshair against the svg — the framed figure's padding
+      // and border sit between them, so the svg's own offsets close
+      // the gap and the two stay anchored together.
       const left = Math.min(
-        Math.max(anchor.point.x / scale + 12, 0),
-        Math.max(svg.getBoundingClientRect().width - tooltip.offsetWidth - 8, 0)
+        Math.max(anchor.point.x / scale + 12 + svg.offsetLeft, 0),
+        Math.max(
+          svg.offsetLeft + svg.getBoundingClientRect().width - tooltip.offsetWidth - 8,
+          0
+        )
       );
       tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${svg.offsetTop}px`;
     };
 
     svg.addEventListener("pointermove", (event) => render(toViewX(event.clientX)));
@@ -113,3 +121,105 @@ window.initObservabilityCharts = () => {
 };
 
 window.initObservabilityCharts();
+
+// The periodic redraw (owner direction 2026-12-06): the panels
+// fragment is fetched on a timer and swapped into #obs-panels IN
+// PLACE — never a page refresh, so the scroll position never moves
+// and the owner panels' remembered open/closed state re-applies to
+// the fresh nodes (the redraw re-runs both inits above; the swap
+// discarded the old listeners with the old DOM). The interval is
+// 30 seconds — live enough for a watching admin, trivial for SQLite
+// (the fragment is the page's normal read-only render). Hidden tabs
+// skip the fetch entirely, and returning to a tab refreshes at once
+// when due; the chip toggles the timer with its state remembered in
+// localStorage (the corp-rows convention). A failed fetch keeps the
+// last content and flags the chip stale, retrying next tick.
+window.initObservabilityRefresh = () => {
+  const panels = document.getElementById("obs-panels");
+  const chip = document.querySelector(".obs-live");
+  if (!panels || !chip) return;
+
+  const INTERVAL_SECONDS = 30;
+  const LIVE_KEY = "obs-live-enabled";
+  const baseTitle = chip.title;
+  let live = true;
+  try {
+    live = localStorage.getItem(LIVE_KEY) !== "false";
+  } catch (error) {
+    /* private browsing mode */
+  }
+  let remaining = INTERVAL_SECONDS;
+  let fetching = false;
+  let lastRedrawnAt = Date.now();
+
+  const paint = () => {
+    chip.dataset.live = String(live);
+    chip.textContent = live ? `Live · ${remaining}s` : "Paused";
+  };
+
+  const redraw = async () => {
+    if (fetching) return;
+    fetching = true;
+    try {
+      const response = await fetch("/admin/sync/panels", {
+        headers: { "X-Requested-With": "fetch" },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      panels.innerHTML = await response.text();
+      window.initObservabilityOwners();
+      window.initObservabilityCharts();
+      delete chip.dataset.stale;
+      chip.title = baseTitle;
+      lastRedrawnAt = Date.now();
+    } catch (error) {
+      // The last content stays; the chip says so until a redraw lands.
+      chip.dataset.stale = "true";
+      chip.title = `${baseTitle} (last redraw failed — retrying)`;
+    } finally {
+      fetching = false;
+    }
+  };
+
+  window.setInterval(() => {
+    if (!live || document.hidden) return;
+    remaining -= 1;
+    if (remaining <= 0) {
+      remaining = INTERVAL_SECONDS;
+      redraw();
+    }
+    paint();
+  }, 1000);
+
+  // The countdown freezes while hidden (the tick skips), so returning
+  // to a long-idle tab checks the CLOCK, not the counter: one refresh
+  // at once when the data is a full interval old, never a stale read
+  // behind a chip that still counts down.
+  document.addEventListener("visibilitychange", () => {
+    if (
+      !document.hidden &&
+      live &&
+      Date.now() - lastRedrawnAt >= INTERVAL_SECONDS * 1000
+    ) {
+      remaining = INTERVAL_SECONDS;
+      redraw();
+    }
+  });
+
+  chip.addEventListener("click", () => {
+    live = !live;
+    try {
+      localStorage.setItem(LIVE_KEY, String(live));
+    } catch (error) {
+      /* private browsing mode */
+    }
+    if (live) {
+      remaining = INTERVAL_SECONDS;
+      redraw(); // resuming shows current data at once
+    }
+    paint();
+  });
+
+  paint();
+};
+
+window.initObservabilityRefresh();
