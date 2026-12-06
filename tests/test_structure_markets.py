@@ -168,6 +168,77 @@ async def test_region_orders_at_the_same_location_survive(app, db_session):
 
 
 @respx.mock
+async def test_structure_walk_tolerates_shrinking_book(app, db_session):
+    """The authenticated twin of the orders family's live race
+    (2026-12-06): the structure's book shrank between page 1's
+    X-Pages read and the page-2 fetch, ESI 404s the out-of-range
+    page, and the walk ends gracefully — the pages already fetched
+    are the snapshot, the structure records ok."""
+    await _structure_hub(db_session)
+    db_session.add(_holder(1234, name="Test Pilot", main=True))
+    await db_session.commit()
+    respx.get(STRUCTURE_URL, params={"page": 1}).respond(
+        json=STRUCTURE_ORDERS, headers={"X-Pages": "2"}
+    )
+    respx.get(STRUCTURE_URL, params={"page": 2}).respond(
+        json={"error": "Requested page does not exist!"}, status_code=404
+    )
+
+    outcomes = await sync_structure_markets(db_session, _make_esi(app, db_session))
+
+    assert outcomes[0].status == "synced" and outcomes[0].item_count == 2
+    rows = {
+        row.order_id: row
+        for row in (await db_session.execute(select(MarketOrder))).scalars()
+    }
+    assert set(rows) == {101, 102}
+    sync = await _sync_row(db_session)
+    assert sync is not None and sync.status == "ok"
+
+
+@respx.mock
+async def test_structure_orders_skip_region_written_ids(app, db_session):
+    """The cross-family overlap (ESI order ids are game-global): the
+    region book already wrote one of the structure's orders — the
+    structure pass skips it (conflict-tolerant insert, first writer
+    wins) instead of crashing on the shared primary key. Fires live
+    the moment a synced structure's region joins the enabled set (the
+    Amamake Keepstar sits in Metropolis)."""
+    await _structure_hub(db_session)
+    db_session.add(_holder(1234, name="Test Pilot", main=True))
+    db_session.add(
+        MarketOrder(
+            order_id=101,  # also in the structure book
+            region_id=10000030,  # Metropolis — the structure's region
+            type_id=34,
+            system_id=30002537,
+            location_id=STRUCTURE,
+            is_buy_order=False,
+            price=3.5,
+            volume_remain=500,
+            volume_total=500,
+            min_volume=1,
+            range="region",
+            issued=utc_now(),
+            duration=30,
+        )
+    )
+    await db_session.commit()
+    _structure_route()
+
+    outcomes = await sync_structure_markets(db_session, _make_esi(app, db_session))
+
+    assert outcomes[0].status == "synced" and outcomes[0].item_count == 2
+    rows = {
+        row.order_id: row
+        for row in (await db_session.execute(select(MarketOrder))).scalars()
+    }
+    assert set(rows) == {101, 102}  # each once, never a constraint crash
+    # First writer wins: the region family's row kept its form.
+    assert rows[101].region_id == 10000030
+
+
+@respx.mock
 async def test_403_rotates_holders_then_parks(app, db_session):
     await _structure_hub(db_session)
     db_session.add(_holder(1234, name="Main", main=True))

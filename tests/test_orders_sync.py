@@ -14,6 +14,7 @@ import respx
 from sqlalchemy import func, select
 
 import app.esi.world as world
+from app.db import utc_now
 from app.esi.world import (
     KIND_ORDERS,
     sync_market_history,
@@ -170,6 +171,88 @@ async def test_orders_snapshot_replaces_per_region(app, db_session):
     rows = await _order_rows(db_session)
     assert set(rows) == {7460618240, 7460618242}  # snapshot replaced
     assert rows[7460618242].price == pytest.approx(4.1)
+
+
+@respx.mock
+async def test_orders_walk_tolerates_shrinking_book(app, db_session):
+    """The live 2026-12-06 bug: ESI's pagination over the live book is
+    not snapshot-consistent — the book SHRANK between page 1's X-Pages
+    read and the page-2 fetch (orders expiring re-sort the list), and
+    ESI answers the now-out-of-range page with 404 "Requested page
+    does not exist!". The walk ends gracefully: the pages already
+    yielded are the snapshot, the family records ok — never a dead
+    pass (the live failure left enabled Heimatar at zero rows)."""
+    respx.get(ORDERS_URL, params={"page": 1}).respond(
+        json=ORDERS_PAGE_ONE, headers={"X-Pages": "2"}
+    )
+    respx.get(ORDERS_URL, params={"page": 2}).respond(
+        json={"error": "Requested page does not exist!"}, status_code=404
+    )
+
+    outcome = await sync_market_orders(db_session, _make_esi(app, db_session))
+
+    assert outcome.status == "synced" and outcome.item_count == 2
+    rows = await _order_rows(db_session)
+    assert set(rows) == {7460618240, 7460618241}
+    sync = await _sync_row(db_session, KIND_ORDERS)
+    assert sync is not None and sync.status == "ok"
+
+
+@respx.mock
+async def test_orders_walk_dedupes_repeated_rows(app, db_session):
+    """The live 2026-12-06 IntegrityError: a mid-walk re-sort can
+    deliver the SAME order on two pages — one row per order id, never
+    a UNIQUE-constraint crash (the walk's dict keys on order_id)."""
+    _orders_routes(
+        [
+            ORDERS_PAGE_ONE,
+            # ...241 repeated on page 2 (the re-sort), plus one new.
+            [ORDERS_PAGE_ONE[1], ORDERS_PAGE_TWO[0]],
+        ]
+    )
+
+    outcome = await sync_market_orders(db_session, _make_esi(app, db_session))
+
+    assert outcome.status == "synced" and outcome.item_count == 3  # deduped
+    rows = await _order_rows(db_session)
+    assert set(rows) == {7460618240, 7460618241, 7460618242}
+
+
+@respx.mock
+async def test_orders_tolerate_structure_source_overlap(app, db_session):
+    """The latent cross-family case: ESI order ids are game-global, so
+    a synced structure inside a synced region delivers the same order
+    to both families. A region-NULL row the structure family wrote
+    first survives the region pass (first writer wins — the insert is
+    conflict-tolerant), and the region's own rows land untouched."""
+    _orders_routes([ORDERS_PAGE_ONE, ORDERS_PAGE_TWO])
+    db_session.add(
+        MarketOrder(
+            order_id=7460618240,  # also on the region book's page one
+            region_id=None,
+            type_id=34,
+            system_id=None,
+            location_id=1022167642188,
+            is_buy_order=False,
+            price=1000000.0,
+            volume_remain=5,
+            volume_total=5,
+            min_volume=1,
+            range="station",
+            issued=utc_now(),
+            duration=90,
+        )
+    )
+    await db_session.commit()
+
+    outcome = await sync_market_orders(db_session, _make_esi(app, db_session))
+
+    assert outcome.status == "synced"
+    rows = await _order_rows(db_session)
+    assert set(rows) == {7460618240, 7460618241, 7460618242}  # each once
+    # First writer wins: the structure family's region-NULL row kept
+    # its form; the region row for the same id skipped, never crashed.
+    assert rows[7460618240].region_id is None
 
 
 @respx.mock
