@@ -17,10 +17,15 @@ following their jobs automatically. Association is opt-in per division
 (the reconcile flag) with the baseline cutoff dismissing history —
 owner direction 2026-12-06.
 
+The flow chart (slice 2c): revenue/expense/net bucketed over time
+(adaptive granularity) with the SVG geometry computed here — the
+template renders exactly these slots, never math.
+
 Page renders never touch ESI."""
 
+import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -492,3 +497,239 @@ async def plan_install_actuals(
         for node_id, node in per_node.items()
     }
     return actuals
+
+
+# --- The flow chart (slice 2c) -------------------------------------------------
+#
+# Revenue and expenses as mirrored columns around the zero baseline
+# (the diverging form — polarity is the data's job), the per-bucket net
+# as a 2px line over them. Mark colors are CSS variables (style.css:
+# darker steps of the app's green/pink/gold accents snapped into the
+# dark-mode lightness band and validated with the dataviz palette
+# checks, 2026-12-06); this module computes geometry only.
+
+
+def _flow_bucket_key(day: date, size: str) -> date:
+    """The bucket a day folds into: itself (day), its Monday-starting
+    week (week), its month (month)."""
+    if size == "day":
+        return day
+    if size == "week":
+        return day - timedelta(days=day.weekday())
+    return day.replace(day=1)
+
+
+async def wallet_flow_series(
+    db: AsyncSession,
+    corporation_id: int,
+    *,
+    division: int | None = None,
+    window_days: int = 90,
+) -> dict | None:
+    """Revenue/expense/net bucketed over the journal's recent window
+    (90 days by default, measured back from the newest entry — the
+    chart is the wallet's raw cash-flow story, never gated by the
+    reconciliation opt-in). Daily buckets through a 120-day span,
+    weekly through 400, monthly beyond. None when no entries are
+    held."""
+    conditions = [
+        WalletJournal.owner_type == OWNER_CORPORATION,
+        WalletJournal.owner_id == corporation_id,
+    ]
+    if division is not None:
+        conditions.append(WalletJournal.division == division)
+    rows = (
+        await db.execute(
+            select(WalletJournal.date, WalletJournal.amount)
+            .where(*conditions)
+            .order_by(WalletJournal.date)
+        )
+    ).all()
+    if not rows:
+        return None
+    window_start = rows[-1][0].date() - timedelta(days=window_days - 1)
+    rows = [row for row in rows if row[0].date() >= window_start]
+    if not rows:
+        return None
+    first, last = rows[0][0].date(), rows[-1][0].date()
+    span_days = (last - first).days
+    size = "day" if span_days <= 120 else ("week" if span_days <= 400 else "month")
+    cells: dict[date, list[float]] = {}
+    for entry_date, amount in rows:
+        key = _flow_bucket_key(entry_date.date(), size)
+        cell = cells.setdefault(key, [0.0, 0.0])
+        if amount >= 0:
+            cell[0] += amount
+        else:
+            cell[1] += -amount
+    return {
+        "size": size,
+        "first": first,
+        "last": last,
+        "buckets": [
+            {
+                "key": key,
+                "revenue": cell[0],
+                "expense": cell[1],
+                "net": cell[0] - cell[1],
+            }
+            for key, cell in sorted(cells.items())
+        ],
+    }
+
+
+def _clean_step(value: float) -> float:
+    """Round up to a 1/2/2.5/5 × 10^k axis tick at or above the value."""
+    if value <= 0:
+        return 0.0
+    magnitude = 10 ** math.floor(math.log10(value))
+    for step in (1, 2, 2.5, 5):
+        if step * magnitude >= value:
+            return step * magnitude
+    return 10 * magnitude
+
+
+def _axis_isk(value: float) -> str:
+    """The axis/tick ISK form: compact, no symbol (the axis label
+    carries the unit)."""
+    magnitude = abs(value)
+    for threshold, unit in ((1e12, "T"), (1e9, "B"), (1e6, "M")):
+        if magnitude >= threshold:
+            return f"{value / threshold:.1f}{unit}"
+    if magnitude >= 1e3:
+        return f"{value / 1e3:.0f}K"
+    return f"{value:.0f}"
+
+
+def _chart_isk(value: float) -> str:
+    """The tooltip/end-label form: signed, compact, with the symbol
+    (negatives carry their minus through _axis_isk)."""
+    sign = "+" if value > 0 else ""
+    return f"{sign}{_axis_isk(value)} Ƶ"
+
+
+def _bar_path(x: float, y: float, w: float, h: float, *, rounded_top: bool) -> str:
+    """A column with a 4px rounded data-end and a square baseline end
+    (the mark spec); the radius collapses when the bar is too small
+    to carry it."""
+    r = min(4.0, w / 2, h) if h > 0 else 0.0
+    if rounded_top:
+        return (
+            f"M{x:.1f},{y + h:.1f} L{x:.1f},{y + r:.1f} "
+            f"Q{x:.1f},{y:.1f} {x + r:.1f},{y:.1f} "
+            f"L{x + w - r:.1f},{y:.1f} "
+            f"Q{x + w:.1f},{y:.1f} {x + w:.1f},{y + r:.1f} "
+            f"L{x + w:.1f},{y + h:.1f} Z"
+        )
+    return (
+        f"M{x:.1f},{y:.1f} L{x + w:.1f},{y:.1f} "
+        f"L{x + w:.1f},{y + h - r:.1f} "
+        f"Q{x + w:.1f},{y + h:.1f} {x + w - r:.1f},{y + h:.1f} "
+        f"L{x + r:.1f},{y + h:.1f} "
+        f"Q{x:.1f},{y + h:.1f} {x:.1f},{y + h - r:.1f} Z"
+    )
+
+
+def wallet_flow_chart(series: dict) -> dict | None:
+    """The flow chart's SVG geometry (pure — the template renders these
+    slots, never math): revenue columns growing up from the zero
+    baseline, expense columns down, the net line through the bucket
+    centers with an end marker and end label. The baseline sits
+    proportionally between the two peaks so neither side clips. None
+    for a degenerate (all-zero) series."""
+    buckets = series["buckets"]
+    max_revenue = max((b["revenue"] for b in buckets), default=0.0)
+    max_expense = max((b["expense"] for b in buckets), default=0.0)
+    total = max_revenue + max_expense
+    if total <= 0:
+        return None
+
+    width, height = 800.0, 180.0
+    left, right, top, bottom = 52.0, 14.0, 14.0, 28.0
+    plot_w = width - left - right
+    plot_h = height - top - bottom
+    baseline_y = top + plot_h * (max_revenue / total)
+
+    def y_pos(value: float) -> float:
+        # Signed: positive above the baseline, negative below.
+        return baseline_y - (value / total) * plot_h
+
+    n = len(buckets)
+    band = plot_w / n
+    bar_w = min(24.0, max(2.0, band - 2.0))  # 2px surface gap between neighbors
+
+    bars = []
+    points = []
+    hits = []
+    for i, bucket in enumerate(buckets):
+        center = left + band * i + band / 2
+        x = center - bar_w / 2
+        if bucket["revenue"] > 0:
+            y = y_pos(bucket["revenue"])
+            bars.append(
+                {"d": _bar_path(x, y, bar_w, baseline_y - y, rounded_top=True),
+                 "kind": "revenue"}
+            )
+        if bucket["expense"] > 0:
+            y = baseline_y
+            bars.append(
+                {"d": _bar_path(x, y, bar_w, y_pos(-bucket["expense"]) - y,
+                                rounded_top=False),
+                 "kind": "expense"}
+            )
+        points.append((center, y_pos(bucket["net"])))
+        hits.append(
+            {
+                "x": left + band * i,
+                "w": band,
+                "label": bucket["key"].strftime(
+                    "%Y-%m-%d" if series["size"] != "month" else "%Y-%m"
+                ),
+                "revenue": _chart_isk(bucket["revenue"]),
+                "expense": _chart_isk(bucket["expense"]),
+                "net": _chart_isk(bucket["net"]),
+            }
+        )
+
+    line_d = " ".join(
+        f"{'M' if i == 0 else 'L'}{x:.1f},{y:.1f}" for i, (x, y) in enumerate(points)
+    )
+    end_x, end_y = points[-1]
+    tick_top = _clean_step(max_revenue)
+    tick_bottom = _clean_step(max_expense)
+    x_tick_indexes = sorted(
+        {0, n - 1, *(range(0, n, max(1, n // 4)))}
+    )
+    return {
+        "width": int(width),
+        "height": int(height),
+        "left": left,
+        "right": width - right,
+        "top": top,
+        "plot_bottom": height - bottom,
+        "baseline_y": baseline_y,
+        "size": series["size"],
+        "bars": bars,
+        "line_d": line_d,
+        "end_x": end_x,
+        "end_y": end_y,
+        # The end label rides above the marker unless the line ends
+        # near the plot's top edge.
+        "end_dy": -8 if end_y > top + 18 else 16,
+        "end_label": _chart_isk(buckets[-1]["net"]),
+        "y_ticks": [
+            {"y": baseline_y, "label": "0"},
+            {"y": y_pos(tick_top), "label": _axis_isk(tick_top)},
+            {"y": y_pos(-tick_bottom), "label": f"-{_axis_isk(tick_bottom)}"},
+        ],
+        "x_ticks": [
+            {
+                "x": left + band * i + band / 2,
+                "label": buckets[i]["key"].strftime(
+                    "%b %d" if series["size"] != "month" else "%b %Y"
+                ),
+            }
+            for i in x_tick_indexes
+        ],
+        "hits": hits,
+    }

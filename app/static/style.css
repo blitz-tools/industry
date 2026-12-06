@@ -264,6 +264,164 @@ a:hover {
   margin-top: 0.75rem;
 }
 
+/* --- The wallets flow chart ---------------------------------------------
+   Mark colors: darker steps of the app's green/pink/gold accents
+   snapped into the dark-mode lightness band (OKLCH L 0.48-0.67) and
+   validated with the dataviz palette checks 2026-12-06 (worst CVD
+   pair ΔE 13.2, all ≥3:1 on the panel surface). The pink is the app
+   token unchanged. Text wears text tokens, never the series colors. */
+
+:root {
+  --chart-revenue: #66a321;
+  --chart-expense: #f92672;
+  --chart-net: #a89433;
+}
+
+.wallet-chart {
+  margin: 0 0 1.75rem;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  margin-bottom: 0.25rem;
+}
+
+.legend-item {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.legend-key {
+  display: inline-block;
+}
+
+.legend-bar {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.legend-line {
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+}
+
+.chart-frame {
+  position: relative;
+}
+
+.chart-frame svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-tick {
+  fill: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-bar.revenue {
+  fill: var(--chart-revenue);
+}
+
+.chart-bar.expense {
+  fill: var(--chart-expense);
+}
+
+.chart-net-line {
+  fill: none;
+  stroke: var(--chart-net);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  /* The end dot's surface ring, drawn here so the line never shows
+     through the dot. */
+  paint-order: stroke;
+}
+
+.chart-net-dot {
+  fill: var(--chart-net);
+  /* The 2px surface ring (the mark spec). */
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.chart-end-label {
+  fill: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-crosshair {
+  stroke: var(--faint);
+  stroke-width: 1;
+  visibility: hidden;
+}
+
+.chart-hit {
+  fill: transparent;
+  cursor: crosshair;
+  outline: none;
+}
+
+.chart-hit:focus-visible {
+  fill: rgba(255, 255, 255, 0.04);
+}
+
+.chart-tooltip {
+  position: absolute;
+  top: 8px;
+  pointer-events: none;
+  min-width: 11rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+.chart-tooltip .tooltip-date {
+  color: var(--muted);
+  margin: 0 0 0.25rem;
+}
+
+.chart-tooltip .tooltip-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  margin: 0;
+}
+
+.chart-tooltip .tooltip-key {
+  display: inline-block;
+  width: 12px;
+  height: 2px;
+  border-radius: 1px;
+  align-self: center;
+}
+
+.chart-tooltip .tooltip-value {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tooltip .tooltip-name {
+  color: var(--muted);
+}
+
 /* --- Character grid ---------------------------------------------------- */
 
 .grid {
