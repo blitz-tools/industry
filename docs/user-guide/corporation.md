@@ -90,9 +90,10 @@ options slice on the same join.
 
 **Tagging** associates the reference-less entries — multibuy
 purchases, material contracts, sales of plan outputs. From the journal
-browser, the **Tag** action on an eligible row opens a one-entry form
-(plan picker, note prefilled from the entry's reason comment); from a
-plan detail's Market panel, the *Realized ledger* block lists recent
+browser, the **Tag** action on an eligible row opens the tag dialog
+(plan picker, note prefilled from the entry's reason comment — an
+overlay, so the page never moves until you submit); from a plan
+detail's Market panel, the *Realized ledger* block lists recent
 unassociated entries with a one-click tag against that plan. Either
 surface un-tags with the ✕ (un-dismiss is the same button), and
 **Dismiss** marks an entry not-for-reconciliation, reversibly. Job

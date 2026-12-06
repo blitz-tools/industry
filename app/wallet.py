@@ -1086,37 +1086,6 @@ async def recent_unassociated_entries(
     ]
 
 
-async def wallet_entry_view(
-    db: AsyncSession, corporation_id: int, *, division: int, entry_id: int
-) -> JournalRow | None:
-    """One entry as the tag form renders it (the browser's ?tag= flow).
-    None when the entry doesn't exist."""
-    entry = await db.get(
-        WalletJournal, (OWNER_CORPORATION, corporation_id, division, entry_id)
-    )
-    if entry is None:
-        return None
-    config = await db.get(
-        WalletDivision, (OWNER_CORPORATION, corporation_id, division)
-    )
-    return JournalRow(
-        entry_id=entry.entry_id,
-        date=entry.date,
-        division=entry.division,
-        division_label=division_label(
-            division, config.name if config else None
-        ),
-        ref_type=entry.ref_type,
-        description=entry.description,
-        reason=entry.reason,
-        amount=entry.amount,
-        balance=entry.balance,
-        context_id=entry.context_id,
-        counterparty_label="",
-        context_label=None,
-    )
-
-
 async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:
     """The tag form's plan picker: every non-abandoned plan (id, name,
     status), newest first — a draft is taggable too (its ledger reads

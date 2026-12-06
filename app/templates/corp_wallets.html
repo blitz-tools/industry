@@ -86,29 +86,6 @@
 </form>
 {% endif %}
 
-{% if tag_entry_row %}
-<div class="tag-form" id="tag-form">
-  <p class="meta-line" style="margin: 0 0 0.5rem;">Tag entry — {{ tag_entry_row.date.strftime('%Y-%m-%d') }} · {{ tag_entry_row.division_label }} · {{ tag_entry_row.ref_type }} · {{ tag_entry_row.description }} · {{ '{:+,.2f}'.format(tag_entry_row.amount) }} ISK</p>
-  <div class="tag-form-row">
-    <form method="post" action="/corp/wallets/tag" class="tag-form-form">
-      <select class="form-select" name="plan_id" aria-label="Plan to associate the entry with" required>
-        <option value="">— pick a plan —</option>
-        {% for plan_id, plan_name, plan_status in plans %}
-        <option value="{{ plan_id }}">{{ plan_name }} ({{ plan_status }})</option>
-        {% endfor %}
-      </select>
-      <input class="form-input" type="text" name="note" value="{{ tag_entry_row.reason or '' }}" placeholder="Note (prefilled from the reason comment)" aria-label="Tag note">
-      <input type="hidden" name="division" value="{{ tag_entry_row.division }}">
-      <input type="hidden" name="entry_id" value="{{ tag_entry_row.entry_id }}">
-      <input type="hidden" name="back" value="{{ back_url }}#journal">
-      <button type="submit">Tag</button>
-      <button type="submit" formaction="/corp/wallets/dismiss">Dismiss</button>
-    </form>
-    <a class="button" href="{{ back_url }}#journal">Cancel</a>
-  </div>
-</div>
-{% endif %}
-
 <div class="assets-toolbar">
   <form class="char-filter" method="get" action="/corp/wallets" data-autosubmit>
     <div class="filter-selects">
@@ -187,9 +164,9 @@
           </button>
         </form>
         {% elif row.taggable %}
-        <a class="icon-button" href="{{ back_url }}{% if '?' in back_url %}&amp;{% else %}?{% endif %}tag={{ row.division }}:{{ row.entry_id }}#tag-form" title="Tag this entry to a plan" aria-label="Tag this entry to a plan">
+        <button type="button" class="icon-button tag-open" data-division="{{ row.division }}" data-entry="{{ row.entry_id }}" data-facts="{{ row.date.strftime('%Y-%m-%d') }} · {{ row.division_label }} · {{ row.ref_type }} · {{ row.description }} · {{ '{:+,.2f}'.format(row.amount) }} ISK" data-reason="{{ row.reason or '' }}" title="Tag this entry to a plan" aria-label="Tag this entry to a plan">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
-        </a>
+        </button>
         {% else %}
         —
         {% endif %}
@@ -203,10 +180,39 @@
 
 {{ render_pager(pager, total, 'entry', 'Journal pages') }}
 {% endif %}
+
+{% if plans %}
+<!-- The tag dialog (the plan departure guard's shape): one overlay,
+     filled from the row button's data — opening never navigates, so
+     the scroll position holds; Tag/Dismiss submit natively and land
+     on the journal anchor. -->
+<dialog id="tag-dialog" aria-labelledby="tag-dialog-title">
+  <h3 id="tag-dialog-title">Tag entry to a plan</h3>
+  <p class="field-hint" id="tag-dialog-facts"></p>
+  <form method="post" action="/corp/wallets/tag" id="tag-dialog-form" class="tag-dialog-form">
+    <select class="form-select" name="plan_id" aria-label="Plan to associate the entry with" required>
+      <option value="">— pick a plan —</option>
+      {% for plan_id, plan_name, plan_status in plans %}
+      <option value="{{ plan_id }}">{{ plan_name }} ({{ plan_status }})</option>
+      {% endfor %}
+    </select>
+    <input class="form-input" type="text" name="note" id="tag-dialog-note" placeholder="Note (prefilled from the reason comment)" aria-label="Tag note">
+    <input type="hidden" name="division" id="tag-dialog-division">
+    <input type="hidden" name="entry_id" id="tag-dialog-entry">
+    <input type="hidden" name="back" value="{{ back_url }}#journal">
+    <div class="form-actions">
+      <button type="button" id="tag-dialog-cancel">Cancel</button>
+      <button type="submit" formaction="/corp/wallets/dismiss">Dismiss</button>
+      <button type="submit" class="primary">Tag</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}
 
 {% block page_scripts %}
 {% if chart %}
 <script src="/static/wallet-chart.js?v={{ static_version }}"></script>
 {% endif %}
+<script src="/static/wallet-tags.js?v={{ static_version }}"></script>
 {% endblock %}

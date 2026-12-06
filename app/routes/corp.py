@@ -72,7 +72,6 @@ from ..wallet import (
     taggable_plans,
     untag_entry,
     wallet_divisions_view,
-    wallet_entry_view,
     wallet_flow_chart,
     wallet_flow_series,
     wallet_journal_page,
@@ -456,9 +455,9 @@ async def corp_wallets_page(
     the journal table filtered by division, direction, and job
     association. Pure DB reads apart from the render-time role gate —
     the journal sync's universe cache names the counterparties, and
-    job-context labels read the live claims. `?tag=division:entry`
-    renders the one-entry tag form (the curated half's browser
-    surface)."""
+    job-context labels read the live claims. The tag dialog (the
+    curated half's browser surface) renders once; the row buttons
+    fill it client-side."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
 
@@ -480,23 +479,9 @@ async def corp_wallets_page(
     if association not in ("job", "unlinked"):
         association = None
 
-    # The one-entry tag form (?tag=division:entry): the entry's facts
-    # with the plan picker and the reason-prefilled note.
-    tag_entry_row = None
-    plans: list[tuple[int, str, str]] = []
-    tag_param = request.query_params.get("tag", "")
-    if ":" in tag_param:
-        tag_division, _, tag_entry_id = tag_param.partition(":")
-        if tag_division.isdigit() and tag_entry_id.isdigit():
-            tag_entry_row = await wallet_entry_view(
-                db,
-                corporation_id or 0,
-                division=int(tag_division),
-                entry_id=int(tag_entry_id),
-            )
-            if tag_entry_row is not None:
-                plans = await taggable_plans(db)
-
+    # The tag dialog's plan picker (rendered once; the row buttons
+    # fill the entry facts client-side).
+    plans = await taggable_plans(db)
     divisions = await wallet_divisions_view(db, corporation_id or 0)
     series = await wallet_flow_series(db, corporation_id or 0, division=division)
     chart = wallet_flow_chart(series) if series else None
@@ -540,7 +525,6 @@ async def corp_wallets_page(
             "direction": direction,
             "association": association,
             "chart": chart,
-            "tag_entry_row": tag_entry_row,
             "plans": plans,
             "back_url": back_url,
             "sync_note": corp_sync_note(sync),

@@ -289,22 +289,28 @@ async def _seed_route_world(client, db, *, reconcile: bool = True):
 
 @respx.mock
 async def test_corp_wallets_tag_flow(client, chain_db):  # noqa: F811
-    """The browser's tag flow: the ?tag= form renders the entry's
-    facts with the plan picker and the reason-prefilled note; tagging
-    writes the review row and the journal shows the plan name; untag
-    removes it. The job-linked fee pair never offers a tag."""
+    """The browser's tag flow: the tag dialog renders once with the
+    plan picker; the eligible row's button carries the entry facts and
+    the reason as data for the client-side fill; tagging writes the
+    review row and the journal shows the plan name; untag removes it.
+    The job-linked fee pair never offers a tag."""
     await _login_director(client)
     _mock_director()
     plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
 
-    response = await client.get(
-        f"/corp/wallets?tag=1:{expense.entry_id}"
-    )
+    page = await client.get("/corp/wallets")
 
-    assert response.status_code == 200
-    assert "Tag entry" in response.text
-    assert plan.name in response.text
-    assert 'value="Multibuy materials"' in response.text
+    assert page.status_code == 200
+    # The dialog (rendered once) with the plan picker.
+    assert 'id="tag-dialog"' in page.text
+    assert "Tag entry to a plan" in page.text
+    assert plan.name in page.text
+    assert "/static/wallet-tags.js" in page.text
+    # The eligible row's button carries the fill data (facts, the
+    # reason comment).
+    assert 'class="icon-button tag-open"' in page.text
+    assert f'data-entry="{expense.entry_id}"' in page.text
+    assert 'data-reason="Multibuy materials"' in page.text
 
     response = await client.post(
         "/corp/wallets/tag",
@@ -406,7 +412,7 @@ async def test_tagging_needs_the_division_opt_in(client, chain_db):  # noqa: F81
     page = await client.get("/corp/wallets")
 
     assert page.status_code == 200
-    assert f"/corp/wallets?tag=1:{expense.entry_id}" not in page.text
+    assert 'class="icon-button tag-open"' not in page.text
 
     detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
     assert "Tag an entry against this plan" not in detail.text

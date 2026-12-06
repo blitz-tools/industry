@@ -424,41 +424,13 @@ a:hover {
 
 /* --- The tagging surfaces (M16 slice 3) --------------------------------- */
 
-/* The one-entry tag form: a compact band above the journal toolbar —
-   the entry's facts on one line, the plan picker (the standard
-   form-select), the prefilled note, and the actions in a single row. */
-.tag-form {
-  margin: 0 0 1.25rem;
-  padding: 0.75rem 1rem;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.tag-form-row {
+/* The tag dialog's form: the plan picker and prefilled note stacked
+   (the shared dialog chrome comes from the confirmation-dialog block
+   below — #tag-dialog joins its selector lists). */
+.tag-dialog-form {
   display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  flex-wrap: wrap;
-}
-
-.tag-form-form {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  flex: 1 1 30rem;
-  flex-wrap: wrap;
-}
-
-.tag-form-form .form-select {
-  width: auto;
-  min-width: 14rem;
-  flex: 0 1 auto;
-}
-
-.tag-form-form .form-input {
-  width: auto;
-  flex: 1 1 12rem;
+  flex-direction: column;
+  gap: 0.6rem;
 }
 
 /* Row-level action forms sit inline with their label text. */
@@ -2388,13 +2360,15 @@ button.primary:hover,
 
 /* Confirmation dialogs (native <dialog>, modal): the structures
    delete confirmation and the planner's unsaved-plan guard share one
-   shape. The multibuy export dialog widens it for the shopping list. */
+   shape. The multibuy export dialog widens it for the shopping list;
+   the wallets tag dialog joins the base shape. */
 #delete-dialog,
 #unsaved-plan-dialog,
 #abandon-dialog,
 #multibuy-dialog,
 #bulk-abandon-dialog,
-#bulk-delete-dialog {
+#bulk-delete-dialog,
+#tag-dialog {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -2413,7 +2387,8 @@ button.primary:hover,
 #abandon-dialog::backdrop,
 #multibuy-dialog::backdrop,
 #bulk-abandon-dialog::backdrop,
-#bulk-delete-dialog::backdrop {
+#bulk-delete-dialog::backdrop,
+#tag-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
 
@@ -2422,7 +2397,8 @@ button.primary:hover,
 #abandon-dialog h3,
 #multibuy-dialog h3,
 #bulk-abandon-dialog h3,
-#bulk-delete-dialog h3 {
+#bulk-delete-dialog h3,
+#tag-dialog h3 {
   margin: 0 0 0.75rem;
   font-size: 1.05rem;
 }
