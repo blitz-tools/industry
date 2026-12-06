@@ -177,8 +177,12 @@ async def test_sync_corp_blueprints_and_jobs(app, db_session):
     # Assets kind reports no-scope (the grant holds no character-assets
     # scope and the corp-assets endpoint is not mocked); blueprints and
     # jobs sync. The unmocked corp-assets endpoint would fail the test if
-    # called — the implicit scope-gate assertion.
-    assert [outcome.status for outcome in outcomes] == ["no-scope", "synced", "synced"]
+    # called — the implicit scope-gate assertion. The wallet kinds share
+    # the grant's missing wallet scope (their endpoints are unmocked
+    # too).
+    assert [outcome.status for outcome in outcomes] == [
+        "no-scope", "synced", "synced", "no-scope", "no-scope",
+    ]
     assert outcomes[1].item_count == 2
     assert outcomes[2].item_count == 2
 
@@ -249,7 +253,7 @@ async def test_sync_blueprints_jobs_missing_scope(app, db_session):
     outcomes = await sync_corporation(db_session, esi, resolver=resolver)
 
     assert [outcome.status for outcome in outcomes] == [
-        "no-scope", "no-scope", "no-scope",
+        "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
     ]
     assert bp_route.call_count == 0
     assert jobs_route.call_count == 0
@@ -286,7 +290,12 @@ async def test_gate_failure_records_all_kinds(app, db_session):
     assert [outcome.status for outcome in outcomes] == ["no-roles"]
     assets_sync = await db_session.get(AssetSync, ("corporation", CORP_ID))
     assert assets_sync.status == "no-roles"
-    for kind in ("corp-blueprints", "corp-jobs"):
+    for kind in (
+        "corp-blueprints",
+        "corp-jobs",
+        "corp-wallets",
+        "corp-wallet-journal",
+    ):
         sync = await db_session.get(DataSync, (kind, "corporation", CORP_ID))
         assert sync.status == "no-roles"
         assert "Director" in sync.detail
