@@ -4185,6 +4185,29 @@ surface the skills with real efficiency impact for that chain, and
 training-path suggestions are sane against the skill queue data
 already synced.
 
+**Validation of record (2026-12-06, both anchors, live roster, dev
+deployment)** — the queue family synced all 8 characters (158 queued
+steps) on its first pass. **Jackdaw (34828, partial, 6 pool skill
+gaps)**: every corp member surfaces the Sleeper Encryption Methods
+gap (0→1 — the recorded no-holder state) beside the invention
+science set; schlepzrage's queued Advanced Small Ship Construction
+reads **training-short** (queued to 4, required 5) — the queue-aware
+state working on live data. **Hel (22852, blocked, 10 pool skill
+gaps)**: Octavia's Capital Ship Construction reads training-short
+(queued to 3, required 4 — the recorded gap-report customer, now
+mid-training); the science-skill wall the Hel chain carries reads
+per character with queue heads sane (Capacitor Systems Operation → 5,
+Cybernetics → 4, Jump Drive Operation → 5). **The efficiency ranking
+answered the milestone's empirical question**: both anchors return
+ZERO time gains — every field-leading gate-holder is already at
+Industry 5 / Advanced Industry 5 / Reactions 5, and the chain math
+carries no skill term on materials, so T1 gains being time-only is
+confirmed by the attempt itself. The live efficiency story for this
+roster is eligibility-dominated (gaps and training-short rows), with
+throughput (more maxed holders) the multi-character optimizer's
+domain, not the serial-time ranking's — the deferred slice's
+justification, recorded.
+
 ## M14 — Fork branch: capsuleer bidding & contract farming
 
 *External distribution: farm chain portions out to friends as paid
