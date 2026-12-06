@@ -106,12 +106,12 @@
         {% endif %}
 
         {% if skill_rows %}
-        <tr class="group-row"><td colspan="4">Skills — {{ skill_rows | length }} required</td></tr>
+        <tr class="group-row"><td colspan="4">Skills — {{ skill_rows | length }} required · ≈ {{ '%.1f' | format(skill_train_total) }} d to close at best holders (base attributes, no implants or boosters)</td></tr>
         {% for row in skill_rows %}
         <tr>
           <td>{{ row.name }}</td>
           <td>{% if row.is_gap %}<span class="badge missing">skill</span>{% else %}<span class="badge owned">held</span>{% endif %}</td>
-          <td class="muted">{{ row.held }} · required: {{ row.required_level }}</td>
+          <td class="muted">{{ row.held }} · required: {{ row.required_level }} · ≈ {{ '%.1f' | format(row.train_days) }} d</td>
           <td style="text-align: right;">
             <a class="chip-button" title="The skill planner: per-character plans that close this gap, this skill focused, at this target's required level."
                href="/training?target={{ match.target_type_id }}&amp;skill={{ row.skill_id }}{{ '&' + pool_qs if pool_qs else '' }}">Train →</a>

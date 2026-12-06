@@ -4231,6 +4231,24 @@ left-justify (a `<button>`'s user-agent `justify-content: center` was
 centering badge-less autocomplete rows) with every catalog match
 returned (cap 200, stated) and the dropdown scrolling.
 
+**Review round 2 (2026-12-06, owner directions, landed)**: the
+character plans render as **tabs** (the plan page's pattern — every
+card in the DOM, non-selected `hidden`; the strip scrolls horizontally
+when the roster outgrows it; the `char` param rides every same-page
+control). The **train order shows on every character card** (not only
+where prerequisites bite), each step carrying a **baseline
+training-time estimate** — SP per ESI's dogma formula (250 × rank ×
+sqrt(32)^(level−1), rank = attribute 275 from the mirror) over 30
+SP/min at base attributes 20/20, no implants/boosters/remap, the
+baseline stated on every surface that renders a time — with a
+**wave-style bar** sizing each step's share of the character's total.
+The **gap report's skill rows** carry the same estimate (the best
+holder's walk to the requirement, from untrained when nobody holds
+it) with the pool total on the group row. The skill planner's header
+dropped its ranked-products back chip — the ranked page has no path
+there (the gap report's Train chips are the entry); the report's own
+back chip carries the origin context (`back=training`).
+
 ## M14 — Fork branch: capsuleer bidding & contract farming
 
 *External distribution: farm chain portions out to friends as paid

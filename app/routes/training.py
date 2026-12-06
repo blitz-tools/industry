@@ -59,6 +59,7 @@ async def training_page(
     skill: int | None = None,
     count: int | None = None,
     model: str = MODEL_FLAT,
+    char: int | None = None,
 ):
     """The skill planner entry. `target` selects the build the plans
     aim at (the catalog search's pick; None renders the bare picker);
@@ -85,6 +86,7 @@ async def training_page(
     chain = None
     assignments = None
     orders = None
+    selected_char = None
     focused_skill = None
     units = None
     count_is_default = True
@@ -146,9 +148,42 @@ async def training_page(
         if chain is not None:
             gains = await efficiency_gains(db, chain, pool_characters)
 
+        # The character tabs: every card renders (the plan page's
+        # pattern — non-selected panels carry `hidden`), the `char`
+        # param selecting. An unknown id (a pool change stranding the
+        # selection) falls back to the first card.
+        view_ids = [view.character_id for view in views]
+        selected_char = (
+            char if char in view_ids else (view_ids[0] if view_ids else None)
+        )
+
+    # The view state every same-page control carries — target, focus,
+    # count, pool, model, tab — so no control resets another's pick.
+    def _state_parts(*, skip: str | None = None) -> list[str]:
+        parts = []
+        if target is not None and skip != "target":
+            parts.append(f"target={target}")
+        if focused_skill is not None and skip != "skill":
+            parts.append(f"skill={focused_skill}")
+        if count is not None and skip != "count":
+            parts.append(f"count={count}")
+        if pool == POOL_ROSTER and skip != "pool":
+            parts.append(f"pool={POOL_ROSTER}")
+        elif pool == POOL_CUSTOM and participants and skip != "pool":
+            parts.append(
+                f"pool={POOL_CUSTOM}&chars="
+                + ",".join(str(i) for i in sorted(participants))
+            )
+        if model != MODEL_FLAT and skip != "model":
+            parts.append(f"model={model}")
+        if selected_char is not None and skip != "char":
+            parts.append(f"char={selected_char}")
+        return parts
+
     # The pool picker's custom chip row (the capability page's shape —
     # each character toggles in and out; links, so the no-script path
-    # works).
+    # works). The rest of the view state rides (the tab included — an
+    # unknown id falls back to the first card).
     selected = set(participants or [])
     selected_ids = sorted(selected)
     chips = []
@@ -160,9 +195,7 @@ async def training_page(
         else:
             toggled = selected_ids + [character.character_id]
         chip_chars = ",".join(str(cid) for cid in sorted(toggled))
-        parts = [f"target={target}"] if target is not None else []
-        if count is not None:
-            parts.append(f"count={count}")
+        parts = _state_parts(skip="pool")
         parts.append(f"pool=custom&chars={chip_chars}")
         chips.append(
             {
@@ -183,24 +216,10 @@ async def training_page(
             )
         ).scalar_one_or_none()
 
-    # The model chips' URLs: the view state minus the model itself
-    # (each chip carries its own), so a model switch keeps the target,
-    # focus, count, and pool exactly as picked.
+    # The model chips drop the model itself (each chip carries its
+    # own); the character tabs drop the char.
     def _model_url(next_model: str) -> str:
-        parts = []
-        if target is not None:
-            parts.append(f"target={target}")
-        if focused_skill is not None:
-            parts.append(f"skill={focused_skill}")
-        if count is not None:
-            parts.append(f"count={count}")
-        if pool == POOL_ROSTER:
-            parts.append(f"pool={POOL_ROSTER}")
-        elif pool == POOL_CUSTOM and participants:
-            parts.append(
-                f"pool={POOL_CUSTOM}&chars="
-                + ",".join(str(i) for i in sorted(participants))
-            )
+        parts = _state_parts(skip="model")
         if next_model != MODEL_FLAT:
             parts.append(f"model={next_model}")
         return "/training?" + "&".join(parts) if parts else "/training"
@@ -209,6 +228,21 @@ async def training_page(
         MODEL_FLAT: _model_url(MODEL_FLAT),
         MODEL_DISTRIBUTED: _model_url(MODEL_DISTRIBUTED),
     }
+
+    tabs = []
+    for view in views or []:
+        parts = _state_parts(skip="char")
+        parts.append(f"char={view.character_id}")
+        tabs.append(
+            {
+                "name": view.name,
+                "selected": view.character_id == selected_char,
+                "href": "/training?" + "&".join(parts),
+                "hidden": view.character_id != selected_char,
+                "view": view,
+                "order": (orders or {}).get(view.character_id, []),
+            }
+        )
 
     return templates.TemplateResponse(
         request,
@@ -231,6 +265,8 @@ async def training_page(
             "model_urls": model_urls,
             "assignments": assignments,
             "orders": orders,
+            "tabs": tabs,
+            "selected_char": selected_char,
             "focused_skill_name": (
                 next(
                     (

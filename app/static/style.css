@@ -270,6 +270,14 @@ a:hover {
   overflow: hidden;
 }
 
+/* The flex display above out-specifies the UA's [hidden] rule (the
+   .nav-group-items and .field lessons, third occurrence): a hidden
+   card — the training page's non-selected character panels — must
+   actually disappear. */
+.card[hidden] {
+  display: none;
+}
+
 .card .portrait {
   width: 100%;
   aspect-ratio: 1;
@@ -2835,6 +2843,15 @@ main.is-loading::after {
   background: var(--hover);
   color: var(--cyan);
   border-bottom-color: var(--cyan);
+}
+
+/* The training page's character tabs: the plan strip's shape, but a
+   roster can outgrow the row — scroll across instead of wrapping
+   (2026-12-06 review direction). */
+.char-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
 }
 
 .phase-tools {

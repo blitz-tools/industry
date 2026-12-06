@@ -44,6 +44,7 @@ from ..capability import (
     type_sell_summary,
 )
 from ..deps import DbDep, is_authenticated
+from ..industry import skill_ranks
 from ..markets import (
     cost_basis_label,
     cost_basis_pairs,
@@ -55,6 +56,7 @@ from ..models import Character, UniverseCorporation
 from ..paging import pager_window
 from ..plans import lp_acquisition
 from ..templates import format_isk_compact, templates
+from ..training import training_seconds
 
 router = APIRouter()
 
@@ -613,6 +615,12 @@ async def capability_report(
         for gap in match.facility_gaps
     ]
 
+    # The skill rows' training-time estimates: the best holder's walk
+    # from their level to the requirement (from untrained when nobody
+    # holds it), at the stated baseline — ranks from the dogma mirror.
+    skill_ranks_view = await skill_ranks(
+        db, [state.skill_id for state in match.skill_states]
+    )
     skill_rows = [
         {
             "skill_id": state.skill_id,
@@ -624,10 +632,17 @@ async def capability_report(
                 if state.best_holder_name
                 else "no holder"
             ),
+            "train_days": training_seconds(
+                skill_ranks_view.get(state.skill_id, 1.0),
+                state.best_holder_level,
+                state.required_level,
+            )
+            / 86400,
             "is_gap": state.is_gap,
         }
         for state in match.skill_states
     ]
+    skill_train_total = sum(row["train_days"] for row in skill_rows)
 
     pool_qs = _pool_qs(pool, participants)
     # The acquire links' param set: the pool state plus an explicit
@@ -675,6 +690,7 @@ async def capability_report(
             "lp_rows": lp_rows,
             "facility_rows": facility_rows,
             "skill_rows": skill_rows,
+            "skill_train_total": skill_train_total,
             "contracts_synced": synced,
             "ladder": ladder,
             "count": ladder.units if ladder is not None else default_count,

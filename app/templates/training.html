@@ -4,7 +4,6 @@
 <div class="page-header">
   <h1>Skill Planner</h1>
   <div class="actions">
-    <a class="chip-button" href="/capability{{ '?' + pool_qs if pool_qs else '' }}">← Ranked products</a>
     {% if match %}
     <a class="chip-button" href="/capability/report/{{ match.target_type_id }}{% if pool_qs %}?{{ pool_qs }}&amp;back=training{% else %}?back=training{% endif %}">Gap report →</a>
     {% endif %}
@@ -40,6 +39,7 @@
       {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
       {% if count is not none %}<input type="hidden" name="count" value="{{ count }}">{% endif %}
       {% if model == 'distributed' %}<input type="hidden" name="model" value="distributed">{% endif %}
+      {% if selected_char is not none %}<input type="hidden" name="char" value="{{ selected_char }}">{% endif %}
       {% if pool_mode == 'custom' and chars_param %}<input type="hidden" name="chars" value="{{ chars_param }}">{% endif %}
       <label class="pool-label" for="pool-select">Pool</label>
       <select class="form-select" id="pool-select" name="pool"
@@ -127,6 +127,7 @@
         <input type="hidden" name="target" value="{{ target }}">
         {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
         {% if model == 'distributed' %}<input type="hidden" name="model" value="distributed">{% endif %}
+        {% if selected_char is not none %}<input type="hidden" name="char" value="{{ selected_char }}">{% endif %}
         {% if pool_mode == 'custom' %}<input type="hidden" name="pool" value="custom"><input type="hidden" name="chars" value="{{ chars_param }}">{% elif pool_mode == 'roster' %}<input type="hidden" name="pool" value="roster">{% endif %}
         <label class="pool-label" for="gains-count">Target count</label>
         <input class="form-select" id="gains-count" type="number" name="count"
@@ -168,9 +169,16 @@
 </section>
 {% endif %}
 
-<!-- One card per pool character -->
-{% for view in views %}
-<section class="card">
+<!-- One tabbed card per pool character (the plan page's tab pattern:
+     every card renders, non-selected panels carry `hidden`; the strip
+     scrolls horizontally when the roster outgrows it). -->
+<nav class="plan-tabs char-tabs" aria-label="Character plans">
+  {% for tab in tabs %}<a class="plan-tab{{ ' selected' if tab.selected }}" href="{{ tab.href }}" data-keep-scroll>{{ tab.name }}</a> {% endfor %}
+</nav>
+
+{% for tab in tabs %}
+{% set view = tab.view %}
+<section class="card"{% if tab.hidden %} hidden{% endif %}>
   <div class="card-body">
     <h2>{{ view.name }}</h2>
     <p class="card-sub">
@@ -215,12 +223,26 @@
     </table>
 
     {% set card_order = orders[view.character_id] if orders is not none else [] %}
-    {% if card_order and card_order | selectattr('unlocks_name') | list %}
+    {% if card_order %}
     <h3 style="margin: 1.25rem 0 0.5rem;">Train order</h3>
-    <p class="card-sub">Prerequisites first — a valid training sequence through the unheld requirements{% if model == 'distributed' %} assigned to this character{% endif %}.</p>
+    <p class="card-sub">Prerequisites first — a valid training sequence through the unheld requirements{% if model == 'distributed' %} assigned to this character{% endif %}. Training times at base attributes (20/20, no implants, boosters, or remap): ≈ {{ '%.1f' | format(card_order | sum(attribute='train_seconds') / 86400) }} d total.</p>
+
+    {% set order_total = card_order | sum(attribute='train_seconds') %}
+    {% if order_total > 0 %}
+    <div class="wave-bar" style="margin-bottom: 0.75rem;">
+      <div class="wave-track" role="img"
+           aria-label="Relative training time per step, in train order">
+        {% for step in card_order %}{% if step.train_seconds > 0 %}
+        <div class="wave-seg current" style="flex-grow: {{ step.train_seconds }};"
+             title="{{ step.name }} {{ step.held_level }} → {{ step.to_level }} · {{ '%.1f' | format(step.train_seconds / 86400) }} d{% if step.unlocks_name %} — prerequisite for {{ step.unlocks_name }}{% endif %}"></div>
+        {% endif %}{% endfor %}
+      </div>
+    </div>
+    {% endif %}
+
     <ol style="margin: 0.5rem 0 0; padding-left: 1.5rem;">
       {% for step in card_order %}
-      <li>{{ step.name }} <span class="muted">{{ step.held_level }} → {{ step.to_level }}</span>{% if step.unlocks_name %} <span class="muted">— prerequisite for {{ step.unlocks_name }}</span>{% endif %}</li>
+      <li>{{ step.name }} <span class="muted">{{ step.held_level }} → {{ step.to_level }} · ≈ {{ '%.1f' | format(step.train_seconds / 86400) }} d</span>{% if step.unlocks_name %} <span class="muted">— prerequisite for {{ step.unlocks_name }}</span>{% endif %}</li>
       {% endfor %}
     </ol>
     {% endif %}

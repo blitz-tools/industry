@@ -283,3 +283,12 @@ Each card also carries a **Train order** where prerequisites matter:
 the unheld requirement tree from the SDE's dogma data, ordered
 prerequisite-first — a valid training sequence, each step naming what
 it unlocks.
+
+Each character plan renders as a **tab** (the plan page's pattern —
+the roster can outgrow the row, and the strip scrolls across). The
+**Train order** on every card carries a baseline training-time
+estimate per step and a wave-style bar sizing each step's share of
+the total — at base attributes (20/20), stated on the surface: no
+implants, boosters, or remap. The gap report's skill rows carry the
+same estimate (the best holder's walk to the requirement) with the
+pool total on the group row.

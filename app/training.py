@@ -27,6 +27,7 @@ from .industry import (
     activity_skills,
     skill_prerequisites,
     skill_queue_steps,
+    skill_ranks,
     type_names,
 )
 from .models import Character, DataSync
@@ -472,14 +473,42 @@ def distribute_skills(views: list[CharacterTraining]) -> dict[int, SkillAssignme
 
 # --- The prerequisite train order (2026-12-06 review round) ----------------------
 
+# The training-time estimate's stated baseline: base attributes
+# 20/20 (no remap), no implants or boosters — SP rate = primary +
+# secondary/2 = 30 SP/min. Every surface rendering a training time
+# states the baseline beside it; per-character attributes are future
+# precision (the /characters/{id}/attributes/ endpoint reads under the
+# already-registered skills scope).
+BASE_SP_PER_MINUTE = 30.0
+
+# SP to reach a level for a rank-1 skill (from untrained):
+# 250 × sqrt(32)^(level−1) — ESI's dogma formula text for
+# skillTimeConstant: 250, 1414, 8000, 45255, 256000 across the five
+# levels.
+
+
+def training_seconds(
+    rank: float, from_level: int, to_level: int
+) -> float:
+    """Seconds to train one skill from a level to a higher one at the
+    stated baseline: the SP delta over 30 SP/min. from_level 0 reads
+    as untrained (level 1's 250 is the floor)."""
+    if to_level <= from_level:
+        return 0.0
+    to_sp = 250 * rank * 32 ** ((to_level - 1) / 2)
+    from_sp = (
+        250 * rank * 32 ** ((from_level - 1) / 2) if from_level >= 1 else 0.0
+    )
+    return (to_sp - from_sp) / BASE_SP_PER_MINUTE * 60
+
 
 @dataclass(frozen=True)
 class TrainStep:
     """One step of a character's ordered training path: the skill, the
-    level to reach, and what it unlocks — another step's skill for a
-    prerequisite, None for a chain requirement itself. The order is
-    prerequisite-first (a valid training sequence), name-broken for
-    determinism."""
+    level to reach, what it unlocks (another step's skill for a
+    prerequisite, None for a chain requirement itself), and the
+    baseline training-time estimate. The order is prerequisite-first
+    (a valid training sequence), name-broken for determinism."""
 
     skill_id: int
     name: str
@@ -487,6 +516,7 @@ class TrainStep:
     to_level: int
     unlocks_id: int | None
     unlocks_name: str | None
+    train_seconds: float
 
 
 async def train_orders(
@@ -524,6 +554,9 @@ async def train_orders(
             }
             - set(graph)
         )
+    # Ranks for every skill the orders could name (targets and
+    # prerequisites alike) — the training-time estimates' input.
+    ranks = await skill_ranks(db, sorted(graph))
 
     orders: dict[int, list[TrainStep]] = {}
     for view in views:
@@ -608,6 +641,9 @@ async def train_orders(
                 ),
                 unlocks_name=(
                     names.get(min(requirers[sid])) if requirers.get(sid) else None
+                ),
+                train_seconds=training_seconds(
+                    ranks.get(sid, 1.0), held.get(sid, 0), steps_map[sid]
                 ),
             )
             for sid in ordered
