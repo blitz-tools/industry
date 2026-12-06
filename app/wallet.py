@@ -17,12 +17,19 @@ following their jobs automatically. Association is opt-in per division
 (the reconcile flag) with the baseline cutoff dismissing history —
 owner direction 2026-12-06.
 
+The curated half (slice 3): reference-less expenses and revenues
+(multibuy purchases, material contracts, sales of plan outputs)
+associate through explicit per-entry tags — one review row per entry
+(`tagged` to a plan, or `dismissed`), reversible by deleting it. The
+realized ledger composes both halves per plan.
+
 The flow chart (slice 2c): revenue/expense/net bucketed over time
 (adaptive granularity) with the SVG geometry computed here — the
 template renders exactly these slots, never math.
 
 Page renders never touch ESI."""
 
+import json
 import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -34,11 +41,13 @@ from .esi.assets import OWNER_CORPORATION
 from .models import (
     BuildPlan,
     BuildPlanJob,
+    BuildPlanNode,
     Character,
     IndustryJob,
     UniverseCorporation,
     WalletBalance,
     WalletDivision,
+    WalletEntryTag,
     WalletJournal,
 )
 
@@ -733,3 +742,276 @@ def wallet_flow_chart(series: dict) -> dict | None:
         ],
         "hits": hits,
     }
+
+
+# --- The curated tags and the realized ledger (slice 3) ------------------------
+
+
+async def _entry_tag(
+    db: AsyncSession, corporation_id: int, division: int, entry_id: int
+) -> WalletEntryTag | None:
+    """The review row for one entry (the entry key, not the surrogate
+    id — the unique constraint is the lookup)."""
+    return (
+        await db.execute(
+            select(WalletEntryTag).where(
+                WalletEntryTag.owner_type == OWNER_CORPORATION,
+                WalletEntryTag.owner_id == corporation_id,
+                WalletEntryTag.division == division,
+                WalletEntryTag.entry_id == entry_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def tag_entry(
+    db: AsyncSession,
+    corporation_id: int,
+    *,
+    division: int,
+    entry_id: int,
+    plan_id: int,
+    node_id: int | None = None,
+    note: str | None = None,
+) -> WalletEntryTag | None:
+    """Associate a journal entry to a plan (the curated half): writes
+    the review row with `kind` taken from the entry's amount sign.
+    None when the entry doesn't exist (the route's validation).
+    Re-tagging the same entry moves it — one entry, one plan."""
+    entry = await db.get(
+        WalletJournal,
+        (OWNER_CORPORATION, corporation_id, division, entry_id),
+    )
+    if entry is None:
+        return None
+    tag = await _entry_tag(db, corporation_id, division, entry_id)
+    if tag is None:
+        tag = WalletEntryTag(
+            owner_type=OWNER_CORPORATION,
+            owner_id=corporation_id,
+            division=division,
+            entry_id=entry_id,
+        )
+        db.add(tag)
+    tag.state = "tagged"
+    tag.plan_id = plan_id
+    tag.node_id = node_id
+    tag.kind = "revenue" if entry.amount >= 0 else "expense"
+    tag.note = note
+    await db.flush()
+    return tag
+
+
+async def untag_entry(
+    db: AsyncSession, corporation_id: int, *, division: int, entry_id: int
+) -> bool:
+    """Remove an entry's review row — the reversible half of both
+    tagging and dismissing (un-tag and un-dismiss are the same
+    delete). True when a row was removed."""
+    tag = await _entry_tag(db, corporation_id, division, entry_id)
+    if tag is None:
+        return False
+    await db.delete(tag)
+    await db.flush()
+    return True
+
+
+async def dismiss_entry(
+    db: AsyncSession,
+    corporation_id: int,
+    *,
+    division: int,
+    entry_id: int,
+    note: str | None = None,
+) -> bool:
+    """Mark an entry not-for-reconciliation: the review row with
+    state="dismissed" and no plan. True when the entry exists."""
+    entry = await db.get(
+        WalletJournal,
+        (OWNER_CORPORATION, corporation_id, division, entry_id),
+    )
+    if entry is None:
+        return False
+    tag = await _entry_tag(db, corporation_id, division, entry_id)
+    if tag is None:
+        tag = WalletEntryTag(
+            owner_type=OWNER_CORPORATION,
+            owner_id=corporation_id,
+            division=division,
+            entry_id=entry_id,
+        )
+        db.add(tag)
+    tag.state = "dismissed"
+    tag.plan_id = None
+    tag.node_id = None
+    tag.kind = None
+    tag.note = note
+    await db.flush()
+    return True
+
+
+@dataclass(frozen=True)
+class TaggedEntryRow:
+    """One tagged entry as the realized ledger renders it: the entry's
+    facts plus the tag's attribution."""
+
+    entry_id: int
+    division: int
+    date: datetime
+    description: str
+    reason: str | None
+    amount: float
+    note: str | None
+    node_id: int | None
+
+
+async def _tagged_entries(
+    db: AsyncSession, plan_id: int, *, kind: str
+) -> list[TaggedEntryRow]:
+    rows = (
+        await db.execute(
+            select(
+                WalletEntryTag.entry_id,
+                WalletEntryTag.division,
+                WalletEntryTag.note,
+                WalletEntryTag.node_id,
+                WalletJournal.date,
+                WalletJournal.description,
+                WalletJournal.reason,
+                WalletJournal.amount,
+            )
+            .join(
+                WalletJournal,
+                (WalletJournal.owner_type == WalletEntryTag.owner_type)
+                & (WalletJournal.owner_id == WalletEntryTag.owner_id)
+                & (WalletJournal.division == WalletEntryTag.division)
+                & (WalletJournal.entry_id == WalletEntryTag.entry_id),
+            )
+            .where(
+                WalletEntryTag.plan_id == plan_id,
+                WalletEntryTag.state == "tagged",
+                WalletEntryTag.kind == kind,
+            )
+            .order_by(WalletJournal.date.desc(), WalletEntryTag.entry_id)
+        )
+    ).all()
+    return [
+        TaggedEntryRow(
+            entry_id=row.entry_id,
+            division=row.division,
+            date=row.date,
+            description=row.description,
+            reason=row.reason,
+            amount=row.amount,
+            note=row.note,
+            node_id=row.node_id,
+        )
+        for row in rows
+    ]
+
+
+async def realized_ledger(
+    db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode]
+) -> dict:
+    """The plan's realized P&L — the Market panel's realized ledger:
+    the automatic install actuals plus the curated tags, composed per
+    plan. `install_estimated` sums the nodes' pinned install math (the
+    estimate the actuals validate); `net_realized` counts what has
+    landed — revenue − install actual − tagged expenses. The estimated
+    sell value stays the estimate until revenue is tagged; absence of
+    data and absence of money render the same (zeroed, never None)."""
+    actuals = await plan_install_actuals(db, plan)
+    install_estimated = 0.0
+    for node in nodes:
+        try:
+            total = json.loads(node.install_json).get("total")
+        except (TypeError, ValueError):
+            total = None
+        if total is not None:
+            install_estimated += total
+    expenses = await _tagged_entries(db, plan.id, kind="expense")
+    revenue = await _tagged_entries(db, plan.id, kind="revenue")
+    tagged_expense_total = -sum(row.amount for row in expenses)
+    tagged_revenue_total = sum(row.amount for row in revenue)
+    return {
+        "install_actual": actuals["actual_total"],
+        "install_estimated": install_estimated,
+        "fee_jobs": actuals["fee_jobs"],
+        "claimed_jobs": actuals["claimed_jobs"],
+        "expenses": expenses,
+        "revenue": revenue,
+        "tagged_expense_total": tagged_expense_total,
+        "tagged_revenue_total": tagged_revenue_total,
+        "net_realized": (
+            tagged_revenue_total
+            - actuals["actual_total"]
+            - tagged_expense_total
+        ),
+    }
+
+
+async def recent_unassociated_entries(
+    db: AsyncSession,
+    corporation_id: int,
+    *,
+    limit: int = 10,
+) -> list[JournalRow]:
+    """The tagging offers: recent entries with no review row, from
+    reconcile-enabled divisions past their baseline, whose context_id
+    joins no synced industry job (job fees associate automatically —
+    tagging one would double-count). Newest first, bounded."""
+    job_linked = select(IndustryJob.job_id)
+    rows = (
+        (
+            await db.execute(
+                select(WalletJournal)
+                .join(
+                    WalletDivision,
+                    (WalletDivision.owner_type == WalletJournal.owner_type)
+                    & (WalletDivision.owner_id == WalletJournal.owner_id)
+                    & (WalletDivision.division == WalletJournal.division),
+                )
+                .outerjoin(
+                    WalletEntryTag,
+                    (WalletEntryTag.owner_type == WalletJournal.owner_type)
+                    & (WalletEntryTag.owner_id == WalletJournal.owner_id)
+                    & (WalletEntryTag.division == WalletJournal.division)
+                    & (WalletEntryTag.entry_id == WalletJournal.entry_id),
+                )
+                .where(
+                    WalletJournal.owner_type == OWNER_CORPORATION,
+                    WalletJournal.owner_id == corporation_id,
+                    WalletDivision.reconcile.is_(True),
+                    (WalletDivision.baseline_at.is_(None))
+                    | (WalletJournal.date > WalletDivision.baseline_at),
+                    WalletEntryTag.id.is_(None),
+                    # NULL context (most entries) never matches an IN;
+                    # the explicit is_(None) keeps them in the offer
+                    # set — they are exactly the taggable ones.
+                    WalletJournal.context_id.is_(None)
+                    | ~WalletJournal.context_id.in_(job_linked),
+                )
+                .order_by(WalletJournal.date.desc(), WalletJournal.entry_id.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        JournalRow(
+            entry_id=row.entry_id,
+            date=row.date,
+            division=row.division,
+            division_label=division_label(row.division, None),
+            ref_type=row.ref_type,
+            description=row.description,
+            reason=row.reason,
+            amount=row.amount,
+            balance=row.balance,
+            context_id=row.context_id,
+            counterparty_label="",
+            context_label=None,
+        )
+        for row in rows
+    ]

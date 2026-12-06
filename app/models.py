@@ -1269,3 +1269,46 @@ class WalletDivision(Base, TimestampMixin):
     baseline_at: Mapped[datetime | None] = mapped_column(
         DateTime(), nullable=True
     )
+
+
+class WalletEntryTag(Base, TimestampMixin):
+    """One journal entry's review state (M16 slice 3): `tagged`
+    associates it to a plan — optionally a node within it — as an
+    expense or revenue of the realized ledger; `dismissed` marks it
+    not-for-reconciliation. One row max per entry (the unique
+    constraint is the one-entry-one-plan rule, v1); both states are
+    reversible by deleting the row. Keyed on the entry's identity,
+    never on build_plan_jobs rows (wholesale-rewritten every refresh).
+    `kind` is written from the amount's sign at save; `note` carries
+    the player's reason comment where the tag form prefilled one."""
+
+    __tablename__ = "wallet_entry_tags"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_type",
+            "owner_id",
+            "division",
+            "entry_id",
+            name="uq_wallet_entry_tag",
+        ),
+        Index("ix_wallet_entry_tags_plan", "plan_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    division: Mapped[int] = mapped_column(nullable=False)
+    entry_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # "tagged" | "dismissed"
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    # Required when tagged; NULL when dismissed.
+    plan_id: Mapped[int | None] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=True
+    )
+    # Optional node-level attribution within the tagged plan.
+    node_id: Mapped[int | None] = mapped_column(
+        ForeignKey("build_plan_nodes.id", ondelete="CASCADE"), nullable=True
+    )
+    # "expense" | "revenue", from the amount's sign at save.
+    kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
