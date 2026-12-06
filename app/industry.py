@@ -6,7 +6,7 @@ slot ceilings.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from urllib.parse import urlencode
 
@@ -450,6 +450,35 @@ def blueprint_filter_types(
             continue
         matching.add(type_id)
     return matching
+
+
+async def normalize_blueprint_filters(
+    db: AsyncSession, filters: BlueprintFilters
+) -> BlueprintFilters:
+    """Coherent filter state (the 2026-12-06 review catch): a sub-type
+    survives only under its own type IN THE MARKET TREE (one indexed
+    lookup — validity is a property of the tree, not of what the owner
+    happens to hold). The form's dependent select only disables on the
+    NEXT render, so clearing or swapping the type can submit a stale
+    group — and a hand-built or stale URL can carry one from another
+    family, or with no type at all. The group drops silently (the
+    server stays authoritative over link construction); the JS cascade
+    reset in app.js keeps well-formed submits clean so this is the
+    backstop."""
+    if filters.group is None:
+        return filters
+    parent = (
+        await db.execute(
+            text(
+                "SELECT parentGroupID FROM sde_invMarketGroups"
+                " WHERE marketGroupID = :group"
+            ),
+            {"group": filters.group},
+        )
+    ).scalar_one_or_none()
+    if parent is None or parent != filters.category:
+        return replace(filters, group=None)
+    return filters
 
 
 def blueprint_facet_options(

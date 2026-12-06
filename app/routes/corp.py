@@ -57,6 +57,7 @@ from ..industry import (
     blueprint_sort_links,
     corporation_blueprints,
     corporation_jobs,
+    normalize_blueprint_filters,
     parse_blueprint_params,
 )
 from ..models import Character, DataSync
@@ -327,6 +328,8 @@ async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: i
 
     filters, sort, sort_desc = parse_blueprint_params(request.query_params)
     facets = await blueprint_facets(db, OWNER_CORPORATION, [corporation_id or 0])
+    categories, subtypes = blueprint_facet_options(facets)
+    filters = await normalize_blueprint_filters(db, filters)
     rows, total, used_page = await corporation_blueprints(
         db,
         corporation_id or 0,
@@ -337,7 +340,6 @@ async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: i
         sort=sort,
         desc=sort_desc,
     )
-    categories, subtypes = blueprint_facet_options(facets)
     page_size = request.app.state.settings.assets_page_size
     pages = max(1, -(-total // page_size))
     sync = await _data_sync(db, KIND_CORP_BLUEPRINTS, corporation_id)

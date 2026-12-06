@@ -34,6 +34,7 @@ from ..industry import (
     character_skills,
     character_sync_notes,
     jobs_page,
+    normalize_blueprint_filters,
     parse_blueprint_params,
     skill_summaries,
 )
@@ -96,6 +97,8 @@ async def character_blueprints_page(
     owner_ids = [selected.character_id] if selected else None
     filters, sort, sort_desc = parse_blueprint_params(request.query_params)
     facets = await blueprint_facets(db, OWNER_CHARACTER, owner_ids)
+    categories, subtypes = blueprint_facet_options(facets)
+    filters = await normalize_blueprint_filters(db, filters)
     rows, total, used_page = await blueprints_page(
         db,
         owner_type=OWNER_CHARACTER,
@@ -107,7 +110,6 @@ async def character_blueprints_page(
         sort=sort,
         desc=sort_desc,
     )
-    categories, subtypes = blueprint_facet_options(facets)
     page_size = request.app.state.settings.assets_page_size
     notes, last = await character_sync_notes(
         db, KIND_CHAR_BLUEPRINTS, characters, owner_ids
