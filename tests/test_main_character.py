@@ -310,7 +310,7 @@ async def test_corp_overview_insufficient_roles(client, db_session):
 @respx.mock
 async def test_corp_subpages_gated(client, db_session):
     """Sub-pages redirect to the overview until the role gate passes,
-    then render their (still stub) content."""
+    then render their real content."""
     await _login(client, scopes=ROLES_GRANT)
     await _set_main(client, ALPHA)
 
@@ -332,14 +332,14 @@ async def test_corp_subpages_gated(client, db_session):
     assert response.status_code == 200
     assert "Corporation Assets" in response.text
 
-    # The remaining sub-pages: jobs is real now, wallets is still a stub.
+    # The remaining sub-pages: jobs and wallets are real now.
     response = await client.get("/corp/jobs")
     assert response.status_code == 200
     assert "Corporation Jobs" in response.text
 
     response = await client.get("/corp/wallets")
     assert response.status_code == 200
-    assert "Not built yet" in response.text
+    assert "Corporation Wallets" in response.text
 
     # Unknown corp page stays a 404 either way.
     response = await client.get("/corp/nonsense")

@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% from "_pagination.html" import pager as render_pager %}
+{% block title %}soliton — corporation wallets{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Corporation Wallets</h1>
+  <form method="post" action="/corp/sync" class="sync-form">
+    <input type="hidden" name="back" value="/corp/wallets">
+    <button type="submit">Sync now</button>
+    <span class="last-sync">{{ last_sync_text }}</span>
+  </form>
+</div>
+
+{% if sync_note %}
+<div class="notify">
+  <p class="{{ sync_note[0] }}">{{ sync_note[1] }}</p>
+</div>
+{% endif %}
+
+{% if divisions %}
+<div class="stats">
+  {% for card in divisions %}
+  <div class="stat">
+    <p class="stat-value isk" title="{{ format_isk(card.balance) }}">{{ format_isk_compact(card.balance) }}</p>
+    <p class="stat-label">{{ card.label }}</p>
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="assets-toolbar">
+  <form class="char-filter" method="get" action="/corp/wallets" data-autosubmit>
+    <div class="filter-selects">
+      <select name="division" aria-label="Filter by division">
+        <option value="">All divisions</option>
+        {% for card in divisions %}
+        <option value="{{ card.division }}"{% if card.division == division %} selected{% endif %}>{{ card.label }}</option>
+        {% endfor %}
+      </select>
+      <select name="dir" aria-label="Filter by direction">
+        <option value="">All directions</option>
+        <option value="expense"{% if direction == 'expense' %} selected{% endif%}>Expenses</option>
+        <option value="revenue"{% if direction == 'revenue' %} selected{% endif%}>Revenue</option>
+      </select>
+    </div>
+    <noscript><button type="submit" class="button">Apply</button></noscript>
+  </form>
+</div>
+
+{% if not rows %}
+  {% if last_sync_text == 'Data not synced yet' %}
+  <p class="stat-note">No journal synced yet — use Sync now or wait for the background sync.</p>
+  {% else %}
+  <p class="stat-note">No journal entries{{ ' at this filter' if division or direction else '' }}.</p>
+  {% endif %}
+{% else %}
+<table class="asset-table corp-data-table">
+  <thead>
+    <tr>
+      <th>Date</th>
+      <th>Division</th>
+      <th>Ref type</th>
+      <th>Description</th>
+      <th>Counterparty</th>
+      <th>Reason</th>
+      <th class="num">Amount</th>
+      <th class="num">Balance</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>{{ row.date.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ row.division_label }}</td>
+      <td>{{ row.ref_type }}</td>
+      <td class="type-name">{{ row.description }}</td>
+      <td>{{ row.counterparty_label }}</td>
+      <td>{{ row.reason or '—' }}</td>
+      <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
+      <td class="num">{{ '{:,.2f}'.format(row.balance) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{{ render_pager(pager, total, 'entry', 'Journal pages') }}
+{% endif %}
+{% endblock %}

@@ -1,5 +1,6 @@
 """Corporation section: the overview page, the corporation asset browser,
-and the (still stub) sub-pages.
+and the data sub-pages (blueprints, jobs, wallets — plus stub slots for
+future ones).
 
 The section targets exactly one corporation — the main character's (see
 `Character.is_main`). The overview resolves that corporation and runs the
@@ -43,6 +44,7 @@ from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import (
     KIND_CORP_BLUEPRINTS,
     KIND_CORP_JOBS,
+    KIND_CORP_WALLET_JOURNAL,
     OWNER_CORPORATION,
     sync_corporation,
 )
@@ -63,18 +65,19 @@ from ..industry import (
 from ..models import Character, DataSync
 from ..paging import pager_entries, pager_window
 from ..templates import templates
+from ..wallet import wallet_divisions_view, wallet_journal_page
 from . import trusted_target
 
 router = APIRouter()
 
-CORP_PAGES = {
-    "wallets": "Wallets",
-}
+CORP_PAGES: dict[str, str] = {}
 
 CORP_ASSETS_FRAGMENT_BASE = "/corp/assets/structure"
 
 # Pages the shared sync button may return to.
-SYNC_BACK_TARGETS = frozenset({"/corp/assets", "/corp/blueprints", "/corp/jobs"})
+SYNC_BACK_TARGETS = frozenset(
+    {"/corp/assets", "/corp/blueprints", "/corp/jobs", "/corp/wallets"}
+)
 
 
 async def _load_main(db) -> Character | None:
@@ -414,6 +417,73 @@ async def corp_jobs_page(
                 "/corp/jobs",
                 [("all", "1")] if all else [],
             ),
+            "sync_note": corp_sync_note(sync),
+            "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
+        },
+    )
+
+
+@router.get("/corp/wallets")
+async def corp_wallets_page(
+    request: Request, db: DbDep, esi: EsiDep, page: int = 1
+):
+    """The corporation's wallets (M16): per-division balance cards and
+    the journal table, filtered by division and direction. Pure DB
+    reads apart from the render-time role gate — the journal sync's
+    universe cache names the counterparties. Association and tagging
+    ride the later slices; this is the read-only browser."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=302)
+    corporation_id = await _resolve_corporation_id(db, esi, main)
+
+    division_param = request.query_params.get("division")
+    division = (
+        int(division_param)
+        if division_param and division_param.isdigit()
+        else None
+    )
+    direction = request.query_params.get("dir")
+    if direction not in ("expense", "revenue"):
+        direction = None
+
+    divisions = await wallet_divisions_view(db, corporation_id or 0)
+    page_size = request.app.state.settings.assets_page_size
+    rows, total, used_page = await wallet_journal_page(
+        db,
+        corporation_id or 0,
+        division=division,
+        direction=direction,
+        page=page,
+        page_size=page_size,
+    )
+    pages = max(1, -(-total // page_size))
+    filter_pairs = [
+        pair
+        for pair in (
+            ("division", str(division) if division is not None else None),
+            ("dir", direction),
+        )
+        if pair[1]
+    ]
+    sync = await _data_sync(db, KIND_CORP_WALLET_JOURNAL, corporation_id)
+    return templates.TemplateResponse(
+        request,
+        "corp_wallets.html",
+        {
+            "authenticated": True,
+            "active": "corp-wallets",
+            "divisions": divisions,
+            "rows": rows,
+            "total": total,
+            "page": used_page,
+            "pages": pages,
+            "pager": pager_entries(used_page, pages, "/corp/wallets", filter_pairs),
+            "division": division,
+            "direction": direction,
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
         },
