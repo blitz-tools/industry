@@ -258,3 +258,13 @@ never "empty".
 > **Figure — training.plan** *(pending the screenshot pass)*: a
 > character card with the queue head line and the four-way state
 > column highlighted.
+
+The **Efficiency gains** card ranks every training step's worth beyond
+eligibility: days cut from the chain's serial time at the visited
+count, for the character whose bumped level would head the field on
+the nodes they gate. A step saves time only where its character holds
+the node's skill gate — closing a gap first (the card above) is what
+makes the gain reachable. The ranking is time-side by construction:
+the chain math carries no skill term on material quantities today, so
+that is what the attempt itself answers. Each character card repeats
+their own gains beneath the requirement table.

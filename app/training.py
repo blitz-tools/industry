@@ -22,8 +22,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .capability import CapabilityMatch
 from .db import utc_now
 from .esi.assets import KIND_CHAR_SKILL_QUEUE, OWNER_CHARACTER
-from .industry import active_skill_levels, skill_queue_steps, type_names
+from .industry import (
+    active_skill_levels,
+    activity_skills,
+    skill_queue_steps,
+    type_names,
+)
 from .models import Character, DataSync
+from .planner import (
+    ACTIVITY_SKILL_MAPPING,
+    SDE_ACTIVITY_KEYS,
+    ChainPlan,
+    skill_time_multiplier,
+)
 
 # The row states, in render order (the actionable set first). Static
 # scaffolding vocabulary — the surface renders these, never composes
@@ -248,3 +259,131 @@ async def character_training(
             )
         )
     return views
+
+
+# --- The efficiency half (slice 2) ----------------------------------------------
+
+
+@dataclass(frozen=True)
+class GainRow:
+    """One (character, skill) training step's measured worth: the days
+    it cuts from the chain's serial total at the visited count. The
+    skill→efficiency mapping resolves empirically here — whatever the
+    chain math models shows up in the ranking by construction. Today
+    that is time-only (material quantities carry no skill term), the
+    answer the attempt itself gives; a future material path lands in
+    this same read without a redesign."""
+
+    skill_id: int
+    skill_name: str
+    character_id: int
+    character_name: str
+    from_level: int
+    to_level: int
+    days_saved: float
+    node_count: int
+    activity_key: str
+
+
+async def efficiency_gains(
+    db: AsyncSession,
+    plan: ChainPlan,
+    characters: list[Character],
+) -> list[GainRow]:
+    """Rank the pool's training steps by impact on the target's
+    overall efficiency: for every chain node, the time rides the best
+    multiplier among the node's gate-holding participants (chain_plan's
+    own rule), so one character's +1 level saves time exactly where
+    they hold the gate AND their bumped multiplier would head the
+    field — new_best = min(current best, bumped). The delta is
+    analytic (total_seconds × the multiplier ratio), an approximation
+    of a full recompute at second-level rounding; at day precision it
+    reads the same. Non-holders gain nothing until they close their
+    gaps — that is the eligibility half, and the reason the two halves
+    render beside each other."""
+    ids = [character.character_id for character in characters]
+    nodes = [
+        node
+        for node in plan.chain.buildable_nodes
+        if node.calc is not None
+        and node.calc.total_seconds > 0
+        and node.activity_id
+        and node.blueprint_type_id
+    ]
+    if not nodes or not ids:
+        return []
+    required_by = await activity_skills(
+        db, sorted({node.blueprint_type_id for node in nodes})
+    )
+    levels = await active_skill_levels(db, ids)
+    names = await type_names(
+        db, sorted({sid for mapped in ACTIVITY_SKILL_MAPPING.values() for sid in mapped})
+    )
+
+    saved: dict[tuple[int, int], float] = {}
+    node_counts: dict[tuple[int, int], int] = {}
+    for node in nodes:
+        activity_key = SDE_ACTIVITY_KEYS.get(node.activity_id, "manufacturing")
+        mapped = ACTIVITY_SKILL_MAPPING.get(activity_key)
+        if not mapped:
+            continue
+        required = required_by.get(
+            (node.blueprint_type_id, node.activity_id), []
+        )
+        holders = [
+            cid
+            for cid in ids
+            if all(
+                levels.get(cid, {}).get(skill.skill_id, 0) >= skill.level
+                for skill in required
+            )
+        ]
+        if not holders:
+            continue
+        multipliers = {
+            cid: skill_time_multiplier(activity_key, levels.get(cid, {}))
+            for cid in holders
+        }
+        best = min(multipliers.values())
+        if best <= 0:
+            continue
+        for cid in holders:
+            for skill_id, per_level in mapped.items():
+                level = levels.get(cid, {}).get(skill_id, 0)
+                if level >= 5:
+                    continue
+                bumped = multipliers[cid] * (
+                    (1 - per_level * (level + 1)) / (1 - per_level * level)
+                )
+                new_best = min(best, bumped)
+                if new_best >= best:
+                    continue  # someone else already builds this node faster
+                key = (cid, skill_id)
+                saved[key] = (
+                    saved.get(key, 0.0)
+                    + node.calc.total_seconds * (1 - new_best / best)
+                )
+                node_counts[key] = node_counts.get(key, 0) + 1
+
+    by_id = {character.character_id: character.name for character in characters}
+    rows = [
+        GainRow(
+            skill_id=skill_id,
+            skill_name=names.get(skill_id, f"#{skill_id}"),
+            character_id=cid,
+            character_name=by_id.get(cid, f"Character #{cid}"),
+            from_level=levels.get(cid, {}).get(skill_id, 0),
+            to_level=levels.get(cid, {}).get(skill_id, 0) + 1,
+            days_saved=seconds / 86400,
+            node_count=node_counts[(cid, skill_id)],
+            activity_key=next(
+                key
+                for key, mapped in ACTIVITY_SKILL_MAPPING.items()
+                if skill_id in mapped
+            ),
+        )
+        for (cid, skill_id), seconds in saved.items()
+        if seconds > 0
+    ]
+    rows.sort(key=lambda row: (-row.days_saved, row.character_name, row.skill_name))
+    return rows

@@ -15,8 +15,8 @@
   Per-character training plans toward a target build — the gap between
   synced skills and the chain's requirements, read beside each synced
   skill queue. A queued step that reaches a requirement is training,
-  not a gap. Eligibility only: efficiency-gain ranking arrives with the
-  milestone's next slice.
+  not a gap. The efficiency ranking measures each training step's
+  worth against the chain's time at the visited count.
 </p>
 
 <!-- Target + pool -->
@@ -38,6 +38,7 @@
           style="margin-top: 1rem;">
       {% if target is not none %}<input type="hidden" name="target" value="{{ target }}">{% endif %}
       {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
+      {% if count is not none %}<input type="hidden" name="count" value="{{ count }}">{% endif %}
       {% if pool_mode == 'custom' and chars_param %}<input type="hidden" name="chars" value="{{ chars_param }}">{% endif %}
       <label class="pool-label" for="pool-select">Pool</label>
       <select class="form-select" id="pool-select" name="pool"
@@ -72,6 +73,57 @@
     </p>
   </div>
 </section>
+
+{% if gains is not none %}
+<!-- The efficiency ranking (slice 2): every training step's measured
+     worth against the chain's serial time at the visited count. -->
+<section class="card">
+  <div class="card-body">
+    <div style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+      <h2>Efficiency gains</h2>
+      <form method="get" action="/training" class="pool-form" data-swap>
+        <input type="hidden" name="target" value="{{ target }}">
+        {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
+        {% if pool_mode == 'custom' %}<input type="hidden" name="pool" value="custom"><input type="hidden" name="chars" value="{{ chars_param }}">{% elif pool_mode == 'roster' %}<input type="hidden" name="pool" value="roster">{% endif %}
+        <label class="pool-label" for="gains-count">Target count</label>
+        <input class="form-select" id="gains-count" type="number" name="count"
+               min="1" value="{{ units }}" style="width: 6rem;"
+               aria-label="Target count for the efficiency ranking">
+        <button type="submit" class="chip-button">Apply</button>
+      </form>
+    </div>
+    <p class="card-sub">Days cut from the chain's serial time ({{ '%.1f' | format(chain_seconds / 86400) }} d at count {{ units }}) by one training step — a step saves time where its character holds the node's skill gate and would head the field at the bumped level. Time-side only: the chain math carries no skill term on materials today.</p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Skill</th>
+          <th>Character</th>
+          <th class="num">Level</th>
+          <th class="num">Saves</th>
+          <th class="num">Nodes</th>
+          <th>Activity</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for gain in gains %}
+        <tr{% if gain.skill_id == focused_skill %} style="outline: 1px solid var(--yellow);"{% endif %}>
+          <td>{{ gain.skill_name }}</td>
+          <td>{{ gain.character_name }}</td>
+          <td class="num">{{ gain.from_level }} → {{ gain.to_level }}</td>
+          <td class="num">{{ '%.2f' | format(gain.days_saved) }} d</td>
+          <td class="num">{{ gain.node_count }}</td>
+          <td class="muted">{{ gain.activity_key }}</td>
+        </tr>
+        {% endfor %}
+        {% if not gains %}
+        <tr><td colspan="6" class="muted">No training step moves this chain's time — every gate-holding character already sits at the field-leading multiplier, or at level 5.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 <!-- One card per pool character -->
 {% for view in views %}
@@ -117,6 +169,34 @@
         {% endif %}
       </tbody>
     </table>
+
+    {% set card_gains = gains | selectattr('character_id', 'equalto', view.character_id) | list if gains is not none else [] %}
+    {% if card_gains %}
+    <h3 style="margin: 1.25rem 0 0.5rem;">Efficiency gains</h3>
+    <p class="card-sub">Beyond eligibility: what this character's next levels buy on the chain's time.</p>
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Skill</th>
+          <th class="num">Level</th>
+          <th class="num">Saves</th>
+          <th class="num">Nodes</th>
+          <th>Activity</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for gain in card_gains %}
+        <tr{% if gain.skill_id == focused_skill %} style="outline: 1px solid var(--yellow);"{% endif %}>
+          <td>{{ gain.skill_name }}</td>
+          <td class="num">{{ gain.from_level }} → {{ gain.to_level }}</td>
+          <td class="num">{{ '%.2f' | format(gain.days_saved) }} d</td>
+          <td class="num">{{ gain.node_count }}</td>
+          <td class="muted">{{ gain.activity_key }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
   </div>
 </section>
 {% endfor %}
