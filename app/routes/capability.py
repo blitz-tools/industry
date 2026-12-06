@@ -480,6 +480,7 @@ async def capability_report(
     chars: str | None = None,
     acquire: int | None = None,
     count: int | None = None,
+    back: str | None = None,
 ):
     """The per-target gap report: the fork substrate both M13 (train)
     and M14 (farm out) respond to. The match re-runs LIVE (always
@@ -631,11 +632,27 @@ async def capability_report(
     pool_qs = _pool_qs(pool, participants)
     # The acquire links' param set: the pool state plus an explicit
     # count, so opening a panel doesn't reset the ladder to the default
-    # count.
+    # count. The back context rides too, so the header chip keeps
+    # pointing where the visit came from across panel and count
+    # navigation.
+    from_training = back == "training"
     report_parts = [pool_qs] if pool_qs else []
+    if from_training:
+        report_parts.append("back=training")
     if count is not None:
         report_parts.append(f"count={count}")
     report_qs = "&".join(report_parts)
+    # The header's back chip: the ranked list by default, the skill
+    # planner when that's where the visit came from (target and pool
+    # carried back).
+    if from_training:
+        back_url = f"/training?target={target_type_id}"
+        if pool_qs:
+            back_url += f"&{pool_qs}"
+        back_label = "← Skill planner"
+    else:
+        back_url = "/capability" + (f"?{pool_qs}" if pool_qs else "")
+        back_label = "← Ranked products"
     return templates.TemplateResponse(
         request,
         "capability_report.html",
@@ -646,6 +663,8 @@ async def capability_report(
             "pool_mode": pool,
             "pool_qs": pool_qs,
             "report_qs": report_qs,
+            "back_url": back_url,
+            "back_label": back_label,
             "chars_param": (
                 ",".join(str(i) for i in sorted(participants or []))
                 if pool == POOL_CUSTOM

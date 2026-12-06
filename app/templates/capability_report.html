@@ -4,7 +4,7 @@
 <div class="page-header">
   <h1>Gap report — {{ match.target_name }}</h1>
   <div class="actions">
-    <a class="chip-button" href="/capability{{ '?' + pool_qs if pool_qs else '' }}">← Ranked products</a>
+    <a class="chip-button" href="{{ back_url }}">{{ back_label }}</a>
     <a class="chip-button" href="/planner?target={{ match.target_type_id }}">Open in planner →</a>
   </div>
 </div>
