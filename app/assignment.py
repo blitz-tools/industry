@@ -260,6 +260,20 @@ ACTIVITY_TIME_KEYS: dict[int, str] = {
 # concern, never an assignment shape).
 ASSIGNMENT_MODES = ("throughput", "efficiency")
 
+# The slider vocabulary the surfaces render for those modes (M9 9e):
+# the profit position IS the efficiency weighting, the ends keep their
+# engine names at the pin (the assignment_mode precedent), and the
+# balanced middle is M14's capsuleer-bidding territory — staged-disabled
+# on the control, never an engine mode.
+MODE_LABELS = {"throughput": "Throughput", "efficiency": "Profit"}
+
+
+def mode_label(mode: str | None) -> str | None:
+    """One pinned distribution mode as its slider-position name (None
+    passes through — the pre-9b no-assignment state renders nothing,
+    never a labeled mode)."""
+    return MODE_LABELS.get(mode) if mode else None
+
 
 @dataclass(frozen=True)
 class AssignmentNode:

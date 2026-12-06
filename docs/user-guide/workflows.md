@@ -62,6 +62,28 @@ Start at **Industry → Planner**.
 > Target build card with the count stepper and the Calculate bar
 > highlighted.
 
+## Tune the deal
+
+The calculated page's Reverse chain section carries the deal: each
+node's row names who builds it, and the **Distribution** control in
+the chain's tools strip sets how the suggestion spreads the work.
+
+- **Profit** concentrates work on the builders whose skills build
+  fastest — the efficiency-weighted deal, everything in-corp.
+- **Balanced** — farming chain portions out to friends at below-market
+  rates — arrives with capsuleer bidding (M14); the position reads
+  disabled until then.
+- **Throughput** fills every available build slot — even-split
+  round-robin across the pool.
+
+Clicking a character's chip on a node toggles them in or out of that
+node's split, and the wall-time readout beside the control shows the
+schedule consequence of every change. The deal pins at export with
+the plan.
+
+> **Figure — planner.deal** *(pending the screenshot pass)*: a node
+> row's character chips and the Distribution control highlighted.
+
 ## Render the plan
 
 The **Render plan** button (▤, green highlight) on the calculated page
