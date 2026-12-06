@@ -70,6 +70,10 @@ MIRROR_TABLES: tuple[str, ...] = (
     "industryActivityProducts",
     "industryActivitySkills",
     "industryActivityProbabilities",
+    # The dogma attribute table (M13's prerequisite tree): skill
+    # prerequisites live as RequiredSkillN/RequiredSkillNLevel
+    # attribute pairs on the skill types.
+    "dgmTypeAttributes",
     # The map tables (M9's remote-install range math): systems and
     # their gate connections, for BFS distances between a facility's
     # system and a character's synced location. mapSolarSystemJumps

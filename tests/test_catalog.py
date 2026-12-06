@@ -52,6 +52,10 @@ SDE_DDL = (
     " activityID INTEGER, skillID INTEGER, level INTEGER)",
     "CREATE TABLE sde_industryActivityProbabilities (typeID INTEGER,"
     " activityID INTEGER, productTypeID INTEGER, probability REAL)",
+    # The dogma attribute table (M13's prerequisite tree) — same shape
+    # as the verbatim mirror.
+    "CREATE TABLE sde_dgmTypeAttributes (typeID INTEGER,"
+    " attributeID INTEGER, valueInt INTEGER, valueFloat REAL)",
 )
 
 SDE_ROWS = {
@@ -262,6 +266,14 @@ SDE_ROWS = {
         (34416, 8, 34563, 0.14),
         (34416, 8, 34829, 0.14),
         (34416, 8, 35684, 0.14),
+    ],
+    # Skill prerequisites (the dogma pairs: 182/277 = requiredSkill1
+    # and its level): the fixture's Advanced Industry stand-in (22242)
+    # requires Industry (3380) at 2 — a real-shaped prereq edge the
+    # training surface's order walk expands.
+    "sde_dgmTypeAttributes": [
+        (22242, 182, None, 3380.0),
+        (22242, 277, None, 2.0),
     ],
 }
 

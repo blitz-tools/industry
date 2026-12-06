@@ -39,6 +39,7 @@
       {% if target is not none %}<input type="hidden" name="target" value="{{ target }}">{% endif %}
       {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
       {% if count is not none %}<input type="hidden" name="count" value="{{ count }}">{% endif %}
+      {% if model == 'distributed' %}<input type="hidden" name="model" value="distributed">{% endif %}
       {% if pool_mode == 'custom' and chars_param %}<input type="hidden" name="chars" value="{{ chars_param }}">{% endif %}
       <label class="pool-label" for="pool-select">Pool</label>
       <select class="form-select" id="pool-select" name="pool"
@@ -64,7 +65,13 @@
 <!-- The pool's position -->
 <section class="card">
   <div class="card-body">
-    <h2>{{ match.target_name }}</h2>
+    <div style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+      <h2>{{ match.target_name }}</h2>
+      <div class="chip-row" style="margin: 0;">
+        <a class="chip-button{{ ' selected' if model == 'flat' }}" href="{{ model_urls.flat }}">Flat</a>
+        <a class="chip-button{{ ' selected' if model == 'distributed' }}" href="{{ model_urls.distributed }}">Distributed</a>
+      </div>
+    </div>
     <p class="card-sub">
       {{ match.skill_states | length }} required skill{{ 's' if match.skill_states | length != 1 }}
       · {{ match.gap_counts['skill'] }} pool gap{{ 's' if match.gap_counts['skill'] != 1 }}
@@ -73,6 +80,41 @@
     </p>
   </div>
 </section>
+
+{% if model == 'distributed' %}
+<!-- The distribution model: one suggested trainer per pool-gap skill —
+     the work-distribution idea applied to skills. -->
+<section class="card">
+  <div class="card-body">
+    <h2>Skill distribution</h2>
+    <p class="card-sub">One holder per pool gap — the requirement closes when the assigned character reaches it, a fraction of the flat model's total training. Skills the pool already covers assign nobody; the flat model's every-character plans stay one chip away.</p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Skill</th>
+          <th>Assigned to</th>
+          <th class="num">Held → required</th>
+          <th>Basis</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for assignment in assignments.values() | sort(attribute='skill_name') %}
+        <tr{% if assignment.skill_id == focused_skill %} style="outline: 1px solid var(--yellow);"{% endif %}>
+          <td>{{ assignment.skill_name }}</td>
+          <td>{{ assignment.character_name }}</td>
+          <td class="num">{{ assignment.held_level }} → {{ assignment.required_level }}</td>
+          <td class="muted">{{ assignment.basis }}</td>
+        </tr>
+        {% endfor %}
+        {% if not assignments %}
+        <tr><td colspan="4" class="muted">No pool gaps — every requirement already has a holder.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
 
 {% if gains is not none %}
 <!-- The efficiency ranking (slice 2): every training step's measured
@@ -84,6 +126,7 @@
       <form method="get" action="/training" class="pool-form" data-swap>
         <input type="hidden" name="target" value="{{ target }}">
         {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
+        {% if model == 'distributed' %}<input type="hidden" name="model" value="distributed">{% endif %}
         {% if pool_mode == 'custom' %}<input type="hidden" name="pool" value="custom"><input type="hidden" name="chars" value="{{ chars_param }}">{% elif pool_mode == 'roster' %}<input type="hidden" name="pool" value="roster">{% endif %}
         <label class="pool-label" for="gains-count">Target count</label>
         <input class="form-select" id="gains-count" type="number" name="count"
@@ -152,9 +195,10 @@
       </thead>
       <tbody>
         {% for row in view.rows %}{% if row.state != 'held' %}
-        <tr{% if row.skill_id == focused_skill %} style="outline: 1px solid var(--yellow);"{% endif %}>
+        {% set assignment = assignments[row.skill_id] if assignments is not none and row.skill_id in assignments else none %}
+        <tr{% if row.skill_id == focused_skill %} style="outline: 1px solid var(--yellow);"{% endif %}{% if assignment is not none and assignment.character_id != view.character_id %} class="muted"{% endif %}>
           <td>{{ row.name }}</td>
-          <td><span class="badge {{ {'gap': 'missing', 'training': 'owned', 'training-short': 'plan-state'}[row.state] }}">{{ row.state }}</span></td>
+          <td><span class="badge {{ {'gap': 'missing', 'training': 'owned', 'training-short': 'plan-state'}[row.state] }}">{{ row.state }}</span>{% if assignment is not none %}{% if assignment.character_id == view.character_id %} <span class="badge owned">assigned</span>{% else %} <span class="badge missing">→ {{ assignment.character_name }}</span>{% endif %}{% endif %}</td>
           <td class="num">{{ row.required_level }}</td>
           <td class="num">{{ row.held_level }}</td>
           <td class="muted">{% if row.queued_to %}→ {{ row.queued_to }}{% if row.queue_finishes %} · {{ row.queue_finishes.strftime('%Y-%m-%d') }}{% else %} · paused{% endif %}{% else %}—{% endif %}</td>
@@ -169,6 +213,17 @@
         {% endif %}
       </tbody>
     </table>
+
+    {% set card_order = orders[view.character_id] if orders is not none else [] %}
+    {% if card_order and card_order | selectattr('unlocks_name') | list %}
+    <h3 style="margin: 1.25rem 0 0.5rem;">Train order</h3>
+    <p class="card-sub">Prerequisites first — a valid training sequence through the unheld requirements{% if model == 'distributed' %} assigned to this character{% endif %}.</p>
+    <ol style="margin: 0.5rem 0 0; padding-left: 1.5rem;">
+      {% for step in card_order %}
+      <li>{{ step.name }} <span class="muted">{{ step.held_level }} → {{ step.to_level }}</span>{% if step.unlocks_name %} <span class="muted">— prerequisite for {{ step.unlocks_name }}</span>{% endif %}</li>
+      {% endfor %}
+    </ol>
+    {% endif %}
 
     {% set card_gains = gains | selectattr('character_id', 'equalto', view.character_id) | list if gains is not none else [] %}
     {% if card_gains %}

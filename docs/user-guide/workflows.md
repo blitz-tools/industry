@@ -268,3 +268,18 @@ makes the gain reachable. The ranking is time-side by construction:
 the chain math carries no skill term on material quantities today, so
 that is what the attempt itself answers. Each character card repeats
 their own gains beneath the requirement table.
+
+The **Flat / Distributed** chips pick the plan model. Flat renders
+every character's personal eligibility — each card is a complete
+individual plan. Distributed assigns each pool-gap skill ONE
+suggested trainer (the character who can satisfy it soonest: already
+training it, then the queue progressing partway, then the closest
+holder) — the work-distribution idea applied to skills, closing every
+gate with a fraction of the total training. Delegated rows on other
+characters' cards point at the assignee; the assignment table names
+who, and on what basis.
+
+Each card also carries a **Train order** where prerequisites matter:
+the unheld requirement tree from the SDE's dogma data, ordered
+prerequisite-first — a valid training sequence, each step naming what
+it unlocks.

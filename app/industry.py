@@ -1739,6 +1739,72 @@ async def skill_queue_steps(
     return steps
 
 
+# Dogma attribute ids carrying skill prerequisites, live-verified
+# against ESI's /dogma/attributes/ (2026-12-06): 182/183/184 are
+# requiredSkill1/2/3 (the prerequisite's type id), 277/278/279 their
+# levels. Three slots is the ceiling — the classic 182/183-as-a-pair
+# mapping does not match the dump.
+_PREREQ_ATTR_PAIRS = ((182, 277), (183, 278), (184, 279))
+
+
+async def skill_prerequisites(
+    db: AsyncSession, skill_ids: list[int]
+) -> dict[int, tuple[RecipeSkill, ...]]:
+    """One skill's DIRECT prerequisites from the dogma mirror: the
+    (prerequisite skill, required level) pairs each queried skill
+    declares. Every queried id keys an entry (empty when the skill
+    declares none) so callers can walk to a fixpoint. Names follow the
+    merge rule (SDE first, universe fallback) — the prerequisite ids
+    are arbitrary skills the requirement surface never names."""
+    if not skill_ids:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT d.typeID, d.attributeID,
+                       coalesce(d.valueInt, d.valueFloat) AS value,
+                       coalesce(st.typeName, us.name,
+                                '#' || coalesce(d.valueInt, d.valueFloat))
+                           AS name
+                FROM sde_dgmTypeAttributes d
+                LEFT JOIN sde_invTypes st
+                       ON st.typeID = coalesce(d.valueInt, d.valueFloat)
+                LEFT JOIN universe_types us
+                       ON us.type_id = coalesce(d.valueInt, d.valueFloat)
+                WHERE d.attributeID IN (182, 183, 184, 277, 278, 279)
+                  AND d.typeID IN :skill_ids
+                """
+            ).bindparams(bindparam("skill_ids", expanding=True)),
+            {"skill_ids": list(skill_ids)},
+        )
+    ).all()
+    refs: dict[int, dict[int, tuple[int, str]]] = {
+        skill_id: {} for skill_id in skill_ids
+    }
+    levels: dict[int, dict[int, int]] = {skill_id: {} for skill_id in skill_ids}
+    slot_by_ref = {182: 0, 183: 1, 184: 2}
+    slot_by_level = {277: 0, 278: 1, 279: 2}
+    for type_id, attribute_id, value, name in rows:
+        if value is None:
+            continue
+        if attribute_id in slot_by_ref:
+            refs[type_id][slot_by_ref[attribute_id]] = (int(value), name)
+        else:
+            levels[type_id][slot_by_level[attribute_id]] = int(value)
+    return {
+        skill_id: tuple(
+            RecipeSkill(
+                skill_id=refs[skill_id][slot][0],
+                name=refs[skill_id][slot][1],
+                level=levels[skill_id].get(slot, 1),
+            )
+            for slot in sorted(refs[skill_id])
+        )
+        for skill_id in skill_ids
+    }
+
+
 def slot_ceilings(levels: dict[int, int]) -> dict[str, int]:
     """One character's job-slot ceiling per pool from their active
     skill levels ({skill_id: level}; a missing skill is level 0): base

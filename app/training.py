@@ -25,6 +25,7 @@ from .esi.assets import KIND_CHAR_SKILL_QUEUE, OWNER_CHARACTER
 from .industry import (
     active_skill_levels,
     activity_skills,
+    skill_prerequisites,
     skill_queue_steps,
     type_names,
 )
@@ -387,3 +388,228 @@ async def efficiency_gains(
     ]
     rows.sort(key=lambda row: (-row.days_saved, row.character_name, row.skill_name))
     return rows
+
+
+# --- The distribution model (2026-12-06 review round) ---------------------------
+
+
+# The plan models. Flat: every character trains toward every
+# requirement they personally lack (full personal eligibility).
+# Distributed: the pool needs one holder per gate, so each pool-gap
+# skill gets ONE suggested trainer — the work-distribution idea applied
+# to skills, closing every gate with a fraction of the total training.
+MODEL_FLAT = "flat"
+MODEL_DISTRIBUTED = "distributed"
+
+# The assignment bases, static scaffolding vocabulary.
+BASIS_TRAINING = "training"  # their queue already reaches the requirement
+BASIS_QUEUED = "queued"  # the queue progresses partway toward it
+BASIS_CLOSEST = "closest"  # nobody is training it; they hold the most
+
+
+@dataclass(frozen=True)
+class SkillAssignment:
+    """One pool-gap skill's suggested trainer under the distributed
+    model: the character who can satisfy the requirement soonest —
+    already training it first (the queue's ETA is the soonest
+    satisfaction there is), then the queue progressing partway, then
+    the closest holder. Ties break by name for determinism."""
+
+    skill_id: int
+    skill_name: str
+    character_id: int
+    character_name: str
+    held_level: int
+    required_level: int
+    basis: str
+
+
+def distribute_skills(views: list[CharacterTraining]) -> dict[int, SkillAssignment]:
+    """One assignment per POOL-gap skill (a skill no pool character
+    holds at the required level), keyed by skill id. Skills the pool
+    already covers assign nobody — the flat model's personal-eligibility
+    rows are the only place those read as gaps."""
+    if not views:
+        return {}
+    # The row surface is identical across views (the match's
+    # skill_states); the first view's rows name the skill set.
+    assignments: dict[int, SkillAssignment] = {}
+    for row in views[0].rows:
+        candidates = [
+            (view, view_row)
+            for view in views
+            for view_row in view.rows
+            if view_row.skill_id == row.skill_id
+        ]
+        if any(view_row.state == STATE_HELD for _, view_row in candidates):
+            continue  # the pool holds this gate already
+        basis_by_state = {
+            STATE_TRAINING: BASIS_TRAINING,
+            STATE_TRAINING_SHORT: BASIS_QUEUED,
+        }
+
+        def score(candidate):
+            view, view_row = candidate
+            state_rank = {
+                STATE_TRAINING: 0,
+                STATE_TRAINING_SHORT: 1,
+                STATE_GAP: 2,
+            }[view_row.state]
+            return (state_rank, -view_row.held_level, view.name)
+
+        view, view_row = min(candidates, key=score)
+        assignments[row.skill_id] = SkillAssignment(
+            skill_id=row.skill_id,
+            skill_name=row.name,
+            character_id=view.character_id,
+            character_name=view.name,
+            held_level=view_row.held_level,
+            required_level=view_row.required_level,
+            basis=basis_by_state.get(view_row.state, BASIS_CLOSEST),
+        )
+    return assignments
+
+
+# --- The prerequisite train order (2026-12-06 review round) ----------------------
+
+
+@dataclass(frozen=True)
+class TrainStep:
+    """One step of a character's ordered training path: the skill, the
+    level to reach, and what it unlocks — another step's skill for a
+    prerequisite, None for a chain requirement itself. The order is
+    prerequisite-first (a valid training sequence), name-broken for
+    determinism."""
+
+    skill_id: int
+    name: str
+    held_level: int
+    to_level: int
+    unlocks_id: int | None
+    unlocks_name: str | None
+
+
+async def train_orders(
+    db: AsyncSession,
+    views: list[CharacterTraining],
+    assignments: dict[int, SkillAssignment] | None = None,
+) -> dict[int, list[TrainStep]]:
+    """The per-character ordered training paths: each non-held
+    requirement expanded through its UNHELD prerequisite closure (a
+    prerequisite held at level reads as satisfied and drops out),
+    topologically ordered so prerequisites train first. Under the
+    distributed model (`assignments` keyed by skill id) only the
+    character's assigned skills expand — the path to their piece of
+    the split, not the whole chain."""
+    if not views:
+        return {}
+    levels = await active_skill_levels(
+        db, [view.character_id for view in views]
+    )
+
+    # The shared prerequisite graph, expanded to a fixpoint over every
+    # skill any character's path could touch.
+    graph: dict[int, tuple] = {}
+    frontier = sorted(
+        {row.skill_id for view in views for row in view.rows}
+    )
+    while frontier:
+        found = await skill_prerequisites(db, frontier)
+        graph.update(found)
+        frontier = sorted(
+            {
+                prereq.skill_id
+                for row in found.values()
+                for prereq in row
+            }
+            - set(graph)
+        )
+
+    orders: dict[int, list[TrainStep]] = {}
+    for view in views:
+        held = levels.get(view.character_id, {})
+        # Targets: the non-held rows (assigned ones only under the
+        # distributed model — a skill assigned elsewhere is someone
+        # else's path).
+        targets: dict[int, int] = {}
+        for row in view.rows:
+            if row.state == STATE_HELD:
+                continue
+            if assignments is not None and row.skill_id not in assignments:
+                continue
+            targets[row.skill_id] = row.required_level
+        if not targets:
+            orders[view.character_id] = []
+            continue
+
+        # The unheld-prerequisite closure with max levels. A prereq
+        # held at the level this edge demands is satisfied and drops
+        # out (its own prereqs with it); one needed deeper by another
+        # edge expands through that edge.
+        needed: dict[int, int] = {}
+        expanded: set[int] = set()
+        stack = sorted(targets)
+        while stack:
+            skill_id = stack.pop()
+            if skill_id in expanded:
+                continue
+            expanded.add(skill_id)
+            for prereq in graph.get(skill_id, ()):
+                held_level = held.get(prereq.skill_id, 0)
+                if held_level >= prereq.level:
+                    continue
+                if prereq.level > needed.get(prereq.skill_id, 0):
+                    needed[prereq.skill_id] = prereq.level
+                stack.append(prereq.skill_id)
+        # A target can also be another target's prerequisite — merge.
+        steps_map: dict[int, int] = dict(needed)
+        for skill_id, level in targets.items():
+            if level > steps_map.get(skill_id, 0):
+                steps_map[skill_id] = level
+
+        # Topological order: prerequisites first, name-broken. `deps`
+        # maps each step to its prerequisites still in the path (the
+        # readiness gate); `requirers` carries the reverse edge for the
+        # steps' provenance line.
+        deps: dict[int, set[int]] = {}
+        requirers: dict[int, set[int]] = {}
+        for skill_id in steps_map:
+            in_path = {
+                prereq.skill_id
+                for prereq in graph.get(skill_id, ())
+                if prereq.skill_id in steps_map
+            }
+            deps[skill_id] = in_path
+            for dep in in_path:
+                requirers.setdefault(dep, set()).add(skill_id)
+        names = await type_names(db, sorted(steps_map))
+        ordered: list[int] = []
+        placed: set[int] = set()
+        pending = sorted(steps_map, key=lambda sid: names.get(sid, f"#{sid}"))
+        while pending:
+            ready = [
+                sid for sid in pending if deps[sid] <= placed
+            ]
+            if not ready:  # a prereq cycle: emit by name, never hang
+                ready = pending[:1]
+            for sid in ready:
+                ordered.append(sid)
+                placed.add(sid)
+            pending = [sid for sid in pending if sid not in placed]
+
+        orders[view.character_id] = [
+            TrainStep(
+                skill_id=sid,
+                name=names.get(sid, f"#{sid}"),
+                held_level=held.get(sid, 0),
+                to_level=steps_map[sid],
+                unlocks_id=(
+                    min(requirers.get(sid, set())) if requirers.get(sid) else None
+                ),
+                unlocks_name=(
+                    names.get(min(requirers[sid])) if requirers.get(sid) else None
+                ),
+            )
+            for sid in ordered
+        ]
+    return orders
