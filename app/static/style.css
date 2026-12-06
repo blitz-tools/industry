@@ -270,6 +270,14 @@ a:hover {
   overflow: hidden;
 }
 
+/* The flex display above out-specifies the UA's [hidden] rule (the
+   .nav-group-items and .field lessons, third occurrence): a hidden
+   card — the training page's non-selected character panels — must
+   actually disappear. */
+.card[hidden] {
+  display: none;
+}
+
 .card .portrait {
   width: 100%;
   aspect-ratio: 1;
