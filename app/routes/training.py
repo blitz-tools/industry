@@ -26,7 +26,14 @@ from ..facilities import default_facilities
 from ..models import Character, UniverseCorporation
 from ..planner import chain_plan
 from ..templates import templates
-from ..training import character_training, efficiency_gains
+from ..training import (
+    MODEL_DISTRIBUTED,
+    MODEL_FLAT,
+    character_training,
+    distribute_skills,
+    efficiency_gains,
+    train_orders,
+)
 from .capability import (
     POOL_CORP,
     POOL_CUSTOM,
@@ -51,6 +58,7 @@ async def training_page(
     chars: str | None = None,
     skill: int | None = None,
     count: int | None = None,
+    model: str = MODEL_FLAT,
 ):
     """The skill planner entry. `target` selects the build the plans
     aim at (the catalog search's pick; None renders the bare picker);
@@ -58,19 +66,25 @@ async def training_page(
     the gap report's Train-chip focus — that skill's rows sort first
     on every character card; `count` sets the quantity the efficiency
     ranking measures against (the BPO ladder's count discipline: the
-    target's last plan quantity by default, else 10). An invalid
-    target bounces to the bare page (search only offers catalog
-    products)."""
+    target's last plan quantity by default, else 10); `model` picks
+    the plan model — flat (every character's personal eligibility) or
+    distributed (one suggested trainer per pool-gap skill, the
+    work-distribution idea applied to skills). An invalid target
+    bounces to the bare page (search only offers catalog products)."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
         pool = POOL_CORP
+    if model not in (MODEL_FLAT, MODEL_DISTRIBUTED):
+        model = MODEL_FLAT
     participants = await _participants(db, pool, chars)
 
     match = None
     views = None
     gains = None
     chain = None
+    assignments = None
+    orders = None
     focused_skill = None
     units = None
     count_is_default = True
@@ -101,6 +115,12 @@ async def training_page(
             character for character in roster if character.character_id in pool_ids
         ]
         views = await character_training(db, match, pool_characters)
+        # The distributed model's split: one suggested trainer per
+        # pool-gap skill. The flat model renders everyone's personal
+        # eligibility (assignments None).
+        if model == MODEL_DISTRIBUTED:
+            assignments = distribute_skills(views)
+        orders = await train_orders(db, views, assignments)
         # The Train chip's focus: rows for that skill sort first on
         # every card (state order holds within the focus boundary).
         if skill is not None and any(
@@ -163,6 +183,33 @@ async def training_page(
             )
         ).scalar_one_or_none()
 
+    # The model chips' URLs: the view state minus the model itself
+    # (each chip carries its own), so a model switch keeps the target,
+    # focus, count, and pool exactly as picked.
+    def _model_url(next_model: str) -> str:
+        parts = []
+        if target is not None:
+            parts.append(f"target={target}")
+        if focused_skill is not None:
+            parts.append(f"skill={focused_skill}")
+        if count is not None:
+            parts.append(f"count={count}")
+        if pool == POOL_ROSTER:
+            parts.append(f"pool={POOL_ROSTER}")
+        elif pool == POOL_CUSTOM and participants:
+            parts.append(
+                f"pool={POOL_CUSTOM}&chars="
+                + ",".join(str(i) for i in sorted(participants))
+            )
+        if next_model != MODEL_FLAT:
+            parts.append(f"model={next_model}")
+        return "/training?" + "&".join(parts) if parts else "/training"
+
+    model_urls = {
+        MODEL_FLAT: _model_url(MODEL_FLAT),
+        MODEL_DISTRIBUTED: _model_url(MODEL_DISTRIBUTED),
+    }
+
     return templates.TemplateResponse(
         request,
         "training.html",
@@ -180,6 +227,10 @@ async def training_page(
             "count_is_default": count_is_default,
             "target": target,
             "focused_skill": focused_skill,
+            "model": model,
+            "model_urls": model_urls,
+            "assignments": assignments,
+            "orders": orders,
             "focused_skill_name": (
                 next(
                     (

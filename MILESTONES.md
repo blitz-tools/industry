@@ -4208,6 +4208,29 @@ throughput (more maxed holders) the multi-character optimizer's
 domain, not the serial-time ranking's — the deferred slice's
 justification, recorded.
 
+**Review round 2026-12-06 (owner directions, landed)**: the
+**multi-character distribution model** — the deferred slice's core
+idea, promoted by review — lives on the skill planner as the Flat /
+Distributed chip pair: distributed assigns each pool-gap skill ONE
+suggested trainer (already-training first, then the queue
+progressing partway, then the closest holder; ties name-broken), the
+work-distribution idea applied to skills. Live at both anchors the
+split lands naturally (schlepzrage takes the construction line their
+queue already walks; Octavia the science line, where the shared
+Science prerequisite amortizes on one trainer). The **prerequisite
+train order** rides the dogma mirror (`dgmTypeAttributes` added to
+MIRROR_TABLES — the prereq pairs live-verified against ESI's dogma
+endpoint: 182/183/184 = requiredSkill1/2/3 refs, 277/278/279 their
+levels; the classic 182/183-as-pair mapping does not match the dump):
+each character card carries an ordered prerequisite-first training
+sequence through their unheld requirements, steps naming what they
+unlock. Also landed from the same round: the BPO ladder's cost total,
+the gap report's Farm chip REMOVED (farming is plan-node marking per
+M14's scope, not a per-skill-row remedy), and the search boxes
+left-justify (a `<button>`'s user-agent `justify-content: center` was
+centering badge-less autocomplete rows) with every catalog match
+returned (cap 200, stated) and the dropdown scrolling.
+
 ## M14 — Fork branch: capsuleer bidding & contract farming
 
 *External distribution: farm chain portions out to friends as paid

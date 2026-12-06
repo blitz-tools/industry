@@ -329,3 +329,90 @@ async def test_efficiency_ranking_count_param(client, planner_db):  # noqa: F811
     assert response.status_code == 200
     assert 'value="3"' in response.text
     assert "at count 3" in response.text
+
+
+# --- The distribution model + train order (review round, 2026-12-06) -------------
+
+
+@respx.mock
+async def test_distributed_model_assigns_one_trainer(client, planner_db):  # noqa: F811
+    """A pool-gap skill (nobody in the pool holds it) gets ONE
+    suggested trainer — the flat model's every-character plans collapse
+    to a split. The main holding everything means the corp pool has no
+    gaps; a solo corp-mate pool makes 22242 the gap."""
+    await _login(client)
+    await _seed_queues(planner_db)
+
+    # The corp pool: the main holds every requirement — no gaps to
+    # assign, stated never blank.
+    response = await client.get(
+        f"/training?target={TYPHOON}&model=distributed"
+    )
+    assert response.status_code == 200
+    assert "No pool gaps" in response.text
+
+    # A solo pool: the 22242 gap assigns to the only member (closest —
+    # nobody holds or queues it), and their card carries the assigned
+    # badge with the train order beneath.
+    response = await client.get(
+        f"/training?target={TYPHOON}&pool=custom&chars={CORP_MEMBER}"
+        "&model=distributed"
+    )
+    assert response.status_code == 200
+    assert "Skill distribution" in response.text
+    assert "Corp Mate" in response.text
+    assert "closest" in response.text
+    assert 'class="badge owned">assigned' in response.text
+
+
+@respx.mock
+async def test_distributed_model_delegates_to_the_queue(client, planner_db):  # noqa: F811
+    """The soonest satisfaction wins: a character whose queue already
+    reaches the requirement takes the assignment over a closer
+    non-trainer (training basis, ETA in hand)."""
+    await _login(client)
+    await _seed_queues(planner_db)
+
+    # Roster pool minus the main: the outsider queues 22242 to 3 (the
+    # requirement) while the corp-mate holds nothing — the outsider
+    # takes it on the training basis.
+    response = await client.get(
+        f"/training?target={TYPHOON}&pool=custom&chars={CORP_MEMBER},"
+        f"{OUT_OF_CORP}&model=distributed"
+    )
+    assert response.status_code == 200
+    assert ">training<" in response.text
+    assert "Outsider" in response.text
+    # The corp-mate's row for the delegated skill points at the
+    # assignee.
+    assert "→ Outsider" in response.text
+
+
+@respx.mock
+async def test_train_order_walks_prerequisites(client, planner_db):  # noqa: F811
+    """The order is prerequisite-first: the fixture's Advanced
+    Industry stand-in (22242, required 3) declares Industry (3380) at
+    2 — a character holding neither trains Industry to 2 first (the
+    max of the target's own level-1 gate and the prerequisite's 2),
+    then the stand-in to 3."""
+    await _login(client)
+
+    response = await client.get(
+        f"/training?target={TYPHOON}&pool=roster"
+    )
+    assert response.status_code == 200
+    # The outsider holds neither skill: their card carries the order.
+    card = response.text.split("Outsider", 1)[1]
+    assert "Train order" in card
+    assert "Industry" in card
+    assert "0 → 2" in card
+    assert "prerequisite for Advanced Industry" in card
+    assert "Advanced Industry" in card
+    assert "0 → 3" in card
+    # Industry's step precedes the stand-in's (a valid sequence).
+    assert card.find("0 → 2") < card.find("0 → 3")
+    # A character whose prerequisites are held (the corp-mate holds
+    # Industry 5) gets no order section — the requirement table
+    # already reads. (The slice stops at the next card's header.)
+    corp_card = response.text.split("Corp Mate", 1)[1].split("<h2>", 1)[0]
+    assert "Train order" not in corp_card
