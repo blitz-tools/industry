@@ -255,7 +255,7 @@ async def test_character_blueprints_filters_and_sort(client, db_session):
 
 
 @respx.mock
-async def test_blueprints_windowed_pager(app, client, db_session):
+async def test_blueprints_windowed_pager(app, client, db_session, monkeypatch):
     """The 100+-page shape (the M12 windowed pager generalized): past
     nine pages the chip set is the window — first/last anchored,
     ellipses, decade jump chips — never a wall of every page."""
@@ -265,8 +265,10 @@ async def test_blueprints_windowed_pager(app, client, db_session):
     # copies → 89 rows at size 4 → 23 pages (the ladder renders from
     # ~20 pages).
     # A small page size grows the page count past the nine-page window
-    # without seeding hundreds of rows.
-    app.state.settings.assets_page_size = 4
+    # without seeding hundreds of rows. monkeypatch, not assignment: the
+    # app fixture shares one Settings instance across tests, so a bare
+    # write leaks into every later test in the file.
+    monkeypatch.setattr(app.state.settings, "assets_page_size", 4)
     db_session.add_all(
         [
             Blueprint(
@@ -319,3 +321,42 @@ async def test_corp_blueprints_filters(client, db_session):
     assert "Typhoon Blueprint" in text
     assert "Panther Blueprint" not in text
     assert 'name="grp"' in text  # the facet toolbar renders
+
+
+@respx.mock
+async def test_stale_group_filter_drops(client, db_session):
+    """The review catch (2026-12-06): clearing the type after picking a
+    sub-type doesn't reset the dependent select before the submit (it
+    only disables on the NEXT render), so a stale `grp` rides along —
+    and a hand-built URL can carry a group from another type's family.
+    The server drops an incoherent group: without its type, or under a
+    different type, the sub-type filter is ignored, never silently
+    narrowing the table."""
+    await _login(client)
+    await _seed_world(db_session)
+
+    # A group without its type: the full table renders (the owner's
+    # "swap back to All types doesn't reset" case).
+    response = await client.get("/blueprints", params={"grp": "207"})
+    assert response.status_code == 200
+    text = response.text
+    assert "Astrahus Blueprint" in text  # the Structures family is back
+    assert "Naglfar Blueprint" in text
+    # The select renders its disabled placeholder — no stale selection.
+    assert "— pick a type first —" in text
+
+    # A group from another type's family: dropped, the category's own
+    # filter stands.
+    response = await client.get(
+        "/blueprints", params={"cat": "212", "grp": "207"}
+    )
+    text = response.text
+    assert "Astrahus Blueprint" in text
+    assert "Typhoon Blueprint" not in text
+
+    # A coherent pair still narrows (the control).
+    response = await client.get(
+        "/blueprints", params={"cat": "204", "grp": "207"}
+    )
+    assert "Typhoon Blueprint" in response.text
+    assert "Naglfar Blueprint" not in response.text

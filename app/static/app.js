@@ -98,6 +98,21 @@ document.querySelectorAll("form[data-autosubmit]").forEach((form) => {
   form.addEventListener("change", () => form.submit());
 });
 
+// Cascading selects inside an autosubmit form (the blueprints pages'
+// type > sub-type pair): a "cat" change resets the dependent "grp"
+// select BEFORE the form's change handler submits — the select only
+// disables on the next render, so clearing or swapping the type would
+// otherwise carry a stale sub-type into the URL. Select-level
+// listeners run before the form's bubbled one.
+document.querySelectorAll("form[data-autosubmit]").forEach((form) => {
+  const cat = form.querySelector('select[name="cat"]');
+  const grp = form.querySelector('select[name="grp"]');
+  if (!cat || !grp) return;
+  cat.addEventListener("change", () => {
+    grp.value = "";
+  });
+});
+
 // --- Assets page behaviors (re-bound after every swap) ------------------------
 window.initAssetsPage = () => {
   // Asset structure panels. The fragment route is page-specific (character
