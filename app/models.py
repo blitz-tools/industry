@@ -168,6 +168,30 @@ class Skill(Base, TimestampMixin):
     skillpoints_in_skill: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class SkillQueue(Base, TimestampMixin):
+    """One queued skill-level step for a character, synced from ESI's
+    skill-queue endpoint and replaced wholesale per character (M13's
+    training surface — queue-aware recommendations: a queued step
+    reaching a requirement is "training", not a gap). Paused entries
+    (an Omega-lapsed queue) carry no dates; `finished_level` is the
+    level the step trains TO, so one skill spans several rows."""
+
+    __tablename__ = "skill_queues"
+
+    character_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    skill_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    finished_level: Mapped[int] = mapped_column(primary_key=True)
+    queue_position: Mapped[int] = mapped_column(nullable=False)
+    start_date: Mapped[datetime | None] = mapped_column(nullable=True)
+    finish_date: Mapped[datetime | None] = mapped_column(nullable=True)
+    level_start_sp: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+    level_end_sp: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
+
+
 class IndustryJob(Base, TimestampMixin):
     """An industry job installed by a member of the owning character or
     corporation, synced from ESI's industry jobs endpoints. The activity

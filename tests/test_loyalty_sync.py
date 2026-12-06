@@ -24,8 +24,9 @@ LP_OTHER_CORP = 1000003
 GRANT = "publicData esi-assets.read_assets.v1 esi-characters.read_loyalty.v1"
 
 # The per-character pass's kind order: assets, blueprints, skills,
-# loyalty, jobs — the kinds without scopes never touch their endpoints.
-LOYALTY_OUTCOME_INDEX = 3
+# skill queue, loyalty, jobs — the kinds without scopes never touch
+# their endpoints.
+LOYALTY_OUTCOME_INDEX = 4
 
 
 def _character() -> Character:

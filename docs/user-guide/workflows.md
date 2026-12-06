@@ -230,3 +230,31 @@ sitting in the pool.
 > **Figure — plans.actions** *(pending the screenshot pass)*: a plan
 > detail header with the Copy plan, Branch plan, and Re-plan buttons
 > highlighted.
+
+## Close the skill gaps
+
+Start at **Industry → Training** (or a gap report's **Train →** chip,
+which lands here with the target and that skill focused).
+
+The skill planner reads one target's required skills — the chain's
+eligibility gates, at the max level any node demands — against every
+pool character's synced sheet and skill queue. Per character, each row
+is one of four states:
+
+- **gap** — the character neither holds nor is training toward the
+  requirement.
+- **training-short** — the queue progresses past what they hold but
+  stops below the requirement.
+- **training** — a queued step reaches the requirement; the finish
+  date is when it lands (paused queues carry no date).
+- held (the count line) — the requirement is already met.
+
+The pool picker matches the gap report's vocabulary, so a Train chip
+arrives with the pool it was clicked from intact. The queue itself
+syncs in the background with the rest of the character data — a
+character whose queue has never synced reads "queue not synced",
+never "empty".
+
+> **Figure — training.plan** *(pending the screenshot pass)*: a
+> character card with the queue head line and the four-way state
+> column highlighted.

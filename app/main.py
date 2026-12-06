@@ -27,6 +27,7 @@ from .routes import (
     planner,
     plans,
     structures,
+    training,
     web,
 )
 from .sde import sde_check_loop
@@ -127,6 +128,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(capability.router)
     app.include_router(planner.router)
     app.include_router(plans.router)
+    app.include_router(training.router)
     if settings.dev_auto_reload:
         # Dev-only change token that open browsers poll to auto-refresh.
         # Registered only when enabled, so production never serves it.

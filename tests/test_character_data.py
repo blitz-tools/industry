@@ -17,6 +17,7 @@ from app.models import (
     DataSync,
     IndustryJob,
     Skill,
+    SkillQueue,
     UniverseCorporation,
     UniverseLocation,
     UniverseType,
@@ -28,6 +29,7 @@ SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 ASSETS_URL = "https://esi.test/latest/characters/1234/assets/"
 BLUEPRINTS_URL = "https://esi.test/latest/characters/1234/blueprints/"
 SKILLS_URL = "https://esi.test/latest/characters/1234/skills/"
+SKILLQUEUE_URL = "https://esi.test/latest/characters/1234/skillqueue/"
 LOYALTY_URL = "https://esi.test/latest/characters/1234/loyalty/points/"
 JOBS_URL = "https://esi.test/latest/characters/1234/industry/jobs/"
 LOCATION_URL = "https://esi.test/latest/characters/1234/location/"
@@ -39,12 +41,14 @@ TYPE_BPO = 999  # "Typhoon Blueprint"
 TYPE_BPC = 998  # "Panther Blueprint"
 SKILL_INDUSTRY = 3380  # "Industry"
 SKILL_ADVANCED = 3388  # "Advanced Industry"
+SKILL_REPROCESSING = 3387  # the queue's paused stand-in
 LP_CORP = 1000001  # the offering corporation
 LP_WRONG_CURRENCY_CORP = 1000002  # balance in a non-offering store
 
 FULL_GRANT = (
     "publicData esi-assets.read_assets.v1 esi-characters.read_blueprints.v1 "
-    "esi-skills.read_skills.v1 esi-characters.read_loyalty.v1 "
+    "esi-skills.read_skills.v1 esi-skills.read_skillqueue.v1 "
+    "esi-characters.read_loyalty.v1 "
     "esi-industry.read_character_jobs.v1 "
     "esi-location.read_location.v1 "
     "esi-universe.read_structures.v1"
@@ -138,6 +142,34 @@ def _skills_payload() -> dict:
     }
 
 
+def _skill_queue_payload() -> list[dict]:
+    """A live-shaped queue: the in-progress step (dated), then a
+    paused entry behind it (an Omega-lapsed queue's entries carry no
+    dates), then a skill the sheet does not hold at all (training from
+    level 0 — the kind's type-ensure pass exists for these)."""
+    now = utc_now()
+    return [
+        {
+            "skill_id": SKILL_ADVANCED,
+            "queue_position": 0,
+            "finished_level": 5,
+            "start_date": (now - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "finish_date": (now + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "level_start_sp": 45000,
+            "level_end_sp": 90510,
+        },
+        {
+            "skill_id": SKILL_REPROCESSING,
+            "queue_position": 1,
+            "finished_level": 4,
+            "start_date": None,
+            "finish_date": None,
+            "level_start_sp": None,
+            "level_end_sp": None,
+        },
+    ]
+
+
 def _loyalty_payload() -> list[dict]:
     return [
         {"corporation_id": LP_CORP, "points": 200_000},
@@ -186,6 +218,7 @@ def _seed_type_names(db_session) -> None:
             UniverseType(type_id=TYPE_BPC, name="Panther Blueprint"),
             UniverseType(type_id=SKILL_INDUSTRY, name="Industry"),
             UniverseType(type_id=SKILL_ADVANCED, name="Advanced Industry"),
+            UniverseType(type_id=SKILL_REPROCESSING, name="Reprocessing"),
             UniverseLocation(location_id=STATION, kind="station", name=STATION_NAME),
         ]
     )
@@ -197,6 +230,7 @@ def _mock_character_endpoints():
         json=_blueprint_payload(), headers={"X-Pages": "1"}
     )
     respx.get(SKILLS_URL).respond(json=_skills_payload())
+    respx.get(SKILLQUEUE_URL).respond(json=_skill_queue_payload())
     respx.get(LOYALTY_URL).respond(json=_loyalty_payload())
     respx.get(JOBS_URL).respond(json=_jobs_payload(), headers={"X-Pages": "1"})
     # The location kind's scalar read (M9): Amamake, matching the
@@ -250,12 +284,14 @@ async def test_sync_character_data(app, db_session):
 
     assert [outcome.status for outcome in outcomes] == [
         "synced", "synced", "synced", "synced", "synced", "synced",
+        "synced",
     ]
     assert outcomes[1].item_count == 3
     assert outcomes[2].item_count == 2
     assert outcomes[3].item_count == 2
     assert outcomes[4].item_count == 2
-    assert outcomes[5].item_count == 1
+    assert outcomes[5].item_count == 2
+    assert outcomes[6].item_count == 1
 
     # The location kind persists the scalar on the character row.
     character = await db_session.get(Character, ALPHA)
@@ -291,6 +327,24 @@ async def test_sync_character_data(app, db_session):
     assert skills[SKILL_ADVANCED].active_skill_level == 5
     assert skills[SKILL_ADVANCED].skillpoints_in_skill == 90510
 
+    queue = {
+        (row.skill_id, row.finished_level): row
+        for row in (
+            await db_session.execute(
+                select(SkillQueue).where(SkillQueue.character_id == ALPHA)
+            )
+        ).scalars()
+    }
+    assert set(queue) == {(SKILL_ADVANCED, 5), (SKILL_REPROCESSING, 4)}
+    assert queue[(SKILL_ADVANCED, 5)].queue_position == 0
+    assert queue[(SKILL_ADVANCED, 5)].finish_date is not None
+    assert queue[(SKILL_ADVANCED, 5)].level_end_sp == 90510
+    # The paused entry lands whole: no dates, position kept.
+    paused = queue[(SKILL_REPROCESSING, 4)]
+    assert paused.start_date is None
+    assert paused.finish_date is None
+    assert paused.queue_position == 1
+
     jobs = {
         row.job_id: row
         for row in (
@@ -324,6 +378,7 @@ async def test_sync_character_data(app, db_session):
     for kind in (
         "char-blueprints",
         "char-skills",
+        "char-skill-queue",
         "char-loyalty",
         "char-jobs",
         "char-location",
@@ -349,13 +404,15 @@ async def test_sync_character_missing_scope(app, db_session):
         db_session, esi, [character], resolver=resolver
     )
 
-    # Assets sync (empty); the five data kinds trip their own scope gates
+    # Assets sync (empty); the six data kinds trip their own scope gates
     # without touching their endpoints.
     assert [outcome.status for outcome in outcomes] == [
         "synced", "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
+        "no-scope",
     ]
     assert respx.get(BLUEPRINTS_URL).call_count == 0
     assert respx.get(SKILLS_URL).call_count == 0
+    assert respx.get(SKILLQUEUE_URL).call_count == 0
     assert respx.get(LOYALTY_URL).call_count == 0
     assert respx.get(JOBS_URL).call_count == 0
     assert respx.get(LOCATION_URL).call_count == 0
@@ -387,18 +444,21 @@ async def test_reauth_short_circuits_remaining_kinds(app, db_session):
 
     assert [outcome.status for outcome in outcomes] == [
         "reauth", "reauth", "reauth", "reauth", "reauth", "reauth",
+        "reauth",
     ]
     # The assets fetch fails the refresh before any data endpoint is
     # touched; the short-circuit keeps the other kinds from re-attempting
     # the same dead refresh.
     assert respx.get(BLUEPRINTS_URL).call_count == 0
     assert respx.get(SKILLS_URL).call_count == 0
+    assert respx.get(SKILLQUEUE_URL).call_count == 0
     assert respx.get(LOYALTY_URL).call_count == 0
     assert respx.get(JOBS_URL).call_count == 0
     assert respx.get(LOCATION_URL).call_count == 0
     for kind in (
         "char-blueprints",
         "char-skills",
+        "char-skill-queue",
         "char-loyalty",
         "char-jobs",
         "char-location",

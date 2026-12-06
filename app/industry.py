@@ -43,6 +43,7 @@ from .models import (
     IndustryJob,
     MarketPrice,
     Skill,
+    SkillQueue,
     UniverseLocation,
     UniverseType,
 )
@@ -1711,6 +1712,31 @@ async def active_skill_levels(
     for owner_id, skill_id, level in rows:
         levels[owner_id][skill_id] = level
     return levels
+
+
+async def skill_queue_steps(
+    db: AsyncSession, character_ids: list[int]
+) -> dict[int, list[SkillQueue]]:
+    """The synced skill-queue steps for a set of characters, keyed
+    {character_id: [steps in queue order]} — one row per level step, so
+    a skill training 1→4 spans three entries. M13's training surface
+    reads this beside active_skill_levels: a queued step reaching a
+    requirement is "training", not a gap. A character with no synced
+    queue keys an empty list; the data_syncs record distinguishes
+    never-synced from genuinely empty (the caller's honesty read)."""
+    if not character_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(SkillQueue)
+            .where(SkillQueue.character_id.in_(character_ids))
+            .order_by(SkillQueue.character_id, SkillQueue.queue_position)
+        )
+    ).scalars()
+    steps: dict[int, list[SkillQueue]] = {cid: [] for cid in character_ids}
+    for step in rows:
+        steps[step.character_id].append(step)
+    return steps
 
 
 def slot_ceilings(levels: dict[int, int]) -> dict[str, int]:

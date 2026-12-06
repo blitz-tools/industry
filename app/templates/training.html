@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}soliton — skill planner{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Skill Planner</h1>
+  <div class="actions">
+    <a class="chip-button" href="/capability{{ '?' + pool_qs if pool_qs else '' }}">← Ranked products</a>
+    {% if match %}
+    <a class="chip-button" href="/capability/report/{{ match.target_type_id }}{{ '?' + pool_qs if pool_qs else '' }}">Gap report →</a>
+    {% endif %}
+  </div>
+</div>
+
+<p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
+  Per-character training plans toward a target build — the gap between
+  synced skills and the chain's requirements, read beside each synced
+  skill queue. A queued step that reaches a requirement is training,
+  not a gap. Eligibility only: efficiency-gain ranking arrives with the
+  milestone's next slice.
+</p>
+
+<!-- Target + pool -->
+<section class="card overflow-visible">
+  <div class="card-body">
+    <h2>Target build</h2>
+    <p class="card-sub">Pick the build the plans aim at. The pool matches the gap report's — its Train chips land here with the pool intact.</p>
+
+    <div class="search-wrap">
+      <input class="search-input" type="text" id="target-search" autocomplete="off"
+             aria-label="Search targets"
+             value="{{ match.target_name if match else '' }}"
+             placeholder="type to search the catalog"
+             {% if match %}data-target="{{ target }}"{% endif %}>
+      <div class="autocomplete" id="target-autocomplete" hidden></div>
+    </div>
+
+    <form method="get" action="/training" class="pool-form" data-pool-form data-swap
+          style="margin-top: 1rem;">
+      {% if target is not none %}<input type="hidden" name="target" value="{{ target }}">{% endif %}
+      {% if focused_skill is not none %}<input type="hidden" name="skill" value="{{ focused_skill }}">{% endif %}
+      {% if pool_mode == 'custom' and chars_param %}<input type="hidden" name="chars" value="{{ chars_param }}">{% endif %}
+      <label class="pool-label" for="pool-select">Pool</label>
+      <select class="form-select" id="pool-select" name="pool"
+              aria-label="Participant pool">
+        <option value="corp"{{ ' selected' if pool_mode == 'corp' }}>{{ corp_name or 'Corporation' }} (corp)</option>
+        <option value="roster"{{ ' selected' if pool_mode == 'roster' }}>Full roster</option>
+        <option value="custom"{{ ' selected' if pool_mode == 'custom' }}>Pick characters…</option>
+      </select>
+      <noscript><button type="submit" class="chip-button">Go</button></noscript>
+    </form>
+  </div>
+</section>
+
+{% if pool_mode == 'custom' %}
+<div class="chip-row" style="margin-bottom: 1rem;">
+  {% for chip in chips %}
+  <a class="chip-button{{ ' selected' if chip.included }}" href="{{ chip.href }}">{{ chip.name }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if match %}
+<!-- The pool's position -->
+<section class="card">
+  <div class="card-body">
+    <h2>{{ match.target_name }}</h2>
+    <p class="card-sub">
+      {{ match.skill_states | length }} required skill{{ 's' if match.skill_states | length != 1 }}
+      · {{ match.gap_counts['skill'] }} pool gap{{ 's' if match.gap_counts['skill'] != 1 }}
+      · {{ views | length }} character{{ 's' if views | length != 1 }} in pool
+      {% if focused_skill_name %}· focused: {{ focused_skill_name }}{% endif %}
+    </p>
+  </div>
+</section>
+
+<!-- One card per pool character -->
+{% for view in views %}
+<section class="card">
+  <div class="card-body">
+    <h2>{{ view.name }}</h2>
+    <p class="card-sub">
+      {% if view.now_training_step %}
+      now training: {{ view.now_training_name or 'skill ' ~ view.now_training_step.skill_id }} → {{ view.now_training_step.finished_level }}{% if view.now_training_paused %} (paused){% else %} · finishes {{ view.now_training_step.finish_date.strftime('%Y-%m-%d') }}{% endif %}
+      {% elif view.queue_synced %}queue empty
+      {% else %}queue not synced
+      {% endif %}
+      · {{ view.held_count }} of {{ view.rows | length }} requirements held
+    </p>
+
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Skill</th>
+          <th>State</th>
+          <th class="num">Required</th>
+          <th class="num">Held</th>
+          <th>Queue</th>
+          <th>Needed by</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in view.rows %}{% if row.state != 'held' %}
+        <tr{% if row.skill_id == focused_skill %} style="outline: 1px solid var(--yellow);"{% endif %}>
+          <td>{{ row.name }}</td>
+          <td><span class="badge {{ {'gap': 'missing', 'training': 'owned', 'training-short': 'plan-state'}[row.state] }}">{{ row.state }}</span></td>
+          <td class="num">{{ row.required_level }}</td>
+          <td class="num">{{ row.held_level }}</td>
+          <td class="muted">{% if row.queued_to %}→ {{ row.queued_to }}{% if row.queue_finishes %} · {{ row.queue_finishes.strftime('%Y-%m-%d') }}{% else %} · paused{% endif %}{% else %}—{% endif %}</td>
+          <td class="muted">{{ row.node_names | join(', ') }}</td>
+        </tr>
+        {% endif %}{% endfor %}
+        {% if view.held_count %}
+        <tr><td colspan="6" class="muted">{{ view.held_count }} requirement{{ 's' if view.held_count != 1 }} already held</td></tr>
+        {% endif %}
+        {% if view.held_count == view.rows | length %}
+        <tr><td colspan="6" class="muted">No requirements beyond this character's skills.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+{% else %}
+<section class="card">
+  <div class="card-body">
+    <p class="card-sub">No target selected — search above, or open a gap report and use its Train chips.</p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}
+{% block page_scripts %}
+<script src="/static/training.js?v={{ static_version }}"></script>
+{% endblock %}

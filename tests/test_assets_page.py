@@ -811,6 +811,11 @@ async def test_manual_sync_forces_and_preserves_filters(client, db_session):
     respx.get("https://esi.test/latest/characters/1234/location/").respond(
         json={"solar_system_id": SYSTEM_JITA}
     )
+    # The skill-queue kind rides the same pass (M13); the default test
+    # grant carries its scope too.
+    respx.get("https://esi.test/latest/characters/1234/skillqueue/").respond(
+        json=[]
+    )
 
     response = await client.post(
         "/assets/sync",
