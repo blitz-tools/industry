@@ -52,6 +52,7 @@ from ..markets import (
     parse_cost_basis,
 )
 from ..models import Character, UniverseCorporation
+from ..paging import pager_window
 from ..plans import lp_acquisition
 from ..templates import format_isk_compact, templates
 
@@ -183,45 +184,10 @@ def _view_qs(
 
 
 def _pager_window(page: int, pages: int, span: int = 2) -> list:
-    """The numbered pager's page set: the current page with `span`
-    neighbours, anchored by first and last, "…" markers for the gaps —
-    plus DECADE jump chips, every 10th page of the half the viewer is
-    in (the first half's decades — up to the middle — while browsing
-    the front; the back half's once the middle is reached, owner
-    direction 2026-12-03: coarse jumps relative to the total, so any
-    page sits within five steps of a chip, and reaching the middle
-    swaps in the back half's ladder rather than re-showing the front's).
-    The decade step doubles on very long tables (10 → 20 → 40 …) to
-    cap the chip count; short tables (≤ 9 pages) list every page."""
-    if pages <= 9:
-        return list(range(1, pages + 1))
-    numbers = {1, pages, page}
-    for offset in range(1, span + 1):
-        numbers.add(min(pages, page + offset))
-        numbers.add(max(1, page - offset))
-    mid = pages / 2
-    if page < mid:
-        # The first half's ladder: every 10th page up to the middle.
-        low, high = 10, min(pages - 1, int(mid))
-    else:
-        # The back half's ladder: the decades past the first half's.
-        low, high = (int(mid) // 10 + 1) * 10, pages - 1
-    step = 10
-    while (high - low) // step + 1 > 9 and step < 10_000:
-        step *= 2  # 10, 20, 40, 80 … — widen the step, not the chips
-    numbers.update(
-        number
-        for number in range(low, high + 1, step)
-        if 1 < number < pages
-    )
-    window: list = []
-    previous = 0
-    for number in sorted(numbers):
-        if number - previous > 1:
-            window.append("…")
-        window.append(number)
-        previous = number
-    return window
+    """The shared windowed pager (app/paging.py — moved out at the
+    2026-12-06 generalization so every paginated table renders the
+    same chip set); kept as the thin alias the capability views call."""
+    return pager_window(page, pages, span)
 
 
 @router.get("/capability")

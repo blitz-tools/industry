@@ -37,6 +37,13 @@ with runs — the same columns as the character page. Locations resolve
 through the asset snapshot: blueprints report their location as the
 office item id, which hops to the parent station.
 
+Filter with the toolbar's selects: **originals vs copies**, the
+**type > sub-type** pair from the market tree (pick a type to unlock
+its sub-types), and **tech level** (Tech I, faction/storyline, Tech
+II, Tech III, capital — the tech bucket derives from the built
+product). Every column sorts ascending or descending; the pager
+carries the active filter and sort through the pages.
+
 ## Corporation jobs
 
 Installed corporation industry jobs, active by default with a history

@@ -25,13 +25,20 @@ from ..esi.assets import (
 )
 from ..esi.universe import UniverseResolver
 from ..industry import (
+    TECH_CHOICES,
+    blueprint_facet_options,
+    blueprint_facets,
+    blueprint_param_pairs,
+    blueprint_sort_links,
     blueprints_page,
     character_skills,
     character_sync_notes,
     jobs_page,
+    parse_blueprint_params,
     skill_summaries,
 )
 from ..models import Character
+from ..paging import pager_entries
 from ..templates import templates
 from . import trusted_target
 
@@ -70,25 +77,43 @@ def _selected_character(
 
 
 @router.get("/blueprints")
-async def character_blueprints_page(request: Request, db: DbDep, page: int = 1):
+async def character_blueprints_page(
+    request: Request,
+    db: DbDep,
+    page: int = 1,
+):
     """Every registered character's blueprints: type, ME/TE, runs
     (originals vs copies), location — the same shape as the corporation
-    page, plus the owning character."""
+    page, plus the owning character. The facet filters (2026-12-06):
+    BPO/BPC, the market-group type > sub-type pair, the tech bucket —
+    URL state, options from the owner-filtered set (the assets-page
+    rule), sortable columns with direction toggling."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
 
     characters = await _load_characters(db)
     selected = _selected_character(request, characters)
     owner_ids = [selected.character_id] if selected else None
+    filters, sort, sort_desc = parse_blueprint_params(request.query_params)
+    facets = await blueprint_facets(db, OWNER_CHARACTER, owner_ids)
     rows, total, used_page = await blueprints_page(
         db,
         owner_type=OWNER_CHARACTER,
         owner_ids=owner_ids,
         page=page,
         page_size=request.app.state.settings.assets_page_size,
+        filters=filters,
+        facets=facets,
+        sort=sort,
+        desc=sort_desc,
     )
+    categories, subtypes = blueprint_facet_options(facets)
+    page_size = request.app.state.settings.assets_page_size
     notes, last = await character_sync_notes(
         db, KIND_CHAR_BLUEPRINTS, characters, owner_ids
+    )
+    char_pair = (
+        [("char", str(selected.character_id))] if selected else []
     )
     return templates.TemplateResponse(
         request,
@@ -101,7 +126,23 @@ async def character_blueprints_page(request: Request, db: DbDep, page: int = 1):
             "rows": rows,
             "total": total,
             "page": used_page,
-            "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
+            "pages": max(1, -(-total // page_size)),
+            "page_size": page_size,
+            "pager": pager_entries(
+                used_page,
+                max(1, -(-total // page_size)),
+                "/blueprints",
+                blueprint_param_pairs(filters, sort, sort_desc, char_pair),
+            ),
+            "filters": filters,
+            "categories": categories,
+            "subtypes": subtypes,
+            "tech_choices": TECH_CHOICES,
+            "sort": sort,
+            "sort_desc": sort_desc,
+            "sort_links": blueprint_sort_links(
+                "/blueprints", filters, sort, sort_desc, char_pair
+            ),
             "sync_notes": notes,
             "last_sync_text": humanize_sync_age(last),
         },
@@ -158,6 +199,12 @@ async def skills_page(request: Request, db: DbDep, page: int = 1):
             "total": total,
             "page": used_page,
             "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
+            "pager": pager_entries(
+                used_page,
+                max(1, -(-total // request.app.state.settings.assets_page_size)),
+                "/skills",
+                [("char", str(selected.character_id))],
+            ),
             "sync_notes": notes,
             "last_sync_text": humanize_sync_age(last),
         },
@@ -209,6 +256,12 @@ async def character_jobs_page(
             "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
             "show_all": all,
             "toggle_url": toggle_url,
+            "pager": pager_entries(
+                used_page,
+                max(1, -(-total // request.app.state.settings.assets_page_size)),
+                "/jobs",
+                toggle_params,
+            ),
             "sync_notes": notes,
             "last_sync_text": humanize_sync_age(last),
         },

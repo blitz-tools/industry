@@ -33,6 +33,7 @@ from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import sync_all_characters
 from ..esi.universe import UniverseResolver
 from ..models import Character
+from ..paging import pager_window
 from ..templates import templates
 
 router = APIRouter()
@@ -142,6 +143,7 @@ async def structure_fragment(
             "rows": rows,
             "page": used_page,
             "pages": pages,
+            "pager_window": pager_window(used_page, pages),
             "total": total,
             "selected": selected,
             "selected_category": category,

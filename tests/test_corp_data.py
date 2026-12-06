@@ -21,6 +21,7 @@ from app.models import (
     UniverseType,
 )
 from tests.conftest import make_access_token, token_response
+from tests.sde_mirror import seed_blueprint_mirror
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 ROLES_URL = "https://esi.test/latest/characters/1234/roles/"
@@ -299,6 +300,7 @@ async def _seed_data_world(db_session) -> None:
     "inside" an office item (ESI reports office contents against the
     office item id — the asset snapshot provides the hop to the office's
     real location), plus jobs in both active and terminal states."""
+    await seed_blueprint_mirror(db_session)
     db_session.add_all(
         [
             UniverseType(type_id=TYPE_BPO, name="Typhoon Blueprint"),

@@ -49,8 +49,18 @@ from ..esi.assets import (
 from ..esi.client import ESIError
 from ..esi.roles import CorpAccess, check_corp_access
 from ..esi.universe import UniverseResolver, corporation_name
-from ..industry import corporation_blueprints, corporation_jobs
+from ..industry import (
+    TECH_CHOICES,
+    blueprint_facet_options,
+    blueprint_facets,
+    blueprint_param_pairs,
+    blueprint_sort_links,
+    corporation_blueprints,
+    corporation_jobs,
+    parse_blueprint_params,
+)
 from ..models import Character, DataSync
+from ..paging import pager_entries, pager_window
 from ..templates import templates
 from . import trusted_target
 
@@ -222,6 +232,7 @@ async def corp_structure_fragment(
             "rows": rows,
             "page": used_page,
             "pages": pages,
+            "pager_window": pager_window(used_page, pages),
             "total": total,
             "selected_category": category,
             "sort": sort,
@@ -302,7 +313,10 @@ async def _data_sync(db, kind: str, corporation_id: int | None):
 async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: int = 1):
     """The corporation's blueprints: type, ME/TE, runs (originals vs
     copies), location. Pure DB reads apart from the render-time role
-    gate; locations label from the universe cache the asset syncs fill."""
+    gate; locations label from the universe cache the asset syncs fill.
+    The facet filters (2026-12-06) mirror the character page: BPO/BPC,
+    the market-group type > sub-type pair, the tech bucket, sortable
+    columns with direction toggling."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
 
@@ -311,12 +325,21 @@ async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: i
         return RedirectResponse("/corp", status_code=302)
     corporation_id = await _resolve_corporation_id(db, esi, main)
 
+    filters, sort, sort_desc = parse_blueprint_params(request.query_params)
+    facets = await blueprint_facets(db, OWNER_CORPORATION, [corporation_id or 0])
     rows, total, used_page = await corporation_blueprints(
         db,
         corporation_id or 0,
         page=page,
         page_size=request.app.state.settings.assets_page_size,
+        filters=filters,
+        facets=facets,
+        sort=sort,
+        desc=sort_desc,
     )
+    categories, subtypes = blueprint_facet_options(facets)
+    page_size = request.app.state.settings.assets_page_size
+    pages = max(1, -(-total // page_size))
     sync = await _data_sync(db, KIND_CORP_BLUEPRINTS, corporation_id)
     return templates.TemplateResponse(
         request,
@@ -327,7 +350,22 @@ async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: i
             "rows": rows,
             "total": total,
             "page": used_page,
-            "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
+            "pages": pages,
+            "pager": pager_entries(
+                used_page,
+                pages,
+                "/corp/blueprints",
+                blueprint_param_pairs(filters, sort, sort_desc),
+            ),
+            "filters": filters,
+            "categories": categories,
+            "subtypes": subtypes,
+            "tech_choices": TECH_CHOICES,
+            "sort": sort,
+            "sort_desc": sort_desc,
+            "sort_links": blueprint_sort_links(
+                "/corp/blueprints", filters, sort, sort_desc
+            ),
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
         },
@@ -368,6 +406,12 @@ async def corp_jobs_page(
             "page": used_page,
             "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
             "show_all": all,
+            "pager": pager_entries(
+                used_page,
+                max(1, -(-total // request.app.state.settings.assets_page_size)),
+                "/corp/jobs",
+                [("all", "1")] if all else [],
+            ),
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
         },
