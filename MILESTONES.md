@@ -71,18 +71,20 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). The mid-flight retry loop (batch re-arm counted from synced jobs) **landed 2026-12-05 as M9's lifecycle slice 2 (PR #154)**. Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability |
 | M10 — market analysis | ✅ **Complete — 2026-12-02/05, PRs #128–#129 + M9's tail** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). The active-plan lifecycle variant deferred as M9-adjacent **landed 2026-12-04/05 with M9's tail** (PR #150: input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger; plus the 2026-12-04 profit-semantics correction — the estimate counts the TOTAL bill). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12. Explicit per-type rates stay a deferred polish |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger). M13 **complete — 2026-12-06, PRs #163–#169** (the skill-queue sync family + the /training skill planner — queue-aware per-character plans, the efficiency ranking with the validation of record at both anchors, the Flat/Distributed model, the prerequisite train order with baseline training times, three review rounds; the completion record and deferred-items ledger live in the M13 section). M11 free-floating; **the next fork is the owner's: M14 (capsuleer bidding — still blocked on the multi-user platform track) vs M11 (the chain DAG) vs M16 (wallet journal)**; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M9 is complete — 2026-12-05, 9e (the three-position
-profit-vs-throughput slider) closed it** (the slice record and the
-milestone's deferred-items ledger live in the M9 section; the
-sub-slice history: 9a slot math + eligibility + asset_names, 9b
-allocation + the editable surface, 9c the scheduler + wave surfaces,
-9d copy & BPC planning — PRs #155/#156, the lifecycle variant's two
-slices — PRs #150/#154). **The next fork call is the owner's: M13
-(the skill-plan calculator) vs M14 (capsuleer bidding & contracts)**
-— M11 (the chain DAG) stays free-floating, M16 late. M12 is
+**Pick up at**: **M13 is complete — 2026-12-06, PRs #163–#169** (the
+skill-queue sync family, the /training skill planner with
+queue-aware per-character plans, the efficiency ranking, the
+Flat/Distributed model, the prerequisite train order with baseline
+training times, and three review rounds; the completion record and
+deferred-items ledger live in the M13 section; the fork decisions
+and both anchors' validation of record are recorded there too).
+**The next fork call is the owner's: M14 (capsuleer bidding &
+contracts — still blocked on the multi-user platform track) vs M11
+(the chain DAG, free-floating) vs M16 (wallet journal & realized
+cost accounting, late)**. M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
@@ -4133,7 +4135,7 @@ tables, alternatives, and one action (Open in planner), keeping the
 2026-11-18 no-pre-calculation-purchase-intent rule intact. Demo
 data: the ten chain targets' real positions.
 
-## M13 — Fork branch: skill gap analysis & training recommendations
+## M13 — Fork branch: skill gap analysis & training recommendations — ✅ COMPLETE (2026-12-06, PRs #163–#169)
 
 *In-corp efficiency gains: close the gaps the M12 report finds by
 training the roster toward the target.*
@@ -4248,6 +4250,24 @@ it) with the pool total on the group row. The skill planner's header
 dropped its ranked-products back chip — the ranked page has no path
 there (the gap report's Train chips are the entry); the report's own
 back chip carries the origin context (`back=training`).
+
+**Completion record (2026-12-06)**: the milestone closed over two
+slices, three review rounds, and the back-chip fix. The PR set is
+PRs #163–#165, #167, #168, and #169 — the recreation of PR #166,
+which auto-closed when its stacked base branch was deleted (#169
+carries the same head). The
+character tabs
+carry every card in the DOM with non-selected panels `hidden`
+(`.card[hidden]` — the flex-vs-UA-hidden lesson's third occurrence,
+fixed and verified by computed-style check). **Deferred items** (not
+blockers, recorded for their future pickups): the distributed model's
+assignment heuristic is v1 (training > queued > closest,
+name-broken; earliest-satisfaction weighting across characters and
+shared-prereq amortization beyond the one-holder-per-gate rule are
+the natural deepening), the blueprint→plan chip's companion shares
+TODO's surface pickup call, and per-character base attributes (the
+`/characters/{id}/attributes/` endpoint reads under the registered
+skills scope) would sharpen the baseline training-time estimates.
 
 ## M14 — Fork branch: capsuleer bidding & contract farming
 
