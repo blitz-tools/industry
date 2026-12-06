@@ -92,6 +92,7 @@ from .planner import (
     fresh_node_state,
 )
 from .scheduler import WINDOW_HOURS
+from .wallet import plan_install_actuals
 
 logger = logging.getLogger(__name__)
 
@@ -911,6 +912,10 @@ async def plan_market_view(
     for row in view["raw_rows"]:
         row["name"] = raw_names.get(row["type_id"], row["name"])
     view["hub_label"] = hub_label(hub)
+    # The realized half (M16): actual install cost from the wallet's
+    # fee entries through the live claims — the estimate's oracle. The
+    # tile renders both until every claimed job's fees have landed.
+    view["install_actuals"] = await plan_install_actuals(db, plan)
     return view
 
 

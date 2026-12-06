@@ -9,6 +9,8 @@ read, because nothing is stored against the fee."""
 
 from datetime import timedelta
 
+import respx
+
 from app.db import utc_now
 from app.models import WalletDivision, WalletJournal
 from app.plans import refresh_job_claims
@@ -258,3 +260,43 @@ async def test_non_fee_and_unclaimed_contexts_stay_out(chain_db):  # noqa: F811
     actuals = await plan_install_actuals(chain_db, plan)
     assert actuals["claimed_jobs"] == 2
     assert actuals["actual_total"] == 0.0
+
+
+@respx.mock
+async def test_plan_detail_install_tile_shows_actuals(client, chain_db):  # noqa: F811
+    """The Market panel's install tile: the estimate stands until fees
+    land, then the actual clause counts up (n of m jobs' fees) and the
+    value flips once every claimed job's fees are recorded."""
+    from tests.test_plans_routes import _export, _login
+
+    await _login(client)
+    plan_id = await _export(client)
+    # Two claimed jobs (the matcher's FUEL and reaction nodes), one
+    # fee recorded — the partial clause.
+    fuel_job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    reaction_job = _job(blueprint_type_id=REACTION_BP, activity_id=9)
+    chain_db.add_all([fuel_job, reaction_job])
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    chain_db.add(_fee(fuel_job.job_id, -100.0))
+    await chain_db.commit()
+
+    response = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+
+    assert response.status_code == 200
+    assert "jobs' fees" in response.text
+    assert "100.00 Ƶ" in response.text
+    assert "1 of 2" in response.text
+
+    # The second job's fee lands: complete — the tile names the actual.
+    chain_db.add(
+        _fee(reaction_job.job_id, -25.0, ref_type="industry_job_tax")
+    )
+    await chain_db.commit()
+
+    response = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+
+    assert response.status_code == 200
+    assert "every claimed job's fees recorded" in response.text
+    assert "125.00 Ƶ" in response.text

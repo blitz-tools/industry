@@ -17,6 +17,7 @@ character page — only the render-time role gate touches ESI, through the
 ETag cache.
 """
 
+from datetime import datetime
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
@@ -62,7 +63,7 @@ from ..industry import (
     normalize_blueprint_filters,
     parse_blueprint_params,
 )
-from ..models import Character, DataSync
+from ..models import Character, DataSync, WalletDivision
 from ..paging import pager_entries, pager_window
 from ..templates import templates
 from ..wallet import wallet_divisions_view, wallet_journal_page
@@ -427,11 +428,12 @@ async def corp_jobs_page(
 async def corp_wallets_page(
     request: Request, db: DbDep, esi: EsiDep, page: int = 1
 ):
-    """The corporation's wallets (M16): per-division balance cards and
-    the journal table, filtered by division and direction. Pure DB
-    reads apart from the render-time role gate — the journal sync's
-    universe cache names the counterparties. Association and tagging
-    ride the later slices; this is the read-only browser."""
+    """The corporation's wallets (M16): per-division balance cards with
+    the reconciliation opt-in + baseline cutoffs, and the journal table
+    filtered by division, direction, and job association. Pure DB reads
+    apart from the render-time role gate — the journal sync's universe
+    cache names the counterparties, and job-context labels read the
+    live claims. Tagging rides the later slices."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
 
@@ -449,6 +451,9 @@ async def corp_wallets_page(
     direction = request.query_params.get("dir")
     if direction not in ("expense", "revenue"):
         direction = None
+    association = request.query_params.get("assoc")
+    if association not in ("job", "unlinked"):
+        association = None
 
     divisions = await wallet_divisions_view(db, corporation_id or 0)
     page_size = request.app.state.settings.assets_page_size
@@ -457,6 +462,7 @@ async def corp_wallets_page(
         corporation_id or 0,
         division=division,
         direction=direction,
+        association=association,
         page=page,
         page_size=page_size,
     )
@@ -466,6 +472,7 @@ async def corp_wallets_page(
         for pair in (
             ("division", str(division) if division is not None else None),
             ("dir", direction),
+            ("assoc", association),
         )
         if pair[1]
     ]
@@ -484,10 +491,56 @@ async def corp_wallets_page(
             "pager": pager_entries(used_page, pages, "/corp/wallets", filter_pairs),
             "division": division,
             "direction": direction,
+            "association": association,
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
         },
     )
+
+
+@router.post("/corp/wallets/divisions")
+async def corp_wallets_divisions_save(request: Request, db: DbDep, esi: EsiDep):
+    """Save the per-division reconciliation opt-in and baseline cutoffs
+    (M16): association with jobs/plans is never required — a division
+    stays a pure wallet until reconcile is checked — and the baseline
+    dismisses history at or before it without deleting rows (the whole
+    backfill stays queryable). The form carries every division each
+    save; an unchecked box or an empty date field clears that
+    division's setting. Malformed dates clear too — the form never
+    errors, it just round-trips."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=303)
+    corporation_id = await _resolve_corporation_id(db, esi, main)
+
+    form = await request.form()
+    configs = (
+        await db.execute(
+            select(WalletDivision).where(
+                WalletDivision.owner_type == OWNER_CORPORATION,
+                WalletDivision.owner_id == (corporation_id or 0),
+            )
+        )
+    ).scalars().all()
+    for config in configs:
+        config.reconcile = form.get(f"reconcile-{config.division}") == "1"
+        raw = form.get(f"baseline-{config.division}")
+        baseline_at = None
+        if raw:
+            try:
+                parsed = datetime.strptime(str(raw).strip(), "%Y-%m-%d")
+            except ValueError:
+                parsed = None
+            if parsed is not None:
+                # The date is inclusive: everything on or before that
+                # day is dismissed, so the cutoff sits at its end.
+                baseline_at = parsed.replace(hour=23, minute=59, second=59)
+        config.baseline_at = baseline_at
+    await db.commit()
+    return RedirectResponse("/corp/wallets", status_code=303)
 
 
 @router.get("/corp/{page}")

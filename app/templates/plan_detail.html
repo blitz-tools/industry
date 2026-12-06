@@ -445,8 +445,10 @@
     <p class="stat-label">Input cost, total — buy verdicts {{ format_isk_compact(market_panel.buy_verdict_cost) }} + raw materials {{ format_isk_compact(market_panel.raw_total_cost) }}{% if market_panel.invention_cost %} + invention {{ format_isk_compact(market_panel.invention_cost) }}{% endif %}{% if market_panel.input_missing_types %} · {{ market_panel.input_missing_types }} type{{ 's' if market_panel.input_missing_types != 1 }} unpriced{% endif %} · the full from-zero bill; the profit counts this one</p>
   </div>
   <div class="stat">
-    <p class="stat-value" title="{{ format_isk(market_panel.install_cost) }}">{{ format_isk_compact(market_panel.install_cost) }}</p>
-    <p class="stat-label">Install cost — the build-verdict nodes' pinned math{% if market_panel.install_missing_nodes %} · {{ market_panel.install_missing_nodes }} node{{ 's' if market_panel.install_missing_nodes != 1 }} missing price data{% endif %}</p>
+    {% set install_actuals = market_panel.install_actuals %}
+    {% set fees_complete = install_actuals and install_actuals.claimed_jobs > 0 and install_actuals.fee_jobs >= install_actuals.claimed_jobs %}
+    <p class="stat-value" title="{{ format_isk(install_actuals.actual_total if fees_complete else market_panel.install_cost) }}">{{ format_isk_compact(install_actuals.actual_total if fees_complete else market_panel.install_cost) }}</p>
+    <p class="stat-label">{% if fees_complete %}Install cost — actual, every claimed job's fees recorded ({{ format_isk(market_panel.install_cost) }} estimated){% else %}Install cost — the build-verdict nodes' pinned math{% if install_actuals and install_actuals.fee_jobs %} · actual {{ format_isk_compact(install_actuals.actual_total) }} so far, {{ install_actuals.fee_jobs }} of {{ install_actuals.claimed_jobs }} jobs' fees{% endif %}{% endif %}{% if market_panel.install_missing_nodes %} · {{ market_panel.install_missing_nodes }} node{{ 's' if market_panel.install_missing_nodes != 1 }} missing price data{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value"{% if market_panel.profit is not none and market_panel.profit < 0 %} style="color: var(--pink);"{% elif market_panel.profit is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(market_panel.profit) }}">{% if market_panel.profit is not none and market_panel.profit >= 0 %}+{% endif %}{{ format_isk_compact(market_panel.profit) }}</p>

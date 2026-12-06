@@ -44,12 +44,18 @@ MASTER_DIVISION = 1
 
 @dataclass(frozen=True)
 class DivisionCard:
-    """One division's balance card: the snapshot's balance and the
-    config row's label (or the numbered fallback)."""
+    """One division's balance card: the snapshot's balance, the config
+    row's label (or the numbered fallback), and the reconciliation
+    opt-in + baseline cutoff (the config form's state)."""
 
     division: int
     label: str
     balance: float
+    reconcile: bool
+    baseline_at: datetime | None
+    # The config form's date-input value (YYYY-MM-DD; None renders
+    # empty — no baseline).
+    baseline_date: str | None
 
 
 @dataclass(frozen=True)
@@ -57,7 +63,10 @@ class JournalRow:
     """One journal row for the browser table. `counterparty_label` is
     the party that is not the corporation itself ("Internal" when both
     sides are corp divisions); `division_label` shares the card
-    fallback."""
+    fallback; `context_label` names the entry's job association when
+    its context_id joins a synced industry job ("Job <id>", plus the
+    claiming plan's name when one holds the claim — the derived
+    association surfacing where the ledger reads it)."""
 
     entry_id: int
     date: datetime
@@ -70,6 +79,7 @@ class JournalRow:
     balance: float
     context_id: int | None
     counterparty_label: str
+    context_label: str | None
 
 
 def division_label(division: int, name: str | None) -> str:
@@ -118,6 +128,15 @@ async def wallet_divisions_view(
                 division, configs[division].name if division in configs else None
             ),
             balance=balances.get(division, 0.0),
+            reconcile=configs[division].reconcile if division in configs else False,
+            baseline_at=(
+                configs[division].baseline_at if division in configs else None
+            ),
+            baseline_date=(
+                configs[division].baseline_at.strftime("%Y-%m-%d")
+                if division in configs and configs[division].baseline_at
+                else None
+            ),
         )
         for division in sorted(set(balances) | set(configs))
     ]
@@ -129,13 +148,16 @@ async def wallet_journal_page(
     *,
     division: int | None = None,
     direction: str | None = None,
+    association: str | None = None,
     page: int = 1,
     page_size: int = 50,
 ) -> tuple[list[JournalRow], int, int]:
     """One page of the corporation's journal, newest first, filtered by
-    division and amount direction ("expense" = negative, "revenue" =
-    positive). Counterparty and division labels resolve per page (two
-    bounded id lookups, never per-row queries)."""
+    division, amount direction ("expense" = negative, "revenue" =
+    positive), and job association ("job" = context_id joins a synced
+    industry job, "unlinked" = it doesn't — the join is the
+    association gate). Counterparty, division, and job-context labels
+    resolve per page (bounded id lookups, never per-row queries)."""
     conditions = [
         WalletJournal.owner_type == OWNER_CORPORATION,
         WalletJournal.owner_id == corporation_id,
@@ -146,6 +168,18 @@ async def wallet_journal_page(
         conditions.append(WalletJournal.amount < 0)
     elif direction == "revenue":
         conditions.append(WalletJournal.amount > 0)
+    if association in ("job", "unlinked"):
+        # The subquery of synced job ids: an entry is job-linked when
+        # its context_id joins one (the same gate the fee association
+        # reads).
+        known_jobs = select(IndustryJob.job_id)
+        if association == "job":
+            conditions.append(WalletJournal.context_id.in_(known_jobs))
+        else:
+            conditions.append(
+                ~WalletJournal.context_id.in_(known_jobs)
+                | WalletJournal.context_id.is_(None)
+            )
 
     total = (
         await db.execute(
@@ -227,6 +261,44 @@ async def wallet_journal_page(
             return "Internal"
         return known.get(party_id, f"#{party_id}")
 
+    # Job-context labels for this page: the context ids that join a
+    # synced industry job, with the claiming plan's name when one
+    # holds the claim (the derived association, read live).
+    context_ids = {
+        row.context_id for row in rows if row.context_id is not None
+    }
+    context_labels: dict[int, str] = {}
+    if context_ids:
+        claimed = (
+            await db.execute(
+                select(
+                    BuildPlanJob.job_id,
+                    BuildPlan.name,
+                )
+                .join(BuildPlan, BuildPlan.id == BuildPlanJob.plan_id)
+                .where(BuildPlanJob.job_id.in_(context_ids))
+            )
+        ).all()
+        plans_by_job: dict[int, str] = {}
+        for job_id, plan_name in claimed:
+            plans_by_job.setdefault(job_id, plan_name)
+        joined_jobs = set(
+            (
+                await db.execute(
+                    select(IndustryJob.job_id).where(
+                        IndustryJob.job_id.in_(context_ids)
+                    )
+                )
+            ).scalars()
+        )
+        for job_id in joined_jobs:
+            plan_name = plans_by_job.get(job_id)
+            context_labels[job_id] = (
+                f"Job {job_id} · {plan_name}"
+                if plan_name
+                else f"Job {job_id}"
+            )
+
     page_rows = [
         JournalRow(
             entry_id=row.entry_id,
@@ -242,6 +314,11 @@ async def wallet_journal_page(
             balance=row.balance,
             context_id=row.context_id,
             counterparty_label=_counterparty(row),
+            context_label=(
+                context_labels.get(row.context_id)
+                if row.context_id is not None
+                else None
+            ),
         )
         for row in rows
     ]
