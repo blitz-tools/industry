@@ -179,6 +179,27 @@ class BpoLadder:
     chain_end_days: float
     rungs: list[LadderRung]
 
+    @property
+    def total_cost(self) -> float | None:
+        """The priced rungs' acquisition total (unit cost × BPOs to
+        acquire) — a partial sum whenever a rung lacks a synced price,
+        like the chain's install_total; `priced_rungs` beside it keeps
+        the partial honest."""
+        priced = [
+            rung for rung in self.rungs if rung.unit_cost is not None
+        ]
+        if not priced:
+            return None
+        return sum(
+            rung.unit_cost * rung.to_acquire
+            for rung in priced
+            if rung.to_acquire > 0
+        )
+
+    @property
+    def priced_rungs(self) -> int:
+        return sum(1 for rung in self.rungs if rung.unit_cost is not None)
+
 
 # --- The pure engine (hermetic — no DB) ------------------------------------------
 

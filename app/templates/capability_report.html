@@ -11,8 +11,8 @@
 
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
   Per node: the missing thing, its detail, the remediation. The match re-ran live
-  for this view — the same gap list both fork branches respond to (train, farm
-  out). Acquisition detail is an availability drill-down, never a transaction:
+  for this view — the same gap list the skill planner responds to (train).
+  Acquisition detail is an availability drill-down, never a transaction:
   the plan is where decisions land.
 </p>
 
@@ -31,7 +31,7 @@
 <section class="card">
   <div class="card-body">
     <h2>Gap report</h2>
-    <p class="card-sub">Per node: the missing thing, its detail, the remedy. The skill rows hold the no-holder and underleveled-holder states; every gap type carries its remediation link — acquire (the panel), train, farm.</p>
+    <p class="card-sub">Per node: the missing thing, its detail, the remedy. The skill rows hold the no-holder and underleveled-holder states; every gap type carries its remediation link — acquire (the panel), train.</p>
 
     <table class="asset-table">
       <thead>
@@ -113,17 +113,8 @@
           <td>{% if row.is_gap %}<span class="badge missing">skill</span>{% else %}<span class="badge owned">held</span>{% endif %}</td>
           <td class="muted">{{ row.held }} · required: {{ row.required_level }}</td>
           <td style="text-align: right;">
-            <div style="display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem;">
-              <span style="white-space: nowrap;">
-                <a class="chip-button" title="The skill planner: per-character plans that close this gap, this skill focused, at this target's required level."
-                   href="/training?target={{ match.target_type_id }}&amp;skill={{ row.skill_id }}{{ '&' + pool_qs if pool_qs else '' }}">Train →</a>
-              </span>
-              <span style="white-space: nowrap;">
-                <button class="chip-button" type="button" disabled
-                        style="opacity: 0.5; cursor: not-allowed;"
-                        title="Not yet implemented — arrives with the capsuleer-bidding milestone: farm this node out as a paid contract another capsuleer can bid on and deliver, instead of closing the gap in-house.">Farm →</button>
-              </span>
-            </div>
+            <a class="chip-button" title="The skill planner: per-character plans that close this gap, this skill focused, at this target's required level."
+               href="/training?target={{ match.target_type_id }}&amp;skill={{ row.skill_id }}{{ '&' + pool_qs if pool_qs else '' }}">Train →</a>
           </td>
         </tr>
         {% endfor %}
@@ -194,6 +185,13 @@
         </tr>
         {% endif %}
         {% endfor %}
+        {% if ladder.total_cost is not none %}
+        <tr style="border-top: 2px solid var(--line);">
+          <td colspan="3">Total{% if ladder.priced_rungs < ladder.rungs | length %} <span class="muted">· priced rungs only ({{ ladder.priced_rungs }} of {{ ladder.rungs | length }})</span>{% endif %}</td>
+          <td class="num" style="font-weight: 650;"><span title="{{ '{:,.0f}'.format(ladder.total_cost) }} Ƶ">{{ format_isk_compact(ladder.total_cost) }}</span></td>
+          <td colspan="2"></td>
+        </tr>
+        {% endif %}
       </tbody>
     </table>
 
@@ -205,8 +203,7 @@
 {% endif %}
 
 <p class="meta-line" style="margin-top: 1rem;">
-  The gap report is the fork substrate → train (M13) · farm (M14) ·
-  the ranked list feeds the planner →
+  The gap report feeds the skill planner (train) and the planner →
   <a href="/planner?target={{ match.target_type_id }}">/planner?target={{ match.target_type_id }}</a>
 </p>
 {% endblock %}

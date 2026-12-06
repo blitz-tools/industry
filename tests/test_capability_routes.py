@@ -285,12 +285,13 @@ async def test_report_producible_target_renders_held_skills(client, planner_db):
     assert "held: Test Pilot (level 3)" in response.text
     assert "Skills — 2 required" in response.text
     assert "Blueprints — " not in response.text
-    # The skill rows carry the staged fork chips — disabled with a
-    # not-yet-implemented hover note, no milestone badges (the
-    # 2026-12-03 review direction).
-    assert "Train" in response.text and "Farm" in response.text
-    assert "Not yet implemented" in response.text
-    assert ">M13<" not in response.text and ">M14<" not in response.text
+    # The skill rows carry the Train chips — live links into the skill
+    # planner (the 2026-12-06 review round removed the Farm chip:
+    # farming is plan-node marking per M14's scope, not a per-skill
+    # remedy).
+    assert "Train" in response.text
+    assert 'href="/training?target=644' in response.text
+    assert "Farm" not in response.text
     # The report links from EVERY row (the 2026-12-03 direction): the
     # BPO ladder is an efficiency surface for producible targets too.
     ranked = await client.get("/capability")
@@ -397,7 +398,7 @@ async def test_report_lp_group_with_offers(client, planner_db):  # noqa: F811
 async def test_report_facility_group_links_structures(client, planner_db):  # noqa: F811
     """The reaction product with no registered refinery: the facility
     row's remediation links the structures registry (the fix lives
-    there), and the Train/Farm chips render staged-disabled."""
+    there), and the skill rows carry the live Train links."""
     await _login(client)
     response = await client.get("/capability/report/16672")
     assert "Facility — 1" in response.text

@@ -2028,7 +2028,10 @@ button.primary:hover,
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: 0 10px 28px rgb(0 0 0 / 55%);
-  overflow: hidden;
+  /* Every match scrolls inside the box (2026-12-06 review direction);
+     the footer stays pinned under the list. */
+  max-height: 26rem;
+  overflow-y: auto;
 }
 
 .autocomplete-row {
@@ -2037,7 +2040,12 @@ button.primary:hover,
   align-items: flex-start;
   /* Rows are rows whatever element carries them (buttons, for keyboard
      navigation): full width so every row matches the longest match,
-     and none of the generic button chrome (the green outline). */
+     and none of the generic button chrome (the green outline). The
+     explicit start matters — a <button>'s user-agent default CENTERS
+     its flex content, which the badge's auto margin used to mask:
+     badge-less rows (the training search, the structures type-ahead)
+     rendered centered (2026-12-06 review catch). */
+  justify-content: flex-start;
   width: 100%;
   padding: 0.5rem 0.75rem;
   border: none;
@@ -2069,6 +2077,9 @@ button.primary:hover,
   font-size: 0.78rem;
 }
 
+/* The badge anchors the row's right edge (the wide-row design of
+   record); the row's justify-content rule above keeps the text itself
+   left-justified. */
 .autocomplete-row .ac-right {
   margin-left: auto;
   margin-top: 0.1rem;
@@ -2078,9 +2089,12 @@ button.primary:hover,
 }
 
 .autocomplete-footer {
+  position: sticky;
+  bottom: 0;
   padding: 0.35rem 0.75rem;
   font-size: 0.75rem;
   color: var(--muted);
+  background: var(--surface);
   border-top: 1px solid var(--line);
 }
 
