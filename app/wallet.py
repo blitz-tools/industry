@@ -80,7 +80,10 @@ class JournalRow:
     fallback; `context_label` names the entry's job association when
     its context_id joins a synced industry job ("Job <id>", plus the
     claiming plan's name when one holds the claim — the derived
-    association surfacing where the ledger reads it)."""
+    association surfacing where the ledger reads it). `tag_state` /
+    `tag_plan_name` carry the curated review row; `taggable` marks the
+    rows the tagging flow offers (no review row, reconciled division
+    past its baseline, not job-linked)."""
 
     entry_id: int
     date: datetime
@@ -94,6 +97,9 @@ class JournalRow:
     context_id: int | None
     counterparty_label: str
     context_label: str | None
+    tag_state: str | None = None
+    tag_plan_name: str | None = None
+    taggable: bool = False
 
 
 def division_label(division: int, name: str | None) -> str:
@@ -217,11 +223,8 @@ async def wallet_journal_page(
         .all()
     )
 
-    labels = {
-        row.division: division_label(
-            row.division,
-            row.name,
-        )
+    configs = {
+        row.division: row
         for row in (
             await db.execute(
                 select(WalletDivision).where(
@@ -230,6 +233,10 @@ async def wallet_journal_page(
                 )
             )
         ).scalars()
+    }
+    labels = {
+        division: division_label(division, config.name if config else None)
+        for division, config in configs.items()
     }
 
     # Counterparty ids for this page: the party that is not the corp.
@@ -313,29 +320,91 @@ async def wallet_journal_page(
                 else f"Job {job_id}"
             )
 
-    page_rows = [
-        JournalRow(
-            entry_id=row.entry_id,
-            date=row.date,
-            division=row.division,
-            division_label=labels.get(
-                row.division, division_label(row.division, None)
-            ),
-            ref_type=row.ref_type,
-            description=row.description,
-            reason=row.reason,
-            amount=row.amount,
-            balance=row.balance,
-            context_id=row.context_id,
-            counterparty_label=_counterparty(row),
-            context_label=(
-                context_labels.get(row.context_id)
-                if row.context_id is not None
-                else None
-            ),
+    # Review rows for this page (the curated half's state), with the
+    # tagged plan's name.
+    page_entry_ids = [row.entry_id for row in rows]
+    tags: dict[tuple[int, int], tuple[WalletEntryTag, str | None]] = {}
+    if page_entry_ids:
+        tag_rows = (
+            await db.execute(
+                select(WalletEntryTag, BuildPlan.name)
+                .outerjoin(
+                    BuildPlan, BuildPlan.id == WalletEntryTag.plan_id
+                )
+                .where(
+                    WalletEntryTag.owner_type == OWNER_CORPORATION,
+                    WalletEntryTag.owner_id == corporation_id,
+                    WalletEntryTag.state == "tagged",
+                    WalletEntryTag.entry_id.in_(page_entry_ids),
+                )
+            )
+        ).all()
+        tags = {
+            (tag.division, tag.entry_id): (tag, plan_name)
+            for tag, plan_name in tag_rows
+        }
+        dismissed_keys = set(
+            (
+                await db.execute(
+                    select(
+                        WalletEntryTag.division, WalletEntryTag.entry_id
+                    ).where(
+                        WalletEntryTag.owner_type == OWNER_CORPORATION,
+                        WalletEntryTag.owner_id == corporation_id,
+                        WalletEntryTag.state == "dismissed",
+                        WalletEntryTag.entry_id.in_(page_entry_ids),
+                    )
+                )
+            ).all()
         )
-        for row in rows
-    ]
+    else:
+        dismissed_keys = set()
+
+    def _taggable(row) -> bool:
+        config = configs.get(row.division)
+        if config is None or not config.reconcile:
+            return False
+        if config.baseline_at is not None and row.date <= config.baseline_at:
+            return False
+        if row.context_id is not None and row.context_id in context_labels:
+            return False  # job-linked — it associates automatically
+        return (row.division, row.entry_id) not in dismissed_keys
+
+    page_rows = []
+    for row in rows:
+        tag, plan_name = tags.get((row.division, row.entry_id), (None, None))
+        context_label = (
+            context_labels.get(row.context_id)
+            if row.context_id is not None
+            else None
+        )
+        page_rows.append(
+            JournalRow(
+                entry_id=row.entry_id,
+                date=row.date,
+                division=row.division,
+                division_label=labels.get(
+                    row.division, division_label(row.division, None)
+                ),
+                ref_type=row.ref_type,
+                description=row.description,
+                reason=row.reason,
+                amount=row.amount,
+                balance=row.balance,
+                context_id=row.context_id,
+                counterparty_label=_counterparty(row),
+                context_label=context_label,
+                tag_state=(
+                    tag.state
+                    if tag is not None
+                    else ("dismissed"
+                          if (row.division, row.entry_id) in dismissed_keys
+                          else None)
+                ),
+                tag_plan_name=plan_name,
+                taggable=_taggable(row),
+            )
+        )
     return page_rows, total or 0, used_page
 
 
@@ -1015,3 +1084,48 @@ async def recent_unassociated_entries(
         )
         for row in rows
     ]
+
+
+async def wallet_entry_view(
+    db: AsyncSession, corporation_id: int, *, division: int, entry_id: int
+) -> JournalRow | None:
+    """One entry as the tag form renders it (the browser's ?tag= flow).
+    None when the entry doesn't exist."""
+    entry = await db.get(
+        WalletJournal, (OWNER_CORPORATION, corporation_id, division, entry_id)
+    )
+    if entry is None:
+        return None
+    config = await db.get(
+        WalletDivision, (OWNER_CORPORATION, corporation_id, division)
+    )
+    return JournalRow(
+        entry_id=entry.entry_id,
+        date=entry.date,
+        division=entry.division,
+        division_label=division_label(
+            division, config.name if config else None
+        ),
+        ref_type=entry.ref_type,
+        description=entry.description,
+        reason=entry.reason,
+        amount=entry.amount,
+        balance=entry.balance,
+        context_id=entry.context_id,
+        counterparty_label="",
+        context_label=None,
+    )
+
+
+async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:
+    """The tag form's plan picker: every non-abandoned plan (id, name,
+    status), newest first — a draft is taggable too (its ledger reads
+    what lands as it activates)."""
+    rows = (
+        await db.execute(
+            select(BuildPlan.id, BuildPlan.name, BuildPlan.status)
+            .where(BuildPlan.status != "abandoned")
+            .order_by(BuildPlan.created_at.desc(), BuildPlan.id.desc())
+        )
+    ).all()
+    return [(row.id, row.name, row.status) for row in rows]

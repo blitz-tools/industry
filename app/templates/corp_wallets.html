@@ -86,6 +86,29 @@
 </form>
 {% endif %}
 
+{% if tag_entry_row %}
+<div class="tag-form" id="tag-form">
+  <p class="meta-line" style="margin: 0 0 0.5rem;">Tag entry — {{ tag_entry_row.date.strftime('%Y-%m-%d') }} · {{ tag_entry_row.division_label }} · {{ tag_entry_row.ref_type }} · {{ tag_entry_row.description }} · {{ '{:+,.2f}'.format(tag_entry_row.amount) }} ISK</p>
+  <div class="tag-form-row">
+    <form method="post" action="/corp/wallets/tag" class="tag-form-form">
+      <select class="form-select" name="plan_id" aria-label="Plan to associate the entry with" required>
+        <option value="">— pick a plan —</option>
+        {% for plan_id, plan_name, plan_status in plans %}
+        <option value="{{ plan_id }}">{{ plan_name }} ({{ plan_status }})</option>
+        {% endfor %}
+      </select>
+      <input class="form-input" type="text" name="note" value="{{ tag_entry_row.reason or '' }}" placeholder="Note (prefilled from the reason comment)" aria-label="Tag note">
+      <input type="hidden" name="division" value="{{ tag_entry_row.division }}">
+      <input type="hidden" name="entry_id" value="{{ tag_entry_row.entry_id }}">
+      <input type="hidden" name="back" value="{{ back_url }}#journal">
+      <button type="submit">Tag</button>
+      <button type="submit" formaction="/corp/wallets/dismiss">Dismiss</button>
+    </form>
+    <a class="button" href="{{ back_url }}#journal">Cancel</a>
+  </div>
+</div>
+{% endif %}
+
 <div class="assets-toolbar">
   <form class="char-filter" method="get" action="/corp/wallets" data-autosubmit>
     <div class="filter-selects">
@@ -117,7 +140,7 @@
   <p class="stat-note">No journal entries{{ ' at this filter' if division or direction else '' }}.</p>
   {% endif %}
 {% else %}
-<table class="asset-table corp-data-table">
+<table class="asset-table corp-data-table" id="journal">
   <thead>
     <tr>
       <th>Date</th>
@@ -127,6 +150,7 @@
       <th>Counterparty</th>
       <th>Reason</th>
       <th>Job</th>
+      <th>Tag</th>
       <th class="num">Amount</th>
       <th class="num">Balance</th>
     </tr>
@@ -141,6 +165,35 @@
       <td>{{ row.counterparty_label }}</td>
       <td>{{ row.reason or '—' }}</td>
       <td>{{ row.context_label or '—' }}</td>
+      <td>
+        {% if row.tag_state == 'tagged' %}
+        <span class="tagged-plan">{{ row.tag_plan_name }}</span>
+        <form class="inline-form" method="post" action="/corp/wallets/untag">
+          <input type="hidden" name="division" value="{{ row.division }}">
+          <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
+          <input type="hidden" name="back" value="{{ back_url }}#journal">
+          <button class="icon-button" type="submit" title="Remove the tag" aria-label="Remove the tag">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </button>
+        </form>
+        {% elif row.tag_state == 'dismissed' %}
+        <span class="muted">Dismissed</span>
+        <form class="inline-form" method="post" action="/corp/wallets/untag">
+          <input type="hidden" name="division" value="{{ row.division }}">
+          <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
+          <input type="hidden" name="back" value="{{ back_url }}#journal">
+          <button class="icon-button" type="submit" title="Restore the entry to reconciliation" aria-label="Restore the entry to reconciliation">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13.5 1.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </form>
+        {% elif row.taggable %}
+        <a class="icon-button" href="{{ back_url }}{% if '?' in back_url %}&amp;{% else %}?{% endif %}tag={{ row.division }}:{{ row.entry_id }}#tag-form" title="Tag this entry to a plan" aria-label="Tag this entry to a plan">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
+        </a>
+        {% else %}
+        —
+        {% endif %}
+      </td>
       <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
       <td class="num">{{ '{:,.2f}'.format(row.balance) }}</td>
     </tr>

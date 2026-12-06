@@ -88,5 +88,15 @@ estimate (the tile flips to the actual once every claimed job's fees
 are recorded). The journal filter's *Job-linked* / *Not job-linked*
 options slice on the same join.
 
-Tagging reference-less expenses and revenues against plans — the
-realized ledger's curated half — rides the remaining M16 slices.
+**Tagging** associates the reference-less entries — multibuy
+purchases, material contracts, sales of plan outputs. From the journal
+browser, the **Tag** action on an eligible row opens a one-entry form
+(plan picker, note prefilled from the entry's reason comment); from a
+plan detail's Market panel, the *Realized ledger* block lists recent
+unassociated entries with a one-click tag against that plan. Either
+surface un-tags with the ✕ (un-dismiss is the same button), and
+**Dismiss** marks an entry not-for-reconciliation, reversibly. Job
+fees never offer a tag — they associate automatically, and tagging one
+would double-count. The realized ledger composes both halves per plan:
+actual vs estimated install cost, tagged expenses and returns, and the
+net that has landed.
