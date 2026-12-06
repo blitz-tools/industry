@@ -19,11 +19,14 @@ from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
+from ..bpo_ladder import default_target_count
 from ..capability import match_target, resolve_pool
 from ..deps import DbDep, is_authenticated
+from ..facilities import default_facilities
 from ..models import Character, UniverseCorporation
+from ..planner import chain_plan
 from ..templates import templates
-from ..training import character_training
+from ..training import character_training, efficiency_gains
 from .capability import (
     POOL_CORP,
     POOL_CUSTOM,
@@ -47,13 +50,17 @@ async def training_page(
     pool: str = POOL_CORP,
     chars: str | None = None,
     skill: int | None = None,
+    count: int | None = None,
 ):
     """The skill planner entry. `target` selects the build the plans
     aim at (the catalog search's pick; None renders the bare picker);
     `pool`/`chars` carry the gap report's pool vocabulary; `skill` is
     the gap report's Train-chip focus — that skill's rows sort first
-    on every character card. An invalid target bounces to the bare
-    page (search only offers catalog products)."""
+    on every character card; `count` sets the quantity the efficiency
+    ranking measures against (the BPO ladder's count discipline: the
+    target's last plan quantity by default, else 10). An invalid
+    target bounces to the bare page (search only offers catalog
+    products)."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
@@ -62,7 +69,11 @@ async def training_page(
 
     match = None
     views = None
+    gains = None
+    chain = None
     focused_skill = None
+    units = None
+    count_is_default = True
     if target is not None:
         match = await match_target(db, target, participants=participants)
         if match is None:
@@ -99,6 +110,22 @@ async def training_page(
             for view in views:
                 view.rows.sort(key=lambda row: row.skill_id != skill)
 
+        # The efficiency half: the chain re-resolved at the visited
+        # count (the planner's default facilities, the same
+        # participants), its node times the ranking measures against.
+        default_count, _from_plan = await default_target_count(db, target)
+        units = count if count is not None else default_count
+        count_is_default = count is None
+        chain = await chain_plan(
+            db,
+            target_type_id=target,
+            units=units,
+            participants=participants,
+            facilities=await default_facilities(db),
+        )
+        if chain is not None:
+            gains = await efficiency_gains(db, chain, pool_characters)
+
     # The pool picker's custom chip row (the capability page's shape —
     # each character toggles in and out; links, so the no-script path
     # works).
@@ -113,14 +140,15 @@ async def training_page(
         else:
             toggled = selected_ids + [character.character_id]
         chip_chars = ",".join(str(cid) for cid in sorted(toggled))
-        target_part = f"target={target}&" if target is not None else ""
+        parts = [f"target={target}"] if target is not None else []
+        if count is not None:
+            parts.append(f"count={count}")
+        parts.append(f"pool=custom&chars={chip_chars}")
         chips.append(
             {
                 "name": character.name,
                 "included": character.character_id in selected,
-                "href": (
-                    f"/training?{target_part}pool=custom&chars={chip_chars}"
-                ),
+                "href": "/training?" + "&".join(parts),
             }
         )
 
@@ -143,6 +171,13 @@ async def training_page(
             "active": "training",
             "match": match,
             "views": views,
+            "gains": gains,
+            "chain_seconds": (
+                chain.chain.total_seconds if chain is not None else None
+            ),
+            "count": count,
+            "units": units,
+            "count_is_default": count_is_default,
             "target": target,
             "focused_skill": focused_skill,
             "focused_skill_name": (

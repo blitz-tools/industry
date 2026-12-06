@@ -254,3 +254,77 @@ async def test_gap_report_train_chips_link_the_surface(client, planner_db):  # n
         in response.text
     )
     assert "arrives with the skill-analysis milestone" not in response.text
+
+
+# --- The efficiency ranking (slice 2) -------------------------------------------
+
+
+@respx.mock
+async def test_efficiency_ranking_measures_gate_holders(client, planner_db):  # noqa: F811
+    """A training step saves time only where its character holds the
+    node's gate AND would head the field at the bumped level: the main
+    at Industry 4 heads the field (their bump wins), the corp-mate
+    outside the gate gains nothing."""
+    from sqlalchemy import select as sa_select
+
+    from app.models import Skill
+
+    await _login(client)
+    # Drop the main's Industry to 4 (the fixture seeds 5): the field
+    # leader with headroom — the ranking's subject.
+    row = (
+        (
+            await planner_db.execute(
+                sa_select(Skill).where(
+                    Skill.owner_id == MAIN, Skill.skill_id == INDUSTRY
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    row.trained_skill_level = 4
+    row.active_skill_level = 4
+    await planner_db.commit()
+
+    response = await client.get(f"/training?target={TYPHOON}")
+
+    assert response.status_code == 200
+    # The ranking card renders at the default count (no plan for the
+    # target: 10) with the chain's serial time.
+    assert "Efficiency gains" in response.text
+    assert 'value="10"' in response.text
+    # The main's Industry 4 → 5 row: level column, days, one node.
+    assert "Industry" in response.text
+    assert "4 → 5" in response.text
+    assert " d" in response.text
+    assert "No training step moves" not in response.text
+    # The corp-mate fails the 22242 gate — no gains table on their card
+    # (the eligibility half owns them until the gate closes).
+    corp_card = response.text.split("Corp Mate", 1)[1]
+    assert "Beyond eligibility" not in corp_card
+
+
+@respx.mock
+async def test_efficiency_ranking_empty_at_saturated_field(client, planner_db):  # noqa: F811
+    """Every gate-holder at the field-leading multiplier or level 5:
+    the ranking states that no step moves the chain, never a blank."""
+    await _login(client)
+
+    response = await client.get(f"/training?target={TYPHOON}")
+
+    assert response.status_code == 200
+    assert "No training step moves this chain's time" in response.text
+
+
+@respx.mock
+async def test_efficiency_ranking_count_param(client, planner_db):  # noqa: F811
+    """The visited count rides the URL — the ranking measures against
+    a different quantity without resetting the pool."""
+    await _login(client)
+
+    response = await client.get(f"/training?target={TYPHOON}&count=3")
+
+    assert response.status_code == 200
+    assert 'value="3"' in response.text
+    assert "at count 3" in response.text
