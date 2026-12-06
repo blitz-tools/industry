@@ -59,8 +59,9 @@ Groundwork that already exists and applies broadly:
   half** (owner pickup call when wanted): email, webhook, or
   Discord/Slack delivery — the app has no outbound channel today, and
   the in-app pass deliberately writes payload slots that any future
-  channel can read. Natural neighbor: M16's wallet journal (the
-  realized-cost side of the same deliveries).
+  channel can read. **Folded into M16's scope at M9's close
+  (2026-12-06)** — the wallet journal is the realized-cost side of
+  the same deliveries; this entry stays as the pointer.
 - **Blueprint → plan chip** (owner note, 2026-11-24): from the blueprints
   surfaces, a chip that loads a blueprint into a plan — a **BPC loads at
   its max target** (remaining runs × products-per-run units), a **BPO
@@ -404,8 +405,9 @@ LICENSE**; this item aligns everything around it.
   upcoming jobs, pre-aligned to the plans the M6 one-claim job
   correlation has pinned jobs to (a job installs against one plan
   only, so the overview reads the pins, never re-matches). Future
-  milestone investigation — M9's scheduling surfaces and M11's DAG
-  visualization are the natural homes. **The stacking scenario of
+  milestone investigation — **M9 closed without it (2026-12-05)**;
+  M11's DAG visualization is the remaining natural home, or its own
+  pickup. **The stacking scenario of
   record** (owner note, M6 export review 2026-11-24): repeated
   deliveries of the same build on a cadence — e.g. the same weekly
   deliverable planned four times over a one-month horizon, four linear
@@ -414,11 +416,6 @@ LICENSE**; this item aligns everything around it.
   location in the corp hangars; Copy plan is that workflow's front
   door). Linear stacking of copied plans is the v1 shape; deeper
   dependency between the iterations is M9+ material.
-- **Planner UI a11y (accessibility; from mockup iteration, 2026-11-18)** — rides
-  M4's planner-entry implementation (2026-11-22 fold-in note): the Purchase ⇄
-  Build chip is a `cursor: pointer` span in the wireframes but must ship as
-  a `<button>`; the blueprint-search autocomplete rows need keyboard
-  navigation (arrow keys + enter, focus management).
 - **Session persistence for region/category filters** — the character
   selection is remembered across page visits (see
   `character_filter_groups` / the `?chars=` sentinels); extend the same

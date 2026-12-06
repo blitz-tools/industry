@@ -58,7 +58,7 @@ paid contracts), or **pick a better target**.
 
 ---
 
-## Status (updated 2026-12-02)
+## Status (updated 2026-12-06)
 
 | Milestone | State |
 |---|---|
@@ -69,8 +69,8 @@ paid contracts), or **pick a better target**.
 | M4 — planner: single-BP calc | ✅ **Complete** (PR #88) — depth-1 planner + build plan, M15 sync slice soaking |
 | M5 — chain resolution | ✅ **Complete** (2026-11-24) — recursive resolver + phase view, ten-anchor diff proof + census parity |
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
-| M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
-| M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
+| M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). The mid-flight retry loop (batch re-arm counted from synced jobs) **landed 2026-12-05 as M9's lifecycle slice 2 (PR #154)**. Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability |
+| M10 — market analysis | ✅ **Complete — 2026-12-02/05, PRs #128–#129 + M9's tail** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). The active-plan lifecycle variant deferred as M9-adjacent **landed 2026-12-04/05 with M9's tail** (PR #150: input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger; plus the 2026-12-04 profit-semantics correction — the estimate counts the TOTAL bill). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12. Explicit per-type rates stay a deferred polish |
 | M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
@@ -2290,7 +2290,7 @@ components to the ship.
 
 ---
 
-## M9 — Job orchestration: slots, skills, capsuleers
+## M9 — Job orchestration: slots, skills, capsuleers — ✅ COMPLETE (2026-12-03 → 2026-12-05, PRs #143–#157)
 
 *The coordination layer: who installs what, when, from where — the
 work-distribution core of the end goal. A logic proof-out of the
@@ -3515,7 +3515,7 @@ gets flagged, not silently assigned.
 
 ---
 
-## M10 — Market analysis: build-vs-buy & profitability — CORE COMPLETE (2026-12-02)
+## M10 — Market analysis: build-vs-buy & profitability — COMPLETE (2026-12-02 core; the M9-adjacent lifecycle variant landed 2026-12-04/05)
 
 **Landed status (2026-12-02, PRs #128–#129)**: the first slice landed
 the order-book/history reads (`market_orders` and `market_history`'s
@@ -3536,11 +3536,15 @@ sourcing route's in-place swap), stacked per-location stock lines, and
 the planner Intermediates tier in the Raw-materials shape (phase
 groups, category counts, largest requirement — runs and per-node
 quantities wait for Calculate). Player-market hubs read their
-location-scoped books (no history bracket). **Deferred as
-M9-adjacent**: the active-plan lifecycle variant — input cost
-tracking only cleared purchases, sell re-checks at wave boundaries,
-the settled-verdicts ledger (the mockup program's full spec lives on
-the chain sets' active pages). The material-cost-override open item
+location-scoped books (no history bracket). **The active-plan
+lifecycle variant, deferred at landing as M9-adjacent, is complete —
+it rode M9's tail 2026-12-04/05 as the lifecycle slices (PR #150:
+input cost tracking only cleared purchases, sell re-checks at wave
+boundaries, the settled-verdicts ledger; PR #154: the invention
+retry-loop re-arm), plus the 2026-12-04 profit-semantics correction
+(the running estimate counts the TOTAL bill — see the M9 section's
+readouts round). The mockup program's full spec lives on the chain
+sets' active pages. The material-cost-override open item
 resolved as M12's slice 0 (the cost-basis control, below) — the gate
 before M12's ranking consumes the profitability function is clear.
 
@@ -4284,6 +4288,13 @@ and held.
   balances become a direct sync and the curated entry retires (the
   in-game distribution step stays a workflow either way — withdrawing
   corp LP to characters is gameplay, not an API).
+- **Job-completion notifications' outbound half** (folded 2026-12-06
+  from TODO at M9's close): the in-app cut landed with M9's lifecycle
+  slice 1 (the boxes, the unread dot, the payload slots deliberately
+  written for any future channel to read); email / webhook /
+  Discord/Slack delivery is an owner pickup call that naturally rides
+  this milestone's realized-cost work (the wallet journal is the
+  realized-cost side of the same deliveries).
 
 **Validation**: tag a material-contract expense against a Typhoon
 plan's job; the industry fees join automatically; the plan's
@@ -4322,33 +4333,54 @@ tagged expense; a recorded sale shows the realized return.
   slice (sync status, rate limits, staleness) is pulled forward out
   of here into M15's world-state band (2026-11-19) — the rest of the
   track stays put.
-- **CI Node 20 deprecation bump** and the smaller TODO items — stay in
-  `TODO.md`.
+- **CI Node 20 deprecation bump** (cleared 2026-11-17, PR #24) and the
+  smaller TODO items — stay in `TODO.md`.
 
 ---
 
 ## Open questions (park, decide at milestone pickup)
 
+*(Audited 2026-12-06 at M9's close: every entry below now carries its
+resolution or its parking spot — the section reads as history plus two
+live parks, not an open list.)*
+
 - Catalog merge rule details (SDE name vs. `universe_types` resolved
-  name) — M2.
+  name) — **resolved at M2 (2026-11-23): SDE authoritative,
+  `universe_types` only names ids the dump lacks** (write-once
+  universe rows would pin stale names); the `#<id>` fallback covers
+  orphan products.
 - One plan, multiple facilities: does a plan pin every node's facility
-  at export, or re-pick facilities as the plan progresses? — M6.
+  at export, or re-pick facilities as the plan progresses? — **resolved
+  at M6 (2026-11-24): pinned at export** (`facilities_json`, the
+  registry-edit-never-moves-a-plan rule); adjustments are a Re-run
+  fork.
 - Blueprint selection policy when several copies/BPOs exist — BPOs
   may be duplicated, each with its own ME/TE, alongside copies of
-  varying runs (best ME? most runs? user pick?) — M5.
+  varying runs (best ME? most runs? user pick?) — **resolved at
+  M5/M8 (2026-11-24/12-01): the resolver prefers published producers,
+  the owned-blueprint overlay reads the synced pool** (originals by
+  best ME; a mixed BPC pool computes the bill at owned ME/TE with the
+  invention overlay modeling only the top-up — M8's v1 simplification
+  of record).
 - Can corporate plans draw from members' personal inventories as a
-  fallback pool, or strictly the corp offices? — M5/M6.
+  fallback pool, or strictly the corp offices? — **resolved at M6
+  (2026-11-24): material sources** — corp offices by default, personal
+  hangars opt in per character per location.
 - Invention: fixed decryptor choice per plan vs. comparing decryptor
-  EVs in the planner UI — M8.
+  EVs in the planner UI — **resolved at M8 pickup (2026-12-01): fixed
+  per plan for v1** (the ≈1%/ME-point argument); EV comparison stays
+  later polish.
 - Skill→efficiency mapping (which skills carry material vs time
   gains, per activity) — resolved *empirically* at M13 by targeting a
   complex build (T3 destroyer, Carrier) once the efficiency math
   exists, not by pre-research. T1 = time reduction only; T3
   components and advanced reactions have material gains.
 - T3 production mechanics: how subsystems, relics, and reverse
-  engineering actually interface with the invention family — design
-  at M8 pickup; the author's T3 production experience is thin, so
-  validate against SDE data and community documentation then.
+  engineering actually interface with the invention family — **resolved
+  at M8 pickup (2026-12-01)**: the chain program established the SDE
+  shapes (the relic carries activity 8; grades set probability and
+  runs per success; multi-product recipes; no job-lock) and M8 landed
+  against them — the Jackdaw golden test is the validation.
 - Pipelining semantics (clarified 2026-11-19): **scheduling on the
   dependency graph instead of the wave boundaries, in both
   directions** — a job associated with a future wave can be pulled
@@ -4402,7 +4434,11 @@ tagged expense; a recorded sale shows the realized return.
   The Hel chain (2026-11-21) makes it definitional: all four
   fuel-block types recur at three levels each and six reaction
   products at two, against a 10,478-run reaction layer — per-phase
-  campaigns would duplicate thousands of runs. — M5/M9.
+  campaigns would duplicate thousands of runs. — **resolved in
+  practice by M5/M9 (2026-11-24/12-04): the resolver emits per-phase
+  nodes for recurring types and the serial-wave v1 scheduler consumes
+  them per phase**; a merged-campaign optimization reopens only with
+  pipelining, if ever.
 - Invention pins (surfaced by `reference/chains/PANTHER-CHAIN.md`,
   2026-11-19; extended by `TRIMARK-CHAIN.md` / `RAGE-CHAIN.md`,
   2026-11-20; **settled at M8 pickup, 2026-12-01**): the invented-BPC
@@ -4427,7 +4463,11 @@ tagged expense; a recorded sale shows the realized return.
   mix manufacturing and reaction items schedule through the
   slot-hour formula in the reference model (the BPO-bound reaction
   branch only triggers for all-reaction phases). Refine for mixed
-  phases. — M9.
+  phases. — **resolved at 9c (2026-12-04): the app scheduler places
+  jobs per node against its activity's slot pool** (BPO-bound
+  reactions via the blueprint job-lock, manufacturing via the pool),
+  never branching on phase composition — mixed phases schedule
+  natively.
 - Availability meters beyond material stock (surfaced by
   `TRIMARK-CHAIN.md` / `RAGE-CHAIN.md`, 2026-11-20): (a) **run-pool
   arithmetic** — plan run-need vs owned invented-BPC runs of the
@@ -4440,7 +4480,10 @@ tagged expense; a recorded sale shows the realized return.
   multi-run invention successes produce surplus-expected quantities
   that belong in the same expected-plus-confidence presentation as
   probabilistic inputs, or the plan rounds targets up to batch size.
-  — M6.
+  — **resolved by M8/M9 (2026-12-01/05): the invention overlays carry
+  the run-pool arithmetic, 9d slice 2's earmarks the input netting,
+  and the lifecycle loop's residue both directions (banked surplus +
+  stranded materials) the over-delivery presentation.**
 - Copy-layer sizing (surfaced by `TRIMARK-CHAIN.md` /
   `RAGE-CHAIN.md`, 2026-11-20, per product direction): T2 plans model
   copying their invention inputs from BPOs — BPC count is the
@@ -4456,7 +4499,11 @@ tagged expense; a recorded sale shows the realized return.
   parallelism commits the full attempt budget before any success
   information, so staging trades wall-clock for early-stop savings;
   (d) owned source-BPC runs remain an availability overlay that can
-  zero the phase. — M6/M9.
+  zero the phase. — **resolved at 9d (2026-12-05):
+  `invention_copy_demand` implements the sizing rule (BPC count =
+  min(remaining attempts, free research budgets), even split capped
+  by the source's mpl) and the copy track models the BPO-bound
+  queue.**
 - Copy destinations: **Copy → Invention vs Copy → Manufacturing**
   (surfaced by `TRIMARK-CHAIN.md` / `RAGE-CHAIN.md`, 2026-11-20, per
   product direction; `PANTHER-CHAIN.md`'s BPC-pool note is the live
@@ -4482,7 +4529,10 @@ tagged expense; a recorded sale shows the realized return.
   min-BPO analysis sums them); (b) copied runs need per-destination
   earmarking so one destination can't silently eat the other's
   budget; (c) the BPC-count sizing rule applies per destination with
-  different budgets — attempt budget vs run-need. — M6/M9/M12.
+  different budgets — attempt budget vs run-need. — **resolved at
+  9d (2026-12-05): the earmarks net the owned pool per destination
+  and a shared BPO's merged queue orders DEADLINE-FIRST, so the
+  ungated invention destination can never starve a gated build.**
 - Invention under-delivery and retry semantics (surfaced by the
   Trimark II / Rage chains, 2026-11-20, per product direction): the
   invention layer's output is probabilistic, so the plan needs
@@ -4519,6 +4569,14 @@ tagged expense; a recorded sale shows the realized return.
   probabilistic partial delivery** — per-unit manufacturing can
   start on whatever BPCs exist (each job needs only its own BPC +
   materials); v1 keeps phases serial, the second natural pipelining
-  candidate after the copy→invention hand-off. — M6/M9.
+  candidate after the copy→invention hand-off. — **resolved by M9's
+  lifecycle variant (2026-12-04/05, PRs #150/#154): the retry loop,
+  the residue ledger, the p_eff display, and the exhaustion decisions
+  all landed as recorded here; the invention→mfg pipelining edge
+  stays parked with pipelining.**
 - Plan re-planning semantics: mid-flight adjustments (add runs, swap a
-  facility) — amend in place vs. fork a new plan — M6.
+  facility) — amend in place vs. fork a new plan — **resolved at M6
+  (2026-11-24): small in-place markings amend (the Purchase⇄Build
+  chip, sourcing as the single mutable marking); anything touching
+  the calculation is a fork (Re-plan supersedes / Branch siblings /
+  Copy concurrent).**
