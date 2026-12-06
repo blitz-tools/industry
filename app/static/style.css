@@ -2837,6 +2837,15 @@ main.is-loading::after {
   border-bottom-color: var(--cyan);
 }
 
+/* The training page's character tabs: the plan strip's shape, but a
+   roster can outgrow the row — scroll across instead of wrapping
+   (2026-12-06 review direction). */
+.char-tabs {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+
 .phase-tools {
   display: flex;
   gap: 0.375rem;

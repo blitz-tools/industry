@@ -1805,6 +1805,43 @@ async def skill_prerequisites(
     }
 
 
+# The dogma attribute carrying a skill's rank (skillTimeConstant,
+# live-verified against ESI's /dogma/attributes/): SP to train a level
+# = 250 × rank × sqrt(32)^(level−1) — ESI's own formula text.
+SKILL_RANK_ATTRIBUTE = 275
+
+
+async def skill_ranks(
+    db: AsyncSession, skill_ids: list[int]
+) -> dict[int, float]:
+    """Each skill's training rank (the SP multiplier) from the dogma
+    mirror, keyed by skill id. Skills carrying no rank row (the odd
+    non-skill type) default to 1.0 — the read never blocks a render."""
+    if not skill_ids:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT typeID, coalesce(valueInt, valueFloat)
+                FROM sde_dgmTypeAttributes
+                WHERE attributeID = :rank_attribute
+                  AND typeID IN :skill_ids
+                """
+            ).bindparams(bindparam("skill_ids", expanding=True)),
+            {
+                "rank_attribute": SKILL_RANK_ATTRIBUTE,
+                "skill_ids": list(skill_ids),
+            },
+        )
+    ).all()
+    ranks = {skill_id: 1.0 for skill_id in skill_ids}
+    for skill_id, value in rows:
+        if value is not None and value > 0:
+            ranks[skill_id] = float(value)
+    return ranks
+
+
 def slot_ceilings(levels: dict[int, int]) -> dict[str, int]:
     """One character's job-slot ceiling per pool from their active
     skill levels ({skill_id: level}; a missing skill is level 0): base

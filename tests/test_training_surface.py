@@ -10,6 +10,7 @@ the shared callback."""
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
+import pytest
 import respx
 
 from app.db import utc_now
@@ -301,8 +302,10 @@ async def test_efficiency_ranking_measures_gate_holders(client, planner_db):  # 
     assert " d" in response.text
     assert "No training step moves" not in response.text
     # The corp-mate fails the 22242 gate — no gains table on their card
-    # (the eligibility half owns them until the gate closes).
-    corp_card = response.text.split("Corp Mate", 1)[1]
+    # (the eligibility half owns them until the gate closes). The slice
+    # anchors on the card header: the tab strip names every character
+    # first.
+    corp_card = response.text.split("<h2>Corp Mate</h2>", 1)[1]
     assert "Beyond eligibility" not in corp_card
 
 
@@ -402,20 +405,28 @@ async def test_train_order_walks_prerequisites(client, planner_db):  # noqa: F81
     )
     assert response.status_code == 200
     # The outsider holds neither skill: their card carries the order.
-    card = response.text.split("Outsider", 1)[1]
+    # (The slice anchors on the card header — the tab strip names
+    # every character first.)
+    card = response.text.split("<h2>Outsider</h2>", 1)[1]
     assert "Train order" in card
     assert "Industry" in card
     assert "0 → 2" in card
     assert "prerequisite for Advanced Industry" in card
     assert "Advanced Industry" in card
     assert "0 → 3" in card
-    # Industry's step precedes the stand-in's (a valid sequence).
+    # Industry's step precedes the stand-in's (a valid sequence), and
+    # each step carries its baseline training-time estimate.
     assert card.find("0 → 2") < card.find("0 → 3")
-    # A character whose prerequisites are held (the corp-mate holds
-    # Industry 5) gets no order section — the requirement table
-    # already reads. (The slice stops at the next card's header.)
-    corp_card = response.text.split("Corp Mate", 1)[1].split("<h2>", 1)[0]
-    assert "Train order" not in corp_card
+    assert "≈" in card and " d" in card
+    # The order shows on EVERY character's card (2026-12-06 review
+    # direction) — the corp-mate's prerequisites are all held (Industry
+    # 5), so their order is the bare requirement with no prerequisite
+    # steps.
+    corp_card = (
+        response.text.split("<h2>Corp Mate</h2>", 1)[1].split("<h2>", 1)[0]
+    )
+    assert "Train order" in corp_card
+    assert "prerequisite for" not in corp_card
 
 
 @respx.mock
@@ -448,3 +459,92 @@ async def test_gap_report_back_chip_returns_to_training(client, planner_db):  # 
     assert "← Ranked products" in response.text
     assert 'href="/capability"' in response.text
     assert "← Skill planner" not in response.text
+
+
+# --- Tabs, training times (review round 2) ---------------------------------------
+
+
+def test_training_seconds_matches_the_sp_table():
+    """The baseline estimate reproduces the known SP table: a rank-1
+    skill to 5 is 256,000 SP → 256000 / 30 SP/min ≈ 5.93 d; steps
+    between levels take the difference; rank multiplies linearly."""
+    from app.training import training_seconds
+
+    # 0 → 5 at rank 1: 256,000 SP at 30 SP/min.
+    assert training_seconds(1.0, 0, 5) == pytest.approx(
+        256000 / 30 * 60, rel=1e-6
+    )
+    # 0 → 1 is the 250 SP floor.
+    assert training_seconds(1.0, 0, 1) == pytest.approx(
+        250 / 30 * 60, rel=1e-6
+    )
+    # 1 → 2 is the difference (1414 − 250).
+    assert training_seconds(1.0, 1, 2) == pytest.approx(
+        (1414.213562373095 - 250) / 30 * 60, rel=1e-6
+    )
+    # Rank scales linearly; a no-op step reads zero.
+    assert training_seconds(14.0, 0, 4) == pytest.approx(
+        14 * training_seconds(1.0, 0, 4), rel=1e-9
+    )
+    assert training_seconds(1.0, 3, 3) == 0.0
+
+
+@respx.mock
+async def test_character_tabs_select_and_carry_state(client, planner_db):  # noqa: F811
+    """Every character card renders with the non-selected ones hidden
+    (the plan page's tab pattern); the `char` param selects; an
+    unknown id falls back to the first card; the tab links carry the
+    view state."""
+    await _login(client)
+
+    response = await client.get(f"/training?target={TYPHOON}")
+
+    assert response.status_code == 200
+    # The corp pool's two cards, main first; the main selected by
+    # default, the corp-mate hidden.
+    assert '<h2>Test Pilot</h2>' in response.text
+    assert 'aria-label="Character plans"' in response.text
+    assert '<section class="card" hidden>' in response.text
+    # Selecting the corp-mate hides the main's card instead.
+    response = await client.get(
+        f"/training?target={TYPHOON}&char={CORP_MEMBER}"
+    )
+    assert response.status_code == 200
+    main_card = response.text.split('<h2>Test Pilot</h2>', 1)[0]
+    assert '<section class="card" hidden>' in main_card
+    # The tab link carries the target (a model or pool switch keeps
+    # the selection).
+    assert f"/training?target={TYPHOON}&amp;char={MAIN}" in response.text
+    # An unknown id falls back to the first card.
+    response = await client.get(f"/training?target={TYPHOON}&char=99")
+    assert '<h2>Test Pilot</h2>' in response.text
+
+
+@respx.mock
+async def test_gap_report_training_times(client, planner_db):  # noqa: F811
+    """The gap report's skill rows carry the baseline training-time
+    estimate (best holder → required, from untrained when nobody
+    holds it) with the pool total on the group row."""
+    await _login(client)
+
+    response = await client.get(f"/capability/report/{TYPHOON}")
+
+    assert response.status_code == 200
+    # The group row total and the per-row estimates, baseline stated.
+    assert "d to close at best holders" in response.text
+    assert "base attributes, no implants or boosters" in response.text
+    assert "≈" in response.text and " d" in response.text
+
+
+@respx.mock
+async def test_training_header_has_no_ranked_products_chip(client, planner_db):  # noqa: F811
+    """The ranked-products back chip is gone from the skill planner —
+    the ranked page has no path here (the gap report's Train chips are
+    the entry); the Gap report chip stays."""
+    await _login(client)
+
+    response = await client.get(f"/training?target={TYPHOON}")
+
+    assert response.status_code == 200
+    assert "← Ranked products" not in response.text
+    assert "Gap report →" in response.text
