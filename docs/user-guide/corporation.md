@@ -51,4 +51,24 @@ toggle, with installer names resolved from the tracked roster.
 
 ## Wallets
 
-A deliberate stub — corporation wallet data isn't surfaced yet.
+The corporation's wallet divisions and journal (M16). One balance card
+per division (division 1 is Master by game rule; the rest carry the
+corp's own names — until the main's grant includes the corporation
+divisions scope, the cards show numbered fallback labels), and the
+journal table below: date, division, reference type, description,
+counterparty, the player-provided reason comment where one was entered,
+and the signed amount with the running balance.
+
+Filter the journal by division and direction (expenses vs revenue); the
+pager carries the active filters. Counterparties resolve through the
+tracked roster and the universe cache the journal sync fills — anything
+else reads as `#<id>`.
+
+The journal syncs append-only and incrementally: entries are kept even
+after ESI's own journal window prunes them (ESI serves a bounded recent
+window, roughly a few weeks). The initial sync backfills what ESI still
+serves; older history was never fetchable.
+
+Association with jobs and plans — the realized-cost ledger, tagging
+reference-less expenses, and the per-division reconciliation opt-in —
+rides the remaining M16 slices; the browser is read-only for now.

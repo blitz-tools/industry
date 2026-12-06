@@ -47,6 +47,28 @@ Groundwork that already exists and applies broadly:
 
 ## In queue
 
+- **Least-privilege scope refinement — audit the ESI scopes non-main
+  characters actually need** (owner direction 2026-12-06, from the M16
+  wallet work; deferred by owner decision — capture now, build later):
+  every corporation-scoped call stands in through the main's token
+  behind the Director gate (`_sync_corporation_locked` in
+  `app/esi/assets.py` — non-director characters never make corp calls),
+  so corp wallet/assets/jobs/blueprints scopes are only ever exercised
+  by the main's grant. Today every registered character requests the
+  SAME `ESI_SCOPES` list at SSO (one app-wide list; a scope a character
+  never uses is still granted). Wanted: a refinement pass sorting the
+  scopes by who can use them — the main (Director) holds the corp set;
+  plain members need only the character set (assets, skills, jobs,
+  blueprints, wallet, location, loyalty, contracts) — and a decision on
+  the mechanism (a per-character or per-role scope list at the
+  authorize URL, vs. keeping one list and accepting over-grant).
+  Considerations: the SSO flow is one-size today (`scopes_param` in
+  `app/config.py`, `authorize_url` in `app/esi/sso.py`); changing a
+  character's requested list means a re-auth per character; and the
+  roster's "Scopes out of sync" detector (`app/routes/web.py`) compares
+  against the same app-wide list, so it would need the same per-role
+  awareness. Natural pairing: the local-accounts/platform track (that
+  track owns per-character identity anyway).
 - **Plan job-completion notifications — in-app first cut landed with
   the lifecycle variant's slice 1 (2026-12-04, m9-lifecycle-slice1)**:
   the boundary-event nudge rides the refresh tick (delivered-vs-

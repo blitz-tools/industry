@@ -469,3 +469,179 @@ async def test_party_names_failure_is_silent(app, db_session):
     assert outcomes[4].status == "synced"
     assert (await _journal_rows(db_session))[101].second_party_id == PARTY_CORP
     assert await db_session.get(UniverseCorporation, PARTY_CORP) is None
+
+
+# --- Pages ----------------------------------------------------------------------
+
+SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
+LOGIN_GRANT = (
+    "publicData esi-characters.read_corporation_roles.v1 "
+    "esi-wallet.read_corporation_wallets.v1 "
+    "esi-corporations.read_divisions.v1"
+)
+
+
+async def _login(client, scopes: list[str] | None = None):
+    from tests.conftest import make_access_token, token_response
+
+    access_token = (
+        make_access_token(scopes=scopes, name="Alpha Pilot")
+        if scopes is not None
+        else None
+    )
+    respx.post(SSO_TOKEN_URL).respond(
+        json=token_response(name="Alpha Pilot", access_token=access_token)
+    )
+    from urllib.parse import parse_qs, urlparse
+
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+async def _login_with_main(client, db_session):
+    await _login(client, scopes=LOGIN_GRANT.split())
+    await client.post(f"/characters/{ALPHA}/main")
+    alpha = await db_session.get(Character, ALPHA)
+    alpha.corporation_id = CORP_ID
+    await db_session.commit()
+
+
+async def _seed_wallet_world(db_session) -> None:
+    """A synced-looking wallet state: two divisions with balances and
+    config rows (division 1 unnamed — the fallback label; division 2
+    named — the divisions scope landed), and journal rows in the live
+    shapes: the fee pair (context_id = Job ID, third-party structure
+    owner), a player donation with a reason comment, a rostered-
+    character counterparty, and a division-2 revenue entry."""
+    now = utc_now()
+    db_session.add_all(
+        [
+            WalletBalance(
+                owner_type="corporation", owner_id=CORP_ID, division=1,
+                balance=1234.56,
+            ),
+            WalletBalance(
+                owner_type="corporation", owner_id=CORP_ID, division=2,
+                balance=9_876_543.21,
+            ),
+            WalletDivision(
+                owner_type="corporation", owner_id=CORP_ID, division=1,
+                name=None, reconcile=False,
+            ),
+            WalletDivision(
+                owner_type="corporation", owner_id=CORP_ID, division=2,
+                name="Industry", reconcile=False,
+            ),
+            WalletJournal(
+                owner_type="corporation", owner_id=CORP_ID, division=1,
+                entry_id=101, date=now - timedelta(days=2),
+                ref_type="manufacturing", description="Job fee",
+                reason=None, amount=-57_600_000.0, balance=1000.0,
+                context_id=FEE_JOB_ID, first_party_id=CORP_ID,
+                second_party_id=PARTY_CORP,
+            ),
+            WalletJournal(
+                owner_type="corporation", owner_id=CORP_ID, division=1,
+                entry_id=102, date=now - timedelta(days=2),
+                ref_type="industry_job_tax", description="Job tax",
+                reason=None, amount=-4_100_000.0, balance=1000.0,
+                context_id=FEE_JOB_ID, first_party_id=CORP_ID,
+                second_party_id=PARTY_CORP,
+            ),
+            WalletJournal(
+                owner_type="corporation", owner_id=CORP_ID, division=1,
+                entry_id=103, date=now - timedelta(days=1),
+                ref_type="player_donation",
+                description="Alpha Pilot transferred ISK",
+                reason="Module purchase Jita to Indy acct",
+                amount=-50_000_000.0, balance=1000.0,
+                context_id=None, first_party_id=CORP_ID,
+                second_party_id=ALPHA,
+            ),
+            WalletJournal(
+                owner_type="corporation", owner_id=CORP_ID, division=2,
+                entry_id=201, date=now - timedelta(days=1),
+                ref_type="contract_price_payment_corp",
+                description="Contract payment",
+                reason=None, amount=250_000_000.0, balance=2000.0,
+                context_id=None, first_party_id=PARTY_CORP,
+                second_party_id=CORP_ID,
+            ),
+            UniverseCorporation(
+                corporation_id=PARTY_CORP, name="Oblivion Watch"
+            ),
+        ]
+    )
+    await db_session.commit()
+
+
+@respx.mock
+async def test_corp_wallets_page_renders(client, db_session):
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    roles_route = _mock_common()["roles"]
+
+    response = await client.get("/corp/wallets")
+
+    assert response.status_code == 200
+    # Balance cards: the named division and the numbered fallback
+    # (division 1 states the Master rule). Tiles carry the compact ISK
+    # form (they must never overflow); the exact figure rides the
+    # tooltip.
+    assert "Industry" in response.text
+    assert "Division 1 — Master" in response.text
+    assert "1,234.56" in response.text
+    assert "9.88 M" in response.text
+    assert "9,876,543.21" in response.text
+    # Journal rows: the fee pair, the reason comment, counterparty
+    # labels (universe cache for the structure owner, the roster for
+    # the character), signed amounts.
+    assert "manufacturing" in response.text
+    assert "industry_job_tax" in response.text
+    assert "Module purchase Jita to Indy acct" in response.text
+    assert "Oblivion Watch" in response.text
+    assert "Alpha Pilot" in response.text
+    assert "-57,600,000.00" in response.text
+    assert "+250,000,000.00" in response.text
+    # DB-pure apart from the role gate (the roles route is the only
+    # ESI call; no journal endpoint is even mocked).
+    assert roles_route.call_count == 1
+
+
+@respx.mock
+async def test_corp_wallets_page_filters(client, db_session):
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    _mock_common()
+
+    response = await client.get("/corp/wallets?division=2")
+
+    assert response.status_code == 200
+    assert "contract_price_payment_corp" in response.text
+    assert "manufacturing" not in response.text
+    # The pager carries the filter.
+    assert "division=2" in response.text
+
+    response = await client.get("/corp/wallets?dir=expense")
+
+    assert response.status_code == 200
+    assert "manufacturing" in response.text
+    assert "player_donation" in response.text
+    assert "contract_price_payment_corp" not in response.text
+
+    response = await client.get("/corp/wallets?dir=revenue")
+
+    assert response.status_code == 200
+    assert "contract_price_payment_corp" in response.text
+    assert "manufacturing" not in response.text
+
+
+@respx.mock
+async def test_corp_wallets_page_gated(client, db_session):
+    await _login(client)
+
+    response = await client.get("/corp/wallets", follow_redirects=False)
+
+    assert response.status_code == 302
+    assert response.headers["location"] == "/corp"
