@@ -416,3 +416,35 @@ async def test_train_order_walks_prerequisites(client, planner_db):  # noqa: F81
     # already reads. (The slice stops at the next card's header.)
     corp_card = response.text.split("Corp Mate", 1)[1].split("<h2>", 1)[0]
     assert "Train order" not in corp_card
+
+
+@respx.mock
+async def test_gap_report_back_chip_returns_to_training(client, planner_db):  # noqa: F811
+    """The skill planner's Gap report link carries the back context:
+    the report's header chip returns to /training (target and pool
+    carried) instead of the ranked list, and the context survives
+    opening an acquisition panel. Without it, the chip still returns
+    to the ranked products."""
+    await _login(client)
+
+    # The skill planner's link carries the context.
+    page = await client.get(f"/training?target={TYPHOON}")
+    assert f"/capability/report/{TYPHOON}?back=training" in page.text
+
+    # The report's back chip flips to the skill planner.
+    response = await client.get(
+        f"/capability/report/{TYPHOON}?back=training&pool=roster"
+    )
+    assert response.status_code == 200
+    assert "← Skill planner" in response.text
+    assert f'href="/training?target={TYPHOON}&amp;pool=roster"' in response.text
+    assert "← Ranked products" not in response.text
+    # The context rides the panel links (report_qs).
+    assert "back=training" in response.text
+
+    # The default visit keeps the ranked-list chip.
+    response = await client.get(f"/capability/report/{TYPHOON}")
+    assert response.status_code == 200
+    assert "← Ranked products" in response.text
+    assert 'href="/capability"' in response.text
+    assert "← Skill planner" not in response.text

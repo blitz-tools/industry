@@ -6,7 +6,7 @@
   <div class="actions">
     <a class="chip-button" href="/capability{{ '?' + pool_qs if pool_qs else '' }}">← Ranked products</a>
     {% if match %}
-    <a class="chip-button" href="/capability/report/{{ match.target_type_id }}{{ '?' + pool_qs if pool_qs else '' }}">Gap report →</a>
+    <a class="chip-button" href="/capability/report/{{ match.target_type_id }}{% if pool_qs %}?{{ pool_qs }}&amp;back=training{% else %}?back=training{% endif %}">Gap report →</a>
     {% endif %}
   </div>
 </div>
