@@ -568,8 +568,14 @@ class MarketOrder(Base, TimestampMixin):
     structure-markets family — those rows carry region_id NULL and the
     structure's location_id; ESI order ids are game-global, so one
     table holds both sources and the sell-side selector reads the
-    enabled set regardless of source). Snapshot-replaced per region /
-    per structure on every sync. No `expires` column — ESI sends
+    enabled set regardless of source — a synced structure inside a
+    synced region delivers the same order to both families, and the
+    inserts are conflict-tolerant: first writer wins, each family's
+    replace cleaning only its own rows). Snapshot-replaced per region /
+    per structure on every sync; the walk dedupes by order id because
+    ESI's pagination over the live book is not snapshot-consistent (a
+    mid-walk re-sort can repeat a row across pages). No `expires`
+    column — ESI sends
     `duration` (days) and `issued`, and expiry is their sum: derived
     in query layers, never stored (the mirror philosophy)."""
 

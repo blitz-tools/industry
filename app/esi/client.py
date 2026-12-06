@@ -216,19 +216,24 @@ class ESIClient:
 
         The page count comes from the X-Pages response header, which is
         persisted with the cache entry so a fresh-window repeat (zero HTTP)
-        can still iterate the full set.
-        """
+        can still iterate the full set. A 404 past page 1 ends the walk
+        (see iter_public_paginated — the live-market race)."""
         path = path.format(character_id=character.character_id)
         items: list[Any] = []
         page = 1
         total_pages = 1
         while page <= total_pages:
-            body, headers = await self._get_core(
-                path,
-                {**(params or {}), "page": page},
-                owner_id=character.character_id,
-                character=character,
-            )
+            try:
+                body, headers = await self._get_core(
+                    path,
+                    {**(params or {}), "page": page},
+                    owner_id=character.character_id,
+                    character=character,
+                )
+            except ESIStatusError as exc:
+                if exc.status_code == 404 and page > 1:
+                    return items  # the set shrank mid-walk — end gracefully
+                raise
             items.extend(body)
             if page == 1:
                 try:
@@ -248,16 +253,30 @@ class ESIClient:
         page order (X-Pages walked through the cache, so fresh-window
         repeats iterate with zero HTTP). The streaming form for
         endpoints whose full set is too large to hold as one merged
-        list — the orders family's ~418-page regional order book."""
+        list — the orders family's ~418-page regional order book.
+
+        A 404 on a page past the first ends the walk instead of
+        raising: ESI's live-market pagination is not snapshot-
+        consistent, so the book can SHRINK between page 1's X-Pages
+        read and a later page fetch (orders expiring re-sort the
+        list), and ESI answers a now-out-of-range page with 404
+        "Requested page does not exist!". Page 1 already validated the
+        path, so a later-page 404 is the shrink signal, never a bad
+        path — the pages already yielded are the snapshot."""
         page = 1
         total_pages = 1
         while page <= total_pages:
-            body, headers = await self._get_core(
-                path,
-                {**(params or {}), "page": page},
-                owner_id=PUBLIC_OWNER_ID,
-                character=None,
-            )
+            try:
+                body, headers = await self._get_core(
+                    path,
+                    {**(params or {}), "page": page},
+                    owner_id=PUBLIC_OWNER_ID,
+                    character=None,
+                )
+            except ESIStatusError as exc:
+                if exc.status_code == 404 and page > 1:
+                    return  # the set shrank mid-walk — end gracefully
+                raise
             yield body
             if page == 1:
                 try:

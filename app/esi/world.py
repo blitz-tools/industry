@@ -509,20 +509,34 @@ async def sync_market_orders(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
     they land (the ~418k-row book is never held as JSON); the replace
     — delete the region, insert the new set — stays strictly after the
     region's fetch, so a failed pass leaves the previous book intact
-    per the light-family ordering rule."""
+    per the light-family ordering rule. ESI's pagination over a live
+    book is not snapshot-consistent — an order can appear on two
+    pages when the list re-sorts mid-walk — so rows dedupe by order
+    id, and the insert is conflict-tolerant: ESI order ids are
+    game-global, and a synced structure sitting in a synced region
+    delivers the same order to both this family and the
+    structure-markets family (first writer wins; each family's own
+    replace still cleans its rows)."""
 
     async def fetch() -> int:
         regions = sorted(await enabled_regions(db))
         total = 0
         for region_id in regions:
-            values: list[dict[str, Any]] = []
+            by_id: dict[int, dict[str, Any]] = {}
             async for page in esi.iter_public_paginated(f"/markets/{region_id}/orders/"):
-                values.extend(_order_row(region_id, row) for row in page)
+                for row in page:
+                    converted = _order_row(region_id, row)
+                    by_id[converted["order_id"]] = converted
+            values = list(by_id.values())
             await db.execute(
                 delete(MarketOrder).where(MarketOrder.region_id == region_id)
             )
             for start in range(0, len(values), 1000):
-                await db.execute(insert(MarketOrder), values[start : start + 1000])
+                await db.execute(
+                    sqlite_insert(MarketOrder)
+                    .on_conflict_do_nothing()
+                    .values(values[start : start + 1000])
+                )
             total += len(values)
         # Regions that left the enabled set drop entirely.
         if regions:
@@ -746,9 +760,20 @@ async def sync_structure_markets(
         # fetch (the light-family ordering rule). A payload-shape bug
         # here records as THIS structure's error, not a dead tick —
         # the per-structure form of the family-error lesson (the
-        # contracts soak's KeyError, PR #116).
+        # contracts soak's KeyError, PR #116). The same live-book
+        # pagination rules as the orders family apply: dedupe by
+        # order id (the walk can repeat a row when the list re-sorts),
+        # and the insert is conflict-tolerant so an order the enabled
+        # region book already wrote (a synced structure inside a
+        # synced region — the same game-global order id) skips
+        # instead of colliding; this family's replace still cleans
+        # its own region-NULL rows by location.
         try:
-            values = [_order_row(None, row) for row in orders]
+            by_id: dict[int, dict[str, Any]] = {}
+            for row in orders:
+                converted = _order_row(None, row)
+                by_id[converted["order_id"]] = converted
+            values = list(by_id.values())
             await db.execute(
                 delete(MarketOrder).where(
                     MarketOrder.region_id.is_(None),
@@ -756,7 +781,11 @@ async def sync_structure_markets(
                 )
             )
             for start_at in range(0, len(values), 1000):
-                await db.execute(insert(MarketOrder), values[start_at : start_at + 1000])
+                await db.execute(
+                    sqlite_insert(MarketOrder)
+                    .on_conflict_do_nothing()
+                    .values(values[start_at : start_at + 1000])
+                )
         except Exception as exc:  # noqa: BLE001 — recorded, never raised
             detail = f"{type(exc).__name__}: {exc}"
             await _record_structure_sync(
