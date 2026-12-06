@@ -312,7 +312,9 @@ async def wave_surface_view(
     carrying the surface's own readiness read (the detail's materialized
     node state and correlated delivery times; the calculated page's
     chain gating); `pager_base` is the page URL whose query the pager
-    rides. `assignment_mode`/`unassigned` carry the pinned assignment
+    rides. `assignment_mode` (already the slider-position label, M9 9e —
+    Profit/Throughput, never the raw engine mode)/`unassigned` carry the
+    pinned assignment
     facts the DETAIL's section inherits (the owner's 2026-12-04 review
     call — its Job allocation section dropped; the mode and the
     unassigned nodes, which never wave, live here). None when nothing

@@ -14,6 +14,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import delete, select
 
+from ..assignment import mode_label
 from ..db import utc_now
 from ..deps import DbDep, is_authenticated
 from ..industry import owned_blueprints_for_types
@@ -507,7 +508,7 @@ async def _plan_detail_response(
         wave_page=wave,
         pager_base=f"/plans/{plan_id}"
         + (("?" + urlencode(pager_params)) if pager_params else ""),
-        assignment_mode=plan.assignment_mode,
+        assignment_mode=mode_label(plan.assignment_mode),
         unassigned=unassigned_nodes,
     )
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):

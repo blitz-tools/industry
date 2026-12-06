@@ -17,7 +17,8 @@ from urllib.parse import parse_qs, urlparse
 import respx
 from sqlalchemy import select
 
-from app.models import BuildPlan, BuildPlanAssignment, BuildPlanNode
+from app.esi.assets import OWNER_CHARACTER
+from app.models import BuildPlan, BuildPlanAssignment, BuildPlanNode, Skill
 from app.plans import parse_assignment_state
 from tests.conftest import token_response
 from tests.test_planner_chain import chain_db  # noqa: F401 (fixture)
@@ -152,11 +153,100 @@ async def test_mode_efficiency_serializes(client, chain_db):  # noqa: F811
         "/planner/plan", params={"target": 644, "qty": 10, "mode": "efficiency"}
     )
     assert response.status_code == 200
-    # The Efficiency chip renders selected; the export form carries it.
+    # The Profit chip (the efficiency end under its slider name) renders
+    # selected; the export form carries the engine's mode value.
     assert (
         'class="chip-button mode-chip selected" data-mode="efficiency"' in response.text
     )
     assert '<input type="hidden" name="mode" value="efficiency">' in response.text
+
+
+@respx.mock
+async def test_slider_renders_three_positions(client, chain_db):  # noqa: F811
+    """The profit-vs-throughput control (M9 9e): three positions in the
+    tools strip — Profit / Balanced / Throughput in that order, the two
+    ends as working links (the ends ARE the engine's modes under their
+    slider names), the balanced middle staged-disabled per the
+    Est.-margin-chip precedent with an M14 badge and no href (farming
+    at below-market rates is capsuleer-bidding territory, never an
+    assignment shape)."""
+    await _login(client)
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    text = response.text
+    # The order: Profit, then the disabled Balanced, then Throughput
+    # (selected by default).
+    profit = text.index('data-mode="efficiency"')
+    balanced = text.index('data-mode="balanced"')
+    throughput = text.index('data-mode="throughput"')
+    assert profit < balanced < throughput
+    # The middle position is staged-disabled: no link, the M14 badge,
+    # the not-yet-present title.
+    balanced_chip = re.search(
+        r'<span class="chip-button mode-chip" data-mode="balanced"[^>]*>.*?</span>',
+        text,
+        re.S,
+    )
+    assert balanced_chip, "no Balanced chip rendered"
+    assert "href=" not in balanced_chip.group(0)
+    assert 'aria-disabled="true"' in balanced_chip.group(0)
+    assert "M14" in balanced_chip.group(0)
+    assert "not yet present" in balanced_chip.group(0)
+
+
+@respx.mock
+async def test_slider_ends_move_the_same_nodes_work(client, chain_db, db_session):  # noqa: F811
+    """M9's validation criterion of record: the slider's two ends
+    demonstrably move the same node's work — the efficiency end
+    concentrates a single-job node on the more-skilled builder, the
+    throughput end deals the same job to the round-robin's next
+    character. The in-corp pool's identical live profiles can't show
+    this; the seeded sheet is the pin. Setup: Corp Mate gains the
+    Typhoon's level-3 stand-in gate (two registered characters of
+    DIFFERING skills — Test Pilot holds Industry 5 + Advanced Industry
+    5, Corp Mate Industry 5 only). At qty 1 the Typhoon is a single-job
+    node and the round-robin cursor arrives odd (the fuel block's one
+    job plus the CPG's two), so throughput hands it to Corp Mate while
+    efficiency concentrates it on Test Pilot — the same node's work,
+    moved by the control alone."""
+    db_session.add(
+        Skill(
+            owner_type=OWNER_CHARACTER,
+            owner_id=CORP_MEMBER,
+            skill_id=22242,
+            trained_skill_level=3,
+            active_skill_level=3,
+            skillpoints_in_skill=3000,
+        )
+    )
+    await db_session.commit()
+    await _login(client)
+
+    def typhoon_deal(text: str) -> str:
+        match = re.search(
+            r"Typhoon</span>.*?node-deal.*?</div>\s*</div>", text, re.S
+        )
+        assert match, "no Typhoon deal line in the chain"
+        return "".join(
+            re.findall(r'<div class="assignment-row">.*?</div>', match.group(0), re.S)
+        )
+
+    # The throughput end: the Typhoon's single job deals round-robin to
+    # the cursor's next character — Corp Mate.
+    throughput = await client.get("/planner/plan", params={"target": 644, "qty": 1})
+    assert throughput.status_code == 200
+    assert "Corp Mate — 1 job" in typhoon_deal(throughput.text)
+
+    # The efficiency end: the same node's job concentrates on the
+    # more-skilled builder — Test Pilot's weight (1 ÷ 0.68) takes the
+    # single job outright.
+    profit = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 1, "mode": "efficiency"}
+    )
+    assert profit.status_code == 200
+    deal = typhoon_deal(profit.text)
+    assert "Test Pilot — 1 job" in deal
+    assert "Corp Mate" not in deal
 
 
 def test_assignment_flag_precedence():
@@ -344,7 +434,7 @@ async def test_plan_detail_renders_pinned_allocation(client, chain_db):  # noqa:
     assert 'id="wave-installs"' in text
     section = text.split('id="wave-installs"', 1)[1]
     section = section.split('id="plan-tab-materials"', 1)[0]
-    assert "Pinned at export under the throughput distribution" in section
+    assert "Pinned at export under the Throughput distribution" in section
     assert "Test Pilot" in section  # the install cards carry the split
     # Read-only: no deal chips, no mode links, no fragment wiring.
     assert "deal-chip" not in section

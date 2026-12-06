@@ -929,7 +929,7 @@ async def test_detail_renders_real_waves(client, chain_db):  # noqa: F811
     # call: the detail's Job allocation section dropped): the mode in
     # the meta, and the unassigned target node surfaced — it never
     # waves.
-    assert "Pinned at export under the throughput distribution" in section
+    assert "Pinned at export under the Throughput distribution" in section
     assert "1 node unassigned" in section
     assert "Typhoon" in section
     # The pinned window reads in the bar title.

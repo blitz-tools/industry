@@ -55,6 +55,7 @@ from sqlalchemy import select
 
 from ..analysis import chain_plan_economics
 from ..assignment import (
+    MODE_LABELS,
     ChainAllocation,
     assignment_eligibility,
     chain_assignment_nodes,
@@ -870,14 +871,20 @@ async def _allocation_view(
     view = {
         "mode": mode,
         "total_jobs": sum(split.jobs for split in allocation.splits),
+        # The profit-vs-throughput slider (M9 9e): three positions, the
+        # two ends riding the engine's modes under their slider names
+        # (Profit IS the efficiency weighting), the balanced middle
+        # staged-disabled per the Est.-margin-chip precedent — farming
+        # at below-market rates is M14's capsuleer-bidding territory,
+        # never an assignment shape (the 9b-recorded rule).
         "mode_links": [
             {
                 "key": key,
-                "label": label,
+                "label": MODE_LABELS[key],
                 "selected": mode == key,
                 "href": "/planner/plan" + href_for(key, exclusions),
             }
-            for key, label in (("throughput", "Throughput"), ("efficiency", "Efficiency"))
+            for key in ("efficiency", "throughput")
         ],
         "rows": rows,
         "per_character": rollup,

@@ -71,50 +71,23 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability; the mid-flight retry loop (batch re-arm counted from synced jobs) is the active-plan surface, M9-adjacent |
 | M10 — market analysis | ✅ **Core complete — 2026-12-02, PRs #128–#129** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). Deferred as M9-adjacent: the active-plan lifecycle variant (input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12 |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **in progress** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, **slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154** — see the lifecycle slice notes); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05**, closing the milestone — see the 9e record and the deferred-items ledger); M11 free-floating; the M13/M14 fork call stays with the owner; M16 late |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M9 is underway** (picked up 2026-12-03 after M12's
-completion — the four pickup decisions settled: serial waves v1 with
-pipelining staying open, the M6-deferred lifecycle variant as its own
-slice after 9c's wave output, the 6h window as a plan parameter, the
-slice map approved as sketched; the first slot-math golden values
-verified from dogma + live — see the M9 section's pickup note. **9a is
-complete — all three slices landed** (slot table + ceilings +
-occupancy, the eligibility layer, and the asset_names companion
-closing it; M6's one loose end resolved). **9b is complete in the
-working tree — both slices built**: slice 1 the pure allocation
-engine (PR #143, merged — job sizing owned by the engine, throughput
-round-robin + per-node efficiency weighting, the Typhoon ×100 golden
-re-derived at live inputs and reproduced live) and slice 2 the
-user-editable assignment surface (built on the m9-9b-surface branch:
-per-node character chips + the mode control on the calculated page,
-the fetch-fragment re-deal, assignments persisted at export via
-migration 0025, the plan detail's pinned read-only section; both
-review rounds merged as PRs #143–#144, with the collapsible-sections
-and market-cadence retunes following as #145–#146). **9c slice 1 —
-the scheduler core — is built on the m9-9c-scheduler branch** (the
-Reactions-skill correction landed with it; see the 9c slice note; the
-same day's operational fixes — the SQLite WAL hardening, read-only
-maintenance mode, and the corp-jobs station_id mapping — landed as
-their own PR, recorded in the M15 section). **9c slice 2 — the real
-wave surfaces — landed 2026-12-04 as PR #149** (the bar, the pager,
-the install cards, the window parameter, and the cleanup rounds; see
-the 9c slice 2 note). **The lifecycle variant — the M6-deferred
-active-plan slice — rides M9's tail per the 2026-12-04 pickup
-decision (one boundary event driving every consumer, the
-notification in-app): slice 1 (the boundary events, the
-notifications, the sell re-check readings, the settled-verdicts
-ledger) landed 2026-12-04/05 as PR #150 with its review round
-(see the lifecycle slice note); slice 2 — the invention retry-loop
-batch re-arm counted from synced jobs — landed 2026-12-05 as
-PR #154** (see the slice 2 note below the slice 1 record).
-M12 is
+**Pick up at**: **M9 is complete — 2026-12-05, 9e (the three-position
+profit-vs-throughput slider) closed it** (the slice record and the
+milestone's deferred-items ledger live in the M9 section; the
+sub-slice history: 9a slot math + eligibility + asset_names, 9b
+allocation + the editable surface, 9c the scheduler + wave surfaces,
+9d copy & BPC planning — PRs #155/#156, the lifecycle variant's two
+slices — PRs #150/#154). **The next fork call is the owner's: M13
+(the skill-plan calculator) vs M14 (capsuleer bidding & contracts)**
+— M11 (the chain DAG) stays free-floating, M16 late. M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
 prices live reads at the selected or pinned market; the active-plan
-lifecycle variant deferred as M9-adjacent). The
+lifecycle variant landed with M9's tail). The
 M15 band soaks on the dev deployment with The Forge alone enabled —
 hub expansion is the owner's toggle call against Admin >
 Observability's headroom panel.
@@ -2561,6 +2534,65 @@ the owner's Thermal/Trimark II plans (9/10): the 130-run rig-BPC
 pool covers the 35-attempt budget, both tabs rendering the covered
 clause — the shortfall path is test-pinned (12 attempts against a
 10-run pool copying 2 in one BPC).
+
+**9e — the profit-vs-throughput slider (M9's closing slice,
+2026-12-05)**: four settle decisions at pickup, all as recommended:
+the balanced position renders **staged-disabled** per the
+Est.-margin-chip precedent (an M14 badge, no link — farming at
+below-market rates is capsuleer-bidding territory, and the
+9b-recorded rule stands: balanced is a market concern, never an
+assignment shape); the control is the **chip row** (Profit / Balanced
+/ Throughput, in the milestone's slider order) replacing the
+Throughput/Efficiency mode chips in the chain's tools strip — the
+chips ARE the slider's ends, one control over one state, native links
+with the no-JS fallback and the mode planner-state machinery
+unchanged; the pin keeps the **engine vocabulary** (the ends pin as
+efficiency/throughput in `build_plans.assignment_mode` and the `mode`
+URL param — no migration, every existing plan stays valid; the
+balanced value joins when M14 makes it real); and **M9's closure
+records land in the slice** (this record, the status flip, the
+deferred ledger below). The vocabulary lives as `MODE_LABELS` /
+`mode_label` in `app/assignment.py` (efficiency → Profit); the
+calculated page renders the middle position as a disabled span with
+the M14 badge between the two working links; the detail's pinned line
+reads the slider name ("Pinned at export under the Profit
+distribution"). **The validation criterion of record — the slider's
+two ends demonstrably move the same node's work — is pinned as a
+seeded route test** (`test_slider_ends_move_the_same_nodes_work`):
+Corp Mate gains the Typhoon's level-3 stand-in gate, so the fixture
+carries two registered characters of DIFFERING skills (Industry 5 +
+Advanced Industry 5 vs Industry 5 alone), and at qty 1 the Typhoon is
+a single-job node whose round-robin cursor arrives odd (the fuel
+block's one job plus the CPG's two) — the throughput end deals it to
+Corp Mate, the efficiency end concentrates it on Test Pilot: the same
+node's work, moved by the control alone. **The live roster cannot
+demonstrate the criterion** — every available member, blitzrage
+included (the recorded out-of-corp case, 1634367930), carries the
+identical Industry 5 + Advanced Industry 5 manufacturing profile, so
+the weights are equal (0.68 across the board) and the seeded sheet is
+the pin the 9a roster-constraint note anticipated; the live
+calculated page renders the control and both ends cleanly (Typhoon
+×10 over the default pool, read-only). Two tests riding the surface
+suite (the three-position render with the staged-disabled middle, the
+ends-move validation); suite 760. **M9's remaining validation
+criteria were met by the earlier slices** — slots and required skills
+respected per node (9a/9b), the blueprint job-lock (9b's engine +
+9c's scheduler cap), the BPC count and run-count sanity with copy
+lead time visible (9d), and the remote-install flag (9a slice 2's
+never-silently-assigned rule).
+
+**M9's deferred-items ledger (closing the milestone)**: the balanced
+position (M14's capsuleer bidding — the slider's middle is
+staged-disabled with the vocabulary ready); per-stage slider control
+(a possible later refinement — one slider for the whole chain in v1,
+the 2026-11-18 decision); pipelining (stays open — revisit with
+post-M9 evidence from a chain where wave boundaries, not BPO copy
+queues, gate the schedule); the five controlled copy installs
+extending `COPY_TIME_MPL_FACTORS` whenever they run, with the
+reference model's copy goldens regenerating once the curve completes
+(reference-session work); and the job-completion notifications'
+outbound half (TODO — email/webhook/Discord/Slack delivery when an
+owner pickup call wants it).
 
 **Slice 1 — the slot-math data table + ceilings + live occupancy
 (built 2026-12-03 on the m9-slice1b-slot-table branch)**: the
