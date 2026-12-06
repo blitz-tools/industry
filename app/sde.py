@@ -53,6 +53,16 @@ MIRROR_TABLES: tuple[str, ...] = (
     "invTypes",
     "invGroups",
     "invCategories",
+    # The market-group tree (the blueprints pages' type > sub-type
+    # filter, 2026-12-06): blueprint types carry a marketGroupID into
+    # the real "Ship Blueprints > Destroyer Blueprints" hierarchy.
+    "invMarketGroups",
+    # The meta tables (the blueprints pages' tech-level filter):
+    # blueprint types carry no meta rows themselves, so the bucket
+    # derives from the PRODUCT's metaGroup (2 = T2, 3 = T3, the
+    # storyline/faction/pirate groups = faction).
+    "invMetaTypes",
+    "invMetaGroups",
     "industryBlueprints",
     "ramActivities",
     "industryActivity",

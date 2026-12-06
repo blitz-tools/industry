@@ -22,6 +22,7 @@ from app.models import (
     UniverseType,
 )
 from tests.conftest import make_access_token, token_response
+from tests.sde_mirror import seed_blueprint_mirror
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 ASSETS_URL = "https://esi.test/latest/characters/1234/assets/"
@@ -413,6 +414,7 @@ async def _seed_data_world(db_session) -> None:
     """A synced-looking character: blueprints at a station, a skill sheet,
     and jobs in both active and terminal states. The character itself
     comes from the login; only the synced-looking data is seeded."""
+    await seed_blueprint_mirror(db_session)
     db_session.add_all(
         [
             UniverseType(type_id=TYPE_BPO, name="Typhoon Blueprint"),

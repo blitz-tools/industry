@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from "_blueprint_filters.html" import facet_selects %}
+{% from "_pagination.html" import pager as render_pager %}
 {% block title %}soliton — corporation blueprints{% endblock %}
 {% block content %}
 <div class="page-header">
@@ -16,23 +18,32 @@
 </div>
 {% endif %}
 
+<div class="assets-toolbar">
+  <form class="char-filter" method="get" action="/corp/blueprints" data-autosubmit>
+    <div class="filter-selects">
+      {{ facet_selects(filters, categories, subtypes, tech_choices) }}
+    </div>
+    <noscript><button type="submit" class="button">Apply</button></noscript>
+  </form>
+</div>
+
 {% if not rows %}
   {% if last_sync_text == 'Data not synced yet' %}
   <p class="stat-note">No blueprints synced yet — use Sync now or wait for the background sync.</p>
   {% else %}
-  <p class="stat-note">No blueprints.</p>
+  <p class="stat-note">No blueprints{{ ' at this filter' if filters.kind or filters.category or filters.group or filters.tech else '' }}.</p>
   {% endif %}
 {% else %}
 <table class="asset-table corp-data-table">
   <thead>
     <tr>
       <th class="sr-only">Icon</th>
-      <th>Type</th>
-      <th class="num">ME</th>
-      <th class="num">TE</th>
-      <th class="num">Runs</th>
-      <th>Location</th>
-      <th>Flag</th>
+      <th{% if sort == 'type' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'type' %} active{% endif %}" href="{{ sort_links.type }}" title="Sort by type name">Type{% if sort == 'type' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
+      <th class="num"{% if sort == 'me' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'me' %} active{% endif %}" href="{{ sort_links.me }}" title="Sort by material efficiency">ME{% if sort == 'me' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
+      <th class="num"{% if sort == 'te' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'te' %} active{% endif %}" href="{{ sort_links.te }}" title="Sort by time efficiency">TE{% if sort == 'te' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
+      <th class="num"{% if sort == 'runs' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'runs' %} active{% endif %}" href="{{ sort_links.runs }}" title="Sort by runs">Runs{% if sort == 'runs' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
+      <th{% if sort == 'location' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'location' %} active{% endif %}" href="{{ sort_links.location }}" title="Sort by location">Location{% if sort == 'location' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
+      <th{% if sort == 'flag' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'flag' %} active{% endif %}" href="{{ sort_links.flag }}" title="Sort by flag">Flag{% if sort == 'flag' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
     </tr>
   </thead>
   <tbody>
@@ -55,13 +66,6 @@
   </tbody>
 </table>
 
-<nav class="pagination" aria-label="Blueprint pages">
-  {% if pages > 1 %}
-  {% for p in range(1, pages + 1) %}
-  <a class="page{% if p == page %} current{% endif %}" href="/corp/blueprints?page={{ p }}">{{ p }}</a>
-  {% endfor %}
-  {% endif %}
-  <span class="total">{{ total }} blueprint{{ '' if total == 1 else 's' }}</span>
-</nav>
+{{ render_pager(pager, total, 'blueprint', 'Blueprint pages') }}
 {% endif %}
 {% endblock %}

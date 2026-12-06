@@ -1,0 +1,11 @@
+{# The shared windowed pager (2026-12-06, from M12's capability
+   surface): the route passes prepared entries from
+   app/paging.pager_entries — chips with hrefs that carry the viewer's
+   filter/sort state, ellipses for the gaps, and the total at the
+   right. Short tables (≤ 9 pages) list every page. #}
+{% macro pager(entries, total, unit, label) %}
+<nav class="pagination" aria-label="{{ label }}">
+  {% for entry in entries %}{% if entry.gap %}<span class="page gap">…</span>{% else %}<a class="page{% if entry.current %} current{% endif %}" href="{{ entry.href }}">{{ entry.label }}</a>{% endif %}{% endfor %}
+  <span class="total">{{ total }} {{ unit }}{{ '' if total == 1 else 's' }}</span>
+</nav>
+{% endmacro %}

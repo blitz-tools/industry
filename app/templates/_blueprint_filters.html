@@ -1,0 +1,37 @@
+{# The blueprints pages' facet selects (2026-12-06), shared by the
+   character and corporation surfaces: kind (BPO/BPC), the market-tree
+   type > sub-type pair (sub-type cascades on the selected type —
+   disabled until one is picked), and the tech bucket. Options come
+   from the owner-filtered set with counts (the assets-page rule);
+   the owning form is a plain GET with data-autosubmit, so every
+   change submits the whole state and the noscript Apply button is
+   the fallback. #}
+{% macro facet_selects(filters, categories, subtypes, tech_choices) %}
+<select name="kind" aria-label="Filter by kind">
+  <option value="">Originals &amp; copies</option>
+  <option value="bpo"{% if filters.kind == 'bpo' %} selected{% endif %}>Originals (BPO)</option>
+  <option value="bpc"{% if filters.kind == 'bpc' %} selected{% endif %}>Copies (BPC)</option>
+</select>
+<select name="cat" aria-label="Filter by type">
+  <option value="">All types</option>
+  {% for category in categories %}
+  <option value="{{ category.id }}"{% if filters.category == category.id %} selected{% endif %}>{{ category.name }} ({{ category.count }})</option>
+  {% endfor %}
+</select>
+<select name="grp" aria-label="Filter by sub-type"{% if not filters.category %} disabled{% endif %}>
+  {% if not filters.category %}
+  <option value="">— pick a type first —</option>
+  {% else %}
+  <option value="">All sub-types</option>
+  {% for subtype in subtypes if subtype.category == filters.category %}
+  <option value="{{ subtype.id }}"{% if filters.group == subtype.id %} selected{% endif %}>{{ subtype.name }} ({{ subtype.count }})</option>
+  {% endfor %}
+  {% endif %}
+</select>
+<select name="tech" aria-label="Filter by tech level">
+  <option value="">Any tech</option>
+  {% for key, label in tech_choices %}
+  <option value="{{ key }}"{% if filters.tech == key %} selected{% endif %}>{{ label }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}

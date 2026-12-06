@@ -35,6 +35,11 @@ DUMP_ROWS = {
         (998, 8, 11433, 1),
     ],
     "industryActivityProbabilities": [(998, 8, 644, 0.34)],
+    # The blueprints pages' facet tables (2026-12-06): the market-group
+    # tree and the meta tables.
+    "invMarketGroups": [(2, None, "Blueprints & Reactions"), (204, 2, "Ships")],
+    "invMetaTypes": [(644, 644, 1)],
+    "invMetaGroups": [(1, "Tech I")],
     # The map tables (M9's remote-range math): Amamake-ish systems with
     # one gate between them and an island.
     "mapSolarSystems": [
@@ -63,6 +68,9 @@ SOURCE_COLUMNS = {
     "industryActivitySkills": ["typeID", "activityID", "skillID", "level"],
     "industryActivityProbabilities": ["typeID", "activityID", "productTypeID",
                                       "probability"],
+    "invMarketGroups": ["marketGroupID", "parentGroupID", "marketGroupName"],
+    "invMetaTypes": ["typeID", "parentTypeID", "metaGroupID"],
+    "invMetaGroups": ["metaGroupID", "metaGroupName"],
     "mapSolarSystems": ["solarSystemID", "solarSystemName"],
     "mapSolarSystemJumps": ["fromRegionID", "fromConstellationID",
                              "fromSolarSystemID", "toSolarSystemID",

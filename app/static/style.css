@@ -1707,6 +1707,13 @@ button.danger:hover {
   font-size: 0.85rem;
 }
 
+/* The windowed pager's ellipsis markers (2026-06's generalization of
+   M12's capability pager): a non-link spacer chip, muted, same box. */
+.pagination .page.gap {
+  color: var(--muted);
+  border-color: transparent;
+}
+
 
 /* --- Shared component library, aligned to design/shared/mockups.css -----
    The mockup program is the styling source of truth; these are the

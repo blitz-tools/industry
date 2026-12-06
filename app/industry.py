@@ -5,12 +5,15 @@ jobs carry the activity ids that join the SDE, skills feed time math and
 slot ceilings.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from urllib.parse import urlencode
 
 from sqlalchemy import (
     String,
     and_,
+    asc,
     bindparam,
     cast,
     false,
@@ -20,6 +23,7 @@ from sqlalchemy import (
     select,
     text,
 )
+from sqlalchemy import desc as sql_desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -271,6 +275,301 @@ class SkillSummary:
     synced_at: datetime | None
 
 
+# --- Blueprint facets (the blueprints pages' filters, 2026-12-06) ----
+#
+# The classification reads the mirror (raw SQL, the catalog section's
+# convention): every rule below is a data read, never a guess — the
+# tree depths, metaGroup ids, and group names were probed against the
+# live mirror at implementation.
+
+# The market-group tree's fixed depth pair: a blueprint type's own
+# market group sits at depth 3 below the "Blueprints & Reactions" root
+# (root > Ships > Destroyers > Minmatar), so TYPE = the depth-1
+# ancestor ("Ships") and SUB-TYPE = the depth-2 ancestor
+# ("Destroyers") — the owner's example exactly. Families with shorter
+# paths fall back: the own group is the sub-type at depth 2, and a
+# depth-1 own group has no sub-type (the type IS the family).
+FACET_TYPE_DEPTH = 1
+FACET_SUBTYPE_DEPTH = 2
+
+# The product's metaGroup → the tech bucket (blueprint types carry no
+# meta rows of their own; the product's meta is the signal — probed
+# live: metaGroup 14 is Tech III and 3 is Storyline, NOT the classic
+# ids). Anything present beyond these maps to faction — the
+# catch-all "special variant" bucket (officer/deadspace/abyssal
+# blueprints barely exist; when they do, faction is the honest shelf).
+TECH_BUCKET_BY_META = {2: "t2", 14: "t3"}
+TECH_T2, TECH_T3, TECH_FACTION = "t2", "t3", "faction"
+TECH_CHOICES = (
+    ("t1", "Tech I"),
+    (TECH_FACTION, "Faction / storyline"),
+    (TECH_T2, "Tech II"),
+    (TECH_T3, "Tech III"),
+    ("capital", "Capital"),
+)
+
+# The capital bucket (owner call: ALL capital-classed blueprints —
+# ships, construction components, modules). Ship and component
+# blueprint groups name their class; capital modules share plain
+# module groups but their TYPE names carry the "Capital " prefix; the
+# four jump freighters share the plain Freighter group and are named.
+# A CCP group reshuffle is a table edit (the HULL_BONUSES pattern).
+CAPITAL_BP_GROUPS = frozenset(
+    {
+        "Titan Blueprint",
+        "Supercarrier Blueprints",
+        "Carrier Blueprint",
+        "Dreadnought Blueprint",
+        "Force Auxiliary Blueprint",
+        "Capital Industrial Ship Blueprint",
+        "Capital Construction Blueprints",
+        "Advanced Capital Construction Component Blueprints",
+    }
+)
+CAPITAL_BP_TYPES = frozenset(
+    {"Anshar Blueprint", "Ark Blueprint", "Rhea Blueprint", "Nomad Blueprint"}
+)
+
+
+@dataclass(frozen=True)
+class BlueprintFilters:
+    """The blueprints pages' URL-state facets: kind (bpo/bpc), the
+    market-group tree pair (category = the depth-1 "type" node id,
+    group = the depth-2 "sub-type" node id), and the tech bucket."""
+
+    kind: str | None = None  # "bpo" | "bpc"
+    category: int | None = None
+    group: int | None = None
+    tech: str | None = None
+
+
+async def blueprint_facets(
+    db: AsyncSession, owner_type: str, owner_ids: list[int] | None
+) -> dict[int, dict]:
+    """Per blueprint TYPE over an owner set: the market-group path
+    (own/parent/grandparent ids+names for the type > sub-type filters)
+    and the classification (tech bucket, capital flag). Reads the
+    mirror raw — the whole market-group table is 2k rows, loaded once
+    and walked in Python; the per-type read joins invTypes for the
+    market group and group name, and the product's metaGroup through
+    the activity-products table. Types with no mirror row (dump
+    orphans) read as pathless T1 — the page's name fallback owns that
+    state."""
+    conditions = ["b.owner_type = :owner_type"]
+    params: dict[str, object] = {"owner_type": owner_type}
+    if owner_ids is not None:
+        conditions.append(
+            "b.owner_id IN (" + ",".join(f":oid{i}" for i in range(len(owner_ids))) + ")"
+        )
+        params.update({f"oid{i}": oid for i, oid in enumerate(owner_ids)})
+    where = " AND ".join(conditions)
+    rows = (
+        await db.execute(
+            text(
+                "SELECT DISTINCT b.type_id, it.marketGroupID, it.typeName,"
+                " g.groupName,"
+                " (SELECT mt.metaGroupID FROM sde_industryActivityProducts p"
+                "   JOIN sde_invMetaTypes mt ON mt.typeID = p.productTypeID"
+                "  WHERE p.typeID = b.type_id AND p.activityID = 1 LIMIT 1)"
+                f" FROM blueprints b LEFT JOIN sde_invTypes it ON it.typeID = b.type_id"
+                " LEFT JOIN sde_invGroups g ON g.groupID = it.groupID"
+                f" WHERE {where}"
+            ),
+            params,
+        )
+    ).all()
+    # The market-group table once: id -> (parent_id, name).
+    groups = {
+        market_group_id: (parent_id, name)
+        for market_group_id, parent_id, name in (
+            await db.execute(
+                text("SELECT marketGroupID, parentGroupID, marketGroupName"
+                     " FROM sde_invMarketGroups")
+            )
+        ).all()
+    }
+
+    def path(market_group_id: int | None) -> list[int]:
+        """The chain from the root down to the group (ids only)."""
+        chain: list[int] = []
+        current = market_group_id
+        while current is not None and current in groups:
+            chain.append(current)
+            current = groups[current][0]
+        chain.reverse()  # root-first
+        return chain
+
+    facets: dict[int, dict] = {}
+    for type_id, market_group_id, type_name, group_name, meta in rows:
+        chain = path(market_group_id)
+        # Depth from the chain root: chain[0] is the tree root
+        # ("Blueprints & Reactions"); the facet levels sit below it.
+        category_id = chain[FACET_TYPE_DEPTH] if len(chain) > FACET_TYPE_DEPTH else None
+        subtype_id = (
+            chain[FACET_SUBTYPE_DEPTH] if len(chain) > FACET_SUBTYPE_DEPTH else None
+        )
+        if meta is None or meta == 1:
+            tech = "t1"
+        elif meta in TECH_BUCKET_BY_META:
+            tech = TECH_BUCKET_BY_META[meta]
+        else:
+            tech = TECH_FACTION
+        is_capital = (
+            (group_name in CAPITAL_BP_GROUPS)
+            or (type_name in CAPITAL_BP_TYPES)
+            or (type_name is not None and type_name.startswith("Capital "))
+        )
+        facets[type_id] = {
+            "category_id": category_id,
+            "category_name": (
+                groups[category_id][1] if category_id in groups else None
+            ),
+            "subtype_id": subtype_id,
+            "subtype_name": groups[subtype_id][1] if subtype_id in groups else None,
+            "tech": "capital" if is_capital else tech,
+            "is_capital": is_capital,
+        }
+    return facets
+
+
+def blueprint_filter_types(
+    facets: dict[int, dict], filters: BlueprintFilters
+) -> set[int] | None:
+    """The type ids a market/tech filter narrows to (None = no
+    narrowing — every type passes). The kind filter is SQL-side (a
+    row property, not a type property)."""
+    if filters.category is None and filters.group is None and filters.tech is None:
+        return None
+    matching = set()
+    for type_id, facet in facets.items():
+        if filters.category is not None and facet["category_id"] != filters.category:
+            continue
+        if filters.group is not None and facet["subtype_id"] != filters.group:
+            continue
+        if filters.tech is not None and facet["tech"] != filters.tech:
+            continue
+        matching.add(type_id)
+    return matching
+
+
+def blueprint_facet_options(
+    facets: dict[int, dict],
+) -> tuple[list[dict], list[dict]]:
+    """The dropdown option lists over an owner set (the assets-page
+    rule: options reflect the owner filter only, never the other
+    facets, so relaxing a filter shows what it would offer): the
+    depth-1 types and depth-2 sub-types present, name-ordered, with
+    their counts."""
+    categories: dict[int, dict] = {}
+    subtypes: dict[int, dict] = {}
+    for facet in facets.values():
+        category_id = facet["category_id"]
+        if category_id is not None:
+            entry = categories.setdefault(
+                category_id,
+                {"id": category_id, "name": facet["category_name"], "count": 0},
+            )
+            entry["count"] += 1
+        subtype_id = facet["subtype_id"]
+        if subtype_id is not None:
+            entry = subtypes.setdefault(
+                subtype_id,
+                {
+                    "id": subtype_id,
+                    "name": facet["subtype_name"],
+                    "category": category_id,
+                    "count": 0,
+                },
+            )
+            entry["count"] += 1
+    return (
+        sorted(categories.values(), key=lambda row: row["name"] or ""),
+        sorted(subtypes.values(), key=lambda row: row["name"] or ""),
+    )
+
+
+def parse_blueprint_params(
+    params,
+) -> tuple[BlueprintFilters, str | None, bool]:
+    """The blueprints pages' filter/sort URL state: `kind` (bpo/bpc),
+    `cat`/`grp` (the market-tree pair, ids), `tech` (the bucket key),
+    `sort` + `dir`. Malformed values drop silently (the server stays
+    authoritative over link construction — the planner-state rule)."""
+
+    def as_int(name: str) -> int | None:
+        raw = params.get(name, "").strip()
+        return int(raw) if raw.isdigit() else None
+
+    kind = params.get("kind", "").strip()
+    tech = params.get("tech", "").strip()
+    filters = BlueprintFilters(
+        kind=kind if kind in ("bpo", "bpc") else None,
+        category=as_int("cat"),
+        group=as_int("grp"),
+        tech=tech if tech in {key for key, _label in TECH_CHOICES} else None,
+    )
+    sort = params.get("sort", "").strip() or None
+    return filters, sort, params.get("dir", "").strip() == "desc"
+
+
+def blueprint_param_pairs(
+    filters: BlueprintFilters,
+    sort: str | None,
+    sort_desc: bool,
+    extra: Sequence[tuple[str, str]] = (),
+) -> list[tuple[str, str]]:
+    """The blueprints pages' carried state as query pairs — everything
+    the pager and header links must keep: the page's own params (the
+    character selection), the facets, and the active sort. The page
+    number rides last (pager_entries appends it)."""
+    pairs: list[tuple[str, str]] = list(extra)
+    if filters.kind:
+        pairs.append(("kind", filters.kind))
+    if filters.category is not None:
+        pairs.append(("cat", str(filters.category)))
+    if filters.group is not None:
+        pairs.append(("grp", str(filters.group)))
+    if filters.tech:
+        pairs.append(("tech", filters.tech))
+    if sort:
+        pairs.append(("sort", sort))
+        pairs.append(("dir", "desc" if sort_desc else "asc"))
+    return pairs
+
+
+def blueprint_sort_links(
+    base: str,
+    filters: BlueprintFilters,
+    current_sort: str | None,
+    current_desc: bool,
+    extra: Sequence[tuple[str, str]] = (),
+) -> dict[str, str]:
+    """The sortable headers' hrefs: the current state's params with the
+    column applied — clicking the sorted column flips the direction,
+    any other starts ascending. `extra` carries the page's own params
+    (the character selection) so sorting never drops them."""
+    state: list[tuple[str, str]] = list(extra)
+    if filters.kind:
+        state.append(("kind", filters.kind))
+    if filters.category is not None:
+        state.append(("cat", str(filters.category)))
+    if filters.group is not None:
+        state.append(("grp", str(filters.group)))
+    if filters.tech:
+        state.append(("tech", filters.tech))
+    links: dict[str, str] = {}
+    for key in ("type", "character", "me", "te", "runs", "location", "flag"):
+        direction = "asc" if current_sort == key and current_desc else "desc"
+        # Hmm: a fresh column starts ascending; only the sorted column
+        # offers the flip. Computed per key below.
+        if current_sort == key:
+            pairs = [*state, ("sort", key), ("dir", direction)]
+        else:
+            pairs = [*state, ("sort", key), ("dir", "asc")]
+        links[key] = f"{base}?{urlencode(pairs)}"
+    return links
+
+
 async def blueprints_page(
     db: AsyncSession,
     *,
@@ -278,14 +577,34 @@ async def blueprints_page(
     owner_ids: list[int] | None,
     page: int,
     page_size: int,
+    filters: BlueprintFilters | None = None,
+    facets: dict[int, dict] | None = None,
+    sort: str | None = None,
+    desc: bool = False,
 ) -> tuple[list[BlueprintRow], int, int]:
-    """One page of an owner set's blueprints, name-ordered. Location names
-    come from the universe cache (asset syncs populate it); unknown
-    locations read as None and the template falls back to the raw id.
-    `owner_ids` None means every owner of that type."""
+    """One page of an owner set's blueprints, name-ordered by default.
+    Location names come from the universe cache (asset syncs populate
+    it); unknown locations read as None and the template falls back to
+    the raw id. `owner_ids` None means every owner of that type. The
+    facet filters (2026-12-06): `facets` is the owner set's
+    blueprint_facets() read (the route computes it once for the
+    dropdown options too); the market/tech filters narrow to the
+    matching type ids, the kind filter is row-side SQL, and `sort`
+    picks a whitelisted column with `desc` for the direction — the
+    default (owner, name, item) order always breaks ties."""
     conditions = [Blueprint.owner_type == owner_type]
     if owner_ids is not None:
         conditions.append(Blueprint.owner_id.in_(owner_ids))
+    if filters is not None:
+        if filters.kind == "bpo":
+            conditions.append(or_(Blueprint.runs == -1, Blueprint.runs.is_(None)))
+        elif filters.kind == "bpc":
+            conditions.append(Blueprint.runs >= 0)
+        matching = blueprint_filter_types(facets or {}, filters)
+        if matching is not None:
+            conditions.append(
+                Blueprint.type_id.in_(matching) if matching else false()
+            )
     # Count with the same join the rows use: the character view's inner
     # Character join hides orphaned owner ids (a forgotten character's
     # leftovers), and a count that includes them would disagree with the
@@ -333,6 +652,26 @@ async def blueprints_page(
     order = [owner_name, type_name, Blueprint.item_id] if multi_owner else [
         type_name, Blueprint.item_id
     ]
+    # The sortable columns (the assets fragment-table precedent: a
+    # whitelisted key per header link, direction toggling). "character"
+    # only exists on the multi-owner view.
+    sort_columns = {
+        "type": type_name,
+        "me": Blueprint.material_efficiency,
+        "te": Blueprint.time_efficiency,
+        "runs": Blueprint.runs,
+        "location": location_name,
+        "flag": Blueprint.location_flag,
+    }
+    if multi_owner:
+        sort_columns["character"] = owner_name
+    if sort in sort_columns:
+        column = sort_columns[sort]
+        direction = sql_desc(column) if desc else asc(column)
+        # The default order breaks ties (minus the sorted column itself
+        # when it leads — name sorts don't re-apply the name key).
+        tiebreak = order[1:] if sort in ("type", "character") else order
+        order = [direction, *tiebreak]
     query = (
         select(*columns)
         .outerjoin(UniverseType, UniverseType.type_id == Blueprint.type_id)
@@ -381,15 +720,28 @@ async def blueprints_page(
 
 
 async def corporation_blueprints(
-    db: AsyncSession, corporation_id: int, *, page: int, page_size: int
+    db: AsyncSession,
+    corporation_id: int,
+    *,
+    page: int,
+    page_size: int,
+    filters: BlueprintFilters | None = None,
+    facets: dict[int, dict] | None = None,
+    sort: str | None = None,
+    desc: bool = False,
 ) -> tuple[list[BlueprintRow], int, int]:
-    """One page of the corporation's blueprints (single-owner view)."""
+    """One page of the corporation's blueprints (single-owner view),
+    with the facet filters and column sort threaded through."""
     return await blueprints_page(
         db,
         owner_type=OWNER_CORPORATION,
         owner_ids=[corporation_id],
         page=page,
         page_size=page_size,
+        filters=filters,
+        facets=facets,
+        sort=sort,
+        desc=desc,
     )
 
 
