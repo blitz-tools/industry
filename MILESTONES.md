@@ -194,13 +194,13 @@ flowchart TD
     M4["M4 ✅ Planner: single-BP calc<br/>materials, time, install cost,<br/>facility + skill multipliers"]
     M5["M5 ✅ Chain resolution<br/>recursive BOM explosion → phases,<br/>test-first against ten chain anchors"]
     M6["M6 ✅ Build plans<br/>export, correlation, refresh tick,<br/>active surface, markings + multibuy,<br/>bulk management, LP node + roster flag"]
-    M8["M8 Invention T2/T3<br/>decryptor + grade + sibling dispatch,<br/>expected-value math, retry loops"]
-    M9["M9 Job orchestration<br/>slots, skills, waves,<br/>work distribution"]
-    M10["M10 Market analysis<br/>build-vs-buy verdicts,<br/>target profitability"]
-    M11["M11 DAG viz<br/>interactive node-graph view<br/>(presentation only)"]
-    M12["M12 Capability analysis<br/>what should we build:<br/>ranked recs + per-target gaps"]
-    M13["M13 Skill gap + training<br/>multi-character fastest-path,<br/>the fork: train"]
-    M14["M14 Capsuleer bidding<br/>contract farming + bids,<br/>the fork: farm out"]
+    M8["M8 ✅ Invention T2/T3<br/>decryptor + grade + sibling dispatch,<br/>expected-value math, retry loops"]
+    M9["M9 ✅ Job orchestration<br/>slots, skills, waves,<br/>work distribution, copy & BPC planning,<br/>the three-position slider"]
+    M10["M10 ✅ Market analysis<br/>build-vs-buy verdicts,<br/>target profitability,<br/>the active-plan lifecycle variant"]
+    M11["M11 DAG viz<br/>interactive node-graph view<br/>(presentation only, free-floating)"]
+    M12["M12 ✅ Capability analysis<br/>what should we build:<br/>ranked recs + per-target gaps,<br/>BPO ladder, LP portfolio"]
+    M13["M13 ✅ Skill gap + training<br/>skill-queue sync, the /training planner,<br/>efficiency ranking, distribution model,<br/>prerequisite train order"]
+    M14["M14 Capsuleer bidding<br/>contract farming + bids,<br/>blocked on the multi-user platform track"]
 
     M1 --> M2
     M2 -->|"catalog query layer"| M4
@@ -243,9 +243,12 @@ Notes on the graph:
   fallbacks and M12's capability matching; LP store offers feed the
   faction acquisition layer (M6).
 - **The fork** (M13/M14): deliberately unsequenced against each
-  other — the product owner decides at pickup. M10 is a dependency
-  of M14 only (bidding needs prices); M13 has no M10 dependency
-  (skill analysis is price-free).
+  other — the product owner decides at pickup. **Decided and executed
+  2026-12-06: M13 picked over M14 and complete** (PRs #163–#169);
+  M14 remains, blocked on the multi-user platform track. M10 is a
+  dependency of M14 only (bidding needs prices); M13 carried no M10
+  dependency (skill analysis is price-free — borne out by the
+  landed milestone).
 - **M16** (added 2026-11-22): a late milestone near the end of the
   program, after the fork — wallet journal sync plus the
   job-association layer turning entries into realized costs and
@@ -2193,7 +2196,7 @@ designed.
 
 ---
 
-## M8 — Invention & T2/T3 chains — COMPLETE (2026-12-01)
+## M8 — Invention & T2/T3 chains — ✅ COMPLETE (2026-12-01)
 
 *Full-chain ambition: any buildable thing resolvable end-to-end.*
 
@@ -3517,7 +3520,7 @@ gets flagged, not silently assigned.
 
 ---
 
-## M10 — Market analysis: build-vs-buy & profitability — COMPLETE (2026-12-02 core; the M9-adjacent lifecycle variant landed 2026-12-04/05)
+## M10 — Market analysis: build-vs-buy & profitability — ✅ COMPLETE (2026-12-02 core; the M9-adjacent lifecycle variant landed 2026-12-04/05)
 
 **Landed status (2026-12-02, PRs #128–#129)**: the first slice landed
 the order-book/history reads (`market_orders` and `market_history`'s
@@ -3641,7 +3644,7 @@ gains (M14). They are deliberately not sequenced against each other;
 the product owner decides at pickup which is the higher priority.
 M10's market pricing is a dependency of M14 only.
 
-## M12 — Capability analysis & recommended end products — COMPLETE (2026-12-03)
+## M12 — Capability analysis & recommended end products — ✅ COMPLETE (2026-12-03)
 
 *The fork-point substrate: what this corporation is actually
 positioned to build, and what it's missing.*
