@@ -58,7 +58,7 @@ paid contracts), or **pick a better target**.
 
 ---
 
-## Status (updated 2026-12-06)
+## Status (updated 2026-12-07)
 
 | Milestone | State |
 |---|---|
@@ -209,6 +209,7 @@ flowchart TD
     M12["M12 ✅ Capability analysis<br/>what should we build:<br/>ranked recs + per-target gaps,<br/>BPO ladder, LP portfolio"]
     M13["M13 ✅ Skill gap + training<br/>skill-queue sync, the /training planner,<br/>efficiency ranking, distribution model,<br/>prerequisite train order"]
     M14["M14 Capsuleer bidding<br/>contract farming + bids,<br/>blocked on the multi-user platform track"]
+    M16["M16 ✅ Wallet accounting<br/>corp journal sync, job-tagged costs,<br/>realized P&L, corp LP, webhooks"]
 
     M1 --> M2
     M2 -->|"catalog query layer"| M4
@@ -229,7 +230,6 @@ flowchart TD
     M10 --> M14
     M5 --> M11
     M6 --> M11
-    M16["✅ M16 Wallet accounting<br/>corp journal sync, job-tagged costs,<br/>realized P&L, corp LP, webhooks"]
     M6 -->|"plan + job records"| M16
     M15 -->|"contract records"| M16
 ```
@@ -308,10 +308,11 @@ Two consequences worth stating outright:
   layers, so reactions resolve with the initial chain (M5) rather than
   as a later extension; invention/T2 and T3 follow. Schema supports
   all from the start.
-- **Market pricing**: deferred (separate milestone, near the end). The
-  planner computes materials, time, and install cost from tax + system
-  cost index; build-vs-buy and profitability come with the market
-  pipeline.
+- **Market pricing**: landed — M15's world-state syncs (2026-12-01)
+  plus M10's build-vs-buy verdicts and target profitability
+  (2026-12-02). The planner computes materials, time, and install cost
+  from tax + system cost index; build-vs-buy and profitability read
+  the market pipeline.
 - **Visualization**: phase-grouped expandable views first (reusing the
   assets-page collapsible-row patterns); interactive node-graph DAG is
   its own follow-up milestone.
@@ -2609,8 +2610,8 @@ queues, gate the schedule); the five controlled copy installs
 extending `COPY_TIME_MPL_FACTORS` whenever they run, with the
 reference model's copy goldens regenerating once the curve completes
 (reference-session work); and the job-completion notifications'
-outbound half (TODO — email/webhook/Discord/Slack delivery when an
-owner pickup call wants it).
+outbound half (landed with M16's slices 5a/5b, PRs #181/#182 — the
+generic-webhook channel).
 
 **Slice 1 — the slot-math data table + ceilings + live occupancy
 (built 2026-12-03 on the m9-slice1b-slot-table branch)**: the
@@ -4337,9 +4338,9 @@ recorded.
 
 ---
 
-## M16 — Wallet journal & realized cost accounting
+## M16 — Wallet journal & realized cost accounting — ✅ COMPLETE (2026-12-07, PRs #172–#182)
 
-*(Future feature, product direction 2026-11-22: a late milestone near
+*(Product direction 2026-11-22: a late milestone near
 the end of the program, after the M12–M14 fork. The goal is an
 accurate picture of actual costs and returns per job and per plan —
 wallet entries associated with the jobs and plans that caused them.)*

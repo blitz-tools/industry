@@ -18,7 +18,9 @@ Groundwork that already exists and applies broadly:
   guaranteed 403s and burn ESI's error-limit budget.
 - **Registered portal scopes** (see `.env.example` `ESI_SCOPES`): character
   and corporation variants of assets, blueprints, industry jobs, market
-  orders, wallets, projects, skills, skill queue, location.
+  orders, wallets, projects, skills, skill queue, location, plus
+  loyalty, contracts, and corporation divisions (the wallet-division
+  names, added with M16).
 - **Synced industry data** (M1 + M2, PRs #12–#17): the owner-keyed
   `blueprints`, `skills`, and `industry_jobs` tables hold both sides —
   corporation (main's corp) and every registered character — refreshed
@@ -53,8 +55,8 @@ Groundwork that already exists and applies broadly:
   visible unless already-expanded nav menus are closed up (a valid
   workaround for now). Wanted: a scrolling system for the sidebar
   (its own overflow-y region) or adjusted/dynamic padding so every
-  section fits or scrolls into view at 1080p. Pickup after the wallet
-  slices complete.
+  section fits or scrolls into view at 1080p. The wallet slices are
+  complete (M16, 2026-12-07) — ready to pick up.
 - **Least-privilege scope refinement — audit the ESI scopes non-main
   characters actually need** (owner direction 2026-12-06, from the M16
   wallet work; deferred by owner decision — capture now, build later):
@@ -77,21 +79,6 @@ Groundwork that already exists and applies broadly:
   against the same app-wide list, so it would need the same per-role
   awareness. Natural pairing: the local-accounts/platform track (that
   track owns per-character identity anyway).
-- **Plan job-completion notifications — in-app first cut landed with
-  the lifecycle variant's slice 1 (2026-12-04, m9-lifecycle-slice1)**:
-  the boundary-event nudge rides the refresh tick (delivered-vs-
-  scheduled per wave — `app/lifecycle.py`'s `landed_waves`), renders as
-  dismissable boxes on the plan detail plus an unread badge on the
-  plans listing, one notification per plan per landed wave (the
-  unique constraint is the quiet rule), the latest wave only when
-  several land between ticks, and a terminal completion notice on the
-  active→complete transition. **What remains here is the outbound
-  half** (owner pickup call when wanted): email, webhook, or
-  Discord/Slack delivery — the app has no outbound channel today, and
-  the in-app pass deliberately writes payload slots that any future
-  channel can read. **Folded into M16's scope at M9's close
-  (2026-12-06)** — the wallet journal is the realized-cost side of
-  the same deliveries; this entry stays as the pointer.
 - **Blueprint → plan chip** (owner note, 2026-11-24): from the blueprints
   surfaces, a chip that loads a blueprint into a plan — a **BPC loads at
   its max target** (remaining runs × products-per-run units), a **BPO
