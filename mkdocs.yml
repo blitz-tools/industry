@@ -44,6 +44,7 @@ nav:
       - Installation: admin/installation.md
       - SDE data: admin/sde-data.md
       - Security: admin/security.md
+      - Webhooks: admin/webhooks.md
   - Development:
       - Getting started: development/getting-started.md
       - Testing and linting: development/testing.md

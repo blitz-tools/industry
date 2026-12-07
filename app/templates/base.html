@@ -81,6 +81,7 @@
         <div class="nav-group-items" id="nav-admin"{% if not admin_active %} hidden{% endif %}>
           <a href="/admin/sde"{% if active == 'admin-sde' %} class="active" aria-current="page"{% endif %}>SDE Data</a>
           <a href="/admin/sync"{% if active == 'admin-observability' %} class="active" aria-current="page"{% endif %}>Observability</a>
+          <a href="/admin/webhooks"{% if active == 'admin-webhooks' %} class="active" aria-current="page"{% endif %}>Webhooks</a>
         </div>
       </div>
     </nav>

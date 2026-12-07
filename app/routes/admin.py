@@ -83,6 +83,8 @@ from ..models import (
     MarketHistory,
     MarketOrder,
     MarketPrice,
+    WebhookDelivery,
+    WebhookEndpoint,
 )
 from ..sde import (
     check_and_import,
@@ -686,3 +688,116 @@ async def admin_sync_run(request: Request):
 
     app.state.world_sync_task = asyncio.create_task(run())
     return RedirectResponse("/admin/sync", status_code=303)
+
+
+# --- Webhooks (M16 slice 5b) ----------------------------------------------------
+
+# The notification kinds an endpoint can subscribe to (empty selection
+# = all). Mirrors the writers' vocabulary: lifecycle_pass's wave_ready
+# and complete, invention_loop_pass's invention_rearm and
+# invention_decision.
+WEBHOOK_EVENT_KINDS = (
+    "wave_ready",
+    "complete",
+    "invention_rearm",
+    "invention_decision",
+)
+
+
+@router.get("/admin/webhooks")
+async def admin_webhooks_page(request: Request, db: DbDep):
+    """The outbound webhooks' config surface: the endpoints (URL,
+    secret set, event filter, enable toggle), the add form (https
+    enforced — a plain-URL webhook would ship notification payloads
+    in the clear), and the delivery log below."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+
+    endpoints = (
+        (await db.execute(select(WebhookEndpoint).order_by(WebhookEndpoint.id)))
+        .scalars()
+        .all()
+    )
+    deliveries = (
+        (
+            await db.execute(
+                select(WebhookDelivery, WebhookEndpoint.url)
+                .join(WebhookEndpoint, WebhookEndpoint.id == WebhookDelivery.endpoint_id)
+                .order_by(WebhookDelivery.id.desc())
+                .limit(50)
+            )
+        )
+        .unique()
+        .all()
+    )
+    return templates.TemplateResponse(
+        request,
+        "admin_webhooks.html",
+        {
+            "authenticated": True,
+            "active": "admin-webhooks",
+            "endpoints": endpoints,
+            "deliveries": deliveries,
+            "event_kinds": WEBHOOK_EVENT_KINDS,
+            "invalid_url": request.query_params.get("invalid_url") == "1",
+        },
+    )
+
+
+@router.post("/admin/webhooks")
+async def admin_webhooks_add(request: Request, db: DbDep):
+    """Add an endpoint. https only — a webhook ships notification
+    payloads (plan names, delivery facts) and a plain-URL destination
+    would send them in the clear; anything else redirects with the
+    flag, nothing written."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    form = await request.form()
+    url = str(form.get("url") or "").strip()
+    if not url.startswith("https://"):
+        return RedirectResponse("/admin/webhooks?invalid_url=1", status_code=303)
+    secret = str(form.get("secret") or "").strip() or None
+    kinds = " ".join(
+        kind
+        for kind in WEBHOOK_EVENT_KINDS
+        if form.get(f"kind-{kind}") == "1"
+    )
+    db.add(
+        WebhookEndpoint(
+            url=url,
+            secret=secret,
+            event_kinds=kinds,
+            enabled=True,
+        )
+    )
+    await db.commit()
+    return RedirectResponse("/admin/webhooks", status_code=303)
+
+
+@router.post("/admin/webhooks/{endpoint_id}/toggle")
+async def admin_webhooks_toggle(request: Request, db: DbDep, endpoint_id: int):
+    """Enable/disable an endpoint — a disabled endpoint sweeps
+    nothing (its delivered history stays)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    endpoint = await db.get(WebhookEndpoint, endpoint_id)
+    if endpoint is not None:
+        endpoint.enabled = not endpoint.enabled
+        await db.commit()
+    return RedirectResponse("/admin/webhooks", status_code=303)
+
+
+@router.post("/admin/webhooks/{endpoint_id}/delete")
+async def admin_webhooks_delete(request: Request, db: DbDep, endpoint_id: int):
+    """Delete an endpoint and its delivery log (CASCADE). Confirm
+    dialog on the page — the log goes with it."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    endpoint = await db.get(WebhookEndpoint, endpoint_id)
+    if endpoint is not None:
+        await db.delete(endpoint)
+        await db.commit()
+    return RedirectResponse("/admin/webhooks", status_code=303)

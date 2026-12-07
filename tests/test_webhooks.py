@@ -210,3 +210,108 @@ async def test_old_notifications_deliver_once_read_or_not(app, db_session):
 
     assert route.call_count == 1
     del plan
+
+
+# --- The config surface (slice 5b) ----------------------------------------------
+
+from urllib.parse import parse_qs, urlparse  # noqa: E402
+
+from tests.conftest import token_response  # noqa: E402
+
+
+async def _login(client) -> None:
+    respx.post("https://sso.test/v2/oauth/token").respond(
+        json=token_response()
+    )
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+@respx.mock
+async def test_webhooks_admin_round_trip(client, db_session):
+    """The admin surface: add (https enforced — anything else
+    redirects with the flag and writes nothing), the toggle, the
+    delivery log rendering, and the delete (the log cascades)."""
+    await _login(client)
+
+    response = await client.get("/admin/webhooks")
+    assert response.status_code == 200
+    assert "No endpoints yet" in response.text
+    assert "/static/admin-webhooks.js" in response.text
+
+    # A plain-URL endpoint is refused.
+    response = await client.post(
+        "/admin/webhooks",
+        data={"url": "http://hook.test/notify"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/admin/webhooks?invalid_url=1"
+    assert (
+        await db_session.execute(select(WebhookEndpoint))
+    ).scalars().all() == []
+
+    # A valid add with an event-kind filter and a secret.
+    response = await client.post(
+        "/admin/webhooks",
+        data={
+            "url": "https://hook.test/notify",
+            "secret": "topsecret",
+            "kind-wave_ready": "1",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    endpoint = (
+        await db_session.execute(select(WebhookEndpoint))
+    ).scalars().one()
+    assert endpoint.url == "https://hook.test/notify"
+    assert endpoint.secret == "topsecret"
+    assert endpoint.event_kinds == "wave_ready"
+    assert endpoint.enabled is True
+
+    page = await client.get("/admin/webhooks")
+    assert "https://hook.test/notify" in page.text
+    assert "wave_ready" in page.text
+    assert "Nothing delivered yet" in page.text
+
+    # The toggle disables.
+    response = await client.post(
+        f"/admin/webhooks/{endpoint.id}/toggle", follow_redirects=False
+    )
+    assert response.status_code == 303
+    await db_session.refresh(endpoint)
+    assert endpoint.enabled is False
+
+    # The delete removes the endpoint and its log.
+    db_session.add(
+        WebhookDelivery(
+            endpoint_id=endpoint.id,
+            notification_id=None,
+            plan_id=1,
+            kind="wave_ready",
+            status="error",
+            attempts=2,
+            error="dead",
+        )
+    )
+    await db_session.commit()
+    response = await client.post(
+        f"/admin/webhooks/{endpoint.id}/delete", follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert (
+        await db_session.execute(select(WebhookEndpoint))
+    ).scalars().all() == []
+    assert (
+        await db_session.execute(select(WebhookDelivery))
+    ).scalars().all() == []
+    page = await client.get("/admin/webhooks")
+    assert "No endpoints yet" in page.text
+
+
+@respx.mock
+async def test_webhooks_admin_requires_auth(client, db_session):
+    response = await client.get("/admin/webhooks", follow_redirects=False)
+    assert response.status_code == 302
