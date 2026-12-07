@@ -56,7 +56,9 @@ for the full path.
 
 - [`MILESTONES.md`](MILESTONES.md) — the milestone build-out plan, with
   status and validation steps.
-- [`TODO.md`](TODO.md) — smaller items and ideas.
+- [`TODO.md`](TODO.md) — shared groundwork, plus the index of
+  [GitHub issues](https://github.com/blitz-tools/industry/issues)
+  carrying the smaller items and ideas.
 - [`reference/`](reference/) — the planner's proof-out scripts and
   [`reference/chains/`](reference/chains/) chain documents
   (`TYPHOON-CHAIN.md` is the golden-values reference for the standing
