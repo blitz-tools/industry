@@ -65,7 +65,7 @@ a:hover {
 }
 
 .brand {
-  padding: 1.25rem 1.25rem 1rem;
+  padding: 0.875rem 1.25rem 0.625rem;
   font-weight: 700;
   font-size: 1.25rem;
   letter-spacing: 0.02em;
@@ -80,11 +80,22 @@ a:hover {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 0 0.5rem;
+  padding: 0 0.5rem 0.5rem;
+  /* The nav is the sidebar's scroll region: brand stays pinned above,
+     footer below, and the groups scroll when they outgrow the viewport
+     (1080p with every group expanded — issue #185). */
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sidebar nav a {
-  padding: 0.5rem 0.75rem;
+  /* Compressed so every group expanded fits a 1080p viewport (issue
+     #185); the nav's scroll region catches anything shorter. */
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.3;
   border-left: 3px solid transparent;
   border-radius: 0 var(--radius) var(--radius) 0;
   color: var(--muted);
@@ -103,7 +114,7 @@ a:hover {
 
 .sidebar-footer {
   margin-top: auto;
-  padding: 1rem 1.25rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.8rem;
@@ -121,7 +132,7 @@ a:hover {
 /* --- Nav group (Corporation) -------------------------------------------- */
 
 .nav-group {
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
 }
 
 .nav-group-toggle {
@@ -129,7 +140,7 @@ a:hover {
   width: 100%;
   align-items: center;
   justify-content: space-between;
-  padding: 0.5rem 0.75rem;
+  padding: 0.35rem 0.75rem;
   border: none;
   border-left: 3px solid transparent;
   border-radius: 0 var(--radius) var(--radius) 0;
