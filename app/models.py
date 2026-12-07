@@ -1354,3 +1354,57 @@ class CorpLoyaltyDistribution(Base, TimestampMixin):
     distributed_at: Mapped[datetime] = mapped_column(
         DateTime(), nullable=False, default=utc_now
     )
+
+
+class WebhookEndpoint(Base, TimestampMixin):
+    """One outbound webhook destination (M16 slice 5): the plan
+    notifications' channel-agnostic payloads POSTed as JSON. The
+    secret signs the body (X-Signature: hex HMAC-SHA256) when set;
+    `event_kinds` is a space-separated notification-kind filter
+    (empty = all); disabled endpoints sweep nothing."""
+
+    __tablename__ = "webhook_endpoints"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # https enforced at save (the route's validation).
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    secret: Mapped[str | None] = mapped_column(Text, nullable=True)
+    event_kinds: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class WebhookDelivery(Base, TimestampMixin):
+    """One endpoint × notification delivery attempt log (M16 slice 5):
+    the unique constraint is the idempotence and retry-resume key — a
+    failed delivery resumes next tick (attempts counts the tries), a
+    delivered one never re-sends. Delivered is not read: the in-app
+    read_at stays the in-app concern. `notification_id` SET-NULLs on
+    notification cleanup; the denormalized plan_id/kind keep the log
+    legible after."""
+
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        UniqueConstraint(
+            "endpoint_id", "notification_id", name="uq_webhook_delivery"
+        ),
+        Index("ix_webhook_deliveries_endpoint", "endpoint_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    endpoint_id: Mapped[int] = mapped_column(
+        ForeignKey("webhook_endpoints.id", ondelete="CASCADE"), nullable=False
+    )
+    notification_id: Mapped[int | None] = mapped_column(
+        ForeignKey("build_plan_notifications.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    plan_id: Mapped[int] = mapped_column(nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # "ok" | "error"
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    response_status: Mapped[int | None] = mapped_column(nullable=True)
+    attempts: Mapped[int] = mapped_column(nullable=False, default=0)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(), nullable=True
+    )
