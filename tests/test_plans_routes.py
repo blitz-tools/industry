@@ -254,6 +254,17 @@ async def test_plan_page_renders_the_export_form(client, chain_db):  # noqa: F81
     # No fork context on a direct visit.
     assert 'name="from_plan"' not in response.text
 
+    # The Render bar (the owner's 2026-12-07 direction): the page ends
+    # on a full button submitting the same header form — the workflow
+    # reads top → bottom like the planner entry's Calculate, and the
+    # header glyph stays as the shortcut.
+    assert 'id="export-form"' in response.text
+    bar = '<button type="submit" class="button primary" form="export-form"'
+    assert bar in response.text
+    assert response.text.index(bar) > response.text.index(
+        'data-section="Market — build vs buy"'
+    )
+
     forked = await client.get(
         "/planner/plan",
         params={"target": 644, "qty": 10, "from_plan": 7},
