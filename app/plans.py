@@ -94,6 +94,7 @@ from .planner import (
 )
 from .scheduler import WINDOW_HOURS
 from .wallet import plan_install_actuals
+from .webhooks import deliver_pending_webhooks
 
 logger = logging.getLogger(__name__)
 
@@ -2206,14 +2207,22 @@ async def refresh_plans_tick(
 async def plans_refresh_loop(
     session_factory: async_sessionmaker[AsyncSession],
     settings,
+    http=None,
 ) -> None:
     """The background progress refresh (world_sync_loop pattern): tick
     once shortly after startup — a restarted server converges without
     waiting out the interval — then every interval. DB-only reads, so
-    a shorter cadence than the asset sync is cheap."""
+    a shorter cadence than the asset sync is cheap. When an httpx
+    client is passed (the app lifespan's shared one), each tick's
+    notifications sweep to the configured webhooks POST-COMMIT, in
+    its own session — a rolled-back plan never sends, and the sweep
+    never takes the tick down (see app/webhooks.py)."""
     interval = settings.plans_refresh_interval_minutes * 60
     while True:
         await refresh_plans_tick(session_factory)
+        if http is not None:
+            async with session_factory() as session:
+                await deliver_pending_webhooks(session, http)
         await asyncio.sleep(interval)
 
 

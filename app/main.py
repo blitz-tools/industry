@@ -63,8 +63,10 @@ async def lifespan(app: FastAPI):
     )
     # Background build-plan progress refresh (M6): DB-only
     # materialization of availability, correlation, and delivery.
+    # The shared httpx client rides along (M16): each tick's
+    # notifications sweep to the configured webhooks post-commit.
     plans_task = asyncio.create_task(
-        plans_refresh_loop(app.state.session_factory, settings)
+        plans_refresh_loop(app.state.session_factory, settings, app.state.http)
     )
     yield
     sync_task.cancel()
