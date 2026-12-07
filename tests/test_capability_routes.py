@@ -1052,3 +1052,81 @@ async def test_custom_basis_input_renders(client, planner_db):  # noqa: F811 (fi
     response = await client.get("/capability?basis=bid")
     assert response.status_code == 200
     assert 'name="pct"' in response.text
+
+
+@respx.mock
+async def test_snapshot_rekeys_per_buy_market(client, planner_db):  # noqa: F811 (fixture)
+    """Issue #189's capability half: a split buy market keys its own
+    snapshot (`bmkt:` rides the key only when the sides differ —
+    single-market keys stay valid) and prices inputs at the BUY hub
+    while the sell side stays at the sell hub."""
+    from datetime import datetime
+
+    from sqlalchemy import select
+
+    from app.models import CapabilityMatchRow, CapabilitySnapshot, MarketOrder, SyncHub
+
+    await _login(client)
+    _trit_book(planner_db, price=2.5)  # The Forge: Tritanium at 2.5
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    planner_db.add(hub)
+    planner_db.add(
+        MarketOrder(order_id=64000, type_id=34, is_buy_order=False,
+                    price=1.5, volume_total=1_000_000_000,
+                    volume_remain=1_000_000_000, min_volume=1,
+                    range="region", location_id=60012595,
+                    region_id=10000016, duration=90,
+                    issued=datetime(2026, 12, 1))
+    )
+    await _seed_margin_products(
+        planner_db, [(31022, "Pad Bmkt", 100, 1_000.0, None)]
+    )
+    await planner_db.commit()
+
+    first = await client.get("/capability")
+    assert first.status_code == 200
+    split = await client.get("/capability", params={"bmkt": hub.id})
+    assert split.status_code == 200
+
+    snapshots = (
+        (
+            await planner_db.execute(
+                select(CapabilitySnapshot).order_by(CapabilitySnapshot.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(snapshots) == 2
+    assert snapshots[0].pool_key != snapshots[1].pool_key
+    assert f"|bmkt:{hub.id}" in snapshots[1].pool_key
+    assert "|bmkt:" not in snapshots[0].pool_key
+    # The sell identity is shared; the buy identity records the split.
+    assert snapshots[0].market_id == snapshots[1].market_id  # The Forge
+    assert snapshots[0].buy_market_id is None
+    assert snapshots[1].buy_market_id == hub.id
+
+    margins = {}
+    for snapshot in snapshots:
+        row = (
+            (
+                await planner_db.execute(
+                    select(CapabilityMatchRow).where(
+                        CapabilityMatchRow.snapshot_id == snapshot.id,
+                        CapabilityMatchRow.target_name == "Pad Bmkt",
+                    )
+                )
+            )
+            .scalars()
+            .one()
+        )
+        margins[snapshot.id] = row.margin_percent
+    forge_margin = margins[snapshots[0].id]
+    delve_margin = margins[snapshots[1].id]
+    assert forge_margin is not None and delve_margin is not None
+    # Cheaper Tritanium at the buy hub lifts the margin (the sell side
+    # — the 1,000.0 ask — stays at The Forge for both).
+    assert delve_margin > forge_margin

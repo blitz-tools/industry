@@ -369,3 +369,38 @@ async def test_export_serializes_market_override(client, chain_db):  # noqa: F81
     plan_id = await _export(client, target=TYPHOON, qty=10, mkt=hub.id)
     plan = await _plan_row(chain_db, plan_id)
     assert plan.source_query == f"?target=644&qty=10&mkt={hub.id}"
+
+
+@respx.mock
+async def test_export_pins_and_serializes_the_buy_market(client, chain_db):  # noqa: F811
+    """The split selections (issue #189): a bmkt override pins
+    buy_market_json beside market_json AND rides source_query (a
+    Re-run restores both sides); buy == sell pins the sell hub and
+    serializes nothing — the pre-split shape."""
+    from app.models import SyncHub
+
+    await _login(client)
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    await chain_db.commit()
+
+    # The split: sell stays The Forge (the default, unserialized), buy
+    # overrides to Delve.
+    plan_id = await _export(client, target=TYPHOON, qty=10, bmkt=hub.id)
+    plan = await _plan_row(chain_db, plan_id)
+    assert plan.source_query == f"?target=644&qty=10&bmkt={hub.id}"
+    sell = json.loads(plan.market_json)
+    buy = json.loads(plan.buy_market_json)
+    assert sell["region_id"] == 10000002  # The Forge — the default
+    assert buy["id"] == hub.id and buy["kind"] == "region"
+
+    # Unsplit: buy follows sell, no bmkt in the query, the buy pin is
+    # the same hub.
+    plan_id = await _export(client, target=TYPHOON, qty=10)
+    plan = await _plan_row(chain_db, plan_id)
+    assert plan.source_query == "?target=644&qty=10"
+    assert "bmkt" not in plan.source_query
+    assert json.loads(plan.buy_market_json)["region_id"] == 10000002

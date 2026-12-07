@@ -713,7 +713,10 @@ _SNAPSHOT_LOCK = asyncio.Lock()
 
 
 def snapshot_key(
-    pool: Pool, hub: HubRow | None, basis: CostBasis | None
+    pool: Pool,
+    hub: HubRow | None,
+    basis: CostBasis | None,
+    buy_hub: HubRow | None = None,
 ) -> str:
     """The canonical snapshot key: the pool composition PLUS the
     margin pricing identity (the hub row id and the cost-basis slug).
@@ -721,10 +724,16 @@ def snapshot_key(
     view state that selects the key, so each combination keeps its own
     snapshot and margins always ride the match they were priced with.
     No hub (nothing enabled in the registry) keys `mkt:none`: the
-    match stands, the margins are all None."""
+    match stands, the margins are all None. A SPLIT buy hub (issue
+    #189) keys `bmkt:{id}` after the sell id — only when it differs,
+    so single-market keys (and every pre-split snapshot) are unchanged
+    and stay valid."""
     if hub is None:
         return f"{pool.pool_key}|mkt:none"
-    return f"{pool.pool_key}|mkt:{hub.id}|basis:{basis_slug(basis or CostBasis())}"
+    key = f"{pool.pool_key}|mkt:{hub.id}"
+    if buy_hub is not None and buy_hub.id != hub.id:
+        key += f"|bmkt:{buy_hub.id}"
+    return key + f"|basis:{basis_slug(basis or CostBasis())}"
 
 
 async def refresh_capability_snapshot(
@@ -733,12 +742,15 @@ async def refresh_capability_snapshot(
     participants: list[int] | None = None,
     hub: HubRow | None = None,
     basis: CostBasis | None = None,
+    buy_hub: HubRow | None = None,
 ) -> CapabilitySnapshot | None:
     """Run the catalog-scale match for the pool — and, at a chosen
     hub and cost basis, the margin pass over the same shared catalog —
     then replace that key's snapshot wholesale: the header and every
     match row go in one transaction, so a reader never sees a
-    half-written pool. None when the catalog is empty."""
+    half-written pool. `buy_hub` is the split buy side (issue #189);
+    None keeps the single-market pricing. None when the catalog is
+    empty."""
     batch = await match_catalog(db, participants=participants)
     if batch is None:
         return None
@@ -750,11 +762,12 @@ async def refresh_capability_snapshot(
             product_ids=batch.product_ids,
             hub=hub,
             basis=basis,
+            buy_hub=buy_hub,
         )
     counts = {PRODUCIBLE: 0, PARTIAL: 0, BLOCKED: 0}
     for match in batch.matches:
         counts[match.buildability] += 1
-    key = snapshot_key(batch.pool, hub, basis)
+    key = snapshot_key(batch.pool, hub, basis, buy_hub)
     old = (
         await db.execute(
             select(CapabilitySnapshot).where(
@@ -774,6 +787,11 @@ async def refresh_capability_snapshot(
         product_count=len(batch.matches),
         class_counts_json=json.dumps(counts),
         market_id=hub.id if hub is not None else None,
+        buy_market_id=(
+            buy_hub.id
+            if buy_hub is not None and hub is not None and buy_hub.id != hub.id
+            else None
+        ),
         basis_json=basis_json(basis),
     )
     db.add(snapshot)
@@ -846,13 +864,14 @@ async def ensure_capability_snapshot(
     participants: list[int] | None = None,
     hub: HubRow | None = None,
     basis: CostBasis | None = None,
+    buy_hub: HubRow | None = None,
 ) -> CapabilitySnapshot | None:
     """The page's read path: the pool's snapshot at the viewed market
     and basis, computing it on a first visit (the pass is ~2s live —
     acceptable inside one request; the lock keeps concurrent
     first-visits from double-computing)."""
     pool = await resolve_pool(db, participants)
-    key = snapshot_key(pool, hub, basis)
+    key = snapshot_key(pool, hub, basis, buy_hub)
     snapshot = await capability_snapshot_for(db, key)
     if snapshot is not None:
         return snapshot
@@ -861,7 +880,7 @@ async def ensure_capability_snapshot(
         if snapshot is not None:
             return snapshot  # lost the race — the winner's result stands
         return await refresh_capability_snapshot(
-            db, participants=participants, hub=hub, basis=basis
+            db, participants=participants, hub=hub, basis=basis, buy_hub=buy_hub
         )
 
 

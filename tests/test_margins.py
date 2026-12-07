@@ -350,3 +350,77 @@ async def test_margin_degrades_without_install_prices(chain_db):  # noqa: F811 (
     outcome = margins[TYPHOON]
     assert outcome.margin_percent is None
     assert outcome.unpriced >= 1
+
+
+async def test_margin_agrees_at_the_split_buy_market(chain_db):  # noqa: F811 (fixture)
+    """Issue #189's agreement anchor: with a buy hub beside the sell
+    hub, the batch's margin equals the calculated page's at the same
+    split — inputs walked at the buy book, the target's ask at the
+    sell book — and a genuinely cheaper buy book lifts the margin
+    above the single-market walk."""
+    _seed_book(chain_db)
+    # Delve's book: every priced demand type of the miniature chain,
+    # each cheaper than The Forge's — and no Typhoon ask, pinning that
+    # the sell side stays at the sell hub. The HubRow is a detached
+    # value object here (the batch and the panel both read books by
+    # region id — the registry is never consulted), with an id distinct
+    # from _hub()'s fictional 1 so the batch's split branch engages.
+    delve_region = 10000016
+
+    def _delve(order_id, type_id, price, volume):
+        return MarketOrder(
+            order_id=order_id, region_id=delve_region, type_id=type_id,
+            system_id=30000030, location_id=60012595, is_buy_order=False,
+            price=price, volume_remain=volume, volume_total=volume,
+            min_volume=1, range="region",
+            issued=datetime(2026, 12, 1, 12, 0), duration=90,
+        )
+
+    chain_db.add_all(
+        [
+            _delve(65001, TRITANIUM, 1.0, 1_000_000_000),
+            _delve(65002, CARBIDE, 10.0, 1_000_000),
+            _delve(65003, FUEL, 1.0, 1_000_000),
+            _delve(65004, ICE, 0.25, 1_000_000),
+            _delve(65005, CPG, 50.0, 10_000),
+        ]
+    )
+    await chain_db.commit()
+    buy_hub = HubRow(
+        id=2,
+        kind="region",
+        name="Delve",
+        region_id=delve_region,
+        location_id=None,
+        enabled=True,
+        is_seed=False,
+        hub_system=None,
+        system_name=None,
+    )
+    catalog = await build_chain_catalog(chain_db, [TYPHOON])
+    assert catalog is not None
+    margins = await catalog_margins(
+        db=chain_db,
+        catalog=catalog,
+        product_ids=[TYPHOON],
+        hub=_hub(),
+        buy_hub=buy_hub,
+    )
+
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=1,
+        facilities=await default_facilities(chain_db),
+    )
+    economics = await chain_plan_economics(
+        chain_db, plan, _hub(), buy_hub=buy_hub
+    )
+    assert economics is not None
+    assert margins[TYPHOON].margin_percent == pytest.approx(
+        economics.margin_percent
+    )
+    # The cheaper buy book lifted the margin over the single-market
+    # walk (the sell side is shared).
+    single = await _margins(chain_db, [TYPHOON])
+    assert margins[TYPHOON].margin_percent > single[TYPHOON].margin_percent

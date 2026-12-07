@@ -278,6 +278,7 @@ def state_pairs(
     material_sources: list[str] | None = None,
     market: HubRow | None = None,
     market_default: HubRow | None = None,
+    buy_market: HubRow | None = None,
     decryptor: str | None = None,
     conf: float | None = None,
     assignment_mode: str = "throughput",
@@ -290,7 +291,9 @@ def state_pairs(
     facility overrides (only when they differ from the registry
     default — absence-means-default keeps links honest when the default
     changes), the sell-side market override (the same
-    absence-means-default rule), ME/TE overrides, the invention
+    absence-means-default rule), the buy-side market override (issue
+    #189 — only when it differs from the SELL choice; absent means the
+    buy side follows the sell selection), ME/TE overrides, the invention
     decryptor choice (named; absence means none), the invention
     confidence target (absence means the 0.80 default), the assignment
     state (the mode only when efficiency; one deal param per per-node
@@ -321,6 +324,8 @@ def state_pairs(
             params.append((activity, str(row.registration_id)))
     if market is not None and (market_default is None or market.id != market_default.id):
         params.append(("mkt", str(market.id)))
+    if buy_market is not None and market is not None and buy_market.id != market.id:
+        params.append(("bmkt", str(buy_market.id)))
     if me is not None:
         params.append(("me", str(me)))
     if te is not None:
@@ -351,6 +356,7 @@ def state_qs(
     material_sources: list[str] | None = None,
     market: HubRow | None = None,
     market_default: HubRow | None = None,
+    buy_market: HubRow | None = None,
     decryptor: str | None = None,
     conf: float | None = None,
     assignment_mode: str = "throughput",
@@ -370,6 +376,7 @@ def state_qs(
         material_sources,
         market,
         market_default,
+        buy_market,
         decryptor,
         conf,
         assignment_mode,
@@ -443,6 +450,7 @@ async def snapshot_plan(
     te_override: int | None = None,
     from_plan_id: int | None = None,
     market: HubRow | None = None,
+    buy_market: HubRow | None = None,
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
@@ -451,7 +459,9 @@ async def snapshot_plan(
     the caller commits). Snapshots the resolved participants and pinned
     facilities, every buildable node's identity/calc/materials/skills,
     the acquisition rows from the chain terminators, the copy readout,
-    the cycle cuts, the sell-side market's identity, and the invention
+    the cycle cuts, the sell-side market's identity (and the buy side's,
+    issue #189 — pinned independently when the split was chosen), and the
+    invention
     overlays — and initializes the materialized columns from the
     export-time measurement (the same values the planner page
     showed; the refresh tick owns them from here on). The tuned
@@ -497,6 +507,9 @@ async def snapshot_plan(
         ),
         cycles_json=json.dumps([asdict(cut) for cut in chain.cycles]),
         market_json=(json.dumps(_market_pin(market)) if market is not None else None),
+        buy_market_json=(
+            json.dumps(_market_pin(buy_market)) if buy_market is not None else None
+        ),
         invention_json=(
             json.dumps(_invention_pin(resolved.invention_overlays))
             if resolved.invention_overlays
@@ -766,6 +779,23 @@ async def _resolve_pinned_market(db: AsyncSession, pin_json: str | None):
     return chosen or default
 
 
+async def _resolve_buy_market(
+    db: AsyncSession, plan: BuildPlan, sell_hub: HubRow | None
+) -> HubRow | None:
+    """The plan's buy-side market (issue #189): the pinned hub when it
+    still resolves, else the SELL hub — a null pin (pre-split export,
+    or buy == sell at export) and a stale pin both mean the buy side
+    follows the sell side, matching buy_market_state's view-state
+    default rather than the registry default (a deleted buy hub should
+    not silently move sourcing to Jita)."""
+    if plan.buy_market_json and sell_hub is not None:
+        pin = json.loads(plan.buy_market_json)
+        for row in await hub_rows(db):
+            if row.enabled and row.id == pin.get("id") and row.kind == pin.get("kind"):
+                return row
+    return sell_hub
+
+
 def market_panel_view(
     chain: ChainResult,
     economics: ChainEconomics,
@@ -863,14 +893,16 @@ async def _plan_economics(
     nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
     basis: CostBasis | None = None,
-) -> tuple[ChainResult, ChainEconomics, HubRow] | None:
-    """The snapshot chain, its economics, and the resolved market —
-    chip states authoritative in the walk; `basis` re-prices the buy
-    side (a view state, never pinned at export). None when no market
-    resolves."""
+) -> tuple[ChainResult, ChainEconomics, HubRow, HubRow] | None:
+    """The snapshot chain, its economics, and the resolved markets
+    (sell hub, then buy hub — issue #189's split; equal when the plan
+    pinned no separate buy side) — chip states authoritative in the
+    walk; `basis` re-prices the buy side (a view state, never pinned
+    at export). None when no market resolves."""
     hub = await _resolve_pinned_market(db, plan.market_json)
     if hub is None:
         return None
+    buy_hub = await _resolve_buy_market(db, plan, hub)
     acquisition = [row for row in materials if not row.is_purchase_line]
     chain = _snapshot_chain(plan, nodes)
     economics = await economics_at_hub(
@@ -886,10 +918,11 @@ async def _plan_economics(
             if node.sourcing == "purchase"
         },
         basis=basis,
+        buy_hub=buy_hub,
     )
     if economics is None:
         return None
-    return chain, economics, hub
+    return chain, economics, hub, buy_hub
 
 
 async def plan_market_view(
@@ -908,12 +941,17 @@ async def plan_market_view(
     computed = await _plan_economics(db, plan, nodes, materials, basis)
     if computed is None:
         return None
-    chain, economics, hub = computed
+    chain, economics, hub, buy_hub = computed
     view = market_panel_view(chain, economics, phase_names)
     raw_names = {row.type_id: row.name for row in materials if not row.is_purchase_line}
     for row in view["raw_rows"]:
         row["name"] = raw_names.get(row["type_id"], row["name"])
     view["hub_label"] = hub_label(hub)
+    # The split readout (issue #189): the buy label rides the panel
+    # only when the sides differ — equal markets render one line, the
+    # pre-split shape.
+    if buy_hub is not None and buy_hub.id != hub.id:
+        view["buy_hub_label"] = hub_label(buy_hub)
     # The realized half (M16): actual install cost from the wallet's
     # fee entries through the live claims — the estimate's oracle. The
     # tile renders both until every claimed job's fees have landed.
@@ -940,7 +978,7 @@ async def plan_verdict_purchases(
     computed = await _plan_economics(db, plan, nodes, materials, basis)
     if computed is None:
         return []
-    _chain, economics, _hub = computed
+    _chain, economics, _hub, _buy_hub = computed
     buy_keys = {
         (verdict.type_id, verdict.phase)
         for verdict in economics.verdicts

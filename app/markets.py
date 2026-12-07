@@ -281,6 +281,27 @@ async def market_state(
     return rows, chosen, default
 
 
+async def buy_market_state(
+    db: AsyncSession, params, sell_chosen: HubRow | None
+) -> HubRow | None:
+    """The buy-side market beside the sell-side selection (issue #189):
+    where materials are sourced — the verdict walks, the raw-gap floors,
+    the invention inputs. `bmkt` follows `mkt`'s absence-means-default
+    rule with the SELL selection as its default: absent (or an id that
+    isn't an enabled hub) means the buy side reads the same market as
+    the sell side, so pre-split URLs and plans behave identically; an
+    override serializes only when it differs from the sell choice."""
+    if sell_chosen is None:
+        return None
+    raw = str(params.get("bmkt", "") or "").strip()
+    if raw.isdigit():
+        wanted = int(raw)
+        for row in await hub_rows(db):
+            if row.enabled and row.id == wanted:
+                return row
+    return sell_chosen
+
+
 # --- Suggestions (the add form's type-aheads) -----------------------------------
 
 

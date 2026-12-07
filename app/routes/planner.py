@@ -29,6 +29,11 @@ serializes this same state. Param semantics, chosen once:
   consume it are M10's market panel — the selector is the input half
   (the recorded registry→selector pattern; the manager's enabled set
   is what lists).
+- `bmkt` — the buy-side market hub id (issue #189): where materials
+  are sourced — the verdict walks, raw-gap floors, and invention
+  inputs price here while the sell side stays at `mkt`. ABSENT means
+  the buy side follows the sell selection (pre-split behavior); an
+  override serializes only when it differs from `mkt`'s resolved hub.
 - `all` (plan page) — the acquisition table's show-all toggle; absent
   means the gaps-only default.
 - `win` (plan page) — the wave scheduler's login window in hours
@@ -86,7 +91,13 @@ from ..invention import (
     effective_probability,
     invented_blueprint,
 )
-from ..markets import cost_basis_label, hub_label, market_state, parse_cost_basis
+from ..markets import (
+    buy_market_state,
+    cost_basis_label,
+    hub_label,
+    market_state,
+    parse_cost_basis,
+)
 from ..models import Character, UniverseCorporation, UniverseLocation
 from ..planner import (
     ChainPlan,
@@ -579,6 +590,9 @@ async def planner_page(
     market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
+    buy_market_chosen = await buy_market_state(
+        db, request.query_params, market_chosen
+    )
 
     # The target: an invalid id bounces to the bare planner (search
     # only offers catalog products, so this is a stale or hand-built
@@ -610,6 +624,7 @@ async def planner_page(
         material_sources,
         market=market_chosen,
         market_default=market_default,
+        buy_market=buy_market_chosen,
     )
     labeled_sources = await _labeled_sources(db, plan)
     # The Tier-1 peek: per missing blueprint, the synced contract
@@ -680,6 +695,11 @@ async def planner_page(
             "market_chosen": (
                 {"id": market_chosen.id, "label": hub_label(market_chosen)}
                 if market_chosen
+                else None
+            ),
+            "buy_market_chosen": (
+                {"id": buy_market_chosen.id, "label": hub_label(buy_market_chosen)}
+                if buy_market_chosen
                 else None
             ),
             "market_default_id": market_default.id if market_default else "",
@@ -1010,6 +1030,9 @@ async def planner_plan_page(
     _market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
+    buy_market_chosen = await buy_market_state(
+        db, request.query_params, market_chosen
+    )
     decryptor_name = decryptor if decryptor in DECRYPTORS else None
     confidence = conf if conf is not None and 0.0 < conf < 1.0 else None
 
@@ -1040,6 +1063,7 @@ async def planner_plan_page(
             material_sources=material_sources,
             market=market_chosen,
             market_default=market_default,
+            buy_market=buy_market_chosen,
             decryptor=decryptor,
             conf=conf,
             assignment_mode=assignment_mode,
@@ -1059,6 +1083,7 @@ async def planner_plan_page(
             material_sources=material_sources,
             market=market_chosen,
             market_default=market_default,
+            buy_market=buy_market_chosen,
             decryptor=decryptor_name,
             conf=confidence,
             assignment_mode=mode,
@@ -1224,6 +1249,7 @@ async def planner_plan_page(
             material_sources=material_sources,
             market=market_chosen,
             market_default=market_default,
+            buy_market=buy_market_chosen,
             decryptor=decryptor_name,
             conf=confidence,
             assignment_mode=assignment_mode,
@@ -1241,7 +1267,9 @@ async def planner_plan_page(
         window_hours=window_hours,
         href_for_window=_win_href,
     )
-    economics = await chain_plan_economics(db, plan, market_chosen, basis=cost_basis)
+    economics = await chain_plan_economics(
+        db, plan, market_chosen, basis=cost_basis, buy_hub=buy_market_chosen
+    )
     market_panel = (
         market_panel_view(
             plan.chain,
@@ -1289,6 +1317,9 @@ async def planner_plan_page(
                 {"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs
             ],
             "market_chosen_label": (hub_label(market_chosen) if market_chosen else None),
+            "buy_market_label": (
+                hub_label(buy_market_chosen) if buy_market_chosen else None
+            ),
             "market_default_id": market_default.id if market_default else "",
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
@@ -1325,6 +1356,7 @@ async def planner_plan_page(
                 material_sources=material_sources,
                 market=market_chosen,
                 market_default=market_default,
+                buy_market=buy_market_chosen,
                 decryptor=decryptor_name,
                 conf=confidence,
                 assignment_mode=assignment_mode,

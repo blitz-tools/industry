@@ -32,6 +32,7 @@ from ..lifecycle import (
     unread_notifications,
 )
 from ..markets import (
+    buy_market_state,
     cost_basis_label,
     cost_basis_pairs,
     market_state,
@@ -644,6 +645,7 @@ async def plans_export(request: Request, db: DbDep):
     assignment_mode, exclusions = parse_assignment_state(form)
     window_hours = parse_window_hours(form)
     _market_hubs, market_chosen, market_default = await market_state(db, form)
+    buy_market_chosen = await buy_market_state(db, form, market_chosen)
 
     resolved = await chain_plan(
         db,
@@ -679,6 +681,7 @@ async def plans_export(request: Request, db: DbDep):
             material_sources=material_sources,
             market=market_chosen,
             market_default=market_default,
+            buy_market=buy_market_chosen,
             decryptor=decryptor,
             conf=conf,
             assignment_mode=assignment_mode,
@@ -687,6 +690,7 @@ async def plans_export(request: Request, db: DbDep):
         ),
         sources=material_sources,
         market=market_chosen,
+        buy_market=buy_market_chosen,
         me_override=me,
         te_override=te,
         from_plan_id=_int_field(form, "from_plan"),

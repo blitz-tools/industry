@@ -720,6 +720,11 @@ class BuildPlan(Base, TimestampMixin):
     # live reads; the _facility_pin rule). Null: exported before the
     # pin or with no market enabled.
     market_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The pinned buy-side market beside it (issue #189: where materials
+    # are sourced — verdict walks, raw-gap floors, invention inputs).
+    # Same identity shape; null means the buy side follows the sell
+    # pin (pre-split exports, or buy == sell at export).
+    buy_market_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The invention overlays at export (M8: JSON keyed by blueprint
     # type id — run-pool arithmetic, attempts bought, expected inputs),
     # so the rendered plan's economics carries datacores, decryptors,
@@ -1111,8 +1116,11 @@ class CapabilitySnapshot(Base, TimestampMixin):
     # The margins' pricing identity: the hub row the book was read at
     # (None = no market chosen — margins all None, the match stands)
     # and the cost basis as JSON ({"mode": ...} — what the margins were
-    # computed at, for the page's freshness story).
+    # computed at, for the page's freshness story). `buy_market_id`
+    # records the split buy side (issue #189; None = buy followed the
+    # sell hub — single-market pricing).
     market_id: Mapped[int | None] = mapped_column()
+    buy_market_id: Mapped[int | None] = mapped_column()
     basis_json: Mapped[str] = mapped_column(Text, nullable=True)
 
 

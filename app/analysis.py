@@ -405,6 +405,7 @@ async def economics_at_hub(
     raw_demand_qty: dict[int, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
     basis: CostBasis | None = None,
+    buy_hub: HubRow | None = None,
 ) -> ChainEconomics | None:
     """A chain's economics at one market hub: reads the hub's book (a
     region hub's rows, or a player market's location-scoped book with
@@ -413,18 +414,29 @@ async def economics_at_hub(
     basis (the calculated page's raw totals; the rendered plan's
     acquisition rows); `sourcing` is the rendered plan's chip states;
     `basis` re-prices the buy side (the M10 open item — the sell side
-    stays the lowest ask). None when no hub is given: the panel renders
-    its no-market state."""
+    stays the lowest ask). `buy_hub` splits the sides (issue #189):
+    the buy side (quote walks, the basis's bid/floor-ask reads) reads
+    the buy hub while the sell side (the target's ask, the history
+    bracket) stays at `hub`; None (or equal to `hub`) keeps the
+    single-market behavior. None when no hub is given: the panel
+    renders its no-market state."""
     if hub is None:
         return None
+    buy = buy_hub if buy_hub is not None else hub
+
+    async def _buy_book(demands: dict[int, int]) -> dict[int, BuyQuote]:
+        if buy.kind == "structure":
+            return await hub_buy_quotes(
+                db, None, demands, location_id=buy.location_id
+            )
+        return await hub_buy_quotes(db, buy.region_id, demands)
+
     target_type_id = chain.target_type_id
     demands = _quote_demands(chain, overlays)
     for type_id, quantity in (raw_demand_qty or {}).items():
         demands[type_id] = max(demands.get(type_id, 0), quantity)
+    quotes = await _buy_book(demands)
     if hub.kind == "structure":
-        quotes = await hub_buy_quotes(
-            db, None, demands, location_id=hub.location_id
-        )
         asks = await hub_ask_prices(
             db, None, [target_type_id], location_id=hub.location_id
         )
@@ -432,27 +444,26 @@ async def economics_at_hub(
         # bracket.
         sell_range = None
     else:
-        quotes = await hub_buy_quotes(db, hub.region_id, demands)
         asks = await hub_ask_prices(db, hub.region_id, [target_type_id])
         sell_range = await history_percentile_range(
             db, hub.region_id, target_type_id
         )
     if basis is not None and basis.mode != "ask":
-        # The split and the filed-buy-order bases need the hub's bid
-        # and floor-ask sides over every priced type, not just the
+        # The split and the filed-buy-order bases need the BUY hub's
+        # bid and floor-ask sides over every priced type, not just the
         # target; the custom percentage is a pure rescale of the walk.
         if basis.mode in ("split", "bid"):
-            if hub.kind == "structure":
+            if buy.kind == "structure":
                 bids = await hub_bid_prices(
-                    db, None, list(demands), location_id=hub.location_id
+                    db, None, list(demands), location_id=buy.location_id
                 )
                 floor_asks = await hub_ask_prices(
-                    db, None, list(demands), location_id=hub.location_id
+                    db, None, list(demands), location_id=buy.location_id
                 )
             else:
-                bids = await hub_bid_prices(db, hub.region_id, list(demands))
+                bids = await hub_bid_prices(db, buy.region_id, list(demands))
                 floor_asks = await hub_ask_prices(
-                    db, hub.region_id, list(demands)
+                    db, buy.region_id, list(demands)
                 )
             quotes = apply_cost_basis(quotes, basis, asks=floor_asks, bids=bids)
         else:
@@ -473,6 +484,7 @@ async def chain_plan_economics(
     plan: ChainPlan,
     hub: HubRow | None,
     basis: CostBasis | None = None,
+    buy_hub: HubRow | None = None,
 ) -> ChainEconomics | None:
     """A calculated plan's economics at one market hub — FROM ZERO (the
     owner's 2026-12-02 direction): the draft stage answers "at what
@@ -481,8 +493,10 @@ async def chain_plan_economics(
     stock never credits the math (the acquisition table still SHOWS
     the stock; the rendered plan's running estimate is the surface
     that counts materialized stock, until M16's ledger can reconcile
-    materials against the books). None when no hub is chosen (nothing
-    enabled): the panel renders its no-market state."""
+    materials against the books). `buy_hub` is the split buy side
+    (issue #189); None keeps the single-market behavior. None when no
+    hub is chosen (nothing enabled): the panel renders its no-market
+    state."""
     if hub is None:
         return None
     return await economics_at_hub(
@@ -495,4 +509,5 @@ async def chain_plan_economics(
             row.type_id: row.qty for row in plan.chain.raw_totals
         },
         basis=basis,
+        buy_hub=buy_hub,
     )

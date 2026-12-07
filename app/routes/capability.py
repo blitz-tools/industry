@@ -46,6 +46,7 @@ from ..capability import (
 from ..deps import DbDep, is_authenticated
 from ..industry import skill_ranks
 from ..markets import (
+    buy_market_state,
     cost_basis_label,
     cost_basis_pairs,
     hub_label,
@@ -138,12 +139,15 @@ def _view_pairs(
     market_default,
     basis,
     sort: str,
+    buy_market_chosen=None,
 ) -> list[tuple[str, str]]:
     """The page's view state as param pairs — pool (None: no pool
     params, the character chips' shared base), group filter, market
     override (only when it differs from the default — the state_pairs
-    absence-means-default rule), cost basis (only when non-ask), and
-    the sort (only when margin)."""
+    absence-means-default rule), the buy-side override (issue #189 —
+    only when it differs from the SELL choice; absent means follow
+    sell), cost basis (only when non-ask), and the sort (only when
+    margin)."""
     pairs: list[tuple[str, str]] = []
     if pool == POOL_ROSTER:
         pairs.append(("pool", POOL_ROSTER))
@@ -158,6 +162,12 @@ def _view_pairs(
         market_default is None or market_chosen.id != market_default.id
     ):
         pairs.append(("mkt", str(market_chosen.id)))
+    if (
+        buy_market_chosen is not None
+        and market_chosen is not None
+        and buy_market_chosen.id != market_chosen.id
+    ):
+        pairs.append(("bmkt", str(buy_market_chosen.id)))
     pairs.extend(cost_basis_pairs(basis))
     if sort == SORT_MARGIN:
         pairs.append(("sort", SORT_MARGIN))
@@ -172,6 +182,7 @@ def _view_qs(
     market_default,
     basis,
     sort: str,
+    buy_market_chosen=None,
 ) -> str:
     """The full view state as a query string — carried by the paging
     links, the group counts, the sort chips, and the refresh redirect,
@@ -180,7 +191,7 @@ def _view_qs(
         _view_pairs(
             pool=pool, participants=participants, group=group,
             market_chosen=market_chosen, market_default=market_default,
-            basis=basis, sort=sort,
+            basis=basis, sort=sort, buy_market_chosen=buy_market_chosen,
         )
     )
 
@@ -223,10 +234,17 @@ async def capability_page(
     market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
+    buy_market_chosen = await buy_market_state(
+        db, request.query_params, market_chosen
+    )
     cost_basis = parse_cost_basis(request.query_params)
 
     snapshot = await ensure_capability_snapshot(
-        db, participants=participants, hub=market_chosen, basis=cost_basis
+        db,
+        participants=participants,
+        hub=market_chosen,
+        basis=cost_basis,
+        buy_hub=buy_market_chosen,
     )
     roster = (
         (
@@ -250,6 +268,7 @@ async def capability_page(
             pool=None, participants=None, group=None,
             market_chosen=market_chosen, market_default=market_default,
             basis=cost_basis, sort=sort,
+            buy_market_chosen=buy_market_chosen,
         )
     )
     selected_ids = sorted(selected)
@@ -338,7 +357,7 @@ async def capability_page(
     pool_qs = _pool_qs(pool, participants)
     view_qs = _view_qs(
         pool, participants, group, market_chosen, market_default,
-        cost_basis, sort,
+        cost_basis, sort, buy_market_chosen=buy_market_chosen,
     )
     # The sort chips' URLs: the view minus the sort itself (each chip
     # carries its own).
@@ -349,6 +368,7 @@ async def capability_page(
                 pool=pool, participants=participants, group=group,
                 market_chosen=market_chosen, market_default=market_default,
                 basis=cost_basis, sort=sort,
+                buy_market_chosen=buy_market_chosen,
             )
             if pair[0] != "sort"
         ]
@@ -371,7 +391,7 @@ async def capability_page(
     def _page_url(group_key: str | None) -> str:
         qs = _view_qs(
             pool, participants, group_key, market_chosen, market_default,
-            cost_basis, sort,
+            cost_basis, sort, buy_market_chosen=buy_market_chosen,
         )
         return f"/capability?{qs}" if qs else "/capability"
 
@@ -419,6 +439,13 @@ async def capability_page(
             "market_chosen_id": (
                 market_chosen.id if market_chosen is not None else None
             ),
+            "buy_market_chosen_id": (
+                buy_market_chosen.id
+                if buy_market_chosen is not None
+                and market_chosen is not None
+                and buy_market_chosen.id != market_chosen.id
+                else None
+            ),
             "market_chosen_label": (
                 hub_label(market_chosen) if market_chosen is not None else None
             ),
@@ -454,13 +481,21 @@ async def capability_refresh(
         sort = SORT_GAPS
     participants = await _participants(db, pool, chars)
     _hubs, market_chosen, _default = await market_state(db, request.query_params)
+    buy_market_chosen = await buy_market_state(
+        db, request.query_params, market_chosen
+    )
     basis = parse_cost_basis(request.query_params)
     await refresh_capability_snapshot(
-        db, participants=participants, hub=market_chosen, basis=basis
+        db,
+        participants=participants,
+        hub=market_chosen,
+        basis=basis,
+        buy_hub=buy_market_chosen,
     )
     target = "/capability"
     qs = _view_qs(
-        pool, participants, group, market_chosen, _default, basis, sort
+        pool, participants, group, market_chosen, _default, basis, sort,
+        buy_market_chosen=buy_market_chosen,
     )
     return RedirectResponse(
         f"{target}?{qs}" if qs else target, status_code=303
