@@ -443,7 +443,7 @@
 
 {% if lp_view %}
 {% call plan_section.section("LP acquisition — " ~ target.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route (the curated corp balance and the distribution workflow are M16). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route — a curated balance joins the pool where one exists (the "Corporation (curated)" line; entry and distribution live on <a href="/corp/lp">Corporation → Loyalty</a>). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
 
 <table class="asset-table">
   <thead>

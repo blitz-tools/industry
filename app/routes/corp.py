@@ -63,6 +63,13 @@ from ..industry import (
     normalize_blueprint_filters,
     parse_blueprint_params,
 )
+from ..loyalty import (
+    corp_loyalty_balances,
+    corp_loyalty_history,
+    distribute_corp_loyalty,
+    loyalty_issuer_candidates,
+    set_corp_loyalty_balance,
+)
 from ..models import Character, DataSync, WalletDivision
 from ..paging import pager_entries, pager_window
 from ..templates import templates
@@ -665,6 +672,119 @@ async def corp_wallets_divisions_save(request: Request, db: DbDep, esi: EsiDep):
         config.baseline_at = baseline_at
     await db.commit()
     return RedirectResponse("/corp/wallets", status_code=303)
+
+
+@router.get("/corp/lp")
+async def corp_lp_page(request: Request, db: DbDep, esi: EsiDep):
+    """The corporation's curated LP balances and distribution workflow
+    (M16): corp LP has no ESI route (esi/esi-issues#1350), so the
+    balance is a curated entry and the withdrawal-to-characters step
+    is recorded gameplay. Pure DB reads apart from the render-time
+    role gate."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=302)
+
+    balances = await corp_loyalty_balances(db)
+    issuers = await loyalty_issuer_candidates(db)
+    history = []
+    for row in balances:
+        for entry in await corp_loyalty_history(db, row.corporation_id):
+            history.append(
+                {
+                    "issuer": row.corporation_name,
+                    "character": entry.character_name,
+                    "points": entry.points,
+                    "note": entry.note,
+                    "when": entry.distributed_at,
+                }
+            )
+    history.sort(key=lambda row: row["when"], reverse=True)
+    roster = (
+        await db.execute(select(Character).order_by(Character.name))
+    ).scalars().all()
+    overdraw = request.query_params.get("overdraw") == "1"
+    return templates.TemplateResponse(
+        request,
+        "corp_lp.html",
+        {
+            "authenticated": True,
+            "active": "corp-lp",
+            "balances": balances,
+            "issuers": issuers,
+            "history": history,
+            "roster": roster,
+            "overdraw": overdraw,
+        },
+    )
+
+
+@router.post("/corp/lp/balance")
+async def corp_lp_balance_save(request: Request, db: DbDep, esi: EsiDep):
+    """Set (create or overwrite) one issuer's curated corp balance —
+    one row per issuer, the verification note recording when/where."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=303)
+
+    form = await request.form()
+    corporation_id = form.get("corporation_id")
+    balance = form.get("balance")
+    if (
+        not str(corporation_id or "").isdigit()
+        or not str(balance or "").lstrip("-").isdigit()
+    ):
+        return RedirectResponse("/corp/lp", status_code=303)
+    note = str(form.get("note") or "").strip() or None
+    await set_corp_loyalty_balance(
+        db,
+        corporation_id=int(corporation_id),
+        balance=int(balance),
+        note=note,
+    )
+    await db.commit()
+    return RedirectResponse("/corp/lp", status_code=303)
+
+
+@router.post("/corp/lp/distribute")
+async def corp_lp_distribute(request: Request, db: DbDep, esi: EsiDep):
+    """Record a withdrawal to a character: the balance decrements in
+    the same transaction. A refused distribution (points beyond the
+    balance — the app never drives it negative) redirects with the
+    overdraw flag."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=303)
+
+    form = await request.form()
+    corporation_id = form.get("corporation_id")
+    character_id = form.get("character_id")
+    points = form.get("points")
+    if (
+        not str(corporation_id or "").isdigit()
+        or not str(character_id or "").isdigit()
+        or not str(points or "").isdigit()
+    ):
+        return RedirectResponse("/corp/lp", status_code=303)
+    note = str(form.get("note") or "").strip() or None
+    distribution = await distribute_corp_loyalty(
+        db,
+        corporation_id=int(corporation_id),
+        character_id=int(character_id),
+        points=int(points),
+        note=note,
+    )
+    if distribution is None:
+        return RedirectResponse("/corp/lp?overdraw=1", status_code=303)
+    await db.commit()
+    return RedirectResponse("/corp/lp", status_code=303)
 
 
 @router.get("/corp/{page}")

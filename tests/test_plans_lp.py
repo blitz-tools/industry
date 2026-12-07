@@ -200,6 +200,34 @@ async def test_plan_detail_lp_table_tracks_shortfall(client, chain_db):  # noqa:
 
 
 @respx.mock
+async def test_lp_table_joins_curated_corp_balance(client, chain_db):  # noqa: F811
+    """The curated corporation balance joins the same pool (M16): a
+    corp_loyalty row for the offer's issuer adds to the pooled balance
+    with a 'Corporation (curated)' breakdown line, closing the
+    shortfall the participants' own points leave."""
+    from app.models import CorpLoyalty
+
+
+    await _login(client)
+    await _seed_test_offers(chain_db)
+    await _seed_loyalty(chain_db, (MAIN, STORE, 150_000))
+    chain_db.add(
+        CorpLoyalty(corporation_id=STORE, balance=60_000, note="verified in-game")
+    )
+    await chain_db.commit()
+
+    plan_id = await _export(client, ASSEMBLY)
+    response = await client.get(f"/plans/{plan_id}")
+    assert response.status_code == 200
+    assert "Corporation (curated) 60,000" in response.text
+    # 150,000 character + 60,000 curated covers the 200,000 best
+    # variant — the row reads sufficient, no shortfall badge.
+    assert "sufficient" in response.text
+    assert "short 50,000 LP" not in response.text
+    assert "/corp/lp" in response.text
+
+
+@respx.mock
 async def test_roster_eligibility_line(client, chain_db):  # noqa: F811
     """The roster card's eligibility line and participation block: 'no
     active plans' until one is active, then per-PARTICIPANT counts of

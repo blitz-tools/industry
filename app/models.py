@@ -1312,3 +1312,45 @@ class WalletEntryTag(Base, TimestampMixin):
     # "expense" | "revenue", from the amount's sign at save.
     kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CorpLoyalty(Base, TimestampMixin):
+    """One corporation's curated LP balance (M16 slice 4): corp LP has
+    no ESI route (esi/esi-issues#1350), so the balance is a user-state
+    entry — one row per LP-issuing corporation, overwritten on each
+    entry. If #1350 resolves, a sync kind upserts this table and the
+    entry form retires."""
+
+    __tablename__ = "corp_loyalty"
+
+    # The LP-issuing NPC corporation (the loyalty balances' key — the
+    # same key the offer catalog joins on).
+    corporation_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    balance: Mapped[int] = mapped_column(nullable=False)
+    # When/where the balance was last verified.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class CorpLoyaltyDistribution(Base, TimestampMixin):
+    """One corp-LP withdrawal to a character (M16 slice 4): the
+    in-game distribution step is gameplay — this is the record. The
+    balance decrements in the same transaction as the trail row."""
+
+    __tablename__ = "corp_loyalty_distributions"
+    __table_args__ = (
+        Index(
+            "ix_corp_loyalty_distributions_corp",
+            "corporation_id",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # No FK — the issuer is an NPC corporation the universe cache
+    # names, not an app entity (the mirror-philosophy column).
+    corporation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    character_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    points: Mapped[int] = mapped_column(nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    distributed_at: Mapped[datetime] = mapped_column(
+        DateTime(), nullable=False, default=utc_now
+    )

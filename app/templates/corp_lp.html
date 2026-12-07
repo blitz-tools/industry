@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}soliton — corporation loyalty{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Corporation Loyalty</h1>
+</div>
+
+<p class="meta-line" style="margin: 0 0 1rem;">Corporation-held loyalty points have no ESI route (<a href="https://github.com/esi/esi-issues/issues/1350" rel="noopener">esi-issues#1350</a>) — the balance below is a curated entry, verified in-game and set here. Withdrawing corp LP to a character is gameplay; the distribution form records it and decrements the balance. If the upstream issue resolves, the balance becomes a direct sync and the entry form retires.</p>
+
+{% if overdraw %}
+<div class="notify">
+  <p class="error">Distribution refused — the points exceed the balance. The balance never goes negative; nothing was written.</p>
+</div>
+{% endif %}
+
+<form method="post" action="/corp/lp/balance" class="lp-form">
+  <div class="form-actions">
+    <select class="form-select" name="corporation_id" aria-label="Loyalty issuer" required>
+      <option value="">— issuer —</option>
+      {% for issuer_id, issuer_name in issuers %}
+      <option value="{{ issuer_id }}">{{ issuer_name }}</option>
+      {% endfor %}
+    </select>
+    <input class="form-input" type="number" name="balance" placeholder="Balance" aria-label="Balance" required>
+    <input class="form-input" type="text" name="note" placeholder="Note (when/where verified)" aria-label="Balance note">
+    <button type="submit">Set balance</button>
+  </div>
+</form>
+
+{% if not balances %}
+<p class="stat-note">No curated balances yet — set one above (the issuer picker lists every corporation the roster has earned loyalty at).</p>
+{% else %}
+<table class="asset-table corp-data-table">
+  <thead>
+    <tr>
+      <th>Issuer</th>
+      <th class="num">Balance</th>
+      <th>Note</th>
+      <th>Distribute</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in balances %}
+    <tr>
+      <td class="type-name">{{ row.corporation_name }}</td>
+      <td class="num">{{ '{:,}'.format(row.balance) }}</td>
+      <td>{{ row.note or '—' }}</td>
+      <td>
+        <form method="post" action="/corp/lp/distribute" class="inline-distribute">
+          <input type="hidden" name="corporation_id" value="{{ row.corporation_id }}">
+          <select class="form-select" name="character_id" aria-label="Distribute to character" required>
+            <option value="">— character —</option>
+            {% for character in roster %}
+            <option value="{{ character.character_id }}">{{ character.name }}</option>
+            {% endfor %}
+          </select>
+          <input class="form-input" type="number" name="points" placeholder="Points" aria-label="Points to distribute" required>
+          <input class="form-input" type="text" name="note" placeholder="Note" aria-label="Distribution note">
+          <button type="submit">Distribute</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if history %}
+<h3 style="margin: 1.5rem 0 0.5rem;">Distribution history</h3>
+<table class="asset-table corp-data-table">
+  <thead>
+    <tr>
+      <th>When</th>
+      <th>Issuer</th>
+      <th>Character</th>
+      <th class="num">Points</th>
+      <th>Note</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for entry in history %}
+    <tr>
+      <td>{{ entry.when.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td>{{ entry.issuer }}</td>
+      <td>{{ entry.character }}</td>
+      <td class="num">{{ '{:,}'.format(entry.points) }}</td>
+      <td>{{ entry.note or '—' }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endif %}
+{% endblock %}
