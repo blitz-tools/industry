@@ -18,6 +18,7 @@ import pytest
 import pytest_asyncio
 import respx
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -26,6 +27,7 @@ from app.config import Settings
 from app.db import Base, make_engine, utc_now
 from app.esi.limiter import ESILimiter
 from app.main import create_app
+from app.schema_gate import GATE, code_revision
 
 
 class FakeClock:
@@ -170,6 +172,22 @@ async def app():
     )
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # The schema gate reads alembic_version; the harness builds
+        # schema with create_all, so stamp the code's head to make the
+        # gate pass for real (tests/test_schema_gate.py manipulates
+        # the stamp to exercise the pending paths).
+        await conn.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS alembic_version"
+                " (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+            )
+        )
+        await conn.execute(
+            text("INSERT INTO alembic_version (version_num) VALUES (:rev)"),
+            {"rev": code_revision()},
+        )
+    # Each test gets a fresh database — drop the shared gate's cache.
+    GATE.reset()
     application.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
     application.state.http = httpx.AsyncClient()
     clock = FakeClock()
