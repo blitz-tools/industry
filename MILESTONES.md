@@ -125,7 +125,9 @@ refinements the completed design program makes possible:
 The 2026-11-22 TODO fold-in dissolved the planner-track TODO
 sections into their owning milestones (M6 carries the triaged
 five-item scope; the skill planner generalization moved to M13);
-TODO.md now holds the platform track and smaller items.
+since 2026-12-07 the platform track and smaller items live as
+domain-labeled GitHub issues, with TODO.md holding the shared
+groundwork and the issue index.
 
 **Near-term re-order (2026-12-01, owner decision from the milestone
 evaluation session): M8 → M10 → M12, with M9 after M12 is underway** —
@@ -4289,7 +4291,10 @@ skills scope) would sharpen the baseline training-time estimates.
 
 *External distribution: farm chain portions out to friends as paid
 contracts. Depends on M6 (plans), M10 (market pricing), M12 (the gap
-report says what to farm), and the multi-user platform track (TODO) —
+report says what to farm), and the multi-user platform track
+(issue
+[#195](https://github.com/blitz-tools/industry/issues/195) — local
+user accounts + admin menu) —
 other capsuleers must be able to log in. Farming is the plan-level
 slider's balanced middle position (2026-11-18): the same wall-time win
 as purchasing components, at below-market cost — the framing that
@@ -4533,9 +4538,11 @@ the owner's further webhook testing (noted 2026-12-07 — later).
   the app (and a hard one for M14's bidding). The sync-observability
   slice (sync status, rate limits, staleness) is pulled forward out
   of here into M15's world-state band (2026-11-19) — the rest of the
-  track stays put.
+  track stays put, now tracked as GitHub issues (see TODO.md's
+  index).
 - **CI Node 20 deprecation bump** (cleared 2026-11-17, PR #24) and the
-  smaller TODO items — stay in `TODO.md`.
+  smaller items — live as GitHub issues (migrated from `TODO.md`
+  2026-12-07; see its index).
 
 ---
 

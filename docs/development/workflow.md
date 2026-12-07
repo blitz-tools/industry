@@ -13,8 +13,10 @@ The planning surfaces live in the repository:
 - [`MILESTONES.md`](https://github.com/blitz-tools/industry/blob/main/MILESTONES.md)
   — the milestone build-out plan with status and validation steps.
 - [`TODO.md`](https://github.com/blitz-tools/industry/blob/main/TODO.md)
-  — smaller items and ideas, each with enough context to pick up in a
-  fresh session.
+  — the shared groundwork plus an index of the
+  [GitHub issues](https://github.com/blitz-tools/industry/issues)
+  carrying the smaller items and ideas, each with enough context to
+  pick up in a fresh session.
 - [`reference/`](https://github.com/blitz-tools/industry/tree/main/reference)
   and its [`chains/`](https://github.com/blitz-tools/industry/tree/main/reference/chains)
   chain documents (`TYPHOON-CHAIN.md` holds the golden values) — the

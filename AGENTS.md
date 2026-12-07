@@ -37,7 +37,8 @@ Working on the build planner wireframes in `design/` — per-chain sets
 Building the app surfaces described by the milestones.
 
 - **Read first**: `MILESTONES.md` (roadmap and recorded decisions),
-  `TODO.md` (small items and ideas).
+  `TODO.md` (shared groundwork + the GitHub issue index — small items
+  and ideas live as issues, each carrying its own context).
 - **Reference material**: `reference/README.md` (chain-resolution and
   timeline formula reference — the math the planner implements),
   `reference/chains/TYPHOON-CHAIN.md` (golden values to check
@@ -77,7 +78,9 @@ Working on workflows, rulesets, lint config.
 
 ```text
 MILESTONES.md          vision / roadmap (durable, decisions of record)
-TODO.md                small items and ideas
+TODO.md                shared groundwork + the GitHub issue index
+        |              (small items and ideas live as issues,
+        |              each carrying its own context)
         |
         | informs
         v
