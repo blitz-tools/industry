@@ -422,6 +422,49 @@ a:hover {
   color: var(--muted);
 }
 
+/* --- The tagging surfaces (M16 slice 3) --------------------------------- */
+
+/* The tag dialog's form: the plan picker and prefilled note stacked
+   (the shared dialog chrome comes from the confirmation-dialog block
+   below — #tag-dialog joins its selector lists). */
+.tag-dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+/* Row-level action forms sit inline with their label text. */
+.inline-form {
+  display: inline;
+}
+
+.tagged-plan {
+  font-weight: 500;
+}
+
+/* The plan detail's realized ledger: the Market panel's realized
+   block, set off from the verdict table above it. */
+.realized-ledger {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.realized-ledger h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+.tag-offers summary {
+  cursor: pointer;
+  color: var(--cyan);
+  margin-top: 0.75rem;
+}
+
+.tag-offers table {
+  margin-top: 0.5rem;
+}
+
 /* --- Character grid ---------------------------------------------------- */
 
 .grid {
@@ -2317,13 +2360,15 @@ button.primary:hover,
 
 /* Confirmation dialogs (native <dialog>, modal): the structures
    delete confirmation and the planner's unsaved-plan guard share one
-   shape. The multibuy export dialog widens it for the shopping list. */
+   shape. The multibuy export dialog widens it for the shopping list;
+   the wallets tag dialog joins the base shape. */
 #delete-dialog,
 #unsaved-plan-dialog,
 #abandon-dialog,
 #multibuy-dialog,
 #bulk-abandon-dialog,
-#bulk-delete-dialog {
+#bulk-delete-dialog,
+#tag-dialog {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -2342,7 +2387,8 @@ button.primary:hover,
 #abandon-dialog::backdrop,
 #multibuy-dialog::backdrop,
 #bulk-abandon-dialog::backdrop,
-#bulk-delete-dialog::backdrop {
+#bulk-delete-dialog::backdrop,
+#tag-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
 
@@ -2351,7 +2397,8 @@ button.primary:hover,
 #abandon-dialog h3,
 #multibuy-dialog h3,
 #bulk-abandon-dialog h3,
-#bulk-delete-dialog h3 {
+#bulk-delete-dialog h3,
+#tag-dialog h3 {
   margin: 0 0 0.75rem;
   font-size: 1.05rem;
 }

@@ -379,3 +379,111 @@ def test_limiter_tolerates_missing_and_garbage_headers(fake_clock):
     limiter.observe(httpx.Response(200))  # no headers at all
     limiter.observe(httpx.Response(200, headers={"X-Esi-Error-Limit-Remain": "garbage"}))
     limiter.observe(httpx.Response(420, headers={"X-Esi-Error-Limit-Reset": "garbage"}))
+
+
+# --- The locked-write retry (M16: the snapshot-upgrade catch) -------------------
+
+
+async def test_commit_retrying_locked_recovers(db_session, monkeypatch):
+    """A locked first commit rolls back and retries: the second
+    attempt commits, the row lands, the helper reports success."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.db import commit_retrying_locked, utc_now
+    from app.models import SyncRun
+
+    real_commit = db_session.commit
+    calls: list[int] = []
+
+    async def flaky_commit():
+        calls.append(1)
+        if len(calls) == 1:
+            raise OperationalError(
+                "INSERT", {}, Exception("database is locked")
+            )
+        await real_commit()
+
+    monkeypatch.setattr(db_session, "commit", flaky_commit)
+
+    async def write():
+        db_session.add(
+            SyncRun(
+                kind="test",
+                owner_type="character",
+                owner_id=1,
+                status="ok",
+                started_at=utc_now(),
+            )
+        )
+
+    assert (
+        await commit_retrying_locked(
+            db_session, write, backoff_seconds=0
+        )
+        is True
+    )
+    assert len(calls) == 2
+    rows = (
+        await db_session.execute(select(SyncRun))
+    ).scalars().all()
+    assert len(rows) == 1
+
+
+async def test_commit_retrying_locked_gives_up(db_session, monkeypatch):
+    """A lock that outlives the attempts reports failure without
+    raising; every failed attempt rolled the stale transaction back."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.db import commit_retrying_locked
+
+    async def always_locked():
+        raise OperationalError("INSERT", {}, Exception("database is locked"))
+
+    rolled: list[int] = []
+
+    async def counting_rollback():
+        rolled.append(1)
+
+    monkeypatch.setattr(db_session, "commit", always_locked)
+    monkeypatch.setattr(db_session, "rollback", counting_rollback)
+
+    async def write():
+        pass
+
+    assert (
+        await commit_retrying_locked(
+            db_session, write, attempts=2, backoff_seconds=0
+        )
+        is False
+    )
+    assert len(rolled) == 2
+
+
+async def test_commit_retrying_locked_passes_other_errors_through(
+    db_session, monkeypatch,
+):
+    """Only the locked flavor retries — any other database error
+    reports failure on the first attempt (the caller's never-raise
+    contract owns the handling)."""
+    from sqlalchemy.exc import OperationalError
+
+    from app.db import commit_retrying_locked
+
+    calls: list[int] = []
+
+    async def broken_commit():
+        calls.append(1)
+        raise OperationalError("INSERT", {}, Exception("no such table"))
+
+    monkeypatch.setattr(db_session, "commit", broken_commit)
+
+    async def write():
+        pass
+
+    assert (
+        await commit_retrying_locked(
+            db_session, write, attempts=3, backoff_seconds=0
+        )
+        is False
+    )
+    assert len(calls) == 1

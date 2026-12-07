@@ -75,6 +75,7 @@ from ..plans import (
 )
 from ..scheduler import schedule_plan
 from ..templates import templates
+from ..wallet import realized_ledger, recent_unassociated_entries
 from ..wave_views import anchored_now_hours, wave_surface_view
 
 router = APIRouter()
@@ -433,6 +434,16 @@ async def _plan_detail_response(
             nodes=nodes,
             current_sell_per=market_panel["sell_per"],
         )
+    # The realized ledger (M16): the automatic install actuals and the
+    # curated tags composed per plan, plus the tagging offers against
+    # the plan's corporation (the Market panel's realized-ledger
+    # block — one-click tagging with the plan fixed).
+    realized = await realized_ledger(db, plan, nodes)
+    untagged = (
+        await recent_unassociated_entries(db, plan.corporation_id, limit=10)
+        if plan.corporation_id is not None
+        else []
+    )
     # The boundary events' nudges, unread (the lifecycle variant's
     # notification surface).
     notifications = await unread_notifications(db, plan_id)
@@ -550,6 +561,8 @@ async def _plan_detail_response(
             "needed": needed,
             "phase_views": views,
             "market_panel": market_panel,
+            "realized": realized,
+            "untagged": untagged,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "multibuy_text": multibuy_body(materials),

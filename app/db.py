@@ -1,10 +1,13 @@
 """Database engine, session factory, and shared declarative base."""
 
-from collections.abc import AsyncIterator
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import DateTime, event, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -69,6 +72,49 @@ def make_engine(database_url: str, **engine_kwargs) -> AsyncEngine:
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+# The retry flavor WAL + busy_timeout cannot cover: a read-then-write
+# session whose snapshot went stale while another connection committed
+# (SQLite raises BUSY immediately — waiting cannot fix a stale
+# snapshot). The ESI read path is read-then-write by design (cache
+# read → telemetry/cache write), so page renders during a background
+# tick's write window can hit it; the rollback discards the stale
+# snapshot and the fresh attempt queues on busy_timeout like any
+# other writer.
+SQLITE_LOCKED = "database is locked"
+
+
+async def commit_retrying_locked(
+    db: AsyncSession,
+    write: Callable[[], Awaitable[None]],
+    *,
+    attempts: int = 3,
+    backoff_seconds: float = 0.5,
+) -> bool:
+    """Run `write` and commit, retrying on SQLite's 'database is
+    locked'. True on success; False when the lock outlives the
+    retries (or a different error surfaces — the caller's never-raise
+    contract decides what that means). The write must be safe to
+    re-run: a locked statement raises BEFORE committing, so nothing
+    landed. Never raises."""
+    for attempt in range(attempts):
+        try:
+            await write()
+            await db.commit()
+            return True
+        except SQLAlchemyError as exc:
+            if SQLITE_LOCKED not in str(exc):
+                return False
+            # The failed transaction is unusable either way — ending
+            # it is mandatory (it also discards the stale snapshot the
+            # retry needs gone).
+            with contextlib.suppress(Exception):
+                await db.rollback()
+            if attempt == attempts - 1:
+                return False
+            await asyncio.sleep(backoff_seconds * (attempt + 1))
+    return False
 
 
 async def session_dependency(

@@ -6,6 +6,7 @@ not re-request before the Expires header allows — circumventing ESI caching
 is a bannable offense, so the fresh window is compliance, not optimization.
 """
 
+import contextlib
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
@@ -16,6 +17,7 @@ from sqlalchemy import delete
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..db import commit_retrying_locked
 from ..models import EsiCache
 from .clock import Clock
 
@@ -110,15 +112,25 @@ class ETagCache:
             "last_modified": last_modified,
             "headers_json": json.dumps(headers) if headers else None,
         }
-        await self._db.execute(
-            sqlite_insert(EsiCache)
-            .values(**values)
-            .on_conflict_do_update(
-                index_elements=[EsiCache.key],
-                set_={**values, "updated_at": self._clock.now()},
+
+        async def write() -> None:
+            await self._db.execute(
+                sqlite_insert(EsiCache)
+                .values(**values)
+                .on_conflict_do_update(
+                    index_elements=[EsiCache.key],
+                    set_={**values, "updated_at": self._clock.now()},
+                )
             )
-        )
-        await self._db.commit()
+
+        # Locked retries (the snapshot-upgrade flavor — see
+        # commit_retrying_locked); the cache is disposable by contract,
+        # so any other failure just skips the caching — the next fetch
+        # re-fetches. Never propagates a lock into the caller's request.
+        if not await commit_retrying_locked(self._db, write):
+            with contextlib.suppress(Exception):
+                await self._db.rollback()
+            return
 
         # Opportunistic housekeeping keeps the table bounded; disposable data.
         cutoff = self._clock.now() - timedelta(days=CACHE_TTL_DAYS)

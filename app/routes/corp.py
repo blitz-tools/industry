@@ -67,6 +67,10 @@ from ..models import Character, DataSync, WalletDivision
 from ..paging import pager_entries, pager_window
 from ..templates import templates
 from ..wallet import (
+    dismiss_entry,
+    tag_entry,
+    taggable_plans,
+    untag_entry,
     wallet_divisions_view,
     wallet_flow_chart,
     wallet_flow_series,
@@ -429,16 +433,31 @@ async def corp_jobs_page(
     )
 
 
+def _wallet_back(value: str | None) -> str:
+    """A trusted redirect target for the tag/untag/dismiss posts: the
+    wallets page or one plan detail (its tab rides as a query), both
+    with optional query strings. Anything else falls back."""
+    if value:
+        head = value.split("?", 1)[0]
+        if head == "/corp/wallets":
+            return value
+        if head.startswith("/plans/") and head[len("/plans/"):].isdigit():
+            return value
+    return "/corp/wallets"
+
+
 @router.get("/corp/wallets")
 async def corp_wallets_page(
     request: Request, db: DbDep, esi: EsiDep, page: int = 1
 ):
     """The corporation's wallets (M16): per-division balance cards with
-    the reconciliation opt-in + baseline cutoffs, and the journal table
-    filtered by division, direction, and job association. Pure DB reads
-    apart from the render-time role gate — the journal sync's universe
-    cache names the counterparties, and job-context labels read the
-    live claims. Tagging rides the later slices."""
+    the reconciliation opt-in + baseline cutoffs, the flow chart, and
+    the journal table filtered by division, direction, and job
+    association. Pure DB reads apart from the render-time role gate —
+    the journal sync's universe cache names the counterparties, and
+    job-context labels read the live claims. The tag dialog (the
+    curated half's browser surface) renders once; the row buttons
+    fill it client-side."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
 
@@ -460,6 +479,9 @@ async def corp_wallets_page(
     if association not in ("job", "unlinked"):
         association = None
 
+    # The tag dialog's plan picker (rendered once; the row buttons
+    # fill the entry facts client-side).
+    plans = await taggable_plans(db)
     divisions = await wallet_divisions_view(db, corporation_id or 0)
     series = await wallet_flow_series(db, corporation_id or 0, division=division)
     chart = wallet_flow_chart(series) if series else None
@@ -484,6 +506,9 @@ async def corp_wallets_page(
         if pair[1]
     ]
     sync = await _data_sync(db, KIND_CORP_WALLET_JOURNAL, corporation_id)
+    back_url = "/corp/wallets" + (
+        ("?" + urlencode(filter_pairs)) if filter_pairs else ""
+    )
     return templates.TemplateResponse(
         request,
         "corp_wallets.html",
@@ -500,10 +525,101 @@ async def corp_wallets_page(
             "direction": direction,
             "association": association,
             "chart": chart,
+            "plans": plans,
+            "back_url": back_url,
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
         },
     )
+
+
+@router.post("/corp/wallets/tag")
+async def corp_wallets_tag(request: Request, db: DbDep, esi: EsiDep):
+    """Tag a journal entry to a plan (the curated half's write): the
+    note arrives prefilled from the entry's reason comment where the
+    form offered it. Back to the page that asked (whitelisted)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=303)
+    corporation_id = await _resolve_corporation_id(db, esi, main)
+
+    form = await request.form()
+    division = form.get("division")
+    entry_id = form.get("entry_id")
+    plan_id = form.get("plan_id")
+    if (
+        not str(division or "").isdigit()
+        or not str(entry_id or "").isdigit()
+        or not str(plan_id or "").isdigit()
+    ):
+        return RedirectResponse("/corp/wallets", status_code=303)
+    note = str(form.get("note") or "").strip() or None
+    tag = await tag_entry(
+        db,
+        corporation_id or 0,
+        division=int(division),
+        entry_id=int(entry_id),
+        plan_id=int(plan_id),
+        note=note,
+    )
+    if tag is None:
+        return RedirectResponse("/corp/wallets", status_code=303)
+    await db.commit()
+    return RedirectResponse(_wallet_back(form.get("back")), status_code=303)
+
+
+@router.post("/corp/wallets/untag")
+async def corp_wallets_untag(request: Request, db: DbDep, esi: EsiDep):
+    """Remove an entry's review row — un-tag and un-dismiss are the
+    same delete (both reversible states restore by removal)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=303)
+    corporation_id = await _resolve_corporation_id(db, esi, main)
+
+    form = await request.form()
+    division = form.get("division")
+    entry_id = form.get("entry_id")
+    if not str(division or "").isdigit() or not str(entry_id or "").isdigit():
+        return RedirectResponse("/corp/wallets", status_code=303)
+    await untag_entry(
+        db,
+        corporation_id or 0,
+        division=int(division),
+        entry_id=int(entry_id),
+    )
+    await db.commit()
+    return RedirectResponse(_wallet_back(form.get("back")), status_code=303)
+
+
+@router.post("/corp/wallets/dismiss")
+async def corp_wallets_dismiss(request: Request, db: DbDep, esi: EsiDep):
+    """Dismiss an entry from reconciliation (reversible — the untag
+    delete restores it)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    main = await _load_main(db)
+    if main is None or (await check_corp_access(esi, main)).status != "ok":
+        return RedirectResponse("/corp", status_code=303)
+    corporation_id = await _resolve_corporation_id(db, esi, main)
+
+    form = await request.form()
+    division = form.get("division")
+    entry_id = form.get("entry_id")
+    if not str(division or "").isdigit() or not str(entry_id or "").isdigit():
+        return RedirectResponse("/corp/wallets", status_code=303)
+    await dismiss_entry(
+        db,
+        corporation_id or 0,
+        division=int(division),
+        entry_id=int(entry_id),
+    )
+    await db.commit()
+    return RedirectResponse(_wallet_back(form.get("back")), status_code=303)
 
 
 @router.post("/corp/wallets/divisions")

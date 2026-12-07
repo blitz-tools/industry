@@ -506,6 +506,106 @@
 {% endif %}
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_total_cost) }} (total; {{ format_isk_compact(market_panel.input_cost) }} remaining) + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
+
+{% if realized and (realized.claimed_jobs or realized.expenses or realized.revenue) %}
+<div class="realized-ledger" id="realized-ledger">
+  <h3>Realized ledger</h3>
+  <p class="meta-line" style="margin: 0 0 0.5rem;">Realized: install {{ format_isk_compact(realized.install_actual) }} actual of {{ format_isk_compact(realized.install_estimated) }} estimated · expenses {{ format_isk_compact(realized.tagged_expense_total) }} · returns {{ format_isk_compact(realized.tagged_revenue_total) }} · net {{ format_isk_compact(realized.net_realized) }}{% if realized.fee_jobs %} · {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded{% endif %}. Net counts what has landed — the sell estimate stands until revenue is tagged.</p>
+  {% if realized.expenses or realized.revenue %}
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Date</th>
+        <th>Kind</th>
+        <th>Description</th>
+        <th>Note</th>
+        <th class="num">Amount</th>
+        <th><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in realized.expenses %}
+      <tr>
+        <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
+        <td>Expense</td>
+        <td class="type-name">{{ row.description }}</td>
+        <td>{{ row.note or row.reason or '—' }}</td>
+        <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
+        <td>
+          <form class="inline-form" method="post" action="/corp/wallets/untag">
+            <input type="hidden" name="division" value="{{ row.division }}">
+            <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
+            <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
+            <button class="icon-button" type="submit" title="Remove the tag" aria-label="Remove the tag">
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+      {% for row in realized.revenue %}
+      <tr>
+        <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
+        <td>Revenue</td>
+        <td class="type-name">{{ row.description }}</td>
+        <td>{{ row.note or row.reason or '—' }}</td>
+        <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
+        <td>
+          <form class="inline-form" method="post" action="/corp/wallets/untag">
+            <input type="hidden" name="division" value="{{ row.division }}">
+            <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
+            <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
+            <button class="icon-button" type="submit" title="Remove the tag" aria-label="Remove the tag">
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            </button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if untagged %}
+  <details class="tag-offers">
+    <summary>Tag an entry against this plan ({{ untagged|length }} offered)</summary>
+    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.</p>
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Description</th>
+          <th>Reason</th>
+          <th class="num">Amount</th>
+          <th><span class="sr-only">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in untagged %}
+        <tr>
+          <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
+          <td class="type-name">{{ row.description }}</td>
+          <td>{{ row.reason or '—' }}</td>
+          <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
+          <td>
+            <form class="inline-form" method="post" action="/corp/wallets/tag">
+              <input type="hidden" name="division" value="{{ row.division }}">
+              <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
+              <input type="hidden" name="plan_id" value="{{ plan.id }}">
+              <input type="hidden" name="note" value="{{ row.reason or '' }}">
+              <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
+              <button class="icon-button" type="submit" title="Tag this entry to {{ plan.name }}" aria-label="Tag this entry to {{ plan.name }}">
+                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
+              </button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endif %}
+</div>
+{% endif %}
 </section>
 {% endif %}
 

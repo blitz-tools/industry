@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from app.db import utc_now
 from app.models import (
+    BuildPlan,
     BuildPlanNode,
     WalletDivision,
     WalletEntryTag,
@@ -226,3 +227,192 @@ async def test_tagging_offers_exclude_the_associated(chain_db):  # noqa: F811
     offers = await recent_unassociated_entries(chain_db, CORP)
 
     assert [row.entry_id for row in offers] == [offered.entry_id]
+
+
+# --- The surfaces (slice 3b) ----------------------------------------------------
+
+import respx  # noqa: E402
+
+from tests.test_corp_wallets import _login as _login_scoped  # noqa: E402
+from tests.test_plans_routes import (  # noqa: E402
+    _export as _export_route,
+)
+
+
+async def _login_director(client) -> None:
+    """Log in as the fixture main (1234) holding the roles scope —
+    the corp pages' role gate needs both."""
+    await _login_scoped(
+        client,
+        scopes=[
+            "publicData",
+            "esi-characters.read_corporation_roles.v1",
+        ],
+    )
+
+
+def _mock_director() -> None:
+    """The corp pages' role gate: the fixture main (1234) reads as
+    Director."""
+    respx.get("https://esi.test/latest/characters/1234/roles/").respond(
+        json={"roles": ["Director"]}
+    )
+
+
+async def _seed_route_world(client, db, *, reconcile: bool = True):
+    """A route-testable wallet world: division 1 reconciled (or not),
+    a job-linked fee pair, an unassociated contract expense with a
+    reason comment, and a sale. The plan exports through the real
+    route (the client and the session share the app DB)."""
+    from app.plans import refresh_job_claims
+
+    plan_id = await _export_route(client)
+    plan = await db.get(BuildPlan, plan_id)
+    fuel_job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    db.add(fuel_job)
+    await refresh_job_claims(db)
+    await db.commit()
+    await _seed_divisions(db, reconcile=reconcile)
+    expense = _row(next(_entry_seq), -50_000_000.0, reason="Multibuy materials")
+    sale = _row(next(_entry_seq), 250_000_000.0)
+    db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0),
+            _fee(fuel_job.job_id, -10.0, ref_type="industry_job_tax"),
+            expense,
+            sale,
+        ]
+    )
+    await db.commit()
+    return plan, fuel_job, expense, sale
+
+
+@respx.mock
+async def test_corp_wallets_tag_flow(client, chain_db):  # noqa: F811
+    """The browser's tag flow: the tag dialog renders once with the
+    plan picker; the eligible row's button carries the entry facts and
+    the reason as data for the client-side fill; tagging writes the
+    review row and the journal shows the plan name; untag removes it.
+    The job-linked fee pair never offers a tag."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+
+    page = await client.get("/corp/wallets")
+
+    assert page.status_code == 200
+    # The dialog (rendered once) with the plan picker.
+    assert 'id="tag-dialog"' in page.text
+    assert "Tag entry to a plan" in page.text
+    assert plan.name in page.text
+    assert "/static/wallet-tags.js" in page.text
+    # The eligible row's button carries the fill data (facts, the
+    # reason comment).
+    assert 'class="icon-button tag-open"' in page.text
+    assert f'data-entry="{expense.entry_id}"' in page.text
+    assert 'data-reason="Multibuy materials"' in page.text
+
+    response = await client.post(
+        "/corp/wallets/tag",
+        data={
+            "division": "1",
+            "entry_id": str(expense.entry_id),
+            "plan_id": str(plan.id),
+            "note": "Multibuy materials",
+            "back": "/corp/wallets",
+        },
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    assert response.headers["location"] == "/corp/wallets"
+    page = await client.get("/corp/wallets")
+    assert plan.name in page.text  # the tagged-plan label
+
+    # The plan detail's Market panel carries the realized ledger.
+    detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+    assert detail.status_code == 200
+    assert "Realized ledger" in detail.text
+    assert "50,000,000.00" in detail.text
+
+    # The tag offers list the sale (unassociated), never the fees.
+    assert "Tag an entry against this plan" in detail.text
+    assert "250,000,000.00" in detail.text
+
+    # Untag from the plan detail returns to its market tab.
+    response = await client.post(
+        "/corp/wallets/untag",
+        data={
+            "division": "1",
+            "entry_id": str(expense.entry_id),
+            "back": f"/plans/{plan.id}?tab=market",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan.id}?tab=market"
+
+    # Untrusted backs fall back to the wallets page.
+    response = await client.post(
+        "/corp/wallets/untag",
+        data={
+            "division": "1",
+            "entry_id": str(expense.entry_id),
+            "back": "https://evil.example",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/corp/wallets"
+
+
+@respx.mock
+async def test_corp_wallets_dismiss_flow(client, chain_db):  # noqa: F811
+    """Dismiss hides an entry from the offers; the restore button (the
+    same untag delete) brings it back."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+
+    response = await client.post(
+        "/corp/wallets/dismiss",
+        data={"division": "1", "entry_id": str(sale.entry_id)},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    page = await client.get("/corp/wallets")
+    assert "Dismissed" in page.text
+    # The dismissed sale left the plan detail's offers.
+    detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+    assert "250,000,000.00" not in detail.text
+
+    response = await client.post(
+        "/corp/wallets/untag",
+        data={"division": "1", "entry_id": str(sale.entry_id)},
+        follow_redirects=False,
+    )
+
+    assert response.status_code == 303
+    detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+    assert "250,000,000.00" in detail.text
+
+
+@respx.mock
+async def test_tagging_needs_the_division_opt_in(client, chain_db):  # noqa: F811
+    """With reconciliation off, the journal offers no tags and the tag
+    form still renders (manual association stays possible) — but the
+    plan detail's offers list stays empty."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(
+        client, chain_db, reconcile=False
+    )
+
+    page = await client.get("/corp/wallets")
+
+    assert page.status_code == 200
+    assert 'class="icon-button tag-open"' not in page.text
+
+    detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+    assert "Tag an entry against this plan" not in detail.text
