@@ -234,8 +234,10 @@ def _source_groups(labeled: list[dict]) -> list[dict]:
 def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
     """Per-type stock breakdown for the acquisition table: where each
     measured type's on-hand stock sits (label + quantity + whether the
-    selection counts it), so material moving is visible regardless of
-    what the meters measure."""
+    selection counts it). The table renders the counted lines only —
+    unselected sources are noise there (the owner's 2026-12-07 call:
+    if a source mattered, it would have been chipped in) — so the
+    flag stays a per-line fact for the template to filter on."""
     by_ref = {source["ref"]: source for source in labeled}
     lines: dict[int, list[dict]] = {}
     for source in plan.source_stock:

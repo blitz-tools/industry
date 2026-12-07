@@ -10,7 +10,7 @@
   <h1><img class="type-icon" style="width:32px;height:32px;" src="{{ type_icon_url(target.type_id, 32) }}" alt=""> Build Plan — {{ target.name }} ×{{ '{:,}'.format(qty) }}</h1>
   <div class="actions">
     <span class="badge plan-state" title="A plan activates when its first job installs (M6, when plans persist) and completes when every leaf node is delivered.">Draft</span>
-    <form method="post" action="/plans" class="export-form">
+    <form method="post" action="/plans" class="export-form" id="export-form">
       {% for key, value in export_pairs %}
       <input type="hidden" name="{{ key }}" value="{{ value }}">
       {% endfor %}
@@ -266,8 +266,8 @@
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
     <tr{{ ' class="t1-input"' if row.t1 }}>
-      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if stock_lines.get(row.row.type_id) %}<br>
-        <span class="muted" style="font-size: 0.78rem;">{% for line in stock_lines[row.row.type_id] %}{% if line.counted %}{{ '{:,}'.format(line.qty) }} {{ line.label }}{% else %}({{ '{:,}'.format(line.qty) }} {{ line.label }} — not counted){% endif %}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>{% endif %}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% set counted_lines = stock_lines.get(row.row.type_id, []) | selectattr('counted') | list %}{% if counted_lines %}<br>
+        <span class="muted" style="font-size: 0.78rem;">{% for line in counted_lines %}{{ '{:,}'.format(line.qty) }} {{ line.label }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.qty) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>
@@ -482,6 +482,20 @@
 </table>
 {% endcall %}
 {% endif %}
+
+<!-- Render bar (the owner's 2026-12-07 direction): the page reads top →
+     bottom like the planner entry's Calculate — review the deal, the
+     participants, and the economics, then act on what the page has been
+     building toward. The header glyph stays; this is the workflow's
+     natural end. -->
+<section class="card">
+  <div class="card-body" style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+    <div class="meta-line">
+      {{ target.name }} ×{{ '{:,}'.format(qty) }} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · {{ chain.total_jobs }} job{{ 's' if chain.total_jobs != 1 }} across the chain — Render snapshots this chain as the plan of record
+    </div>
+    <button type="submit" class="button primary" form="export-form" title="Render plan (snapshots this chain as the plan of record)" aria-label="Render plan">Render</button>
+  </div>
+</section>
 
 <p class="meta-line" style="margin-top: 1.25rem;">
   The copy plan (BPC counts and run sizes against the copy queue) is

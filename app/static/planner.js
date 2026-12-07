@@ -458,6 +458,41 @@ window.initPlansPage = () => {
 
 // --- In-place page swaps (no full refreshes) ----------------------------------
 
+// A swapped-in page carries its own page_scripts (plan.html loads
+// plan-sections.js; the planner entry that swapped into it doesn't),
+// and a <main> swap never executes them — the arriving page's script
+// tags sit outside main. Reconcile: every script the arriving document
+// carries that this one lacks gets injected, so a swapped arrival
+// behaves exactly as a full load of it (the Collapse-all chip and the
+// remembered section states live in plan-sections.js; without this,
+// arriving via Calculate left both dead — the owner's 2026-12-07
+// report). Compared by pathname, not the full ?v= URL, so a cache-
+// buster bump between renders never double-loads a file.
+const ensurePageScripts = (doc) => {
+  const present = new Set(
+    Array.from(document.querySelectorAll("script[src]")).map((node) =>
+      new URL(node.getAttribute("src"), window.location.origin).pathname
+    )
+  );
+  const loads = [];
+  doc.querySelectorAll("script[src]").forEach((node) => {
+    const src = node.getAttribute("src");
+    const path = new URL(src, window.location.origin).pathname;
+    if (present.has(path)) return;
+    present.add(path);
+    loads.push(
+      new Promise((resolve) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = resolve;  // a failed asset never blocks the swap
+        document.body.appendChild(script);
+      })
+    );
+  });
+  return Promise.all(loads);
+};
+
 function swapMain(url, push = true, keepScroll = true) {
   const scrollY = window.scrollY;
   // An in-place swap that keeps the viewport must also keep the phase
@@ -476,7 +511,7 @@ function swapMain(url, push = true, keepScroll = true) {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.text();
     })
-    .then((html) => {
+    .then(async (html) => {
       const doc = new DOMParser().parseFromString(html, "text/html");
       const current = document.querySelector("main");
       const next = doc.querySelector("main");
@@ -492,6 +527,9 @@ function swapMain(url, push = true, keepScroll = true) {
           if (i < openRows.length) row.open = openRows[i];
         });
       }
+      // The arriving page's own scripts load before the section states
+      // apply — plan-sections.js defines the apply function itself.
+      await ensurePageScripts(doc);
       // The collapsible sections restore over the server defaults
       // (the remembered per-browser state), and the bulk chips sync
       // AFTER the phase rows land at their restored state — a chip
@@ -649,7 +687,7 @@ if (!window.initPlannerPageWired) {
           (html) => ({ url: response.headers.get("X-Final-Url") || response.url, html })
         );
       })
-      .then(({ url, html }) => {
+      .then(async ({ url, html }) => {
         const doc = new DOMParser().parseFromString(html, "text/html");
         const current = document.querySelector("main");
         const next = doc.querySelector("main");
@@ -665,6 +703,9 @@ if (!window.initPlannerPageWired) {
         document.querySelectorAll("details.phase-row").forEach((row) => {
           row.open = openRows.includes(row.id);
         });
+        // The arriving page's scripts reconcile here too (the detail
+        // reached via a list swap may never have loaded them).
+        await ensurePageScripts(doc);
         // The collapsible sections ride the marking swap too — an
         // action inside an open panel (Apply buy verdicts) must never
         // collapse the panel it acted from — and the bulk chips sync

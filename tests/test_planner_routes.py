@@ -230,12 +230,18 @@ async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
     assert "Owned · BPC only" in response.text
     assert "short of the 157-run need by 146" in response.text
     # The acquisition table: Tritanium's gap shows by default (offices
-    # only — the participants' personal stock renders in the breakdown
-    # but reads as not counted).
+    # only — the participants' personal stock stays out of the
+    # breakdown entirely: unselected sources are noise there, the
+    # owner's 2026-12-07 call).
     assert "Raw materials — acquisition" in response.text
     assert "Tritanium" in response.text
     assert "short 66,582,789" in response.text
-    assert "not counted" in response.text
+    # The counted office stock still renders under the material name
+    # (the raw location id — no named location in this fixture).
+    assert "2,000,000 8000" in response.text
+    # The breakdown's not-counted parenthetical is gone (the panel
+    # intro's "personal hangars not counted" selection note stays).
+    assert "— not counted)" not in response.text
 
 
 @respx.mock
@@ -316,12 +322,12 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     assert 'value="hangar:1234:60003743" checked' not in planner.text
 
     # The plan page defaults to offices with the breakdown inline —
-    # personal stock visible but not counted.
+    # counted sources only (personal stock is noise until chipped in).
     default = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert default.status_code == 200
     assert "measured against the corp office hangars" in default.text
     assert "short 66,582,789" in default.text
-    assert "not counted" in default.text
+    assert "— not counted)" not in default.text
 
     # Opting a personal hangar in: the gap shrinks by exactly it.
     main_in = await client.get(
