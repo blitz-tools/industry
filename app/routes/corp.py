@@ -18,7 +18,7 @@ ETag cache.
 """
 
 from datetime import datetime
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -440,17 +440,57 @@ async def corp_jobs_page(
     )
 
 
+# The grammar of back targets the wallet surfaces themselves generate
+# (corp_wallets.html's back_url and plan_detail.html's market tab): the
+# wallets page's filter query, the plan detail's tab, and the two
+# post-action anchors.
+_WALLET_BACK_QUERY: dict[str, tuple[str, ...]] = {
+    "dir": ("expense", "revenue"),
+    "assoc": ("job", "unlinked"),
+    "tab": ("market",),
+}
+_WALLET_BACK_ANCHORS = ("journal", "realized-ledger")
+
+
 def _wallet_back(value: str | None) -> str:
     """A trusted redirect target for the tag/untag/dismiss posts: the
-    wallets page or one plan detail (its tab rides as a query), both
-    with optional query strings. Anything else falls back."""
-    if value:
-        head = value.split("?", 1)[0]
-        if head == "/corp/wallets":
-            return value
-        if head.startswith("/plans/") and head[len("/plans/"):].isdigit():
-            return value
-    return "/corp/wallets"
+    wallets page (with its filter query) or one plan detail (its market
+    tab), each with its anchor. The target is REBUILT from validated
+    parts — path constants, whitelisted query keys and values, a
+    whitelisted anchor — never the request-derived string itself
+    (the trusted_target rule of `app/routes/__init__.py`, extended to
+    dynamic targets; CWE-601). Anything outside the grammar falls
+    back to the wallets page."""
+    if not value:
+        return "/corp/wallets"
+    path, _, rest = value.partition("?")
+    query, _, anchor = rest.partition("#")
+    if path == "/corp/wallets":
+        target = "/corp/wallets"
+    else:
+        plan_id = path.removeprefix("/plans/")
+        if not path.startswith("/plans/") or not plan_id.isdigit():
+            return "/corp/wallets"
+        target = f"/plans/{int(plan_id)}"
+    pairs: list[tuple[str, str]] = []
+    for key, item in parse_qsl(query):
+        if key == "division" and item.isdigit():
+            # int() → str() rewrites the numerals server-side.
+            pairs.append(("division", str(int(item))))
+        else:
+            # The comparison uses the request's copy; the append uses the
+            # whitelisted constant (the taint break).
+            for allowed_key, allowed_values in _WALLET_BACK_QUERY.items():
+                if key == allowed_key:
+                    for candidate in allowed_values:
+                        if item == candidate:
+                            pairs.append((allowed_key, candidate))
+    if pairs:
+        target += "?" + urlencode(pairs)
+    for allowed_anchor in _WALLET_BACK_ANCHORS:
+        if anchor == allowed_anchor:
+            target += "#" + allowed_anchor
+    return target
 
 
 @router.get("/corp/wallets")
