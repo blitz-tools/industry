@@ -695,3 +695,41 @@ async def test_market_state_nothing_enabled(db_session):
     await db_session.commit()
     rows, chosen, default = await market_state(db_session, {})
     assert rows == [] and chosen is None and default is None
+
+
+# --- The buy-side selector beside the sell side (issue #189) ---------------------
+
+
+async def test_buy_market_state_follows_the_sell_choice(db_session):
+    """Absent bmkt (the default) and an unknown id both mean the buy
+    side reads the sell side's hub — pre-split URLs and plans behave
+    identically; an override picks another enabled hub."""
+    from app.markets import buy_market_state, market_state
+
+    hub = await seed_custom_hub(db_session)  # Delve, enabled, non-seed
+    _rows, forge, _default = await market_state(db_session, {})
+
+    # Absent: the buy side follows the sell choice, whatever it is.
+    assert await buy_market_state(db_session, {}, forge) is forge
+    assert await buy_market_state(db_session, {}, hub) is hub
+    # An explicit bmkt picks another enabled hub.
+    buy = await buy_market_state(db_session, {"bmkt": str(hub.id)}, forge)
+    assert buy is not None and buy.id == hub.id
+    # Unknown or disabled ids fall back to the sell choice.
+    fallback = await buy_market_state(db_session, {"bmkt": "999999"}, forge)
+    assert fallback is not None and fallback.id == forge.id
+
+
+async def test_buy_market_state_no_sell_market(db_session):
+    """No sell hub (nothing enabled) means no buy hub either — the
+    panel renders its no-market state on both sides."""
+    from sqlalchemy import update
+
+    from app.markets import buy_market_state, ensure_seed_hubs, market_state
+
+    await ensure_seed_hubs(db_session)
+    await db_session.execute(update(SyncHub).values(enabled=False))
+    await db_session.commit()
+    _rows, chosen, _default = await market_state(db_session, {})
+    assert chosen is None
+    assert await buy_market_state(db_session, {"bmkt": "1"}, chosen) is None

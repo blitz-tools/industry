@@ -139,12 +139,16 @@ async def catalog_margins(
     product_ids: list[int],
     hub: HubRow,
     basis: CostBasis | None = None,
+    buy_hub: HubRow | None = None,
 ) -> dict[int, MarginOutcome]:
     """Price every catalog product at one hub and cost basis — one run
     of each target's blueprint, through chain_plan's default chain
     semantics, with the hub's book read ONCE and walked per chain in
     memory (the shared pure walk is what makes the margin and a plan
-    panel agree bit-for-bit)."""
+    panel agree bit-for-bit). `buy_hub` is the split buy side (issue
+    #189): quote walks and the basis's bid/floor-ask reads price
+    there while the target's ask stays at `hub`; None keeps the
+    single-market behavior."""
     bp_type_ids = sorted(
         {header.blueprint_type_id for header in catalog.headers.values()}
     )
@@ -206,15 +210,32 @@ async def catalog_margins(
     )
     prices = await _adjusted_prices_all(db, demand_type_ids)
 
-    # The hub's whole book, read once: sell lists for the walks, the
-    # floor asks (the sell side), the top bids (the split and
-    # filed-order bases).
-    if hub.kind == "structure":
-        sells, asks, bids = await hub_order_book(
-            db, None, location_id=hub.location_id
-        )
+    # The books, read once: the BUY hub's sell lists for the walks and
+    # its bid/floor-ask sides (the split and filed-order bases), the
+    # SELL hub's asks for every target's sell side. Unsplit, one read
+    # serves both (the pre-split shape).
+    if buy_hub is None or buy_hub.id == hub.id:
+        if hub.kind == "structure":
+            sells, asks, bids = await hub_order_book(
+                db, None, location_id=hub.location_id
+            )
+        else:
+            sells, asks, bids = await hub_order_book(db, hub.region_id)
+        floor_asks = asks
     else:
-        sells, asks, bids = await hub_order_book(db, hub.region_id)
+        if buy_hub.kind == "structure":
+            sells, _sell_asks, bids = await hub_order_book(
+                db, None, location_id=buy_hub.location_id
+            )
+        else:
+            sells, _sell_asks, bids = await hub_order_book(db, buy_hub.region_id)
+        floor_asks = _sell_asks
+        if hub.kind == "structure":
+            _s, asks, _b = await hub_order_book(
+                db, None, location_id=hub.location_id
+            )
+        else:
+            _s, asks, _b = await hub_order_book(db, hub.region_id)
 
     # The shared on-cycle set — planner's SCC pass, imported from its
     # private home (match_catalog's precedent; without it every
@@ -298,7 +319,9 @@ async def catalog_margins(
         quotes = walk_buy_quotes(sells, demands)
         if basis is not None and basis.mode != "ask":
             if basis.mode in ("split", "bid"):
-                quotes = apply_cost_basis(quotes, basis, asks=asks, bids=bids)
+                quotes = apply_cost_basis(
+                    quotes, basis, asks=floor_asks, bids=bids
+                )
             else:
                 quotes = apply_cost_basis(quotes, basis)
         economics = chain_economics(

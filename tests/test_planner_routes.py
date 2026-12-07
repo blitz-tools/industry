@@ -1428,3 +1428,127 @@ async def test_plan_detail_carries_invention_inputs(client, invention_chain_db):
     assert f'href="/plans/{plan_id}?tab=market"' in detail.text
     # 224 datacores of each type at the seeded prices.
     assert "+ invention" in detail.text
+
+
+@respx.mock
+async def test_plan_page_split_market_selections(client, chain_db):  # noqa: F811
+    """Issue #189's split: with bmkt pointing at a second hub, the buy
+    side (the raw-gap walk) prices at the BUY hub's book while the
+    sell side (the target's ask) stays at the sell hub — and an
+    unknown bmkt falls back to the sell choice (pre-split behavior)."""
+    await _login(client)
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    chain_db.add_all(
+        [
+            # The Forge book: Tritanium at 2.5/2.7 and the Typhoon ask.
+            MarketOrder(
+                order_id=601, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=602, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.7,
+                volume_remain=500_000_000, volume_total=500_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=603, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # Delve's book: Tritanium alone, dearer, with NO Typhoon
+            # ask — the sell side must not read it.
+            MarketOrder(
+                order_id=604, region_id=10000016, type_id=34, system_id=30000030,
+                location_id=60012595, is_buy_order=False, price=4.0,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    split = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "bmkt": hub.id}
+    )
+    assert split.status_code == 200
+    # The sell tile still reads the Forge's ask (Delve has none).
+    assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
+    # The raw walk prices Tritanium at Delve's flat 4.0 — the unit
+    # price is the split's sharp signal (the total rides the walked
+    # need).
+    market = split.text.split("market is the floor", 1)[1]
+    assert "Tritanium" in market
+    assert "(4.00 Ƶ each)" in market
+
+    # An unknown bmkt falls back to the sell choice: the Forge walk
+    # (the ≈2.67 volume-weighted Tritanium), never Delve's 4.0.
+    fallback = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "bmkt": 999999}
+    )
+    assert fallback.status_code == 200
+    assert "(240,000,000.00 Ƶ per Typhoon)" in fallback.text
+    fallback_market = fallback.text.split("market is the floor", 1)[1]
+    assert "(2.67 Ƶ each)" in fallback_market
+    assert "(4.00 Ƶ each)" not in fallback_market
+
+
+@respx.mock
+async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
+    """The rendered plan honors the split pins: raw gaps price at the
+    pinned BUY hub while the sell tile and profit readout stay at the
+    pinned sell hub (issue #189)."""
+    await _login(client)
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=621, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=622, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=623, region_id=10000016, type_id=34, system_id=30000030,
+                location_id=60012595, is_buy_order=False, price=4.0,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "bmkt": hub.id, "name": "Split Pins Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1])
+
+    detail = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert detail.status_code == 200
+    # The sell side stays at the pinned sell hub.
+    assert "the pinned market (<b>The Forge — Jita</b>)" in detail.text
+    assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
+    # The buy side prices at the pinned buy hub: Tritanium's unit is
+    # Delve's 4.0, not the Forge walk's 2.5.
+    gaps = detail.text.split("Raw gaps — the market is the floor", 1)[1]
+    assert "(4.00 Ƶ each)" in gaps
+    assert "(2.50 Ƶ each)" not in gaps

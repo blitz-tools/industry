@@ -167,7 +167,7 @@ async def _economics_reading(
     computed = await _plan_economics(db, plan, list(nodes), list(materials))
     if computed is None:
         return None
-    _chain, economics, _hub = computed
+    _chain, economics, _hub, _buy_hub = computed
     if (
         economics.sell_value is None
         and economics.target_ask is None
