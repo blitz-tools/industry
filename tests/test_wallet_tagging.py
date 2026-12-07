@@ -416,3 +416,32 @@ async def test_tagging_needs_the_division_opt_in(client, chain_db):  # noqa: F81
 
     detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
     assert "Tag an entry against this plan" not in detail.text
+
+
+def test_wallet_back_grammar():
+    """_wallet_back rebuilds its target from validated parts — only the
+    grammar the wallet surfaces generate survives, and the
+    request-derived string itself never flows into the redirect
+    (CodeQL py/url-redirection, alerts 7–9; the trusted_target rule
+    extended to dynamic targets)."""
+    from app.routes.corp import _wallet_back
+
+    assert _wallet_back(None) == "/corp/wallets"
+    assert _wallet_back("/corp/wallets") == "/corp/wallets"
+    assert (
+        _wallet_back("/corp/wallets?division=5&dir=expense#journal")
+        == "/corp/wallets?division=5&dir=expense#journal"
+    )
+    assert _wallet_back("/corp/wallets?assoc=job") == "/corp/wallets?assoc=job"
+    assert (
+        _wallet_back("/plans/14?tab=market#realized-ledger")
+        == "/plans/14?tab=market#realized-ledger"
+    )
+    # Outside the grammar: unknown keys, values, and anchors are
+    # dropped; untrusted targets fall back whole.
+    assert _wallet_back("/corp/wallets?evil=https://x.example") == "/corp/wallets"
+    assert _wallet_back("/corp/wallets?dir=evil") == "/corp/wallets"
+    assert _wallet_back("/corp/wallets#evil") == "/corp/wallets"
+    assert _wallet_back("https://evil.example") == "/corp/wallets"
+    assert _wallet_back("//evil.example") == "/corp/wallets"
+    assert _wallet_back("/plans/not-a-number") == "/corp/wallets"
