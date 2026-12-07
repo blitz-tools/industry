@@ -71,20 +71,28 @@ paid contracts), or **pick a better target**.
 | M6 — build plans | ✅ **Complete** (PRs #90–#105, 2026-11-24/25) — all nine slices: schema, material sources, export + Plans list/detail, job correlation, refresh tick + active surface, Purchase⇄Build markings + multibuy, LP acquisition node + roster eligibility; plus the owner-directed Plans-list bulk management, ISK-tile/phase polish, and (riding behind, #106) the roster per-corporation panel refactor |
 | M8 — invention & T2/T3 chains | ✅ **Complete — 2026-12-01, three PRs** (#124 the pins + EV math + mirror reads; #125 the resolver overlays; #126 the calculated-plan surfaces + the review round) — the pickup decisions pinned (base ME/TE 2/4, sibling by-products mutually exclusive, decryptor fixed per plan); both validation anchors hold (a live T2 ship plan — the Sabre, rendered and exported on the dev deployment — and the T3 relic chain in the golden tests). The mid-flight retry loop (batch re-arm counted from synced jobs) **landed 2026-12-05 as M9's lifecycle slice 2 (PR #154)**. Remaining open data-table entries: the T3 grade-set ME/TE and skills-modify-probability |
 | M10 — market analysis | ✅ **Complete — 2026-12-02/05, PRs #128–#129 + M9's tail** (#128 the order-book/history reads and the pure verdict engine; #129 the Market panel on both plan surfaces — the calculated page and the rendered plan, the latter via the market + invention export pins, with the Apply-buy-verdicts / Reset-to-Build bulk actions). The active-plan lifecycle variant deferred as M9-adjacent **landed 2026-12-04/05 with M9's tail** (PR #150: input cost tracking only cleared purchases, sell re-checks at wave boundaries, the settled-verdicts ledger; plus the 2026-12-04 profit-semantics correction — the estimate counts the TOTAL bill). The material-cost-override open item (buy orders, the Jita split, corp purchase rates) resolved 2026-12-02 as M12's slice 0: the Market panel's cost-basis control, landed with M12. Explicit per-type rates stay a deferred polish |
-| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger). M13 **complete — 2026-12-06, PRs #163–#169** (the skill-queue sync family + the /training skill planner — queue-aware per-character plans, the efficiency ranking with the validation of record at both anchors, the Flat/Distributed model, the prerequisite train order with baseline training times, three review rounds; the completion record and deferred-items ledger live in the M13 section). M11 free-floating; **the next fork is the owner's: M14 (capsuleer bidding — still blocked on the multi-user platform track) vs M11 (the chain DAG) vs M16 (wallet journal)**; M16 late |
+| M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger). M13 **complete — 2026-12-06, PRs #163–#169** (the skill-queue sync family + the /training skill planner — queue-aware per-character plans, the efficiency ranking with the validation of record at both anchors, the Flat/Distributed model, the prerequisite train order with baseline training times, three review rounds; the completion record and deferred-items ledger live in the M13 section). M16 **complete — 2026-12-07, PRs #172–#182** (the wallet journal & realized cost accounting — corp wallet sync + browser, the derived job association with the opt-in per-division reconciliation and baseline dismissal, the flow chart, the curated tags + the realized ledger on the plan detail, the corp-LP curated balance + distribution, the notifications' webhook outbound; the completion record and deferred-validation note live in the M16 section). M11 free-floating; **the next fork is the owner's: M14 (capsuleer bidding — still blocked on the multi-user platform track) vs M11 (the chain DAG)** |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 
-**Pick up at**: **M13 is complete — 2026-12-06, PRs #163–#169** (the
+**Pick up at**: **M16 is complete — 2026-12-07, PRs #172–#182** (the
+wallet journal & realized cost accounting — the corp wallet sync and
+browser, the derived job association and its opt-in reconciliation
+config, the flow chart, the curated tags and the realized ledger,
+the corp-LP curated balance + distribution, and the notifications'
+webhook outbound; the completion record, the owner decisions of
+record, and the deferred-validation note live in the M16 section).
+**The fork narrows to the owner's: M14 (capsuleer bidding &
+contracts — still blocked on the multi-user platform track) vs M11
+(the chain DAG, free-floating)** — the platform track (local
+accounts, admin menu) is the only unblock for M14; M11 needs
+nothing. M13 is
+complete — 2026-12-06, PRs #163–#169 (the
 skill-queue sync family, the /training skill planner with
 queue-aware per-character plans, the efficiency ranking, the
 Flat/Distributed model, the prerequisite train order with baseline
 training times, and three review rounds; the completion record and
 deferred-items ledger live in the M13 section; the fork decisions
-and both anchors' validation of record are recorded there too).
-**The next fork call is the owner's: M14 (capsuleer bidding &
-contracts — still blocked on the multi-user platform track) vs M11
-(the chain DAG, free-floating) vs M16 (wallet journal & realized
-cost accounting, late)**. M12 is
+and both anchors' validation of record are recorded there too). M12 is
 complete (2026-12-03, six slices, PRs #131–#138). M10's core is
 complete (2026-12-02, PRs #128–#129 —
 build-vs-buy verdicts and target profitability on both plan surfaces,
@@ -221,7 +229,7 @@ flowchart TD
     M10 --> M14
     M5 --> M11
     M6 --> M11
-    M16["M16 Wallet accounting<br/>corp journal sync, job-tagged costs,<br/>realized P&L"]
+    M16["✅ M16 Wallet accounting<br/>corp journal sync, job-tagged costs,<br/>realized P&L, corp LP, webhooks"]
     M6 -->|"plan + job records"| M16
     M15 -->|"contract records"| M16
 ```
@@ -248,12 +256,16 @@ Notes on the graph:
   M14 remains, blocked on the multi-user platform track. M10 is a
   dependency of M14 only (bidding needs prices); M13 carried no M10
   dependency (skill analysis is price-free — borne out by the
-  landed milestone).
+  landed milestone). **M16 picked 2026-12-06 and complete
+  2026-12-07** (PRs #172–#182) — the fork now narrows to M14
+  (platform-blocked) vs M11 (free-floating).
 - **M16** (added 2026-11-22): a late milestone near the end of the
   program, after the fork — wallet journal sync plus the
   job-association layer turning entries into realized costs and
   returns per plan. Depends on M6 (the plans and job records
   entries associate against) and M15 (contract records).
+  **Complete — 2026-12-07** (see the M16 section's completion
+  record).
 - **M7** is absent — folded into M5 (2026-11-16).
 
 ---
@@ -4403,6 +4415,91 @@ and held.
 plan's job; the industry fees join automatically; the plan's
 realized ledger shows actual vs estimated install cost plus the
 tagged expense; a recorded sale shows the realized return.
+
+### Completion record (2026-12-07)
+
+**Complete — picked up 2026-12-06 at the post-M13 fork (the owner's
+call over M14-platform-blocked and M11-free-floating), landed
+2026-12-07 as PRs #172–#182.**
+
+The slices:
+
+- **1a/1b (#172/#173)** — the corp wallet sync (balances snapshot;
+  the append-only, incremental-by-entry-id journal with the adaptive
+  backfill window and page-cap resume; batched party-name resolution)
+  and the `/corp/wallets` browser (division cards with the
+  divisions-scope names and numbered/Master fallbacks, the filtered
+  journal table with counterparty/reason/Job columns).
+- **2a/2b (#174/#175)** — the DERIVED job association: fee entries
+  (context_id = Job ID) join industry_jobs and the CURRENT
+  build_plan_jobs claims live — never stored, so fees follow claim
+  rewrites automatically (the claim-rewrite invariance is tested
+  through the real refresh path). Association is **opt-in per
+  division** (owner direction) with the per-division baseline cutoff
+  dismissing history; the browser carries the reconciliation config,
+  and the Market panel's install tile counts actual against
+  estimate, flipping when every claimed job's fees are recorded.
+- **2c (#176, owner-directed)** — the flow chart: mirrored
+  revenue/expense columns around zero with the net line, a 90-day
+  default window (review-adjusted), a validated dark-mode palette,
+  crosshair + keyboard-focusable hit lanes with per-period tooltips.
+- **3a/3b (#177/#178)** — the curated tags: one reversible review row
+  per entry (tag to a plan / dismiss; un-tag and un-dismiss are the
+  same delete), the **realized ledger** on the plan detail's Market
+  panel composing the automatic and curated halves (net realized =
+  revenue − install actual − tagged expenses), and the tag dialog
+  (the departure-guard overlay — review rounds: result-anchored
+  redirects, the compact one-row form with standard controls, the
+  overlay itself, distinct buttons).
+- **4 (#179)** — the corp-LP curated balance + distribution (folded
+  from M6's triage; esi-issues#1350 retirement seam documented):
+  `/corp/lp` with the issuer picker and distribution trail, the LP
+  acquisition panels joining the "Corporation (curated)" line.
+- **5a/5b (#181/#182)** — the notifications' webhook outbound (folded
+  from TODO at M9's close): generic webhooks (Discord/Slack ingest
+  the same shape), HMAC-signed bodies, idempotent delivery rows with
+  next-tick retry, the post-commit sweep at the plans-refresh tick,
+  and the `/admin/webhooks` config surface with the delivery log.
+  (#180 was the stacked-PR casualty of the base-branch-deletion
+  trap — recreated as #181, same head.)
+
+**Owner decisions of record**: the 1-year backfill depth with the
+per-entry dismissal and per-division selection mechanisms; tagging on
+both surfaces; the generic-webhook channel; character wallet
+journals deferred (the out-of-corp distribution-step expenses stay
+out of M16); association opt-in per division, never required.
+
+**Live findings of record** (the first sync against the corp): the
+manufacturing fee's ref_type is `manufacturing` (fee pairs:
+manufacturing + industry_job_tax sharing the Job ID in context_id);
+context_id is not always a job id (the join is the gate); ESI's
+journal window is itself bounded (~3 weeks served — the append-only
+table is essential, ESI prunes what we keep); the journal scope's
+spelling is `esi-wallet.read_corporation_wallets.v1` (the singular
+service token — this section's original text carried the plural
+typo); current fees flow through division 1 (Master) as well as the
+Industry division 5.
+
+**Validation of record — deferred by the owner (2026-12-06)**: no
+live project has run through the ledger yet; the owner will run a
+real plan and reconcile its expenses and returns once one is
+in flight, executing the validation paragraph above against the live
+ledger. The fee-pair join, the tagging round trips, and the ledger
+composition are covered by the test suite (the golden-chain exports
+with real claims and fee pairs) in the meantime.
+
+**Riding fix of record**: the transient `/corp/wallets` 500s
+debugged to SQLite's snapshot-upgrade lock (a request-path telemetry
+write against the tick's write window) leaving a wedged pooled
+connection — `commit_retrying_locked` (rollback-and-retry for the
+locked flavor) now covers the request-path ESI writers; WAL +
+busy_timeout were already on from 2026-12-04.
+
+**Deferred items**: character wallet journals (the distribution-step
+expenses — revisit with the platform track); node-level tag
+attribution (the API accepts node_id, no UI picker in v1); the
+chart's other candidate graphs (balance over time per division);
+the owner's further webhook testing (noted 2026-12-07 — later).
 
 ---
 
