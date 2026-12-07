@@ -39,11 +39,15 @@ Start at **Industry → Planner**.
    rig), job durations (TE rig + hull), install cost (system cost
    index × facility tax).
 
-5. **Sell-side market** — where the product would sell. The Markets
-   page's enabled set supplies the options (The Forge is the default
-   while enabled); the choice rides the plan's links and saved state.
-   The estimated sell price and profit readout that consume it land
-   with the market panel.
+5. **Markets — sell side and buy side** — where the product would
+   sell, and (separately) where materials would be sourced. The
+   Markets page's enabled set supplies both lists (The Forge is the
+   sell-side default while enabled); the choices ride the plan's
+   links and saved state. The buy side defaults to the sell-side
+   market — split them to price materials at the hub you would
+   actually buy from (minerals in Jita, build and sell elsewhere).
+   The estimated sell price, profit readout, and build-vs-buy
+   verdicts that consume them land with the market panel.
 
 6. **Material sources** — where the stock meters count from. The
    default is every corp office hangar and container in them;

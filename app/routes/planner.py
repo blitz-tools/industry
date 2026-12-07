@@ -1317,6 +1317,7 @@ async def planner_plan_page(
                 {"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs
             ],
             "market_chosen_label": (hub_label(market_chosen) if market_chosen else None),
+            "market_chosen_id": (market_chosen.id if market_chosen else None),
             "buy_market_label": (
                 hub_label(buy_market_chosen) if buy_market_chosen else None
             ),

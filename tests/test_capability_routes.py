@@ -1088,8 +1088,15 @@ async def test_snapshot_rekeys_per_buy_market(client, planner_db):  # noqa: F811
 
     first = await client.get("/capability")
     assert first.status_code == 200
+    # The buy-side select rides the view form, defaulting to
+    # "Same as sell-side".
+    assert 'name="bmkt"' in first.text
+    assert "Same as sell-side" in first.text
     split = await client.get("/capability", params={"bmkt": hub.id})
     assert split.status_code == 200
+    # The override stays selected and rides the view links.
+    assert f'<option value="{hub.id}" selected>Delve</option>' in split.text
+    assert f"bmkt={hub.id}" in split.text
 
     snapshots = (
         (

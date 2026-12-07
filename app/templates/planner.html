@@ -281,22 +281,35 @@
 
     <hr class="divider">
 
-    <!-- Sell-side market -->
-    <h2 style="font-size: 0.95rem;">Sell-side market</h2>
-    <p class="card-sub">Where the product would sell — sets the estimated sell price and the profit readout on the build plan's Market panel; buy-side build-vs-buy verdicts read the same market's prices. The list is the market manager's enabled set, the same way the facilities above read the Structures registry.</p>
+    <!-- Markets: buy side (input, left) and sell side (output, right) -->
+    <h2 style="font-size: 0.95rem;">Markets</h2>
+    <p class="card-sub">Where materials are sourced (buy, left) and where the product would sell (sell, right) — the sell side sets the estimated sell price and profit readout, the buy side prices the build-vs-buy verdicts, raw-material floors, and invention inputs. One market serves both sides until they are split (buy minerals in Jita, build and sell elsewhere). The list is the market manager's enabled set, the same way the facilities above read the Structures registry; both choices ride the plan's links and are pinned at export.</p>
 
     {% if market_hubs %}
-    <div class="drop-select facility-drop" data-activity="mkt"
-         data-default-id="{{ market_default_id }}">
-      <button type="button" class="chip-button drop-chip">{{ market_chosen.label if market_chosen else '—' }} ▾</button>
-      <div class="drop-panel" hidden>
-        {% for hub in market_hubs %}
-        <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
-        {% endfor %}
+    {% set markets_linked = not (buy_market_chosen and market_chosen and buy_market_chosen.id != market_chosen.id) %}
+    <div class="market-row">
+      <div class="drop-select facility-drop" data-activity="bmkt"
+           data-default-id="{{ market_chosen.id if market_chosen else '' }}">
+        <button type="button" class="chip-button drop-chip">Buy at: {{ 'Same as sell-side' if markets_linked else buy_market_chosen.label }} ▾</button>
+        <div class="drop-panel" hidden>
+          <button type="button" class="drop-option" data-id="{{ market_chosen.id if market_chosen else '' }}">Same as sell-side</button>
+          {% for hub in market_hubs %}
+          <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="drop-select facility-drop" data-activity="mkt"
+           data-default-id="{{ market_default_id }}">
+        <button type="button" class="chip-button drop-chip">Sell at: {{ market_chosen.label if market_chosen else '—' }} ▾</button>
+        <div class="drop-panel" hidden>
+          {% for hub in market_hubs %}
+          <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
+          {% endfor %}
+        </div>
       </div>
     </div>
     {% else %}
-    <p class="meta-line" style="margin: 0;">No markets enabled — enable one on the Markets page. Without a market the plan calculates without sell-side context.</p>
+    <p class="meta-line" style="margin: 0;">No markets enabled — enable one on the Markets page. Without a market the plan calculates without market context.</p>
     {% endif %}
 
     <hr class="divider">
