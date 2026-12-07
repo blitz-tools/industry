@@ -51,6 +51,7 @@ nav:
       - Workflow: development/workflow.md
       - Architecture: development/architecture.md
       - UI conventions: development/ui-conventions.md
+      - Upgrades and the schema gate: development/upgrades.md
   - User guide:
       - Characters and the roster: user-guide/characters.md
       - Assets: user-guide/assets.md

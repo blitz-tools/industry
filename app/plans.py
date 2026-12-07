@@ -93,6 +93,7 @@ from .planner import (
     fresh_node_state,
 )
 from .scheduler import WINDOW_HOURS
+from .schema_gate import schema_pending
 from .wallet import plan_install_actuals
 from .webhooks import deliver_pending_webhooks
 
@@ -2185,8 +2186,9 @@ async def refresh_plans_tick(
     ride the same transaction, so a notification, a re-arm, and the
     delivery they name commit together. Skips entirely in
     read-only maintenance mode (the marker file) — the materializing
-    writes are exactly what a held database must not see."""
-    if maintenance_mode():
+    writes are exactly what a held database must not see — and while
+    the schema gate is pending (issue #192)."""
+    if maintenance_mode() or await schema_pending(session_factory):
         return
     try:
         async with session_factory() as db:

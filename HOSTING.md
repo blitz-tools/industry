@@ -328,11 +328,11 @@ partially overlap; within a phase, dependencies run downward.
 
 | Slice | Size | Status |
 |---|---|---|
-| 0.1 `/healthz` endpoint | S | parked |
-| 0.2 Startup schema gate (#192) — `app/schema_gate.py` + tests | M | parked |
+| 0.1 `/healthz` endpoint | S | ✅ complete (2026-12-07 — version, schema-gate revisions, maintenance flag, DB ping; 503 when the gate is pending) |
+| 0.2 Startup schema gate (#192) — `app/schema_gate.py` + tests | M | ✅ complete (2026-12-07 — dev 503 banner naming the fix, tick skips, production startup exit; TTL re-check heals without a restart; `docs/development/upgrades.md` carries the runbook) |
 | 0.3 Release pipeline: tags → GHCR → Releases; `compose.prod.yml` skeleton | M | parked |
-| 0.4 Release runbook doc | S | parked |
-| 0.5 Version discipline (semver, shown in admin) | S | parked |
+| 0.4 Release runbook doc | S | ✅ complete (2026-12-07 — `docs/development/upgrades.md`) |
+| 0.5 Version discipline (semver, shown in admin) | S | ✅ complete (2026-12-07 — the package version surfaces in /healthz and the sidebar footer; per-release bumps ride the release-pipeline slice 0.3) |
 
 ### Phase 1 — Accounts & auth · ~2–3 weeks
 

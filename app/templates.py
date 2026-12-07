@@ -1,7 +1,9 @@
 """Jinja2 template rendering."""
 
 import hashlib
+import tomllib
 from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
@@ -11,6 +13,27 @@ from .db import utc_now
 
 _package_dir = Path(__file__).parent
 templates = Jinja2Templates(directory=str(_package_dir / "templates"))
+
+
+def app_version() -> str:
+    """The package's version (pyproject's [project] version) — the
+    sidebar footer and /healthz surface it. The distribution metadata
+    first (an installed deployment); the source tree's pyproject.toml
+    is the fallback (the dev container runs from the working tree
+    without an install)."""
+    try:
+        return version("industry")
+    except PackageNotFoundError:
+        try:
+            data = tomllib.loads(
+                (_package_dir.parent / "pyproject.toml").read_text(encoding="utf-8")
+            )
+            return str(data["project"]["version"])
+        except (OSError, KeyError):
+            return "unknown"
+
+
+templates.env.globals["app_version"] = app_version
 
 
 def portrait_url(character_id: int, size: int = 64) -> str:

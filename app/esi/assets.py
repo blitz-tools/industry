@@ -46,6 +46,7 @@ from ..models import (
     WalletJournal,
     WalletJournalSync,
 )
+from ..schema_gate import schema_pending
 from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
 from .roles import check_corp_access
 from .telemetry import elapsed_ms, monotonic_start, record_sync_run
@@ -1686,8 +1687,10 @@ async def sync_tick(
     loop must survive ESI outages. Skips entirely in read-only
     maintenance mode (the marker file) — the database is being held
     for administrative work; pages keep rendering from the synced
-    tables."""
-    if maintenance_mode():
+    tables — and while the schema gate is pending (issue #192: the
+    database lags the code, so every write risks the no-such-column
+    cascade)."""
+    if maintenance_mode() or await schema_pending(session_factory):
         return
     try:
         async with session_factory() as db:

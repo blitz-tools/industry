@@ -129,6 +129,12 @@ a:hover {
   color: var(--text);
 }
 
+/* The deployed version, beside Log out (HOSTING Phase 0.5). */
+.sidebar-footer .version {
+  float: right;
+  font-size: 0.75rem;
+}
+
 /* --- Nav group (Corporation) -------------------------------------------- */
 
 .nav-group {

@@ -102,6 +102,7 @@ from ..models import (
     MarketOrder,
     MarketPrice,
 )
+from ..schema_gate import schema_pending
 from .assets import SyncOutcome, _parse_esi_datetime
 from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
 from .telemetry import (
@@ -892,8 +893,8 @@ async def world_sync_tick(
     button — ETags make an early revalidation cheap). Skips entirely in
     read-only maintenance mode (the marker file) — the database is
     being held for administrative work; pages keep rendering from the
-    synced tables."""
-    if maintenance_mode():
+    synced tables — and while the schema gate is pending (issue #192)."""
+    if maintenance_mode() or await schema_pending(session_factory):
         return
     try:
         async with session_factory() as db:

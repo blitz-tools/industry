@@ -2,13 +2,15 @@
 
 import asyncio
 import contextlib
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import Settings, get_settings, maintenance_mode
@@ -30,10 +32,13 @@ from .routes import (
     training,
     web,
 )
+from .schema_gate import GATE
 from .sde import sde_check_loop
-from .templates import dev_site_version, templates
+from .templates import app_version, dev_site_version, templates
 
 _package_dir = Path(__file__).parent
+
+logger = logging.getLogger(__name__)
 
 # While this marker exists, the dev version endpoint tells browsers to hold
 # their reloads — mid-development reloads are disruptive to anyone watching.
@@ -47,6 +52,16 @@ async def lifespan(app: FastAPI):
     app.state.http = httpx.AsyncClient(timeout=10.0)
     engine = make_engine(settings.database_url)
     app.state.session_factory = make_session_factory(engine)
+    # The schema gate (issue #192): never serve code ahead of — or
+    # rolled back against — the database schema. Dev renders the lag
+    # as a 503 banner naming the fix (the middleware below); production
+    # refuses to start so deploy tooling sees a failed step.
+    gate_state = await GATE.startup(app.state.session_factory)
+    if not gate_state.ok:
+        if settings.dev_auto_reload:
+            logger.warning("schema gate: %s", gate_state.message)
+        else:
+            raise RuntimeError(f"schema gate: {gate_state.message}")
     # Background asset sync (single-process, like the refresh locks in
     # esi/client.py): one tick shortly after startup, then per interval.
     sync_task = asyncio.create_task(
@@ -118,6 +133,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=503,
             )
         return await call_next(request)
+
+    # Registered last so it wraps OUTSIDE the maintenance gate — the
+    # schema 503 preempts everything (the lag window must read as one
+    # clear notice, never as maintenance/animation noise).
+    @app.middleware("http")
+    async def gate_schema_pending(request: Request, call_next):
+        """The schema gate's dev surface (issue #192): while the
+        database lags the code (or the code is rolled back against it),
+        every request answers a 503 naming the exact fix — an explicit
+        notice instead of the cascading tick errors the lag window used
+        to produce. Static assets and the dev reload poll keep serving
+        (browsers must see the recovered state), and /healthz reports
+        the gate as JSON. The state re-checks at most every few
+        seconds, so applying the migration heals the app with no
+        restart."""
+        # No session factory (a bare app built without its lifespan —
+        # the flag-gating tests): nothing to check.
+        session_factory = getattr(app.state, "session_factory", None)
+        if session_factory is None:
+            return await call_next(request)
+        state = await GATE.current(session_factory)
+        if (
+            not state.ok
+            and not request.url.path.startswith("/static")
+            and request.url.path not in ("/__dev/version", "/healthz")
+        ):
+            return templates.TemplateResponse(
+                request,
+                "error.html",
+                {"message": state.message},
+                status_code=503,
+            )
+        return await call_next(request)
+
+    @app.get("/healthz", include_in_schema=False)
+    async def healthz() -> JSONResponse:
+        """The liveness/readiness endpoint (HOSTING Phase 0.1): the app
+        version, the schema gate's revisions, the maintenance flag, and
+        a DB ping. 200 when healthy; 503 when the gate is pending or
+        the database is unreachable — the shape uptime monitoring and
+        the upgrade runbook's verify step want."""
+        state = await GATE.current(app.state.session_factory)
+        database = "up"
+        try:
+            async with app.state.session_factory() as session:
+                await session.execute(text("SELECT 1"))
+        except Exception:
+            database = "down"
+        healthy = state.ok and database == "up"
+        return JSONResponse(
+            {
+                "status": "ok" if healthy else "error",
+                "version": app_version(),
+                "schema": {
+                    "ok": state.ok,
+                    "database": state.db_revision,
+                    "code": state.code_revision,
+                    **({"message": state.message} if state.message else {}),
+                },
+                "maintenance": maintenance_mode(),
+                "database": database,
+            },
+            status_code=200 if healthy else 503,
+        )
 
     app.include_router(auth.router)
     app.include_router(web.router)
