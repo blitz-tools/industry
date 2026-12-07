@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}soliton — webhooks{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Webhooks</h1>
+</div>
+
+<p class="meta-line" style="margin: 0 0 1rem;">Outbound delivery of the plan notifications (wave deliveries landed, plan complete, invention re-arms and budget decisions). The body carries the event's payload slots as JSON, signed with <code>X-Signature</code> (hex HMAC-SHA256 of the raw body) when a secret is set — Discord and Slack webhook ingest both work. Delivery runs after each refresh tick; a failed delivery retries on the next tick, a delivered one never re-sends. Delivered is separate from the in-app read marker.</p>
+
+{% if invalid_url %}
+<div class="notify">
+  <p class="error">Endpoint not added — the URL must start with https:// (a webhook ships notification payloads; a plain-URL destination would send them in the clear).</p>
+</div>
+{% endif %}
+
+<form method="post" action="/admin/webhooks" class="lp-form">
+  <div class="form-actions">
+    <input class="form-input" type="url" name="url" placeholder="https://hook.example/notify" aria-label="Webhook URL" required>
+    <input class="form-input" type="text" name="secret" placeholder="Secret (optional — signs the body)" aria-label="HMAC secret">
+    <button type="submit">Add endpoint</button>
+  </div>
+  <fieldset class="webhook-kinds">
+    <legend class="sr-only">Event kinds</legend>
+    <span class="field-hint">Events:</span>
+    <label class="chip-label"><input type="checkbox" name="kind-wave_ready" value="1"> Wave deliveries</label>
+    <label class="chip-label"><input type="checkbox" name="kind-complete" value="1"> Plan complete</label>
+    <label class="chip-label"><input type="checkbox" name="kind-invention_rearm" value="1"> Invention re-arm</label>
+    <label class="chip-label"><input type="checkbox" name="kind-invention_decision" value="1"> Invention decision</label>
+    <span class="field-hint">(none checked = all events)</span>
+  </fieldset>
+</form>
+
+{% if not endpoints %}
+<p class="stat-note">No endpoints yet — add one above; the delivery sweep starts with the next refresh tick.</p>
+{% else %}
+<table class="asset-table corp-data-table">
+  <thead>
+    <tr>
+      <th>URL</th>
+      <th>Secret</th>
+      <th>Events</th>
+      <th>Enabled</th>
+      <th><span class="sr-only">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for endpoint in endpoints %}
+    <tr>
+      <td class="type-name">{{ endpoint.url }}</td>
+      <td>{{ 'set' if endpoint.secret else '—' }}</td>
+      <td>{{ endpoint.event_kinds or 'all' }}</td>
+      <td>
+        <form class="inline-form" method="post" action="/admin/webhooks/{{ endpoint.id }}/toggle">
+          <button type="submit" class="icon-button" title="{{ 'Disable' if endpoint.enabled else 'Enable' }} this endpoint" aria-label="{{ 'Disable' if endpoint.enabled else 'Enable' }} this endpoint">
+            {% if endpoint.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge missing">disabled</span>{% endif %}
+          </button>
+        </form>
+      </td>
+      <td>
+        <button type="button" class="icon-button danger webhook-delete-open" data-endpoint="{{ endpoint.id }}" data-url="{{ endpoint.url }}" title="Delete endpoint and its delivery log" aria-label="Delete endpoint and its delivery log">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11m-8.5 0V3a1 1 0 011-1h3a1 1 0 011 1v1.5m2 0v8.5a1 1 0 01-1 1h-6a1 1 0 01-1-1V4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h3 style="margin: 1.5rem 0 0.5rem;">Delivery log</h3>
+{% if not deliveries %}
+<p class="stat-note">Nothing delivered yet.</p>
+{% else %}
+<table class="asset-table corp-data-table">
+  <thead>
+    <tr>
+      <th>When</th>
+      <th>Endpoint</th>
+      <th>Event</th>
+      <th class="num">Plan</th>
+      <th>Status</th>
+      <th class="num">Attempts</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for delivery, url in deliveries %}
+    <tr>
+      <td>{{ (delivery.delivered_at or delivery.updated_at).strftime('%Y-%m-%d %H:%M') }}</td>
+      <td class="type-name" title="{{ url }}">{{ url[:40] }}{% if url|length > 40 %}…{% endif %}</td>
+      <td>{{ delivery.kind }}</td>
+      <td class="num">#{{ delivery.plan_id }}</td>
+      <td>
+        {% if delivery.status == 'ok' %}<span class="badge owned">ok{% if delivery.response_status %} {{ delivery.response_status }}{% endif %}</span>
+        {% else %}<span class="badge missing" title="{{ delivery.error or 'delivery failed' }}">error{% if delivery.response_status %} {{ delivery.response_status }}{% endif %}</span>{% endif %}
+      </td>
+      <td class="num">{{ delivery.attempts }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<!-- Delete confirmation (the structures delete-dialog pattern): the
+     clicked row's endpoint id fills the form; a native POST follows. -->
+<dialog id="webhook-delete-dialog" aria-labelledby="webhook-delete-title">
+  <h3 id="webhook-delete-title">Delete webhook endpoint</h3>
+  <p>Delete <b id="webhook-delete-url"></b> and its delivery log?</p>
+  <p class="field-hint">Terminal — the sweep stops targeting it and the log goes with it. Re-adding the URL starts a fresh log.</p>
+  <div class="form-actions">
+    <button type="button" id="webhook-delete-cancel">Cancel</button>
+    <form id="webhook-delete-form" method="post" action="">
+      <button type="submit" class="danger" id="webhook-delete-confirm">Delete</button>
+    </form>
+  </div>
+</dialog>
+{% endblock %}
+
+{% block page_scripts %}
+<script src="/static/admin-webhooks.js?v={{ static_version }}"></script>
+{% endblock %}
