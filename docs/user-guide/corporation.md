@@ -101,3 +101,22 @@ fees never offer a tag — they associate automatically, and tagging one
 would double-count. The realized ledger composes both halves per plan:
 actual vs estimated install cost, tagged expenses and returns, and the
 net that has landed.
+
+## Loyalty
+
+The corporation's curated loyalty-point balances and the distribution
+workflow. Corporation-held LP has no ESI route (upstream tracker
+[esi-issues#1350](https://github.com/esi/esi-issues/issues/1350)), so
+the balance is an entry you verify in-game and set here — the issuer
+picker lists every corporation the roster has earned loyalty at.
+Withdrawing corp LP to a character is gameplay; the **Distribute**
+form records it and decrements the balance in the same step (a
+distribution beyond the balance is refused — the balance never goes
+negative). The distribution history table carries the trail.
+
+Plan surfaces read the curated balance where one exists: the LP
+acquisition panel joins it into the pooled participants' balance as a
+"Corporation (curated)" line, the same shortfall math as character
+points. If the upstream issue resolves, the balance becomes a direct
+sync and the entry form retires; the distribution trail stays either
+way.

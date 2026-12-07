@@ -71,6 +71,7 @@ from .models import (
     CharacterLoyalty,
     Contract,
     ContractItem,
+    CorpLoyalty,
     DataSync,
     IndustryJob,
     LpOffer,
@@ -1461,7 +1462,11 @@ async def lp_acquisition(
     best variant as the path, and the shortfall against it; lead time
     is "—" in v1 (the earn rate is gameplay, not synced data). A store
     nobody has earned at still renders, at zero — the shortfall from
-    nothing is the acquisition front's story. Wrong-currency rows
+    nothing is the acquisition front's story. The CURATED corporation
+    balance (M16) joins the pool where one exists — a
+    "Corporation (curated)" breakdown entry, the same shortfall math
+    (corp LP has no ESI route, esi-issues#1350; the /corp/lp surface
+    owns the entry and the distribution workflow). Wrong-currency rows
     (corporations the participants hold loyalty at without an offer)
     stay HIDDEN in v1 — an owner review call (2026-11-25): LP does not
     convert between corporations, and a no-offer row with a zero
@@ -1497,6 +1502,22 @@ async def lp_acquisition(
             breakdown.setdefault(row.corporation_id, []).append(
                 (names.get(row.character_id, str(row.character_id)), row.points)
             )
+    # The curated corporation balances join the same pool (M16).
+    for row in (
+        await db.execute(
+            select(CorpLoyalty).where(
+                CorpLoyalty.corporation_id.in_(
+                    {offer.corporation_id for offer in offers}
+                )
+            )
+        )
+    ).scalars():
+        balances[row.corporation_id] = (
+            balances.get(row.corporation_id, 0) + row.balance
+        )
+        breakdown.setdefault(row.corporation_id, []).append(
+            ("Corporation (curated)", row.balance)
+        )
     offer_corps = {offer.corporation_id for offer in offers}
     corp_names: dict[int, str] = {}
     if offer_corps:
