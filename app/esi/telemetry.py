@@ -37,7 +37,7 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db import utc_now
+from ..db import commit_retrying_locked, utc_now
 from ..models import RateLimitObservation, SyncRun
 from .limiter import header_float, header_int
 
@@ -92,7 +92,8 @@ async def record_rate_limit(
         and error_reset is None
     ):
         return
-    try:
+
+    async def write() -> None:
         db.add(
             RateLimitObservation(
                 observed_at=utc_now(),
@@ -107,9 +108,11 @@ async def record_rate_limit(
                 owner_id=owner_id,
             )
         )
-        await db.commit()
-    except Exception:
-        logger.warning("rate-limit telemetry recording failed", exc_info=True)
+
+    # Locked retries first (the snapshot-upgrade flavor — see
+    # commit_retrying_locked); anything else falls to the log.
+    if not await commit_retrying_locked(db, write):
+        logger.warning("rate-limit telemetry recording failed")
         with contextlib.suppress(Exception):
             await db.rollback()
 
@@ -131,7 +134,8 @@ async def record_sync_run(
     started_at = utc_now()
     if duration_ms is not None:
         started_at -= timedelta(milliseconds=duration_ms)
-    try:
+
+    async def write() -> None:
         db.add(
             SyncRun(
                 kind=kind,
@@ -144,9 +148,11 @@ async def record_sync_run(
                 started_at=started_at,
             )
         )
-        await db.commit()
-    except Exception:
-        logger.warning("sync-run telemetry recording failed", exc_info=True)
+
+    # Locked retries first (the snapshot-upgrade flavor — see
+    # commit_retrying_locked); anything else falls to the log.
+    if not await commit_retrying_locked(db, write):
+        logger.warning("sync-run telemetry recording failed")
         with contextlib.suppress(Exception):
             await db.rollback()
 
