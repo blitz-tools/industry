@@ -4539,7 +4539,12 @@ the owner's further webhook testing (noted 2026-12-07 — later).
   slice (sync status, rate limits, staleness) is pulled forward out
   of here into M15's world-state band (2026-11-19) — the rest of the
   track stays put, now tracked as GitHub issues (see TODO.md's
-  index).
+  index). **The hosted multi-account end-state of this track is now
+  assessed and planned (2026-12-06) in `HOSTING.md`** — a phased,
+  slice-tracked roadmap (feasibility verdict, PostgreSQL and RBAC
+  evaluations, six phases, ~3.5–5 months) migrating toward a hosted
+  service while the app remains local/personal until a deliberate
+  cutover; issues #192/#194/#195 and M14's unblock fold into it.
 - **CI Node 20 deprecation bump** (cleared 2026-11-17, PR #24) and the
   smaller items — live as GitHub issues (migrated from `TODO.md`
   2026-12-07; see its index).
