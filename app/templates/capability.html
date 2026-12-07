@@ -5,35 +5,55 @@
   <h1>Capability</h1>
   <div class="actions">
     <form method="get" action="/capability" class="pool-form" data-pool-form data-swap>
-      <label class="pool-label" for="pool-select">Pool</label>
-      <select class="form-select" id="pool-select" name="pool"
-              aria-label="Participant pool">
-        <option value="corp"{{ ' selected' if pool_mode == 'corp' }}>{{ corp_name or 'Corporation' }} (corp)</option>
-        <option value="roster"{{ ' selected' if pool_mode == 'roster' }}>Full roster</option>
-        <option value="custom"{{ ' selected' if pool_mode == 'custom' }}>Pick characters…</option>
-      </select>
+      <span class="pool-field">
+        <label class="pool-label" for="pool-select">Pool</label>
+        <select class="form-select" id="pool-select" name="pool"
+                aria-label="Participant pool">
+          <option value="corp"{{ ' selected' if pool_mode == 'corp' }}>{{ corp_name or 'Corporation' }} (corp)</option>
+          <option value="roster"{{ ' selected' if pool_mode == 'roster' }}>Full roster</option>
+          <option value="custom"{{ ' selected' if pool_mode == 'custom' }}>Pick characters…</option>
+        </select>
+      </span>
       {% if market_options %}
-      <label class="pool-label" for="market-select">Market</label>
-      <select class="form-select" id="market-select" name="mkt"
-              aria-label="Margin pricing market">
-        {% for option in market_options %}
-        <option value="{{ option.id }}"{{ ' selected' if option.id == market_chosen_id }}>{{ option.label }}</option>
-        {% endfor %}
-      </select>
+      <span class="market-pair">
+        <span class="pool-field">
+          <label class="pool-label" for="buy-market-select">Buy at</label>
+          <select class="form-select" id="buy-market-select" name="bmkt"
+                  aria-label="Buy-side pricing market">
+            <option value=""{{ ' selected' if not buy_market_chosen_id }}>Same as sell-side</option>
+            {% for option in market_options %}
+            <option value="{{ option.id }}"{{ ' selected' if option.id == buy_market_chosen_id }}>{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </span>
+        <span class="pool-field">
+          <label class="pool-label" for="market-select">Sell at</label>
+          <select class="form-select" id="market-select" name="mkt"
+                  aria-label="Margin pricing market">
+            {% for option in market_options %}
+            <option value="{{ option.id }}"{{ ' selected' if option.id == market_chosen_id }}>{{ option.label }}</option>
+            {% endfor %}
+          </select>
+        </span>
+      </span>
       {% endif %}
-      <label class="pool-label" for="basis-select">Cost basis</label>
-      <select class="form-select" id="basis-select" name="basis"
-              aria-label="Buy-side cost basis">
-        <option value="ask"{{ ' selected' if cost_basis.mode == 'ask' }}>Ask walk</option>
-        <option value="split"{{ ' selected' if cost_basis.mode == 'split' }}>Bid/ask split</option>
-        <option value="custom"{{ ' selected' if cost_basis.mode == 'custom' }}>Custom % of ask</option>
-        <option value="bid"{{ ' selected' if cost_basis.mode == 'bid' }}>Filed buy order</option>
-      </select>
+      <span class="pool-field">
+        <label class="pool-label" for="basis-select">Cost basis</label>
+        <select class="form-select" id="basis-select" name="basis"
+                aria-label="Buy-side cost basis">
+          <option value="ask"{{ ' selected' if cost_basis.mode == 'ask' }}>Ask walk</option>
+          <option value="split"{{ ' selected' if cost_basis.mode == 'split' }}>Bid/ask split</option>
+          <option value="custom"{{ ' selected' if cost_basis.mode == 'custom' }}>Custom % of ask</option>
+          <option value="bid"{{ ' selected' if cost_basis.mode == 'bid' }}>Filed buy order</option>
+        </select>
+      </span>
       {% if cost_basis.mode in ('custom', 'bid') %}
-      <input class="form-input" type="number" name="pct" min="0.5" max="100" step="0.5"
-             value="{{ cost_basis.percent }}" style="width: 5rem;"
-             aria-label="{{ 'Percentage of the ask walk' if cost_basis.mode == 'custom' else 'Margin over the top bid' }}">
-      <button type="submit" class="chip-button" title="Re-price the margins at this basis.">Apply</button>
+      <span class="pool-field">
+        <input class="form-input" type="number" name="pct" min="0.5" max="100" step="0.5"
+               value="{{ cost_basis.percent }}" style="width: 5rem;"
+               aria-label="{{ 'Percentage of the ask walk' if cost_basis.mode == 'custom' else 'Margin over the top bid' }}">
+        <button type="submit" class="chip-button" title="Re-price the margins at this basis.">Apply</button>
+      </span>
       {% endif %}
       {% if pool_mode == 'custom' and chars_param %}
         <input type="hidden" name="chars" value="{{ chars_param }}">

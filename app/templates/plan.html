@@ -49,7 +49,7 @@
   </div>
 </div>
 
-<p class="meta-line" style="margin: 0 0 0.75rem;">Plan setup — {% for facility in setup_facilities %}{{ facility.label | lower }} at {{ facility.name }}{% if not loop.last %} · {% endif %}{% endfor %}{% if not setup_facilities %}station baselines{% endif %} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · materials from {% if material_sources is none %}the corp office hangars (default){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %} · sells at {{ market_chosen_label or 'no enabled market' }} — <a href="{{ planner_href }}">adjust on the planner entry</a></p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Plan setup — {% for facility in setup_facilities %}{{ facility.label | lower }} at {{ facility.name }}{% if not loop.last %} · {% endif %}{% endfor %}{% if not setup_facilities %}station baselines{% endif %} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · materials from {% if material_sources is none %}the corp office hangars (default){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %} · sells at {{ market_chosen_label or 'no enabled market' }}{% if buy_market_label and buy_market_label != market_chosen_label %} · buys at {{ buy_market_label }}{% endif %} — <a href="{{ planner_href }}">adjust on the planner entry</a></p>
 
 {{ wave_macros.bar(waves) }}
 
@@ -343,15 +343,27 @@
 
 {% if market_panel %}
 {% call plan_section.section("Market — build vs buy", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>, the estimated sell price, and the plan's profit readout — buy-side verdicts read the same market's prices at the cost basis ({{ cost_basis_label }}). The readout is build economics from zero: every input's full requirement priced at the basis — pool stock shows in the acquisition table but never credits this math (what we hold reconciles against the books only as M16's ledger). The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations: on a rendered plan the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>, the estimated sell price, and the plan's profit readout — buy-side verdicts read {% if buy_market_label and buy_market_label != market_chosen_label %}the buy-side market's (<b>{{ buy_market_label }}</b>) prices at the cost basis ({{ cost_basis_label }}){% else %}the same market's prices at the cost basis ({{ cost_basis_label }}){% endif %}. The readout is build economics from zero: every input's full requirement priced at the basis — pool stock shows in the acquisition table but never credits this math (what we hold reconciles against the books only as M16's ledger). The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations: on a rendered plan the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
 
 {% if market_hubs %}
-<div class="drop-select facility-drop" data-activity="mkt" data-default-id="{{ market_default_id }}" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Market: {{ market_chosen_label or '—' }} ▾</button>
-  <div class="drop-panel" hidden>
-    {% for hub in market_hubs %}
-    <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
-    {% endfor %}
+{% set markets_linked = not (buy_market_label and buy_market_label != market_chosen_label) %}
+<div class="market-row" style="margin-bottom: 0.75rem;">
+  <div class="drop-select facility-drop" data-activity="bmkt" data-default-id="{{ market_chosen_id or '' }}">
+    <button type="button" class="chip-button drop-chip">Buy at: {{ 'Same as sell-side' if markets_linked else buy_market_label }} ▾</button>
+    <div class="drop-panel" hidden>
+      <button type="button" class="drop-option" data-id="{{ market_chosen_id or '' }}">Same as sell-side</button>
+      {% for hub in market_hubs %}
+      <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
+      {% endfor %}
+    </div>
+  </div>
+  <div class="drop-select facility-drop" data-activity="mkt" data-default-id="{{ market_default_id }}">
+    <button type="button" class="chip-button drop-chip">Sell at: {{ market_chosen_label or '—' }} ▾</button>
+    <div class="drop-panel" hidden>
+      {% for hub in market_hubs %}
+      <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
+      {% endfor %}
+    </div>
   </div>
 </div>
 {% endif %}

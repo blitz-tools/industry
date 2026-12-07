@@ -361,8 +361,8 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
     await _login(client)
     response = await client.get("/planner", params={"target": 644, "qty": 10})
     assert response.status_code == 200
-    assert "Sell-side market" in response.text
-    assert "The Forge — Jita" in response.text
+    assert "Markets" in response.text
+    assert "Sell at: The Forge — Jita ▾" in response.text
     assert "mkt=" not in response.text  # the default serializes nothing
 
     # A second enabled hub to override with (committed — the request
@@ -395,6 +395,26 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
     assert fallback.status_code == 200
     assert "verdicts at <b>The Forge — Jita</b>" in fallback.text
     assert "mkt=" not in fallback.text
+
+    # The markets panel (issue #189): buy left, sell right, the buy
+    # drop's first option "Same as sell-side" (the default — its chip
+    # says so, and no bmkt serializes); an override picks a hub and
+    # rides Calculate's href.
+    response = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "Buy at: Same as sell-side ▾" in response.text
+    assert ">Same as sell-side</button>" in response.text
+    assert 'data-activity="bmkt"' in response.text
+    # buy left of sell
+    assert 'data-activity="bmkt"' in response.text.split('data-activity="mkt"')[0]
+    assert "bmkt=" not in response.text  # the follow-sell default serializes nothing
+
+    response = await client.get(
+        "/planner", params={"target": 644, "qty": 10, "bmkt": hub.id}
+    )
+    assert response.status_code == 200
+    assert "Buy at: Delve ▾" in response.text
+    assert f"bmkt={hub.id}" in response.text  # Calculate carries the override
 
 
 # --- The invention plan surface (M8) --------------------------------------------
@@ -649,7 +669,7 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     assert "Tritanium" in market
     assert ">#34<" not in market
     # The picker and the totals line.
-    assert "Market: The Forge — Jita ▾" in response.text
+    assert "Sell at: The Forge — Jita ▾" in response.text
     assert "Totals: input" in response.text
     # The acquisition table's average figure (global adjusted price).
     assert "avg 2.70 Ƶ" in response.text
@@ -1479,6 +1499,15 @@ async def test_plan_page_split_market_selections(client, chain_db):  # noqa: F81
         "/planner/plan", params={"target": 644, "qty": 10, "bmkt": hub.id}
     )
     assert split.status_code == 200
+    # The split surfaces: the Buy at picker left of the sell picker
+    # (its first option still "Same as sell-side"), the panel's
+    # buy-side wording, and the setup summary line.
+    assert 'data-activity="bmkt"' in split.text
+    assert "Buy at: Delve ▾" in split.text
+    assert ">Same as sell-side</button>" in split.text
+    assert 'data-activity="bmkt"' in split.text.split('data-activity="mkt"')[0]
+    assert "the buy-side market's (<b>Delve</b>) prices" in split.text
+    assert "· buys at Delve" in split.text
     # The sell tile still reads the Forge's ask (Delve has none).
     assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
     # The raw walk prices Tritanium at Delve's flat 4.0 — the unit
@@ -1544,8 +1573,12 @@ async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
 
     detail = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
     assert detail.status_code == 200
-    # The sell side stays at the pinned sell hub.
-    assert "the pinned market (<b>The Forge — Jita</b>)" in detail.text
+    # The pinned-market line names both hubs; the sell side stays at
+    # the pinned sell hub.
+    assert (
+        "the pinned market (<b>The Forge — Jita</b>,"
+        " buying at <b>Delve</b>)" in detail.text
+    )
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
     # The buy side prices at the pinned buy hub: Tritanium's unit is
     # Delve's 4.0, not the Forge walk's 2.5.
