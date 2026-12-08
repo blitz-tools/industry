@@ -60,6 +60,7 @@ def _node(
     mpl: int | None = None,
     blueprint_type_id: int | None = None,
     blueprint_count: int | None = None,
+    bpc_capacities: tuple[int, ...] | None = None,
     name: str | None = None,
     requirements: tuple[dict, ...] = (),
 ) -> AssignmentNode:
@@ -71,6 +72,7 @@ def _node(
         max_production_limit=mpl,
         blueprint_type_id=blueprint_type_id,
         blueprint_count=blueprint_count,
+        bpc_capacities=bpc_capacities,
         name=name,
         requirements=requirements,
     )
@@ -589,3 +591,86 @@ async def test_suggest_allocation_threads_exclusions(allocation_db):
     # A excluded: nobody eligible — unassigned, never silently reassigned.
     assert excluded.splits[0].jobs == 0
     assert excluded.splits[0].basis == "unassigned"
+
+
+# --- Copy-bound sizing (issue #219) ----------------------------------------------------
+
+
+def test_bpc_bound_splits_cap_at_the_copies():
+    """A copy-backed manufacturing node's concurrency is its distinct
+    copies, never the slot pool (the live plan-16 finding: 10 one-run
+    jobs dealt against 3 held copies). The slot pool would size 10
+    jobs; the copies cap the deal at 3 (4-3-3), locked at three."""
+    nodes = [_node(488, 1, 1, 10, mpl=200, bpc_capacities=(50, 50, 50))]
+    result = allocate(nodes, LIVE_POOL)
+
+    split = result.splits[0]
+    assert split.basis == "blueprints"
+    assert split.jobs == 3
+    assert split.lock == 3
+    sizes = [size for a in split.assignments for size in a.run_sizes]
+    assert sorted(sizes, reverse=True) == [4, 3, 3]
+    assert sum(sizes) == 10  # the target never shrinks
+
+
+def test_bpc_bound_sizes_clamp_per_copy_and_carry_the_shortfall():
+    """Sizes clamp to each copy's runs; the shortfall rides one extra
+    trailing job (the target never silently shrinks — the runs-short
+    gating flags the shortage) while the lock states the physical copy
+    count, so the remainder serializes behind a freed copy."""
+    nodes = [_node(10, 1, 1, 10, mpl=200, bpc_capacities=(5, 2))]
+    result = allocate(nodes, LIVE_POOL)
+
+    split = result.splits[0]
+    assert split.jobs == 3  # 5 + 2 + the 3-run remainder
+    assert split.lock == 2  # two copies — the remainder waits
+    sizes = [size for a in split.assignments for size in a.run_sizes]
+    assert sorted(sizes, reverse=True) == [5, 3, 2]
+
+
+def test_bpc_bound_sizes_respect_the_max_production_limit():
+    """The blueprint's own limit clamps each job too — the even split
+    gives way, the remainder rides the trailing job."""
+    nodes = [_node(10, 1, 1, 10, mpl=4, bpc_capacities=(50, 50))]
+    result = allocate(nodes, LIVE_POOL)
+
+    split = result.splits[0]
+    sizes = [size for a in split.assignments for size in a.run_sizes]
+    assert sorted(sizes, reverse=True) == [4, 4, 2]
+    assert split.lock == 2
+
+
+def test_original_held_nodes_stay_slot_bound():
+    """A node with a held original keeps the slot-bound deal — the copy
+    track (9d) provisions BPCs against the suggestion, so parallelism
+    is extendable there; capping at held blueprints would regress it.
+    The chain threads bpc_capacities only for copy-backed nodes."""
+    nodes = [_node(10, 1, 1, 10, mpl=200)]
+    result = allocate(nodes, LIVE_POOL)
+
+    split = result.splits[0]
+    assert split.basis == "slots"
+    assert split.lock is None
+
+
+def test_allocation_jobs_lock_the_copy_count():
+    """The scheduler's blueprint job-lock reads the split's lock — the
+    copy count for copy-bound manufacturing (never the dealt job count
+    when a shortfall remainder past the copies), jobs for reactions,
+    nothing for slot-bound splits."""
+    from app.scheduler import allocation_jobs
+
+    bpc = [_node(10, 1, 1, 10, mpl=200, bpc_capacities=(5, 2))]
+    reaction = [_node(20, 2, 11, 9, blueprint_count=2)]
+    slots = [_node(30, 1, 1, 10, mpl=200)]
+    allocation = allocate(bpc + reaction + slots, LIVE_POOL)
+
+    jobs = allocation_jobs(
+        allocation,
+        per_run_seconds={(10, 1): 100.0, (20, 2): 100.0, (30, 1): 100.0},
+        multipliers={},
+    )
+    by_type = {job.type_id: job for job in jobs}
+    assert by_type[10].job_lock == 2  # the copies, not the 3 dealt jobs
+    assert by_type[20].job_lock == 2  # reactions: the dealt job count
+    assert by_type[30].job_lock is None  # slot-bound: no lock

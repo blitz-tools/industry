@@ -19,9 +19,13 @@ activities fill the eligible pool in one wave (run cap
 k = min(maxProductionLimit, ⌈runs/pool⌉), jobs = ⌈runs/k⌉); the
 reaction pool is BPO-bound (formulas don't copy): jobs =
 min(blueprints held, runs), blueprint counts read from the synced
-table, never assumed per-character. Manufacturing stays slot-bound
-even when few blueprints are held — the copy layer (9d) provisions
-BPCs against the suggestion. **Modes** — `throughput` (the baseline:
+table, never assumed per-character. Manufacturing is slot-bound while
+an ORIGINAL is held (the copy layer, 9d, provisions BPCs against the
+suggestion — parallelism is extendable); a copy-POOL-backed node is
+copy-bound instead (issue #219): jobs cap at the distinct copies,
+sizes clamp per copy, and the split locks at the copy count — the
+slot pool never parallelizes past physics. **Modes** — `throughput`
+(the baseline:
 even-split round-robin, one dealing order through the chain so
 remainders spread) and `efficiency` (weight = 1 ÷ skill time
 multiplier per node, jobs apportioned by largest remainder, sized
@@ -290,6 +294,12 @@ class AssignmentNode:
     max_production_limit: int | None = None
     blueprint_type_id: int | None = None
     blueprint_count: int | None = None
+    # The pool's per-copy run counts, largest first (issue #219): a
+    # copy-backed manufacturing node's concurrency basis — jobs cap at
+    # the distinct copies and run sizes clamp per copy. None: an
+    # original is held (the copy track owns extendable parallelism
+    # there) or the activity isn't manufacturing.
+    bpc_capacities: tuple[int, ...] | None = None
     name: str | None = None
     requirements: tuple[dict, ...] = ()
 
@@ -331,6 +341,12 @@ class NodeSplit:
     jobs: int
     basis: str
     assignments: tuple[NodeAssignment, ...]
+    # The concurrency cap the scheduler locks for "blueprints" splits:
+    # the distinct blueprints usable at once. Usually jobs; the BPC
+    # shortfall shape can carry a remainder job past the copies (the
+    # runs-short gating flags it), so the lock states the physical cap
+    # separately (issue #219).
+    lock: int | None = None
 
 
 @dataclass(frozen=True)
@@ -385,6 +401,37 @@ def job_sizes(runs: int, jobs: int) -> list[int]:
         return []
     base, extra = divmod(runs, jobs)
     return [base + 1] * extra + [base] * (jobs - extra)
+
+
+def capacity_bound_sizes(
+    runs: int,
+    jobs: int,
+    capacities: Sequence[int],
+    max_production_limit: int | None,
+) -> list[int]:
+    """Run sizes for a copy-bound split (issue #219): the even
+    end-together split, each job clamped to its copy's runs and the
+    blueprint's max production limit; a shortfall (total capacity or
+    the limit below the target) rides one extra trailing job — the
+    target never silently shrinks, the runs-short gating flags the
+    shortage, and the split's lock keeps concurrency at the physical
+    copy count while the remainder serializes behind a freed copy."""
+    if jobs <= 0:
+        return []
+    limit = runs if max_production_limit is None else max_production_limit
+    if limit <= 0:
+        limit = runs
+    sizes: list[int] = []
+    remaining = runs
+    for even, capacity in zip(job_sizes(runs, jobs), capacities, strict=False):
+        if remaining <= 0:
+            break
+        size = min(even, capacity, limit)
+        sizes.append(size)
+        remaining -= size
+    if remaining > 0:
+        sizes.append(remaining)
+    return sizes
 
 
 def size_mix(sizes: Sequence[int]) -> str:
@@ -448,16 +495,37 @@ def _split_node(
             cursor,
         )
 
+    lock = None
     if pool_key == "reaction":
         # BPO-bound: formulas don't copy — concurrency is blueprints.
         jobs = bpo_bound_jobs(node.runs, node.blueprint_count or 0)
         basis = "blueprints"
+        lock = jobs
+        sizes = job_sizes(node.runs, jobs)
+    elif node.bpc_capacities is not None:
+        # Copy-bound manufacturing (issue #219): every distinct copy is
+        # one concurrent job — the slot pool can parallelize past the
+        # pool's copies, physics can't. Jobs cap at the copies, sizes
+        # clamp per copy, and the split locks at the copy count.
+        pool = sum(assignee.ceilings.get(pool_key, 0) for assignee in eligible)
+        jobs = min(
+            sized_jobs(node.runs, node.max_production_limit, pool),
+            len(node.bpc_capacities),
+        )
+        sizes = capacity_bound_sizes(
+            node.runs, jobs, node.bpc_capacities, node.max_production_limit
+        )
+        jobs = len(sizes)
+        basis = "blueprints"
+        lock = len(node.bpc_capacities)
     else:
+        # Slot-bound (an original is held — the copy track, 9d, owns
+        # extendable parallelism there; capping at held blueprints would
+        # regress it).
         pool = sum(assignee.ceilings.get(pool_key, 0) for assignee in eligible)
         jobs = sized_jobs(node.runs, node.max_production_limit, pool)
         basis = "slots"
-
-    sizes = job_sizes(node.runs, jobs)
+        sizes = job_sizes(node.runs, jobs)
     dealt: dict[int, list[int]] = {assignee.character_id: [] for assignee in eligible}
     if mode == "efficiency":
         weights = {
@@ -501,6 +569,7 @@ def _split_node(
             jobs=jobs,
             basis=basis,
             assignments=assignments,
+            lock=lock,
         ),
         cursor,
     )
@@ -664,6 +733,12 @@ async def chain_assignment_nodes(db: AsyncSession, chain) -> list[AssignmentNode
             runs=node.runs or 0,
             max_production_limit=node.max_production_limit,
             blueprint_type_id=node.blueprint_type_id,
+            # The copy-pool capacities (issue #219): the concurrency
+            # basis for copy-backed manufacturing nodes, threaded from
+            # the chain's enrichment (None when an original is held).
+            bpc_capacities=(
+                node.calc.bpc_capacities if node.calc is not None else None
+            ),
             name=node.name,
             requirements=tuple(
                 ({"skill_id": skill.skill_id, "level": skill.level})

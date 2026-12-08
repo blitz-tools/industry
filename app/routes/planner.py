@@ -358,6 +358,15 @@ def _phase_views(
                 gating = "BPCs pending invention — the invention plan sizes the attempts"
             elif reason == "waiting-upstream":
                 gating = REASON_TEXT[reason].format(phase=node.phase - 1)
+            elif (
+                reason == "runs-short"
+                and node.calc is not None
+                and node.calc.bpc_pool_runs is not None
+            ):
+                gating = REASON_TEXT[reason].format(
+                    pool=node.calc.bpc_pool_runs,
+                    runs=node.calc.bp_demand_runs or node.runs or 0,
+                )
             elif reason == "blueprint-missing" and lp_gate_text(
                 node.blueprint_type_id, lp_types
             ):

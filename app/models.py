@@ -803,6 +803,11 @@ class BuildPlanNode(Base, TimestampMixin):
     te: Mapped[int] = mapped_column(nullable=False)
     has_original: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     bpc_pool_runs: Mapped[int | None] = mapped_column(nullable=True)
+    # The blueprint type's demanded runs aggregated across the chain
+    # (issue #219: a recurring commodity's phases draw one copy pool —
+    # the runs-short comparison reads the aggregate). Null: an original
+    # is owned (unlimited).
+    bp_demand_runs: Mapped[int | None] = mapped_column(nullable=True)
     blueprint_owner_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     blueprint_location_name: Mapped[str | None] = mapped_column(
         String(200), nullable=True

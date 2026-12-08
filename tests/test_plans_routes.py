@@ -1310,3 +1310,78 @@ async def test_detail_marks_persistent_corp_sync_failure(client, chain_db):  # n
     stale = await client.get(f"/plans/{plan_id}", params={"sync": "garbage"})
     assert stale.status_code == 200
     assert "Corporation asset sync" not in stale.text
+
+
+@respx.mock
+async def test_abandon_releases_the_container_claim(client, chain_db):  # noqa: F811
+    """Issue #212's release rule, the ABANDON path (the owner's
+    2026-12-08 verification ask, against the plan-16 soak flow):
+    abandoning a plan that holds the exclusive container claim frees
+    the container back to the shared pool — selectable again,
+    unannotated, and back in other plans' default measurement."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    # The claim lifecycle test's container world: a named corp container
+    # holding Tritanium in the office hangar.
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__release check",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    response = await client.post(
+        "/plans",
+        data={
+            "target": "644", "qty": "10",
+            "src": "container:9200", "home": "container:9200",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+
+    # The claim holds: greyed out and annotated for other plans.
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert 'value="container:9200" disabled' in planner.text
+
+    # Abandon (the real route) releases it.
+    await client.post(f"/plans/{plan_id}/abandon")
+    released = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert 'value="container:9200" disabled' not in released.text
+    assert "owned by" not in released.text
+    assert 'value="container:9200"' in released.text  # listed and selectable

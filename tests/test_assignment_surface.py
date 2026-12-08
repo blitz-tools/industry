@@ -109,11 +109,12 @@ async def test_plan_page_renders_job_allocation(client, chain_db):  # noqa: F811
     chain_section = text.split('data-section="Reverse chain"', 1)[1]
     assert "Test Pilot" in chain_section and "Corp Mate" in chain_section
     assert "unassigned" in chain_section
-    # The shared node deals across both builders: pool 2 (both mfg
-    # ceilings are base 1) sizes 10 mpl-capped runs into one job per
-    # builder, the assignment lines naming each.
+    # The shared node (the CPG) deals across both builders, copy-bound
+    # (issue #219): the pool's two copies clamp the job sizes (5 and 6
+    # runs) and the 146-run shortfall rides a remainder job — Test
+    # Pilot one job, Corp Mate the other two.
     assert re.search(r"assignment-row\">Test Pilot — 1 job", chain_section)
-    assert re.search(r"assignment-row\">Corp Mate — 1 job", chain_section)
+    assert re.search(r"assignment-row\">Corp Mate — 2 jobs", chain_section)
 
 
 @respx.mock
@@ -204,11 +205,15 @@ async def test_slider_ends_move_the_same_nodes_work(client, chain_db, db_session
     this; the seeded sheet is the pin. Setup: Corp Mate gains the
     Typhoon's level-3 stand-in gate (two registered characters of
     DIFFERING skills — Test Pilot holds Industry 5 + Advanced Industry
-    5, Corp Mate Industry 5 only). At qty 1 the Typhoon is a single-job
-    node and the round-robin cursor arrives odd (the fuel block's one
-    job plus the CPG's two), so throughput hands it to Corp Mate while
-    efficiency concentrates it on Test Pilot — the same node's work,
-    moved by the control alone."""
+    5, Corp Mate Industry 5 only). The mode difference shows on the
+    CPG's copy-bound deal (issue #219: the pool's two copies clamp the
+    job sizes, the shortfall rides a remainder — three jobs): at qty 1
+    throughput spreads them round-robin (Test Pilot one, Corp Mate
+    two) while efficiency concentrates on the heavier builder (Test
+    Pilot two, Corp Mate one) — the same node's work, moved by the
+    control alone. The Typhoon's single job lands on Test Pilot either
+    way (the cursor arrives even: the fuel block's one job plus the
+    CPG's three)."""
     db_session.add(
         Skill(
             owner_type=OWNER_CHARACTER,
@@ -222,31 +227,34 @@ async def test_slider_ends_move_the_same_nodes_work(client, chain_db, db_session
     await db_session.commit()
     await _login(client)
 
-    def typhoon_deal(text: str) -> str:
+    def deal_lines(text: str, name: str) -> str:
         match = re.search(
-            r"Typhoon</span>.*?node-deal.*?</div>\s*</div>", text, re.S
+            rf"{name}</span>.*?node-deal.*?</div>\s*</div>", text, re.S
         )
-        assert match, "no Typhoon deal line in the chain"
+        assert match, f"no {name} deal line in the chain"
         return "".join(
             re.findall(r'<div class="assignment-row">.*?</div>', match.group(0), re.S)
         )
 
-    # The throughput end: the Typhoon's single job deals round-robin to
-    # the cursor's next character — Corp Mate.
+    # The throughput end: the CPG's three jobs spread round-robin.
     throughput = await client.get("/planner/plan", params={"target": 644, "qty": 1})
     assert throughput.status_code == 200
-    assert "Corp Mate — 1 job" in typhoon_deal(throughput.text)
+    cpg = deal_lines(throughput.text, "Capital Power Generator")
+    assert "Test Pilot — 1 job" in cpg
+    assert "Corp Mate — 2 jobs" in cpg
+    assert "Test Pilot — 1 job" in deal_lines(throughput.text, "Typhoon")
 
-    # The efficiency end: the same node's job concentrates on the
+    # The efficiency end: the same node's work concentrates on the
     # more-skilled builder — Test Pilot's weight (1 ÷ 0.68) takes the
-    # single job outright.
+    # larger share of the jobs.
     profit = await client.get(
         "/planner/plan", params={"target": 644, "qty": 1, "mode": "efficiency"}
     )
     assert profit.status_code == 200
-    deal = typhoon_deal(profit.text)
-    assert "Test Pilot — 1 job" in deal
-    assert "Corp Mate" not in deal
+    cpg = deal_lines(profit.text, "Capital Power Generator")
+    assert "Test Pilot — 2 jobs" in cpg
+    assert "Corp Mate — 1 job" in cpg
+    assert "Corp Mate" not in deal_lines(profit.text, "Typhoon")
 
 
 def test_assignment_flag_precedence():
@@ -400,10 +408,13 @@ async def test_export_persists_assignments(client, chain_db, db_session):  # noq
     cpg_node = next(node for node in nodes.values() if node.type_id == 20410)
     cpg_rows = [row for row in rows if row.node_id == cpg_node.id]
     # The exclusion rode into the export: the CPG node's jobs all
-    # pinned to Test Pilot.
+    # pinned to Test Pilot. The dealt count is the COPY-BOUND deal
+    # (issue #219) — the pool's bigger copy clamps one job and the
+    # shortfall rides a remainder job — one more than the node's
+    # mpl-arithmetic jobs column.
     assert cpg_rows
     assert {row.character_id for row in cpg_rows} == {MAIN}
-    assert sum(row.jobs for row in cpg_rows) == cpg_node.jobs
+    assert sum(row.jobs for row in cpg_rows) == cpg_node.jobs + 1
     # The exclusion is per-node: the other nodes still snapshot (the
     # fuel block and the Typhoon gate onto Test Pilot alone in this
     # fixture — the mate's only shareable node was the CPG).

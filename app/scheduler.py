@@ -863,8 +863,9 @@ def allocation_jobs(
     """The calculated side's job list: every dealt job of 9b's splits
     with its duration — the node's un-skilled per-run facility time ×
     the run size × the character's skill multiplier at the node's
-    activity. Reaction splits carry their dealt job count as the
-    blueprint job-lock. Unassigned nodes surface on the allocation and
+    activity. Blueprint-bound splits (reactions, copy-bound
+    manufacturing) carry their concurrency cap as the blueprint
+    job-lock. Unassigned nodes surface on the allocation and
     never schedule here; a node without a time basis places at zero
     hours (visible in its wave, never silently dropped)."""
 
@@ -873,7 +874,10 @@ def allocation_jobs(
         if split.basis == "unassigned":
             continue
         per_run = per_run_seconds.get((split.type_id, split.phase), 0.0)
-        lock = split.jobs if split.basis == "blueprints" else None
+        # The blueprint job-lock: the split's own concurrency cap (the
+        # distinct blueprints — copy-bound splits state it separately
+        # from the job count, issue #219's shortfall remainder).
+        lock = split.lock if split.basis == "blueprints" else None
         for assignment in split.assignments:
             key = ACTIVITY_TIME_KEYS.get(split.activity_id, "manufacturing")
             multiplier = multipliers.get(assignment.character_id, {}).get(key, 1.0)

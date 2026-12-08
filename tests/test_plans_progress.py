@@ -284,7 +284,11 @@ async def test_blueprint_gate_refreshes_from_fresh_pool(chain_db):  # noqa: F811
     cpg = await _node(chain_db, plan.id, CPG)
     assert cpg.state == "missing" and cpg.state_reason == "blueprint-missing"
 
-    # One copy returns: the gate clears, the ladder falls through.
+    # One copy returns: the gate clears, and the ladder falls to the
+    # runs-short rung (issue #219) — the returning 5-run copy cannot
+    # cover the node's 157 runs, an acquisition fact the chain building
+    # never resolves (the old fall-through to waiting-upstream
+    # understated it).
     chain_db.add(
         Blueprint(
             owner_type="corporation", owner_id=CORP, item_id=3001,
@@ -295,7 +299,7 @@ async def test_blueprint_gate_refreshes_from_fresh_pool(chain_db):  # noqa: F811
     await chain_db.commit()
     await _refresh(chain_db, plan)
     cpg = await _node(chain_db, plan.id, CPG)
-    assert cpg.state == "missing" and cpg.state_reason == "waiting-upstream"
+    assert cpg.state == "missing" and cpg.state_reason == "runs-short"
 
 
 async def test_state_machine_completes_and_delivery_is_sticky(chain_db):  # noqa: F811

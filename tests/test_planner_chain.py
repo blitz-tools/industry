@@ -743,10 +743,14 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
 
     # The target waits on its buildable input (the CPG, one phase below).
     assert fresh_node_state(chain.target_node) == ("missing", "waiting-upstream")
-    # The CPG waits on the carbide; its BPC selection passes the
-    # blueprint check and its gate is held.
+    # The CPG: its pool's copies (5 + 6 runs) cannot cover its 157 runs —
+    # the runs-short supply gate (issue #219) outranks waiting-upstream,
+    # the blueprint-missing family: the chain building never resolves
+    # it, only acquisition does. The capacities thread from the
+    # enrichment, largest first.
     cpg = _node(chain, CPG, phase=3)
-    assert fresh_node_state(cpg) == ("missing", "waiting-upstream")
+    assert fresh_node_state(cpg) == ("missing", "runs-short")
+    assert cpg.calc is not None and cpg.calc.bpc_capacities == (6, 5)
     # The carbide: blueprint owned, gate unheld — skill-gated, not
     # blueprint-gated (the distinct marking of record).
     assert fresh_node_state(_node(chain, CARBIDE, phase=2)) == ("missing", "skill-gated")
@@ -1210,3 +1214,42 @@ async def test_chain_plan_marks_the_t1_input_subtree(invention_chain_db):
     assert TYPHOON in plan.t1_input_types  # the T1 hull itself
     assert CPG in plan.t1_input_types  # only the Typhoon demands it
     assert TRITANIUM in plan.t1_input_types  # shared with the Panther's own bill
+
+
+def test_runs_short_compares_the_aggregate_across_phases():
+    """Issue #219's next-phase question (the owner's 2026-12-08 note):
+    a recurring commodity is several nodes drawing ONE copy pool, and
+    each phase's share alone can pass while the phases jointly exhaust
+    it — the runs-short check compares the pool against the blueprint
+    type's AGGREGATED demand, never one node's share. Pure:
+    hand-built nodes."""
+    from types import SimpleNamespace
+
+    from app.planner import fresh_node_state
+
+    def node(runs: int, pool: int, demand: int):
+        return SimpleNamespace(
+            cycle=False,
+            runs=runs,
+            calc=SimpleNamespace(
+                selected=object(),  # a blueprint is held
+                holds_gate=True,
+                has_buildable_inputs=True,  # the ladder's next rung
+                inputs_ready=True,
+                bpc_pool_runs=pool,
+                bp_demand_runs=demand,
+            ),
+        )
+
+    # 30 runs at this phase, 60 aggregated across the chain, 50 in the
+    # pool: this node's share alone would pass — the aggregate does not.
+    assert fresh_node_state(node(runs=30, pool=50, demand=60)) == (
+        "missing",
+        "runs-short",
+    )
+    # The pool covers the aggregate: the ladder falls through to the
+    # upstream wait.
+    assert fresh_node_state(node(runs=30, pool=60, demand=60)) == (
+        "missing",
+        "waiting-upstream",
+    )

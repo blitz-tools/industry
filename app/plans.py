@@ -136,6 +136,9 @@ RAW_ACQUIRE: dict[str, str] = {
 REASON_TEXT: dict[str, str] = {
     "cycle": "SDE self-reference — cut",
     "blueprint-missing": "blueprint not owned",
+    # The copy-pool shortfall (issue #219): slots are pool/runs — the
+    # plan's need against the pool's copies.
+    "runs-short": "pool BPCs hold {pool} of {runs} runs",
     "skill-gated": "no skilled character in the pool",
     "waiting-upstream": "waiting on phase {phase}",
     "stock-gap": "input stock short",
@@ -630,6 +633,7 @@ async def snapshot_plan(
                 te=calc.te,
                 has_original=calc.has_original,
                 bpc_pool_runs=calc.bpc_pool_runs,
+                bp_demand_runs=calc.bp_demand_runs,
                 blueprint_owner_name=(
                     calc.selected.owner_name if calc.selected else None
                 ),
@@ -1276,6 +1280,10 @@ def gating_text(node: BuildPlanNode, lp_types: set[int]) -> str | None:
             return flavor
     if node.state_reason == "waiting-upstream":
         return REASON_TEXT["waiting-upstream"].format(phase=node.phase - 1)
+    if node.state_reason == "runs-short" and node.bpc_pool_runs is not None:
+        return REASON_TEXT["runs-short"].format(
+            pool=node.bpc_pool_runs, runs=node.bp_demand_runs or node.runs
+        )
     return REASON_TEXT.get(node.state_reason, node.state_reason)
 
 
