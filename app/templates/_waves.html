@@ -80,7 +80,7 @@
   </div>
   {% for group in card.groups %}
   <div class="slot-group-label">{{ group.label }}</div>
-  <div class="slot-grid">
+  <div class="slot-rows">
     {% for tile in group.tiles %}
     <div class="slot {{ tile.state_class }}">
       <div class="slot-head">
@@ -89,6 +89,7 @@
       </div>
       <span class="slot-meta">{{ tile.runs }} run{{ 's' if tile.runs != 1 }} · {{ tile.duration }}{% if tile.facility %} · {{ tile.facility }}{% endif %}</span>
       {% if tile.status %}<span class="slot-meta">{{ tile.status }}</span>{% endif %}
+      {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
       {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path) %}
       <div class="slot-setup" title="How to configure the install (the plan-display setup sheet) — the blueprint's live location, and the input/output expectation (the plan's claimed home container; delivery alignment, issue #216 — a job that lands elsewhere reads as a delivery that didn't arrive).">
         <span class="setup-field"><span class="setup-label">blueprint</span>{{ tile.setup.bp_path or '—' }}</span>
@@ -96,13 +97,12 @@
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
       </div>
       {% endif %}
-      {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
     </div>
     {% endfor %}
   </div>
   {% endfor %}
   {% if not card.groups and not card.queue %}
-  <div class="slot-grid"><div class="slot idle">no installs this wave</div></div>
+  <div class="slot-rows"><div class="slot idle">no installs this wave</div></div>
   {% endif %}
   {% if card.queue %}
   <div class="next-up-list">
