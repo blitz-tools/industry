@@ -109,6 +109,12 @@ context.
 - [#216](https://github.com/blitz-tools/industry/issues/216) —
   Delivery alignment and material attribution (follow-up to #212, which
   landed via PRs #214/#215: named containers + the exclusive claim)
+- [#225](https://github.com/blitz-tools/industry/issues/225) —
+  Hangar-level material sources (named divisions, per-hangar selection,
+  containers nested — the design settled in the #216 soak)
+- [#226](https://github.com/blitz-tools/industry/issues/226) —
+  Error-handling sweep: long-lived ORM objects across mid-fetch rollbacks
+  (the PR #218 hazard class)
 
 ---
 
