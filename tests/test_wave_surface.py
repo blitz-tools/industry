@@ -947,10 +947,12 @@ async def test_detail_renders_real_waves(client, chain_db):  # noqa: F811
 async def test_detail_install_cards_carry_the_output_expectation(
     client, chain_db, db_session  # noqa: F811
 ):
-    """Issue #216 slice 3: a plan holding a container claim renders the
-    "output →" expectation line on its install cards — the synced
-    container name at render (the item id is the association) — and a
-    plan without a claim renders none."""
+    """Issue #216 slice 3, reworked by the plan-display setup sheets: a
+    plan holding a container claim renders the expectation on every
+    install tile's setup block (the output field) — the synced
+    container name at render (the item id is the association; when the
+    asset row can't walk, the name still renders) — and a plan without
+    a claim reads the field as —."""
     await _login(client)
     plan_id = await _manual_plan(chain_db)
     plan = await db_session.get(BuildPlan, plan_id)
@@ -968,14 +970,20 @@ async def test_detail_install_cards_carry_the_output_expectation(
     response = await client.get(f"/plans/{plan_id}")
     assert response.status_code == 200
     section = _wave_section(response.text)
-    assert "output → __typhoon build" in section
+    # The setup sheet renders on the tiles, the output field carrying
+    # the claimed container (the per-card "output →" line's successor).
+    assert 'class="slot-setup"' in section
+    assert 'class="setup-label">output</span>__typhoon build' in section
 
-    # The claim released: the expectation line never renders.
+    # The claim released: the output field reads —.
     plan.owned_container_item_id = None
     await db_session.commit()
     response = await client.get(f"/plans/{plan_id}")
     assert response.status_code == 200
-    assert "output →" not in _wave_section(response.text)
+    # The claim released: no output expectation renders (this fixture's
+    # nodes carry no live blueprint paths, so the setup block hides
+    # entirely).
+    assert 'class="setup-label">output' not in _wave_section(response.text)
 
 
 @respx.mock

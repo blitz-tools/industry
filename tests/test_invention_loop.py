@@ -746,6 +746,59 @@ async def test_buy_and_descope_are_decisions_of_record(db_session):
 
 
 @pytest.mark.usefixtures("planner_db")
+async def test_loop_view_carries_the_setup_sheet(db_session):
+    """The plan-display setup sheet on the batch cards: the run-in
+    structure (the caller's copying→manufacturing resolution —
+    invention has no facility pin of its own), the decryptor's yield
+    line, the source BPC's pool path, and the claimed home container's
+    input/output expectation."""
+    from app.invention import DECRYPTORS
+
+    overlay = plan_invention(
+        TRIMARK_RECIPE, runs_needed=3, confidence=0.80,
+        decryptor=DECRYPTORS["Attainment"],
+    )
+    plan = BuildPlan(
+        name="Invention setup fixture",
+        target_type_id=TRIMARK_T2_BP,
+        target_name="Large Trimark Armor Pump II",
+        units=3,
+        status="active",
+        corporation_id=98000001,
+        participants_json=json.dumps([{"character_id": MAIN, "name": "Test Pilot"}]),
+        facilities_json=json.dumps({}),
+        source_query="",
+        cycles_json="[]",
+        invention_json=json.dumps({str(overlay.blueprint_type_id): asdict(overlay)}),
+        activated_at=utc_now(),
+    )
+    db_session.add(plan)
+    await db_session.flush()
+    view = await invention_loop_view(
+        db_session,
+        plan=plan,
+        structure_name="Test Azbel",
+        home_path="Test Station · Div 3 · __001",
+        bp_paths={TRIMARK_T1_BP: "Amamake Prime · Div 5"},
+    )
+    entry = view["blueprints"][0]
+    setup = entry["batches"][0]["setup"]
+    assert setup["structure"] == "Test Azbel"
+    assert setup["bp_path"] == "Amamake Prime · Div 5"
+    assert setup["in_path"] == "Test Station · Div 3 · __001"
+    assert setup["out_path"] == "Test Station · Div 3 · __001"
+    # The decryptor's yield line: the overlay's pinned decryptor with
+    # its modifiers.
+    decryptor = DECRYPTORS["Attainment"]
+    assert setup["decryptor_line"] == (
+        f"{decryptor.name} — ×{decryptor.probability_multiplier:g} p"
+        f" · ME {decryptor.me_modifier:+d}"
+        f" · TE {decryptor.te_modifier:+d}"
+        f" · runs {decryptor.runs_modifier:+d}"
+    )
+
+
+@pytest.mark.usefixtures("planner_db")
 async def test_unknown_blueprint_and_decision_are_no_ops(db_session):
     """The server never trusts form construction: a blueprint the
     plan's overlays do not carry, or a decision outside the recorded

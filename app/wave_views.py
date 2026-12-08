@@ -306,6 +306,8 @@ async def wave_surface_view(
     output_home_label: str | None = None,
     source_labels: Sequence[str] | None = None,
     sources: Sequence[Mapping] | None = None,
+    bp_paths: Mapping[int, str] | None = None,
+    home_path: str | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -441,6 +443,22 @@ async def wave_surface_view(
                         "runs": entry.runs,
                         "duration": format_duration(int(entry.hours * 3600)),
                         "facility": facility_labels.get(pool),
+                        "activity_id": entry.activity_id,
+                        # The setup sheet (the plan-display design session):
+                        # exactly how to configure the install — the
+                        # selected blueprint's live location path, and the
+                        # input/output expectation (the claimed home
+                        # container; copying consumes only the BPO, so its
+                        # input reads —).
+                        "setup": {
+                            "bp_path": (
+                                bp_paths.get(entry.type_id) if bp_paths else None
+                            ),
+                            "in_path": (
+                                None if entry.activity_id == 5 else home_path
+                            ),
+                            "out_path": home_path,
+                        },
                         "state_class": state_class,
                         "status": status,
                         "countdown": countdown,

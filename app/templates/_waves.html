@@ -76,7 +76,6 @@
     <div>
       <div class="char-name">{{ card.name }}</div>
       {% if card.slots_line %}<div class="char-slots">{{ card.slots_line }}</div>{% endif %}
-      {% if card.output_home %}<div class="char-slots" title="Delivery alignment (issue #216) — point every install's output at the plan's home container; a job that lands elsewhere reads as a delivery that didn't arrive.">output → {{ card.output_home }}</div>{% endif %}
     </div>
   </div>
   {% for group in card.groups %}
@@ -90,6 +89,13 @@
       </div>
       <span class="slot-meta">{{ tile.runs }} run{{ 's' if tile.runs != 1 }} · {{ tile.duration }}{% if tile.facility %} · {{ tile.facility }}{% endif %}</span>
       {% if tile.status %}<span class="slot-meta">{{ tile.status }}</span>{% endif %}
+      {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path) %}
+      <div class="slot-setup" title="How to configure the install (the plan-display setup sheet) — the blueprint's live location, and the input/output expectation (the plan's claimed home container; delivery alignment, issue #216 — a job that lands elsewhere reads as a delivery that didn't arrive).">
+        <span class="setup-field"><span class="setup-label">blueprint</span>{{ tile.setup.bp_path or '—' }}</span>
+        <span class="setup-field"><span class="setup-label">input</span>{{ tile.setup.in_path or '—' }}</span>
+        <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
+      </div>
+      {% endif %}
       {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
     </div>
     {% endfor %}

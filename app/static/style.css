@@ -1692,6 +1692,35 @@ button.danger:hover {
   white-space: nowrap;
 }
 
+/* The setup sheet (the plan-display design session): the install
+   tile's how-to-configure block — labeled fields (blueprint / input /
+   output, structure / decryptor on the invention batches), static
+   scaffolding with computed values in the slots. */
+.slot-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0.3rem 0 0;
+  padding-top: 0.3rem;
+  border-top: 1px dashed var(--border);
+}
+
+.setup-field {
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.setup-label {
+  display: inline-block;
+  min-width: 4.5rem;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
 /* The sources row (issue #212): the multi-select and the Exclusive
    badge share one line. Inline-flex so the row flows beside the plan
    page's gaps-only toggle chip; blockified to flex inside the entry
