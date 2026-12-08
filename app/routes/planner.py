@@ -98,7 +98,7 @@ from ..markets import (
     market_state,
     parse_cost_basis,
 )
-from ..models import Character, UniverseCorporation, UniverseLocation
+from ..models import AssetName, Character, UniverseCorporation, UniverseLocation
 from ..planner import (
     ChainPlan,
     ChainResult,
@@ -152,7 +152,9 @@ INLINE_OTHER_CHIPS = 3
 async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
     """The chain's relevant material sources (only those holding
     measured types — a roster spans dozens of locations), labeled and
-    carrying their per-type quantities and selection state. Both the
+    carrying their per-type quantities and selection state. Containers
+    label by their custom item name when one is synced (the plan-home
+    identifier, issue #212), falling back to the type name. Both the
     planner's Material sources section and the plan page's acquisition
     breakdown read this one shape."""
     if plan is None or not plan.source_stock:
@@ -179,6 +181,27 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
     container_names = (
         await type_names(db, list(container_type_ids)) if container_type_ids else {}
     )
+    # Custom item names (the AssetName sync — issue #212's named
+    # containers): a plan's home container is told apart by its name,
+    # not its type. Item ids are globally unique, so the owner-keyed
+    # table needs no owner filter here; a stale cross-owner row prunes
+    # on that owner's next pass.
+    container_item_ids = {
+        source.container_item_id
+        for source in plan.source_stock
+        if source.container_item_id
+    }
+    custom_names: dict[int, str] = {}
+    if container_item_ids:
+        custom_names = dict(
+            (
+                await db.execute(
+                    select(AssetName.item_id, AssetName.name).where(
+                        AssetName.item_id.in_(container_item_ids)
+                    )
+                )
+            ).all()
+        )
     participant_names = {row.character_id: row.name for row in plan.participants}
     all_mode = plan.material_source_refs is None
     selected = set(plan.material_source_refs or [])
@@ -192,10 +215,14 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
         if source.kind == "office":
             label = location
         elif source.kind == "container":
-            type_name = container_names.get(
-                source.container_type_id, f"Type {source.container_type_id}"
-            )
-            label = f"{type_name} · {location}"
+            custom = custom_names.get(source.container_item_id)
+            if custom:
+                label = f"{custom} · {location}"
+            else:
+                type_name = container_names.get(
+                    source.container_type_id, f"Type {source.container_type_id}"
+                )
+                label = f"{type_name} · {location}"
         else:
             who = participant_names.get(source.character_id, str(source.character_id))
             label = f"{who} · {location}"

@@ -13,7 +13,15 @@ import respx
 from sqlalchemy import select, text
 
 from app.esi.assets import OWNER_CORPORATION
-from app.models import Asset, BuildPlanNode, MarketOrder, SyncHub
+from app.models import (
+    Asset,
+    AssetName,
+    BuildPlanNode,
+    MarketOrder,
+    SyncHub,
+    UniverseGroup,
+    UniverseType,
+)
 from tests.conftest import token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     chain_db,
@@ -355,6 +363,128 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     )
     assert empty.status_code == 200
     assert "measured against 0 selected sources" in empty.text
+
+
+@respx.mock
+async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa: F811
+    """Issue #212 slice 1: a container source labels by its synced
+    custom item name (the plan-home identifier) with the type name as
+    fallback — multiple containers in one hangar stay tellable apart in
+    the selector and the acquisition breakdown — and containers ALWAYS
+    list (empty ones included: a plan's home container is placed before
+    it holds anything), while offices keep the measured-type relevance
+    filter."""
+    # Two corp containers in the office hangar (one named, one not) and
+    # one EMPTY container, plus the universe rows that make the
+    # container family detectable without contents. Committed — the
+    # request session's exit rolls back the shared connection's
+    # transaction (the market-selector seeding rule).
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9201,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            # The empty one: no contents rows, family-detected only.
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9204,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            # The named container holds Tritanium; the unnamed one ice.
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=9200,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9203,
+                type_id=4102,
+                quantity=4,
+                location_id=9201,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=9201,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__typhoon build",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # The multi-select carries all three containers under their group —
+    # including the empty one (the plan-home rule) — the named one by
+    # its custom name, the unnamed ones by the type-name fallback (the
+    # universe row names type 24; the SDE fixture lacks it).
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert planner.status_code == 200
+    assert "Containers in corp hangars" in planner.text
+    assert 'value="container:9200"' in planner.text
+    assert "__typhoon build · 8000" in planner.text
+    assert 'value="container:9201"' in planner.text
+    assert 'value="container:9204"' in planner.text
+    assert "Station Container · 8000" in planner.text
+
+    # Measuring against the named container alone: the acquisition
+    # breakdown's counted line names it (and the Tritanium gap reads
+    # against its 250k, not the office's loose stock).
+    response = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "container:9200")],
+    )
+    assert response.status_code == 200
+    assert "measured against 1 selected source" in response.text
+    assert "250,000 __typhoon build · 8000" in response.text
+    assert "short 68,332,789" in response.text  # 68,582,789 − 250,000
 
 
 @respx.mock

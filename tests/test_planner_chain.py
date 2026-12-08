@@ -962,6 +962,70 @@ async def test_chain_plan_t2_target_gains_invention_overlay(invention_chain_db):
     assert overlay.facts.duration_seconds == 192_000
 
 
+async def test_chain_plan_measures_invention_inputs(invention_chain_db):
+    """Issue #212: invention inputs join the measured set, so hangars
+    and containers holding datacores list as material sources — the
+    corp's named invention container is a plan-home candidate. They
+    stay out of raw_totals (no acquisition meters); this is the
+    selector's listing only."""
+    invention_chain_db.add_all(
+        [
+            # The office marker (chain_db's layer, restated here — this
+            # fixture builds on planner_db, which seeds no corp assets).
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9299,
+                type_id=27,
+                quantity=1,
+                location_id=8000,
+                location_flag="OfficeFolder",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9300,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9301,
+                type_id=20172,
+                quantity=50,
+                location_id=9300,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=9300,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+        ]
+    )
+    await invention_chain_db.commit()
+    plan = await chain_plan(invention_chain_db, target_type_id=PANTHER, units=1)
+    assert plan is not None
+    by_ref = {source.ref: source for source in plan.source_stock}
+    # The datacore-holding container carries its stock — the measured-set
+    # fix is what puts 20172 in its quantities (containers list empty
+    # regardless, but the stock read needs the type measured).
+    assert "container:9300" in by_ref
+    assert by_ref["container:9300"].quantities == {20172: 50}
+    # And no datacore row enters the acquisition table's terminators.
+    assert 20172 not in {row.type_id for row in plan.chain.raw_totals}
+
+
 async def test_chain_plan_t2_decryptor_pins_the_bill(invention_chain_db):
     """The fixed decryptor choice is material determinism: Attainment
     lands the projected BPC at ME 1 / TE 8 / 5 runs, shifting the bill
