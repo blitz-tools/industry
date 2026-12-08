@@ -68,6 +68,7 @@ from ..plans import (
     plan_job_views,
     plan_market_view,
     plan_read,
+    plan_sources_view,
     plan_verdict_purchases,
     planner_state,
     plans_overview,
@@ -371,6 +372,18 @@ async def _plan_detail_response(
         if plan.owned_container_item_id is not None
         else None
     )
+    # The counted material sources, labeled (the where-from surfaces):
+    # the wave installs overview and the materials intro list them, and
+    # the Raw materials rows carry each type's per-source stock — the
+    # same live read the refresh measures (render-time DB-pure).
+    sources_view = await plan_sources_view(db, plan, nodes, materials)
+    sources_by_type: dict[int, list[tuple[str, int]]] = {}
+    for source in sources_view:
+        for type_id, quantity in source["quantities"].items():
+            if quantity:
+                sources_by_type.setdefault(type_id, []).append(
+                    (source["label"], quantity)
+                )
     # The pinned assignment facts the Wave installs section carries
     # (the owner's 2026-12-04 review call: the detail's Job allocation
     # section dropped — the phase tree and the install cards carry the
@@ -582,6 +595,7 @@ async def _plan_detail_response(
         assignment_mode=mode_label(plan.assignment_mode),
         unassigned=unassigned_nodes,
         output_home_label=home_container,
+        source_labels=[source["label"] for source in sources_view],
     )
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
     # the running-estimate profit against the wave-scheduled wall
@@ -641,6 +655,8 @@ async def _plan_detail_response(
             # The multibuy dialog's staging note (issue #216 slice 3):
             # names the claim's container when one is held.
             "multibuy_home": home_container,
+            "source_labels": [source["label"] for source in sources_view],
+            "sources_by_type": sources_by_type,
             "status_badge": status_badge(plan),
             "gating_text": gating_text,
             "lp_types": lp_types,
