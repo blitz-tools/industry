@@ -224,6 +224,10 @@ class BlueprintRow:
     # one-hop location_name resolved from — the location-path resolver
     # (app.locations) walks it to full depth.
     location_id: int | None = None
+    # The owning side's kind and id — the resolver's walk is
+    # owner-scoped (the asset snapshot that provides the hops).
+    owner_type: str | None = None
+    owner_id: int | None = None
 
     @property
     def is_original(self) -> bool:
@@ -1529,7 +1533,9 @@ async def owned_blueprints_for_types(
                                 '#' || b.location_id) AS location_name,
                        b.location_flag,
                        coalesce(ch.name, uc.name) AS owner_name,
-                       b.location_id
+                       b.location_id,
+                       b.owner_type,
+                       b.owner_id
                 FROM blueprints b
                 LEFT JOIN sde_invTypes t ON t.typeID = b.type_id
                 LEFT JOIN universe_types ut ON ut.type_id = b.type_id
@@ -1562,7 +1568,7 @@ async def owned_blueprints_for_types(
         type_id: [] for type_id in blueprint_type_ids
     }
     for (item_id, type_id, name, me, te, runs, location_name, flag, owner,
-         location_id) in rows_raw:
+         location_id, owner_type, owner_id) in rows_raw:
         grouped.setdefault(type_id, []).append(
             BlueprintRow(
                 item_id=item_id,
@@ -1576,6 +1582,8 @@ async def owned_blueprints_for_types(
                 location_flag=flag,
                 owner_name=owner,
                 location_id=location_id,
+                owner_type=owner_type,
+                owner_id=owner_id,
             )
         )
     return grouped

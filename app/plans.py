@@ -46,6 +46,7 @@ from .facilities import (
     default_facilities,
 )
 from .industry import (
+    BlueprintRow,
     MaterialSource,
     active_skill_levels,
     activity_skills,
@@ -54,6 +55,7 @@ from .industry import (
     type_names,
 )
 from .invention import INVENTION_CONFIDENCE_DEFAULT, InventionPlan
+from .locations import LocationSpec, location_paths
 from .markets import (
     CostBasis,
     HubRow,
@@ -94,6 +96,7 @@ from .planner import (
     NodeDemand,
     active_node_state,
     fresh_node_state,
+    select_blueprint,
 )
 from .scheduler import WINDOW_HOURS
 from .schema_gate import schema_pending
@@ -2203,6 +2206,98 @@ async def plan_sources_view(
                 "quantities": dict(source.quantities),
             }
         )
+    return views
+
+
+# Roster status rank: originals first, then covered copies, then the
+# short and missing tail — the group order the Blueprints tab renders.
+ROSTER_STATUS_ORDER = {"original": 0, "copies": 1, "short": 2, "missing": 3}
+ROSTER_GROUP_LABELS = {
+    "original": "Originals in the pool",
+    "copies": "Copies only",
+    "short": "Runs short",
+    "missing": "Missing",
+}
+
+
+async def blueprint_roster_view(
+    db: AsyncSession,
+    nodes: list[BuildPlanNode],
+    owned: dict[int, list[BlueprintRow]],
+    backfill,
+) -> list[dict]:
+    """Every blueprint the plan requires with its LIVE status and full
+    location depth (the plan-display design session, 2026-12-08) — the
+    Blueprints tab's roster, replacing the exceptions-only table.
+    Status and location read the pool at render (owned_blueprints_
+    for_types), never the export-time snapshot the chain calc pinned:
+    a mid-flight acquisition or a decaying BPC pool shows as it is,
+    while the planned math stays pinned by design. Each row carries
+    the status (original / copies / short / missing), the best-owned
+    copy arithmetic, the selected blueprint's location path (the chain
+    preference: original first, then best ME/TE — select_blueprint),
+    and the missing types' contract-backfill peek."""
+    selected: dict[int, BlueprintRow] = {}
+    for type_id, rows in owned.items():
+        choice = select_blueprint(rows)
+        if choice is not None:
+            selected[type_id] = choice
+    paths = await location_paths(
+        db,
+        [
+            LocationSpec(
+                key=str(row.item_id),
+                location_id=row.location_id or 0,
+                location_flag=row.location_flag,
+                owner_type=row.owner_type or "corporation",
+                owner_id=row.owner_id or 0,
+            )
+            for row in selected.values()
+            if row.location_id is not None
+        ],
+    )
+    views: list[dict] = []
+    # Purchase-sourced products skip the build — their blueprints are
+    # not required by the plan.
+    for node in nodes:
+        if node.sourcing != "build":
+            continue
+        rows = owned.get(node.blueprint_type_id, [])
+        need = node.bp_demand_runs if node.bp_demand_runs is not None else node.runs
+        copy_runs = sum(row.runs or 0 for row in rows if not row.is_original)
+        if any(row.is_original for row in rows):
+            status = "original"
+            best_owned = "—"
+        elif copy_runs and copy_runs >= need:
+            status = "copies"
+            best_owned = f"{copy_runs:,} BPC runs"
+        elif copy_runs:
+            status = "short"
+            best_owned = (
+                f"{copy_runs:,} BPC runs — short of the {need:,}-run"
+                f" need by {need - copy_runs:,}"
+            )
+        else:
+            status = "missing"
+            best_owned = "—"
+        choice = selected.get(node.blueprint_type_id)
+        views.append(
+            {
+                "blueprint_type_id": node.blueprint_type_id,
+                "blueprint_name": node.blueprint_name,
+                "activity_id": node.activity_id,
+                "need": need,
+                "status": status,
+                "status_label": ROSTER_GROUP_LABELS[status],
+                "best_owned": best_owned,
+                "location_path": (
+                    paths.get(str(choice.item_id)) if choice else None
+                ),
+                "peek": backfill["peeks"].get(node.blueprint_type_id),
+                "node_id": node.id,
+            }
+        )
+    views.sort(key=lambda row: (ROSTER_STATUS_ORDER[row["status"]], row["node_id"]))
     return views
 
 

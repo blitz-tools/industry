@@ -51,6 +51,7 @@ from ..planner import chain_plan
 from ..plans import (
     apply_sourcing_math,
     assets_synced_at,
+    blueprint_roster_view,
     container_claims,
     container_label,
     contract_backfill,
@@ -200,17 +201,19 @@ def _detail_tabs(
                 ),
             }
         )
-    if plan_status == "draft":
+    if plan_status in ("draft", "active"):
         entries.append(
             {
                 "key": "blueprints",
                 "label": "Required blueprints",
                 "title": (
-                    "The blueprints the chain needs against the pool's"
-                    " originals and BPCs."
+                    "Every blueprint the chain needs against the pool's"
+                    " originals and BPCs — live status and full location"
+                    " depth, so acquisitions track to completion."
                 ),
             }
         )
+    if plan_status == "draft":
         entries.append(
             {
                 "key": "participants",
@@ -487,6 +490,11 @@ async def _plan_detail_response(
             if not node.has_original and not node.bpc_pool_runs
         ],
     )
+    # The Blueprints tab's roster (the plan-display design session,
+    # 2026-12-08): every required blueprint with live status and full
+    # location depth — the same owned read the fresh gate uses, plus
+    # the missing types' contract peeks.
+    bp_roster = await blueprint_roster_view(db, nodes, owned, backfill)
     # The wave surfaces (M9 9c slice 2), computed on render from the
     # pinned assignments at the participants' CURRENT skills and live
     # slot budgets — the scheduler's decomposition into the bar, the
@@ -683,6 +691,7 @@ async def _plan_detail_response(
             "participants": participants,
             "lp_view": lp_view,
             "backfill": backfill,
+            "bp_roster": bp_roster,
             "facilities_line": facilities_line,
             "cycles": json.loads(plan.cycles_json),
             "copy_facility": copy_facility,

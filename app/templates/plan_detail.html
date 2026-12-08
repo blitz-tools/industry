@@ -313,19 +313,21 @@
 </section>
 {% endif %}
 
-{% if plan.status == 'draft' %}
-{% set owned = nodes | selectattr('has_original') | list | length %}
-{% set with_blueprints = nodes | rejectattr('has_original') | selectattr('bpc_pool_runs') | list | length %}
+{% if plan.status in ('draft', 'active') %}
+{% set originals = bp_roster | selectattr('status', 'equalto', 'original') | list | length %}
+{% set copies = bp_roster | selectattr('status', 'equalto', 'copies') | list | length %}
+{% set short = bp_roster | selectattr('status', 'equalto', 'short') | list | length %}
+{% set missing = bp_roster | selectattr('status', 'equalto', 'missing') | list | length %}
 <section class="plan-tab-panel" id="plan-tab-blueprints"{% if active_tab != 'blueprints' %} hidden{% endif %}>
-<p class="meta-line" style="margin: 0 0 0.75rem;">{% if owned + with_blueprints == nodes | length %}<span style="color: var(--green);">✓ {{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ owned + with_blueprints }} / {{ nodes | length }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Every blueprint the chain requires, status and location read live from the pool — the plan's math stays pinned at export, so a mid-flight acquisition or a decaying BPC pool shows as it is.{% if missing %} Missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
-{% set exceptions = nodes | rejectattr('has_original') | list %}
-{% if exceptions %}
+{% if bp_roster %}
 <table class="asset-table">
   <thead>
     <tr>
       <th>Blueprint</th>
       <th>Activity</th>
+      <th class="num">Need</th>
       <th>Status</th>
       <th>Best owned</th>
       <th>Location</th>
@@ -333,21 +335,30 @@
     </tr>
   </thead>
   <tbody>
-    <tr class="group-row"><td colspan="6">Exceptions — no original in the pool</td></tr>
-    {% for node in exceptions %}
+    <tr class="group-row"><td colspan="7">{{ originals + copies }} / {{ bp_roster | length }} blueprints covered{% if short %} · {{ short }} runs-short{% endif %}{% if missing %} · {{ missing }} missing{% endif %}</td></tr>
+    {% for row in bp_roster %}
+    {% if loop.first or row.status != bp_roster[loop.index0 - 1].status %}
+    <tr class="group-row"><td colspan="7">{{ row.status_label }}</td></tr>
+    {% endif %}
     <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
-      <td><span class="activity-tag {{ 'mfg' if node.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if node.activity_id == 1 else 'reaction' }}</span></td>
-      <td>{% if node.bpc_pool_runs %}<span class="badge owned">Owned · BPC only</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
-      <td class="muted">{% if node.bpc_pool_runs %}{{ '{:,}'.format(node.bpc_pool_runs) }} BPC runs{% if node.bpc_pool_runs < node.runs %} — short of the {{ '{:,}'.format(node.runs) }}-run need by {{ '{:,}'.format(node.runs - node.bpc_pool_runs) }}{% endif %}{% else %}—{% endif %}</td>
-      <td class="muted">{{ node.blueprint_location_name or '—' }}</td>
-      <td class="muted">{% if node.bpc_pool_runs %}—{% else %}{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}{% endif %}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.blueprint_type_id, 32, 'bpc') }}" alt="">{{ row.blueprint_name }}</td>
+      <td><span class="activity-tag {{ 'mfg' if row.activity_id == 1 else 'rxn' }}">{{ 'manufacture' if row.activity_id == 1 else 'reaction' }}</span></td>
+      <td class="num">{{ '{:,}'.format(row.need) }}</td>
+      <td>{% if row.status == 'original' %}<span class="badge owned">BPO</span>{% elif row.status == 'copies' %}<span class="badge bpc">BPC only</span>{% elif row.status == 'short' %}<span class="badge warn">Runs short</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
+      <td class="muted">{{ row.best_owned }}</td>
+      <td class="muted">{% if row.location_path %}<span class="bp-path" title="Where the selected blueprint is stored — live read">{{ row.location_path }}</span>{% else %}—{% endif %}</td>
+      <td class="muted">{% if row.status in ('short', 'missing') %}{% set peek = row.peek %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% else %}
+<p class="meta-line">No build nodes — nothing to blueprint.</p>
 {% endif %}
 </section>
+{% endif %}
+
+{% if plan.status == 'draft' %}
 
 <section class="plan-tab-panel" id="plan-tab-participants"{% if active_tab != 'participants' %} hidden{% endif %}>
 <p class="meta-line" style="margin: 0 0 0.75rem;">Participants pinned at export: time multipliers by activity, the nodes their skills gate them onto, and their solo serial time over those nodes — one character building alone, never the distributed timeline. The plan's wall time is the wave bar's chain end above; who installs what is the Wave installs tab.</p>

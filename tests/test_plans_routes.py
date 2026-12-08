@@ -125,7 +125,7 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     assert 'title="960,471.87 Ƶ"' in response.text
     # The draft-only sections: required blueprints and time.
     assert "Required blueprints" in response.text
-    assert "Owned · BPC only" in response.text
+    assert ">Runs short<" in response.text
     assert "short of the 157-run need by 146" in response.text
     assert "Test Pilot" in response.text
     # The acquisition table: gaps-only default, export-time
@@ -138,6 +138,50 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     # The counts render from the snapshot rows (not undefined-as-zero).
     assert "Show all 2 types" in response.text
     assert "2 raw types" in response.text
+
+
+@respx.mock
+async def test_plan_detail_blueprint_roster(client, chain_db):  # noqa: F811
+    """The Blueprints tab's roster (the plan-display design session,
+    2026-12-08): every build node — originals included, replacing the
+    exceptions-only table — with live status, status groups in rank
+    order, and the selected blueprint's full location path (the
+    fixture's unnamed station degrades to its #id; the flag's division
+    renders)."""
+    await _login(client)
+    plan_id = await _export(client)
+    response = await client.get(
+        f"/plans/{plan_id}", params={"tab": "blueprints"}
+    )
+    assert response.status_code == 200
+    text = response.text
+    # The originals group leads the roster; the runs-short CPG follows.
+    assert "Originals in the pool" in text
+    assert "Runs short" in text
+    assert text.index("Originals in the pool") < text.index("Runs short")
+    assert ">BPO<" in text
+    # The covered count line carries the totals.
+    assert "blueprints covered" in text
+    # The live location path: the fixture seeds no universe row for
+    # the station, so the terminal degrades to its #id with the
+    # division segment beside it.
+    assert "#60003743 · Div 2" in text
+
+
+@respx.mock
+async def test_plan_detail_blueprint_roster_on_active_plan(client, chain_db):  # noqa: F811
+    """The roster renders for active plans too — tracking blueprints to
+    completion is exactly when it matters (the owner's 2026-12-08
+    call); the Participants tab stays draft-only."""
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    response = await client.get(
+        f"/plans/{plan_id}", params={"tab": "blueprints"}
+    )
+    assert response.status_code == 200
+    assert "Originals in the pool" in response.text
+    assert f'href="/plans/{plan_id}?tab=participants"' not in response.text
 
 
 @respx.mock
