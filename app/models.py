@@ -1297,6 +1297,21 @@ class WalletDivision(Base, TimestampMixin):
     )
 
 
+class HangarDivision(Base, TimestampMixin):
+    """One corp hangar division's renamed name (issue #225): from
+    esi-corporations.read_divisions.v1 when the grant holds it; NULL
+    renders the fallback label — division 1 is Master by game rule. The
+    names feed the location-path vocabulary (structure · division ·
+    container) the plan surfaces read."""
+
+    __tablename__ = "hangar_divisions"
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    division: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+
 class WalletEntryTag(Base, TimestampMixin):
     """One journal entry's review state (M16 slice 3): `tagged`
     associates it to a plan — optionally a node within it — as an

@@ -24,17 +24,20 @@ from app.models import (
     Asset,
     AssetSync,
     Character,
+    HangarDivision,
     UniverseCategory,
     UniverseGroup,
     UniverseLocation,
     UniverseRegion,
     UniverseType,
+    WalletDivision,
 )
 from tests.conftest import TEST_SETTINGS, make_access_token, token_response
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 ROLES_URL = "https://esi.test/latest/characters/1234/roles/"
 CORP_ASSETS_URL = "https://esi.test/latest/corporations/98000001/assets/"
+DIVISIONS_URL = "https://esi.test/latest/corporations/98000001/divisions/"
 
 STATION_URL = "https://esi.test/latest/universe/stations/6001/"
 STATION2_URL = "https://esi.test/latest/universe/stations/6002/"
@@ -254,6 +257,53 @@ async def test_sync_corporation_assets(app, db_session):
     assert parked is not None
     assert parked.restricted
     assert parked.name == f"Structure #{OFFICE_CONTAINER}"
+
+
+@respx.mock
+async def test_sync_corporation_assets_persists_hangar_division_names(
+    app, db_session
+):
+    """The divisions payload's hangar half rides the corp assets sync
+    (issue #225): a grant holding the divisions scope lands the hangar
+    names with the assets whose location_flags name divisions. Without
+    the scope (the grant in test_sync_corporation_assets) the endpoint
+    stays uncalled — that test's unmocked route is the no-op assertion."""
+    await _seed_main(
+        db_session,
+        scopes=f"{FULL_GRANT} esi-corporations.read_divisions.v1",
+    )
+    _mock_roles(["Director"])
+    _mock_corp_assets([[]])
+    _mock_universe()
+    divisions_route = respx.get(DIVISIONS_URL).respond(
+        json={
+            "wallet": [{"division": 1, "name": "Master"}],
+            "hangar": [
+                {"division": 1, "name": "Master"},
+                {"division": 3, "name": "Build Plans"},
+            ],
+        }
+    )
+
+    esi = _make_esi(app, db_session)
+    outcomes = await sync_corporation(
+        db_session, esi, resolver=_make_resolver(db_session, esi)
+    )
+
+    assert outcomes[0].status == "synced"
+    assert divisions_route.call_count == 1
+    hangar = {
+        row.division: row.name
+        for row in (await db_session.execute(select(HangarDivision))).scalars()
+    }
+    assert hangar == {1: "Master", 3: "Build Plans"}
+    # The wallet half persists through the same call (the shared
+    # endpoint's other consumer).
+    wallet = {
+        row.division: row.name
+        for row in (await db_session.execute(select(WalletDivision))).scalars()
+    }
+    assert wallet == {1: "Master"}
 
 
 @respx.mock

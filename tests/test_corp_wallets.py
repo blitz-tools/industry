@@ -16,6 +16,7 @@ from app.db import utc_now
 from app.models import (
     Character,
     DataSync,
+    HangarDivision,
     UniverseCorporation,
     WalletBalance,
     WalletDivision,
@@ -120,11 +121,13 @@ def _mock_common(
     *,
     balances: list[dict] | None = None,
     division_names: list[dict] | None = None,
+    hangar_names: list[dict] | None = None,
 ) -> dict:
     """The endpoints every wallet sync touches. Returns the routes so
     tests can reconfigure one (route.respond again) or assert on call
     counts. The divisions endpoint is only registered when the grant
-    under test can call it."""
+    under test can call it, and serves both payload halves (wallet and
+    hangar) the one endpoint returns."""
     routes = {
         "roles": respx.get(ROLES_URL).respond(json={"roles": ["Director"]}),
         "wallets": respx.get(WALLETS_URL).respond(
@@ -132,9 +135,12 @@ def _mock_common(
         ),
         "names": respx.post(NAMES_URL).respond(json=[]),
     }
-    if division_names is not None:
+    if division_names is not None or hangar_names is not None:
         routes["divisions"] = respx.get(DIVISIONS_URL).respond(
-            json={"wallet": division_names}
+            json={
+                "wallet": division_names or [],
+                "hangar": hangar_names or [],
+            }
         )
     return routes
 
@@ -160,6 +166,10 @@ async def test_sync_wallet_balances_and_journal(app, db_session):
         division_names=[
             {"division": 1, "name": "Master"},
             {"division": 2, "name": "Industry"},
+        ],
+        hangar_names=[
+            {"division": 1, "name": "Master"},
+            {"division": 3, "name": "Build Plans"},
         ],
     )
     # Division 1: the live fee-pair anchor (Job 679488396's -57.6M fee
@@ -244,6 +254,14 @@ async def test_sync_wallet_balances_and_journal(app, db_session):
     assert divisions[1].reconcile is False
     assert divisions[2].reconcile is False
     assert divisions[2].baseline_at is None
+
+    # The hangar half of the same payload persists alongside (issue
+    # #225's location-path vocabulary).
+    hangar = {
+        row.division: row.name
+        for row in (await db_session.execute(select(HangarDivision))).scalars()
+    }
+    assert hangar == {1: "Master", 3: "Build Plans"}
 
     journal = await _journal_rows(db_session)
     assert set(journal) == {101, 102, 103, 201}
