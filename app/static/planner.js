@@ -305,58 +305,44 @@ window.initPlanPage = () => {
   if (select) {
     const button = select.querySelector(".drop-chip");
     const panel = select.querySelector(".drop-panel");
-    const allBox = select.querySelector("#src-all-box");
+    const noneBox = select.querySelector("#src-none-box");
     // Claimed containers (issue #212) render disabled and unchecked;
-    // the all-box logic skips them — the default set already excludes
-    // them server-side, so a claimed box must not read as a deviation
-    // from the default.
+    // the none-box logic skips them entirely.
     const selectable = () =>
       [...select.querySelectorAll(".src-option:not([disabled])")];
-    const corpBoxes = () =>
-      selectable().filter((box) => !box.value.startsWith("hangar:"));
 
-    // "All offices" is checked exactly when the selection IS the
-    // default set: every corp-side source on, no personal hangar —
-    // re-synced after every change, so manual and default paths land
-    // on the same state (and Apply's drop-to-default is never wrong).
-    const syncAllBox = () => {
-      const corp = corpBoxes();
-      const personal = selectable().filter(
-        (box) => box.value.startsWith("hangar:")
-      );
-      allBox.checked =
-        corp.length > 0 &&
-        corp.every((box) => box.checked) &&
-        !personal.some((box) => box.checked);
+    // "Measure nothing" (issue #225's default) is checked exactly when
+    // no source is selected — re-synced after every change, so manual
+    // and default paths land on the same state.
+    const syncNoneBox = () => {
+      noneBox.checked = selectable().every((box) => !box.checked);
     };
 
     button.addEventListener("click", () => {
       panel.hidden = !panel.hidden;
     });
-    // "All offices" is a select-all over the corp-side sources: on
-    // checks every office/container option (personal stays off), off
-    // clears them — claimed containers stay untouched either way.
-    // syncAllBox keeps the box in step with manual
-    // changes, so both paths land on the same state.
-    allBox?.addEventListener("change", () => {
-      const corpOn = allBox.checked;
-      selectable().forEach((box) => {
-        box.checked = corpOn && !box.value.startsWith("hangar:");
-      });
+    // "Measure nothing" clears every selectable source (claimed
+    // containers stay untouched); unchecking it does nothing by
+    // itself — sources are then picked individually. syncNoneBox keeps
+    // the box in step with manual changes, so both paths land on the
+    // same state.
+    noneBox?.addEventListener("change", () => {
+      if (noneBox.checked) {
+        selectable().forEach((box) => (box.checked = false));
+      }
     });
     select.querySelectorAll(".src-option").forEach((box) => {
-      box.addEventListener("change", syncAllBox);
+      box.addEventListener("change", syncNoneBox);
     });
     select.querySelector("#src-apply")?.addEventListener("click", () => {
       const next = new URLSearchParams(window.location.search);
       next.delete("src");
-      if (!(allBox && allBox.checked)) {
-        const refs = [...select.querySelectorAll(".src-option")]
-          .filter((box) => box.checked)
-          .map((box) => box.value);
-        if (refs.length) refs.forEach((ref) => next.append("src", ref));
-        else next.append("src", "");  // explicit-empty sentinel
-      }
+      const refs = [...select.querySelectorAll(".src-option")]
+        .filter((box) => box.checked)
+        .map((box) => box.value);
+      // No checked refs = no src param: absent and empty both measure
+      // nothing under issue #225's default.
+      if (refs.length) refs.forEach((ref) => next.append("src", ref));
       // The exclusive-container radio rides the same Apply (issue
       // #212): a container ref claims, the empty "No exclusive
       // container" value clears. Absent radios (no containers, or

@@ -96,9 +96,10 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     """The plan of record: every planner-page golden carries onto the
     persisted rows — node identity and calc snapshot, materials, pinned
     facilities and participants, the copy readout, and the export-time
-    stage states and availability."""
+    stage states and availability (the office pinned — issue #225's
+    default measures nothing, and the stage states need coverage)."""
     await _login(client)
-    plan_id = await _export(client, target=TYPHOON, qty=10)
+    plan_id = await _export(client, target=TYPHOON, qty=10, src="office:8000")
 
     plan = await _plan_row(chain_db, plan_id)
     assert plan.status == "draft"
@@ -106,7 +107,7 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     assert plan.target_type_id == TYPHOON and plan.target_name == "Typhoon"
     assert plan.units == 10
     assert plan.corporation_id == 98000001  # the main's corp, the pool key
-    assert plan.source_query == "?target=644&qty=10"
+    assert plan.source_query == "?target=644&qty=10&src=office%3A8000"
     assert plan.superseded_by_plan_id is None
     assert plan.activated_at is None and plan.abandoned_at is None
 
@@ -134,9 +135,10 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     assert plan.copy_total_seconds == 113_831
     assert json.loads(plan.cycles_json) == []
 
-    # No src param: the default (corp-side) source set, snapshotted as
-    # null — absence-means-default, same as the planner URL.
-    assert plan.sources_json is None
+    # The pinned src snapshotted verbatim (issue #225: the default
+    # measures nothing — the null sentinel — and this export pins the
+    # office for the stage-state goldens).
+    assert json.loads(plan.sources_json) == ["office:8000"]
 
     # The four buildable nodes of the miniature chain.
     nodes = await _nodes(chain_db, plan_id)

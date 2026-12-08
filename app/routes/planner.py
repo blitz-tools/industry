@@ -91,6 +91,7 @@ from ..invention import (
     effective_probability,
     invented_blueprint,
 )
+from ..locations import hangar_division_names
 from ..markets import (
     buy_market_state,
     cost_basis_label,
@@ -154,11 +155,12 @@ INLINE_OTHER_CHIPS = 3
 async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
     """The chain's relevant material sources (only those holding
     measured types — a roster spans dozens of locations), labeled and
-    carrying their per-type quantities and selection state. Containers
-    label by their custom item name when one is synced (the plan-home
-    identifier, issue #212), falling back to the type name. Both the
-    planner's Material sources section and the plan page's acquisition
-    breakdown read this one shape."""
+    carrying their per-type quantities and selection state. Divisions
+    label `Div n (name)` through the synced hangar division names
+    (issue #225); containers label by their custom item name when one
+    is synced (the plan-home identifier, issue #212), falling back to
+    the type name. Both the planner's Material sources section and the
+    plan page's acquisition breakdown read this one shape."""
     if plan is None or not plan.source_stock:
         return []
     location_ids = {
@@ -204,18 +206,36 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
                 )
             ).all()
         )
+    # Division names: the main's corporation owns the corp-side
+    # sources' hangars.
+    corp_id = (
+        await db.execute(
+            select(Character.corporation_id).where(Character.is_main)
+        )
+    ).scalar_one_or_none()
+    division_names = await hangar_division_names(db, corp_id)
     participant_names = {row.character_id: row.name for row in plan.participants}
     all_mode = plan.material_source_refs is None
     selected = set(plan.material_source_refs or [])
-    # Default mode: corp-side sources (offices, containers) count;
-    # personal hangars render uncounted until chipped in.
-    default_counts = {"office", "container"}
+    # An office ref subsumes its divisions (select_material_sources):
+    # they count, so they render checked — the selector and the meters
+    # must agree.
+    office_parents = {
+        int(ref.split(":")[1]) for ref in selected if ref.startswith("office:")
+    }
 
     labeled = []
     for source in plan.source_stock:
         location = location_names.get(source.location_id) or str(source.location_id)
         if source.kind == "office":
-            label = location
+            label = f"Office — {location}"
+        elif source.kind == "division":
+            name = division_names.get(source.division or 0)
+            label = (
+                f"Div {source.division} ({name})"
+                if name
+                else f"Div {source.division}"
+            )
         elif source.kind == "container":
             custom = custom_names.get(source.container_item_id)
             if custom:
@@ -235,8 +255,21 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
                 "label": label,
                 # The container item id — the claim identity (issue #212).
                 "item_id": source.container_item_id,
+                "location_id": source.location_id,
+                "location_label": location,
+                "division": source.division,
+                # Default mode measures nothing (issue #225): nothing
+                # pre-checked, the full requirement reads as the gap.
                 "selected": (
-                    source.kind in default_counts if all_mode else source.ref in selected
+                    (
+                        source.ref in selected
+                        or (
+                            source.kind == "division"
+                            and source.location_id in office_parents
+                        )
+                    )
+                    if not all_mode
+                    else False
                 ),
                 "quantities": source.quantities,
             }
@@ -244,22 +277,34 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
     return labeled
 
 
+_SELECTOR_KIND_ORDER = {"office": 0, "division": 1, "container": 2, "hangar": 3}
+
+
 def _source_groups(labeled: list[dict]) -> list[dict]:
-    """The Material sources section's chip groups: offices, containers,
-    personal hangars."""
-    groups: dict[str, list[dict]] = {}
-    for source in labeled:
-        groups.setdefault(source["kind"], []).append(source)
-    order = [
-        ("office", "Corp office hangars"),
-        ("container", "Containers in corp hangars"),
-        ("hangar", "Personal hangars"),
-    ]
-    return [
-        {"label": group_label, "views": groups[kind]}
-        for kind, group_label in order
-        if groups.get(kind)
-    ]
+    """The Material sources selector's groups (issue #225's shape): one
+    per structure — the office row, its hangar divisions, the
+    containers nested under their hangar, and the personal hangars at
+    that structure."""
+    by_location: dict[int | None, list[dict]] = {}
+    labels: dict[int | None, str] = {}
+    for view in labeled:
+        by_location.setdefault(view["location_id"], []).append(view)
+        labels.setdefault(view["location_id"], view["location_label"])
+    groups = []
+    for location in sorted(by_location, key=lambda loc: (labels[loc], loc or 0)):
+        views = sorted(
+            by_location[location],
+            key=lambda view: (
+                _SELECTOR_KIND_ORDER.get(view["kind"], 4),
+                view["division"] or 0,
+                view["label"],
+            ),
+        )
+        for view in views:
+            # Containers render indented under their hangar.
+            view["nested"] = view["kind"] == "container"
+        groups.append({"label": labels[location], "views": views})
+    return groups
 
 
 def _apply_container_claims(

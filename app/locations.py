@@ -23,14 +23,32 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.assets import OWNER_CORPORATION
-from .industry import type_names
+from .industry import CORP_DIVISION_FLAGS, type_names
 from .models import Asset, AssetName, HangarDivision, UniverseLocation
 
-# The corp hangar division flags (a personal hangar's "Hangar" flag
-# renders no division segment).
-CORP_DIVISION_FLAGS = {f"CorpSAG{n}": n for n in range(1, 8)}
 # Container chains deeper than this read as malformed data, not walked.
 MAX_CHAIN_DEPTH = 4
+
+
+async def hangar_division_names(
+    db: AsyncSession, corporation_id: int | None
+) -> dict[int, str]:
+    """The corporation's synced hangar division names (issue #225):
+    division number → name, only divisions carrying a persisted name
+    (the divisions scope's sync; absent names render the bare
+    `Div n` label)."""
+    if corporation_id is None:
+        return {}
+    rows = (
+        await db.execute(
+            select(HangarDivision.division, HangarDivision.name).where(
+                HangarDivision.owner_type == OWNER_CORPORATION,
+                HangarDivision.owner_id == corporation_id,
+                HangarDivision.name.is_not(None),
+            )
+        )
+    ).all()
+    return {division: name for division, name in rows}
 
 
 @dataclass(frozen=True)

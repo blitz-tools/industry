@@ -1640,6 +1640,12 @@ button.danger:hover {
   cursor: not-allowed;
 }
 
+/* A container nested under its hangar division (issue #225): one
+   indent level beneath the division rows. */
+.ms-option.ms-nested {
+  padding-left: 1.4rem;
+}
+
 /* The sources row (issue #212): the multi-select and the Exclusive
    badge share one line. Inline-flex so the row flows beside the plan
    page's gaps-only toggle chip; blockified to flex inside the entry

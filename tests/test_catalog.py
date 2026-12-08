@@ -18,7 +18,12 @@ from sqlalchemy import text
 
 from app.db import utc_now
 from app.esi.assets import OWNER_CHARACTER, OWNER_CORPORATION
-from app.industry import commodity_recipe, owned_blueprints_for_type, search_catalog
+from app.industry import (
+    MaterialSource,
+    commodity_recipe,
+    owned_blueprints_for_type,
+    search_catalog,
+)
 from app.models import (
     Asset,
     Blueprint,
@@ -667,12 +672,14 @@ async def test_pool_on_hand_measures_corp_offices_by_default(catalog_db):
 
 
 async def test_material_source_stock_buckets_disjointly(catalog_db):
-    """The per-source read (M6's Material sources): one source per
-    office, per personal hangar at each location, and per container in
-    a corp hangar — buckets disjoint (an office's quantity is its loose
-    content; container contents belong to the container), sources
-    holding none of the measured types omitted, and the office marker
-    itself never inventory."""
+    """The per-source read (M6's Material sources, reworked per issue
+    #225): one source per corp hangar division, per office (the
+    divisions summed — all hangars at once), per personal hangar at
+    each location, and per container in a corp hangar — buckets
+    disjoint (a division's quantity is its loose content with the
+    containers sitting in it subtracted; container contents belong to
+    the container source), sources holding none of the measured types
+    omitted, and the office marker itself never inventory."""
     from app.industry import material_source_stock
 
     catalog_db.add_all(
@@ -693,9 +700,10 @@ async def test_material_source_stock_buckets_disjointly(catalog_db):
                 parent_location_id=6001, is_blueprint_copy=False,
                 is_singleton=False,
             ),
-            # The office: marker + loose stock + a container with
-            # contents (the container's own row is office-loose
-            # inventory; its contents belong to the container source).
+            # The office: marker + loose stock in two divisions + a
+            # container with contents (the container's own row sits in
+            # division 1 — its contents subtract from THAT division's
+            # loose bucket, per issue #225's nesting rule).
             Asset(
                 owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9000,
                 type_id=27, quantity=1, location_id=8000,
@@ -707,6 +715,13 @@ async def test_material_source_stock_buckets_disjointly(catalog_db):
                 owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9001,
                 type_id=34, quantity=300, location_id=8000,
                 location_flag="CorpSAG1", location_type="item",
+                parent_location_id=8000, is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION, owner_id=98000001, item_id=9002,
+                type_id=34, quantity=40, location_id=8000,
+                location_flag="CorpSAG2", location_type="item",
                 parent_location_id=8000, is_blueprint_copy=False,
                 is_singleton=False,
             ),
@@ -735,15 +750,57 @@ async def test_material_source_stock_buckets_disjointly(catalog_db):
             corporation_id=98000001, participant_ids=[1234],
         )
     }
-    # The office (loose only — the container's 200 is not loose) and
-    # the container, disjoint; two personal hangars; unheld types key
-    # nothing and type-16672 sources are omitted entirely.
-    assert sources["office:8000"].quantities == {34: 300}
+    # Division 1: its 300 loose (the container's 200 contents never
+    # enter the loose buckets — excluded at the source); division 2:
+    # 40 loose; the office whole: the divisions summed. The container
+    # carries its division.
+    assert sources["division:8000:1"].quantities == {34: 300}
+    assert sources["division:8000:2"].quantities == {34: 40}
+    assert sources["office:8000"].quantities == {34: 340}
     assert sources["container:9005"].quantities == {34: 200}
     assert sources["container:9005"].container_type_id == 24
+    assert sources["container:9005"].division == 1
     assert sources["hangar:1234:60003743"].quantities == {34: 100}
     assert sources["hangar:1234:6001"].quantities == {34: 50}
     assert set(sources) == {
-        "office:8000", "container:9005",
+        "office:8000", "division:8000:1", "division:8000:2", "container:9005",
         "hangar:1234:60003743", "hangar:1234:6001",
     }
+
+
+async def test_select_material_sources_office_subsumes_divisions(catalog_db):
+    """The selection rule (issue #225): an office ref counts the whole
+    office and SUBSUMES its divisions — selecting both never
+    double-counts; refs the read doesn't know are ignored."""
+    from app.industry import select_material_sources
+
+    sources = [
+        MaterialSource(
+            kind="office", ref="office:8000", character_id=None,
+            location_id=8000, quantities={34: 140},
+        ),
+        MaterialSource(
+            kind="division", ref="division:8000:1", character_id=None,
+            location_id=8000, division=1, quantities={34: 100},
+        ),
+        MaterialSource(
+            kind="division", ref="division:8000:2", character_id=None,
+            location_id=8000, division=2, quantities={34: 40},
+        ),
+        MaterialSource(
+            kind="container", ref="container:9005", character_id=None,
+            location_id=8000, container_item_id=9005, division=1,
+            quantities={34: 200},
+        ),
+    ]
+    # The office subsumes its divisions; the container still counts
+    # beside it (disjoint buckets).
+    counted = select_material_sources(sources, [
+        "office:8000", "division:8000:1", "division:8000:2", "container:9005",
+    ])
+    assert [source.ref for source in counted] == ["office:8000", "container:9005"]
+    # Divisions alone count individually.
+    counted = select_material_sources(sources, ["division:8000:2"])
+    assert [source.ref for source in counted] == ["division:8000:2"]
+    # Unknown refs are ignored — an unselected location is absent.
+    assert select_material_sources(sources, ["office:9999"]) == []

@@ -241,7 +241,7 @@
 {% endcall %}
 
 {% call plan_section.section("Raw materials — acquisition", count=(chain.raw_totals | length | string) ~ " types", open=true) %}
-<p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources is none %}the corp office hangars (personal hangars not counted){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
+<p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% else %}nothing — no sources selected, so the full requirement reads as the gap (issue #225's default){% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (chain.raw_totals | length | string) + ' types' }}</a>

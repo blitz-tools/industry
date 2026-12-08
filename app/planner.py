@@ -66,6 +66,7 @@ from .industry import (
     material_source_stock,
     owned_blueprints_for_types,
     recipe_headers,
+    select_material_sources,
     type_names,
 )
 from .invention import (
@@ -1050,16 +1051,15 @@ async def chain_plan(
     activity keys to chosen registrations; each node resolves its own
     entry, copying reads the "copying" entry. `material_sources` narrows
     the coverage measurement to the listed source refs (MaterialSource
-    ref format); None means the DEFAULT source set — every corp office
-    hangar and container in them, with personal hangars OUT of scope
-    (the M5 review's false-positive guard stands: participants may be
-    job-allocation positions rather than material sources, so a
-    personal hangar opts in per location through the selector). Refs
-    the read doesn't know are ignored — an unselected location is
-    simply absent. `default_exclude_refs` (issue #212) drops refs from
-    that DEFAULT set only — other live plans' claimed containers leave
-    the shared pool (segregation); an explicit `material_sources`
-    selection is the viewer's own call and never filtered. `decryptor`
+    ref format); None means the default measures NOTHING (issue #225's
+    default-measure-nothing, superseding M6's source-from-all) — the
+    full requirement reads as the gap until sources are picked through
+    the selector. Refs the read doesn't know are ignored — an
+    unselected location is simply absent. `default_exclude_refs`
+    (issue #212) is INERT on that default path (nothing counted to
+    exclude from) and stays for an explicit selection's caller. An
+    office ref subsumes its divisions (select_material_sources — the
+    measurement stays disjoint). `decryptor`
     names the plan's fixed decryptor choice
     (the v1 UX pin — one decryptor per plan, unknown names raise), and
     `invention_confidence` is the target the invention overlays buy
@@ -1320,21 +1320,15 @@ async def chain_plan(
         participant_ids=pool_ids,
     )
     if material_sources is None:
-        # The default: corp-side sources only (offices + containers);
-        # personal hangars stay out of scope until chipped in, and
-        # other live plans' claimed containers leave the shared pool
-        # (issue #212's segregation — the caller passes their refs).
-        excluded = default_exclude_refs or set()
-        counted = [
-            source
-            for source in source_stock
-            if source.kind != "hangar" and source.ref not in excluded
-        ]
+        # The default measures NOTHING (issue #225's
+        # default-measure-nothing, superseding M6's source-from-all):
+        # an unselected plan reads the full requirement as the gap
+        # until sources are picked. `default_exclude_refs` (issue
+        # #212) is inert on this path — nothing is counted to exclude
+        # from — and stays for the explicit-selection caller.
+        counted = []
     else:
-        selected = set(material_sources)
-        counted = [
-            source for source in source_stock if source.ref in selected
-        ]
+        counted = select_material_sources(source_stock, material_sources)
     on_hand: dict[int, int] = {type_id: 0 for type_id in measured_ids}
     for source in counted:
         for type_id, quantity in source.quantities.items():

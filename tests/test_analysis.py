@@ -175,6 +175,7 @@ async def test_chain_economics_verdicts_and_profit(chain_db):  # noqa: F811 (fix
         target_type_id=TYPHOON,
         units=10,
         facilities=await _facilities(chain_db),
+        material_sources=["office:8000"],
     )
     assert plan is not None
     # The fixture's pinned demands (test_planner_chain's goldens) —
