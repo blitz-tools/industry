@@ -9,6 +9,7 @@ is a bannable offense, so the fresh window is compliance, not optimization.
 import contextlib
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
@@ -74,13 +75,41 @@ def parse_http_date(value: str | None) -> datetime | None:
     return parsed.astimezone(UTC).replace(tzinfo=None)
 
 
+@dataclass(frozen=True)
+class CacheEntry:
+    """One cache row's read state, detached from the ORM instance.
+
+    The shared session commits and rolls back mid-fetch (rate-limit
+    telemetry, token refresh, the store itself), and a rollback
+    expires every loaded instance regardless of expire_on_commit —
+    a later attribute read then lazy-loads outside greenlet context
+    (the live 2026-12-08 /corp/assets 500). All reads happen once,
+    here, while the row is warm; nothing downstream touches the ORM.
+    """
+
+    body: str
+    etag: str | None
+    expires_at: datetime | None
+    last_modified: datetime | None
+    headers: dict[str, str]
+
+
 class ETagCache:
     def __init__(self, db: AsyncSession, clock: Clock):
         self._db = db
         self._clock = clock
 
-    async def get(self, key: str) -> EsiCache | None:
-        return await self._db.get(EsiCache, key)
+    async def get(self, key: str) -> CacheEntry | None:
+        row = await self._db.get(EsiCache, key)
+        if row is None:
+            return None
+        return CacheEntry(
+            body=row.body,
+            etag=row.etag,
+            expires_at=row.expires_at,
+            last_modified=row.last_modified,
+            headers=stored_headers(row),
+        )
 
     async def store(
         self,
@@ -137,7 +166,7 @@ class ETagCache:
         await self._db.execute(delete(EsiCache).where(EsiCache.updated_at < cutoff))
         await self._db.commit()
 
-    def is_fresh(self, entry: EsiCache) -> bool:
+    def is_fresh(self, entry: CacheEntry) -> bool:
         """True while the server's Expires window still covers us."""
         return entry.expires_at is not None and entry.expires_at > self._clock.now()
 

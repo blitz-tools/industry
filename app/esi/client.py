@@ -30,7 +30,7 @@ from ..config import Settings, maintenance_mode
 from ..db import utc_now
 from ..models import Character
 from .clock import Clock, RealClock
-from .etag import ETagCache, filter_persisted, make_key, parse_http_date, stored_headers
+from .etag import ETagCache, filter_persisted, make_key, parse_http_date
 from .limiter import ESILimiter, header_float
 from .sso import SSOClient, SSOTokenError
 from .telemetry import record_rate_limit
@@ -375,7 +375,7 @@ class ESIClient:
             # not available. Re-requesting would circumvent ESI's caching.
             return (
                 cached.body if raw else json.loads(cached.body),
-                stored_headers(cached),
+                cached.headers,
             )
 
         if maintenance_mode():
@@ -388,7 +388,7 @@ class ESIClient:
             if cached is not None:
                 return (
                     cached.body if raw else json.loads(cached.body),
-                    stored_headers(cached),
+                    cached.headers,
                 )
             raise ESIError(f"no cached data for {path} in maintenance mode")
 
@@ -417,7 +417,7 @@ class ESIClient:
                 # Revalidated: keep body and ETag, refresh the expiry window
                 # from the 304's own Expires header. Persisted headers merge
                 # (live 304 headers win) so a missing X-Pages survives.
-                headers = {**stored_headers(cached), **filter_persisted(response.headers)}
+                headers = {**cached.headers, **filter_persisted(response.headers)}
                 await self._cache.store(
                     key,
                     character_id=owner_id,
