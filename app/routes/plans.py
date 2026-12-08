@@ -556,7 +556,7 @@ async def _plan_detail_response(
     # manufacturing the fallback, until a dedicated pin lands) and the
     # claimed home container's full path.
     invention_structure = (
-        (copy_facility.structure_name if copy_facility else None)
+        (copy_facility or {}).get("structure_name")
         or (facilities.get("manufacturing") or {}).get("structure_name")
     )
     home_container_path = None
