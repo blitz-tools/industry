@@ -2181,11 +2181,29 @@ async def plan_sources_view(
         row["character_id"]: row["name"] for row in json.loads(plan.participants_json)
     }
     division_names = await hangar_division_names(db, plan.corporation_id)
+    # Full-depth paths for the container sources (structure · division ·
+    # container chain) — one resolver walk, keyed by ref.
+    corp_id = plan.corporation_id or 0
+    container_paths = await location_paths(
+        db,
+        [
+            LocationSpec(
+                key=source.ref,
+                location_id=source.container_item_id or 0,
+                location_flag=None,
+                owner_type="corporation",
+                owner_id=corp_id,
+            )
+            for source in counted
+            if source.kind == "container" and source.container_item_id
+        ],
+    )
     views: list[dict] = []
     for source in counted:
         location = location_names.get(source.location_id) or str(source.location_id)
         if source.kind == "office":
             label = location
+            path = location
         elif source.kind == "division":
             name = division_names.get(source.division or 0)
             label = (
@@ -2193,6 +2211,10 @@ async def plan_sources_view(
                 if name
                 else f"Div {source.division} · {location}"
             )
+            segment = (
+                f"Div {source.division} ({name})" if name else f"Div {source.division}"
+            )
+            path = f"{location} · {segment}"
         elif source.kind == "container":
             custom = custom_names.get(source.container_item_id)
             if custom:
@@ -2202,14 +2224,19 @@ async def plan_sources_view(
                     source.container_type_id, f"Type {source.container_type_id}"
                 )
                 label = f"{type_name} · {location}"
+            path = container_paths.get(source.ref) or label
         else:
             who = participant_names.get(source.character_id, str(source.character_id))
             label = f"{who} · {location}"
+            # The participant IS the personal hangar's disambiguator —
+            # the where-from path reads who · where.
+            path = label
         views.append(
             {
                 "ref": source.ref,
                 "kind": source.kind,
                 "label": label,
+                "path": path,
                 "quantities": dict(source.quantities),
             }
         )

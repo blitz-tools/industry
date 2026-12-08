@@ -267,7 +267,7 @@
     {% if show_all or row.meter != 'full' %}
     <tr{{ ' class="t1-input"' if row.t1 }}>
       <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% set counted_lines = stock_lines.get(row.row.type_id, []) | selectattr('counted') | list %}{% if counted_lines %}<br>
-        <span class="muted" style="font-size: 0.78rem;">{% for line in counted_lines %}{{ '{:,}'.format(line.qty) }} {{ line.label }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>{% endif %}</td>
+        <span class="muted" style="font-size: 0.78rem;">{% for line in counted_lines %}{{ '{:,}'.format(line.qty) }} {{ line.path or line.label }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.qty) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>

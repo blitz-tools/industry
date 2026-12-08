@@ -375,17 +375,18 @@ async def _plan_detail_response(
         if plan.owned_container_item_id is not None
         else None
     )
-    # The counted material sources, labeled (the where-from surfaces):
-    # the wave installs overview and the materials intro list them, and
-    # the Raw materials rows carry each type's per-source stock — the
-    # same live read the refresh measures (render-time DB-pure).
+    # The counted material sources, labeled with full-depth paths (the
+    # where-from surfaces): the wave installs overview and the materials
+    # intro render them as chips, and the Raw materials rows carry each
+    # type's per-source stock as stacked path lines — the same live read
+    # the refresh measures (render-time DB-pure).
     sources_view = await plan_sources_view(db, plan, nodes, materials)
     sources_by_type: dict[int, list[tuple[str, int]]] = {}
     for source in sources_view:
         for type_id, quantity in source["quantities"].items():
             if quantity:
                 sources_by_type.setdefault(type_id, []).append(
-                    (source["label"], quantity)
+                    (source["path"], quantity)
                 )
     # The pinned assignment facts the Wave installs section carries
     # (the owner's 2026-12-04 review call: the detail's Job allocation
@@ -604,6 +605,15 @@ async def _plan_detail_response(
         unassigned=unassigned_nodes,
         output_home_label=home_container,
         source_labels=[source["label"] for source in sources_view],
+        sources=[
+            {
+                "ref": source["ref"],
+                "kind": source["kind"],
+                "label": source["label"],
+                "path": source["path"],
+            }
+            for source in sources_view
+        ],
     )
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
     # the running-estimate profit against the wave-scheduled wall
@@ -664,7 +674,23 @@ async def _plan_detail_response(
             # names the claim's container when one is held.
             "multibuy_home": home_container,
             "source_labels": [source["label"] for source in sources_view],
+            "sources": [
+                {
+                    "ref": source["ref"],
+                    "kind": source["kind"],
+                    "label": source["label"],
+                    "path": source["path"],
+                }
+                for source in sources_view
+            ],
             "sources_by_type": sources_by_type,
+            # The chain badges' blueprint location paths (the roster's
+            # live read, keyed by blueprint type).
+            "bp_paths": {
+                row["blueprint_type_id"]: row["location_path"]
+                for row in bp_roster
+                if row["location_path"]
+            },
             "status_badge": status_badge(plan),
             "gating_text": gating_text,
             "lp_types": lp_types,
