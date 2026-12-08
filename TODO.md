@@ -106,8 +106,9 @@ context.
   Proactive ladder surfacing on the plans list
 - [#211](https://github.com/blitz-tools/industry/issues/211) —
   Buy-verdict bulk chips on the calculated plan page (pre-render sourcing)
-- [#212](https://github.com/blitz-tools/industry/issues/212) —
-  Per-plan hangar/container alignment for material tracking
+- [#216](https://github.com/blitz-tools/industry/issues/216) —
+  Delivery alignment and material attribution (follow-up to #212, which
+  landed via PRs #214/#215: named containers + the exclusive claim)
 
 ---
 
