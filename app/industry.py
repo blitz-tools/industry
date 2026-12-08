@@ -33,6 +33,7 @@ from .esi.assets import (
     OFFICE_TYPE_ID,
     OWNER_CHARACTER,
     OWNER_CORPORATION,
+    RENAMABLE_GROUPS,
 )
 from .models import (
     Asset,
@@ -2364,14 +2365,18 @@ async def material_source_stock(
     """Per-source on-hand stock over the plan's material sources: one
     MaterialSource per corp office hangar, per participant personal
     hangar at each location, and per station container inside a corp
-    office hangar. Sources holding none of the measured types are
-    omitted (the selector shows only relevant locations — a roster
-    spans dozens). Buckets are DISJOINT: an office's quantity is its
-    loose hangar content (container contents belong to their container
-    source, so office + containers never double-count), and personal
-    containers roll into their location's hangar source. The caller
-    applies selection (sum a subset, or all when no selection exists);
-    this read never filters."""
+    office hangar. Offices and personal hangars holding none of the
+    measured types are omitted (the selector shows only relevant
+    locations — a roster spans dozens); containers are the exception —
+    they ALWAYS list, empty ones included (issue #212's plan-home
+    candidates: a container is placed before it holds anything, and
+    corp containers are few and deliberate, not roster noise). Buckets
+    are DISJOINT: an office's quantity is its loose hangar content
+    (container contents belong to their container source, so office +
+    containers never double-count), and personal containers roll into
+    their location's hangar source. The caller applies selection (sum
+    a subset, or all when no selection exists); this read never
+    filters."""
     if not type_ids:
         return []
     sources: list[MaterialSource] = []
@@ -2429,12 +2434,19 @@ async def material_source_stock(
                 per_office.setdefault(parent, {})[type_id] = quantity
         # Containers: corp asset rows inside office hangars that other
         # corp assets report as their location_id (the marker itself is
-        # the office, never a container). No offices means no corp
-        # containers either — the parent filter is what scopes them to
-        # the hangars.
+        # the office, never a container), UNION the container-family
+        # singletons (the name sync's RENAMABLE_GROUPS) so an EMPTY
+        # container lists too — a plan's home candidate is placed
+        # before it holds anything (issue #212: corp containers always
+        # list; offices and personal hangars keep the measured-type
+        # relevance filter, where a roster spans dozens of locations).
+        # No offices means no corp containers either — the parent
+        # filter is what scopes them to the hangars.
         per_container: dict[int, dict[int, int]] = {}
         container_parent: dict[int, int] = {}
+        container_types: dict[int, int] = {}
         container_rows: list[tuple[int, int, int]] = []
+        family_rows: list[tuple[int, int, int]] = []
         if office_parents:
             container_rows = (
                 await db.execute(
@@ -2466,10 +2478,40 @@ async def material_source_stock(
                     },
                 )
             ).all()
-        if container_rows:
-            container_ids = [row[0] for row in container_rows]
-            container_parent = {row[0]: row[1] for row in container_rows}
-            container_types = {row[0]: row[2] for row in container_rows}
+        if office_parents:
+            family_rows = (
+                await db.execute(
+                    text(
+                        """
+                        SELECT a.item_id, a.parent_location_id, a.type_id
+                        FROM assets a
+                        JOIN universe_types ut ON ut.type_id = a.type_id
+                        JOIN universe_groups ug ON ug.group_id = ut.group_id
+                        WHERE a.owner_type = :corp_kind
+                          AND a.owner_id = :corporation_id
+                          AND a.parent_location_id IN :office_parents
+                          AND a.location_flag NOT IN :office_flags
+                          AND a.is_singleton = 1
+                          AND ug.name IN :families
+                        """
+                    ).bindparams(
+                        bindparam("office_parents", expanding=True),
+                        bindparam("office_flags", expanding=True),
+                        bindparam("families", expanding=True),
+                    ),
+                    {
+                        "corp_kind": OWNER_CORPORATION,
+                        "corporation_id": corporation_id,
+                        "office_parents": office_parents,
+                        "office_flags": list(OFFICE_FLAGS),
+                        "families": sorted(RENAMABLE_GROUPS),
+                    },
+                )
+            ).all()
+        for row in [*container_rows, *family_rows]:
+            container_parent.setdefault(row[0], row[1])
+            container_types.setdefault(row[0], row[2])
+        if container_parent:
             rows = (
                 await db.execute(
                     text(
@@ -2490,7 +2532,7 @@ async def material_source_stock(
                         "corp_kind": OWNER_CORPORATION,
                         "corporation_id": corporation_id,
                         "type_ids": list(type_ids),
-                        "container_ids": container_ids,
+                        "container_ids": list(container_parent),
                     },
                 )
             ).all()
@@ -2516,19 +2558,20 @@ async def material_source_stock(
                         quantities=loose,
                     )
                 )
-        for item_id, quantities in per_container.items():
-            if quantities:
-                sources.append(
-                    MaterialSource(
-                        kind="container",
-                        ref=f"container:{item_id}",
-                        character_id=None,
-                        location_id=container_parent.get(item_id),
-                        container_item_id=item_id,
-                        container_type_id=container_types.get(item_id),
-                        quantities=quantities,
-                    )
+        # Every detected container lists, empty ones included — the
+        # plan-home rule above. Sorted for deterministic render order.
+        for item_id in sorted(container_parent):
+            sources.append(
+                MaterialSource(
+                    kind="container",
+                    ref=f"container:{item_id}",
+                    character_id=None,
+                    location_id=container_parent.get(item_id),
+                    container_item_id=item_id,
+                    container_type_id=container_types.get(item_id),
+                    quantities=per_container.get(item_id, {}),
                 )
+            )
     if participant_ids:
         rows = (
             await db.execute(

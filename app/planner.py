@@ -1257,6 +1257,17 @@ async def chain_plan(
         dict.fromkeys(
             [node.type_id for node in result.buildable_nodes]
             + [row.type_id for row in result.raw_totals]
+            # Invention inputs (the datacores and source items the
+            # attempts consume) measure with everything else when the
+            # chain invents: the Material sources selector then lists
+            # the hangars and containers holding them — the corp's
+            # named "invention" container, a plan's home candidate
+            # (issue #212). They stay out of raw_totals: acquisition
+            # meters for datacores are their own decision (the
+            # mockups' datacore-gap story), not this listing fix.
+            + [type_id
+               for overlay in invention_overlays.values()
+               for type_id, _ in overlay.expected_materials]
             # The decryptor items measure with everything else when the
             # chain invents — the chip highlight reads owned stock
             # against the attempt count.
