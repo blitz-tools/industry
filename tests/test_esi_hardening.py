@@ -124,6 +124,55 @@ async def test_stray_304_without_cache_refetches(app, client, db_session):
 
 
 @respx.mock
+async def test_mid_fetch_rollback_never_breaks_cached_reads(
+    app, client, db_session, monkeypatch
+):
+    """The live 2026-12-08 /corp/assets 500: a mid-fetch SQLite lock
+    made the rate-limit telemetry's commit_retrying_locked roll the
+    shared session back — a rollback expires every loaded ORM instance
+    regardless of expire_on_commit, so the 304 revalidation's read of
+    the cached row's headers lazy-loaded outside greenlet context
+    (MissingGreenlet). The cache read is a detached snapshot now: the
+    row's values are taken once at load, and a rollback mid-fetch
+    changes nothing the fetch still needs."""
+    await _login(client)
+    wallet = respx.get(WALLET_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, json=1.0, headers={"ETag": '"w"', "Expires": PAST_EXPIRES}
+            ),
+            httpx.Response(304, headers={"ETag": '"w"', "Expires": FUTURE_EXPIRES}),
+        ]
+    )
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+
+    # Prime the cache with a lapsed window, so the second call
+    # revalidates and takes the 304 path.
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 1.0
+
+    # The revalidating fetch hits a locked database: the telemetry
+    # write rolls the session back mid-fetch (the expiry source).
+    async def _locked_rollback(db, response, *, path, owner_id):
+        await db.rollback()
+
+    monkeypatch.setattr(
+        "app.esi.client.record_rate_limit", _locked_rollback
+    )
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 1.0
+    assert wallet.call_count == 2
+
+    # The refreshed expiry window still landed: the third call serves
+    # from the fresh window with no request. The character re-loads
+    # first (production parity — a route loads its character per
+    # request; the test's long-lived handle is what the rollback
+    # expired, not anything the fetch itself still needed).
+    character = await _get_character(db_session)
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 1.0
+    assert wallet.call_count == 2
+
+
+@respx.mock
 async def test_params_keying_produces_distinct_rows(app, client, db_session):
     await _login(client)
     respx.get(url__startswith=ASSETS_URL).respond(json=[])
