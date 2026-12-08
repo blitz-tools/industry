@@ -116,6 +116,10 @@ context.
 - [#226](https://github.com/blitz-tools/industry/issues/226) —
   Error-handling sweep: long-lived ORM objects across mid-fetch rollbacks
   (the PR #218 hazard class)
+- [#236](https://github.com/blitz.tools/industry/issues/236) —
+  Dedicated invention facility pin (filed from the plan-display design
+  session; the setup sheets fall back copying-pin → manufacturing-pin
+  until it lands)
 
 ---
 
