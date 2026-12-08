@@ -213,6 +213,11 @@ class IndustryJob(Base, TimestampMixin):
     end_date: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     completed_date: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     station_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # ESI's output_location_id (issue #216 slice 3): where the job's
+    # product lands. Null = unknown (older jobs, edge installs), never
+    # a mismatch signal — the delivery-alignment read treats only a
+    # non-null value that differs from the plan's pinned home as one.
+    output_location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class DataSync(Base, TimestampMixin):

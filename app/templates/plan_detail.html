@@ -52,6 +52,7 @@
 <dialog id="multibuy-dialog" aria-labelledby="multibuy-title">
   <h3 id="multibuy-title">Multibuy shopping list</h3>
   <p class="field-hint">{% if multibuy_text %}One line per short acquisition row (item name, quantity) — copy and paste into the in-game multibuy window.{% else %}Nothing short — the plan's sources cover every acquisition line.{% endif %}</p>
+  {% if multibuy_home %}<p class="field-hint">Stage the purchase in <b>{{ multibuy_home }}</b> — the plan's home container, where its materials and job outputs measure.</p>{% endif %}
   <textarea id="multibuy-text" class="multibuy-text" readonly spellcheck="false">{{ multibuy_text }}</textarea>
   <div class="form-actions">
     <button type="button" id="multibuy-copy" class="primary">Copy</button>
@@ -222,7 +223,7 @@
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
         <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
         {% if job_views.get(node.id) %}
-        <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}</span>
+        <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}{% if job_views[node.id].output_home %} · output → {{ job_views[node.id].output_home }}{% endif %}{% if job_views[node.id].output_mismatch %} · <span class="badge warn" title="Delivery alignment (issue #216) — a correlated job's synced output location differs from the plan's home container. Informational only: the stock meters stay physical, so this reads as a delivery that didn't arrive where expected, never silent bookkeeping.">output landed elsewhere</span>{% endif %}</span>
         {% elif gating_text(node, lp_types) %}
         <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node, lp_types) }}</span>
         {% endif %}

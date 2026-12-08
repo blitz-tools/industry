@@ -416,7 +416,9 @@ def _job_values(
     the character endpoint returns `station_id`, the corporation
     endpoint only `facility_id` — the same structure id under the
     other name, verified live 2026-12-04 after every corp-synced row
-    read NULL)."""
+    read NULL). `output_location_id` is null-tolerant (issue #216
+    slice 3): older jobs and edge installs return null, and null means
+    unknown, never a mismatch."""
     return [
         {
             "owner_type": owner_type,
@@ -432,6 +434,7 @@ def _job_values(
             "end_date": _parse_esi_datetime(row.get("end_date")),
             "completed_date": _parse_esi_datetime(row.get("completed_date")),
             "station_id": row.get("station_id", row.get("facility_id")),
+            "output_location_id": row.get("output_location_id"),
         }
         for row in rows
     ]

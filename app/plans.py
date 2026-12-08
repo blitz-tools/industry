@@ -61,6 +61,7 @@ from .markets import (
     market_state,
 )
 from .models import (
+    AssetName,
     AssetSync,
     BuildPlan,
     BuildPlanAssignment,
@@ -236,6 +237,19 @@ async def container_claims(
         query = query.where(BuildPlan.id != exclude_plan_id)
     rows = (await db.execute(query)).all()
     return {row[1]: row[2] for row in rows}
+
+
+async def container_label(db: AsyncSession, item_id: int) -> str:
+    """A claimed container's display label (issue #212's label rule):
+    the synced AssetName at render, `container #<item id>` the
+    fallback — the association is the item id, so an in-game rename
+    only changes this label. The detail's home badge, the install
+    surfaces' output expectation (issue #216 slice 3), and the
+    multibuy staging note all read through here."""
+    name = (
+        await db.execute(select(AssetName.name).where(AssetName.item_id == item_id))
+    ).scalar_one_or_none()
+    return name or f"container #{item_id}"
 
 
 def parse_assignment_state(
@@ -2350,12 +2364,21 @@ async def assets_synced_at(db: AsyncSession) -> datetime | None:
     return (await db.execute(select(func.max(AssetSync.synced_at)))).scalar_one_or_none()
 
 
-async def plan_job_views(db: AsyncSession, plan_id: int) -> dict[int, dict]:
+async def plan_job_views(
+    db: AsyncSession, plan_id: int, *, home_item_id: int | None = None
+) -> dict[int, dict]:
     """The detail page's per-node matched-jobs summaries — the eyeball
     surface for the correlation heuristic: installer names, run counts,
     statuses, and time-to-delivery (the latest end date among the
     node's in-flight jobs). Claims whose job left the sync window drop
-    out (the next tick rewrites them away)."""
+    out (the next tick rewrites them away).
+
+    `home_item_id` (the plan's pinned container claim, issue #216
+    slice 3) adds the delivery-alignment read: every view carries the
+    output expectation (the home's label), and a correlated job whose
+    synced output_location_id is not null and differs flags the node —
+    informational only (a delivery that didn't arrive where expected);
+    null is unknown, never a mismatch, and the meters stay physical."""
     rows = (
         await db.execute(
             select(BuildPlanJob, IndustryJob)
@@ -2379,12 +2402,21 @@ async def plan_job_views(db: AsyncSession, plan_id: int) -> dict[int, dict]:
                 )
             ).scalars()
         }
+    home_label = (
+        await container_label(db, home_item_id) if home_item_id is not None else None
+    )
     views: dict[int, dict] = {}
     now = utc_now()
     for claim, job in rows:
         view = views.setdefault(
             claim.node_id,
-            {"jobs": [], "installers": [], "deliver_in": None},
+            {
+                "jobs": [],
+                "installers": [],
+                "deliver_in": None,
+                "output_home": home_label,
+                "output_mismatch": False,
+            },
         )
         view["jobs"].append(job)
         installer = names.get(job.installer_id, f"#{job.installer_id}")
@@ -2394,4 +2426,10 @@ async def plan_job_views(db: AsyncSession, plan_id: int) -> dict[int, dict]:
             remaining = (job.end_date - now).total_seconds()
             if view["deliver_in"] is None or remaining > view["deliver_in"]:
                 view["deliver_in"] = remaining
+        if (
+            home_item_id is not None
+            and job.output_location_id is not None
+            and job.output_location_id != home_item_id
+        ):
+            view["output_mismatch"] = True
     return views

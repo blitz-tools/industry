@@ -2152,6 +2152,11 @@ button.primary:hover,
 .badge.capability { border-color: var(--purple); color: var(--purple); }
 .badge.missing { border-color: var(--muted); color: var(--muted); }
 
+/* The delivery-alignment mismatch flag (issue #216 slice 3):
+   informational, not an error — a correlated job's output landed
+   somewhere other than the plan's home container. */
+.badge.warn { border-color: var(--yellow); color: var(--yellow); }
+
 /* Plan-state badge (M6, ported from the mockups' shared sheet):
    draft reads yellow, active green. */
 .badge.plan-state { border-color: var(--yellow); color: var(--yellow); }
