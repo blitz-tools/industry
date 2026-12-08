@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .esi.assets import OWNER_CORPORATION
+from .esi.assets import OFFICE_FLAGS, OWNER_CORPORATION
 from .industry import CORP_DIVISION_FLAGS, type_names
 from .models import Asset, AssetName, HangarDivision, UniverseLocation
 
@@ -114,7 +114,11 @@ async def location_paths(
     # Per-spec walk over the shared map: the container chain
     # (innermost first) and the hangar-level flag — the outermost
     # container's own flag when the chain is non-empty, the spec's own
-    # flag when the thing sits loose in the hangar.
+    # flag when the thing sits loose in the hangar. The office MARKER
+    # (an Office/OfficeFolder-flagged asset row at the office container
+    # id, the live Upwell shape) is structural, not a container: the
+    # walk ends at its parent (the structure) without a segment, and
+    # the division stays the previous row's flag.
     chains: dict[str, list[int]] = {}
     hangar_flags: dict[str, str | None] = {}
     terminals: dict[str, int] = {}
@@ -126,9 +130,13 @@ async def location_paths(
             hop = hops.get(current)
             if hop is None:
                 break
+            parent_id, hop_flag, _type_id = hop
+            if hop_flag in OFFICE_FLAGS:
+                current = (spec.owner_type, spec.owner_id, parent_id)
+                break
             chain.append(current[2])
-            flag = hop[1]
-            current = (spec.owner_type, spec.owner_id, hop[0])
+            flag = hop_flag
+            current = (spec.owner_type, spec.owner_id, parent_id)
         chains[spec.key] = chain
         hangar_flags[spec.key] = flag
         terminals[spec.key] = current[2]
