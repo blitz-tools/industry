@@ -88,6 +88,18 @@ KIND_CHAR_LOCATION = "char-location"
 KIND_CHAR_ASSETS = "char-assets"
 KIND_CORP_ASSETS = "corp-assets"
 
+# The corporation pass's kinds, in run order (balances before journal:
+# the journal walk reads the division set the balances snapshot
+# establishes). sync_corporation's `kinds` filter selects from this
+# tuple; None means every kind, the background tick's shape.
+CORP_KINDS = (
+    KIND_CORP_ASSETS,
+    KIND_CORP_BLUEPRINTS,
+    KIND_CORP_JOBS,
+    KIND_CORP_WALLETS,
+    KIND_CORP_WALLET_JOURNAL,
+)
+
 # ESI's marker item for a rented office (corporation assets only): each
 # office shows up as a type-27 "Office" row (flag "OfficeFolder" for
 # structure offices, "Office" for NPC stations) whose parent group holds
@@ -1039,19 +1051,24 @@ async def sync_corporation(
     esi: ESIClient,
     *,
     resolver: UniverseResolver,
+    kinds: Sequence[str] | None = None,
 ) -> list[SyncOutcome] | None:
     """Sync the main character's corporation data: assets, blueprints,
-    and industry jobs. None when no main is selected (nothing to target).
-    The role gate runs once; each kind records its own outcome, so a
-    missing kind-specific scope fails only that kind."""
+    industry jobs, and the wallets/journal pair. None when no main is
+    selected (nothing to target). The role gate runs once; each kind
+    records its own outcome, so a missing kind-specific scope fails only
+    that kind. `kinds` narrows the pass to a subset of CORP_KINDS (the
+    plan detail's Refresh runs the assets kind alone — the material
+    measurement's only input); None means every kind."""
     async with _sync_lock:
-        return await _sync_corporation_locked(db, esi, resolver)
+        return await _sync_corporation_locked(db, esi, resolver, kinds=kinds)
 
 
 async def _sync_corporation_locked(
     db: AsyncSession,
     esi: ESIClient,
     resolver: UniverseResolver,
+    kinds: Sequence[str] | None = None,
 ) -> list[SyncOutcome] | None:
     main = (
         await db.execute(select(Character).where(Character.is_main))
@@ -1074,6 +1091,7 @@ async def _sync_corporation_locked(
         main.corporation_id = corp_id
         await db.commit()
     label = f"corporation {corp_id}"
+    selected = [kind for kind in CORP_KINDS if kinds is None or kind in kinds]
 
     # Role gate first: the main's tokens stand in for the corporation.
     gate_start = monotonic_start()
@@ -1084,62 +1102,43 @@ async def _sync_corporation_locked(
         else:
             status, detail = access.status, f"Role gate: {access.status}"
         duration_ms = elapsed_ms(gate_start)
-        await _record_sync(
-            db,
-            OWNER_CORPORATION,
-            corp_id,
-            status,
-            detail,
-            kind=KIND_CORP_ASSETS,
-            duration_ms=duration_ms,
-        )
-        await _record_data_sync(
-            db,
-            KIND_CORP_BLUEPRINTS,
-            OWNER_CORPORATION,
-            corp_id,
-            status,
-            detail,
-            duration_ms=duration_ms,
-        )
-        await _record_data_sync(
-            db,
-            KIND_CORP_JOBS,
-            OWNER_CORPORATION,
-            corp_id,
-            status,
-            detail,
-            duration_ms=duration_ms,
-        )
-        await _record_data_sync(
-            db,
-            KIND_CORP_WALLETS,
-            OWNER_CORPORATION,
-            corp_id,
-            status,
-            detail,
-            duration_ms=duration_ms,
-        )
-        await _record_data_sync(
-            db,
-            KIND_CORP_WALLET_JOURNAL,
-            OWNER_CORPORATION,
-            corp_id,
-            status,
-            detail,
-            duration_ms=duration_ms,
-        )
+        for kind in selected:
+            if kind == KIND_CORP_ASSETS:
+                await _record_sync(
+                    db,
+                    OWNER_CORPORATION,
+                    corp_id,
+                    status,
+                    detail,
+                    kind=kind,
+                    duration_ms=duration_ms,
+                )
+            else:
+                await _record_data_sync(
+                    db,
+                    kind,
+                    OWNER_CORPORATION,
+                    corp_id,
+                    status,
+                    detail,
+                    duration_ms=duration_ms,
+                )
         return [SyncOutcome(corp_id, label, status, detail=detail)]
 
-    return [
-        await _sync_corp_assets(db, esi, resolver, main, corp_id, label),
-        await _sync_corp_blueprints(db, esi, resolver, main, corp_id, label),
-        await _sync_corp_jobs(db, esi, main, corp_id, label),
-        # Balances before journal: the journal walk reads the division
-        # set the balances snapshot establishes.
-        await _sync_corp_wallets(db, esi, main, corp_id, label),
-        await _sync_corp_wallet_journal(db, esi, main, corp_id, label),
-    ]
+    runners = {
+        KIND_CORP_ASSETS: lambda: _sync_corp_assets(
+            db, esi, resolver, main, corp_id, label
+        ),
+        KIND_CORP_BLUEPRINTS: lambda: _sync_corp_blueprints(
+            db, esi, resolver, main, corp_id, label
+        ),
+        KIND_CORP_JOBS: lambda: _sync_corp_jobs(db, esi, main, corp_id, label),
+        KIND_CORP_WALLETS: lambda: _sync_corp_wallets(db, esi, main, corp_id, label),
+        KIND_CORP_WALLET_JOURNAL: lambda: _sync_corp_wallet_journal(
+            db, esi, main, corp_id, label
+        ),
+    }
+    return [await runners[kind]() for kind in selected]
 
 
 async def _sync_corp_assets(

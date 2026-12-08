@@ -3,7 +3,8 @@ detail — auth gates, the nav link, the export form on the planner plan
 page, the detail render (snapshot-faithful: phase tree with export-time
 stage states, acquisition table with the gaps-only default), the
 Re-run redirect, the Purchase⇄Build markings (chips, phase-bulk, the
-fresh-gate lock), and the multibuy export."""
+fresh-gate lock), the multibuy export, and the on-demand refresh (the
+soak workflow's one click)."""
 
 import json
 from urllib.parse import parse_qs, urlparse
@@ -19,9 +20,10 @@ from app.models import (
     BuildPlanMaterial,
     BuildPlanNode,
     UniverseGroup,
+    UniverseLocation,
     UniverseType,
 )
-from tests.conftest import token_response
+from tests.conftest import make_access_token, token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
     CARBIDE,
     CPG,
@@ -1074,3 +1076,167 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     renamed = await client.get(f"/plans/{plan_id}")
     assert renamed.status_code == 200
     assert "Home: __renamed home" in renamed.text
+
+
+# --- Plan refresh (the soak workflow's one click) --------------------------------------
+
+
+CORP_ASSETS_URL = "https://esi.test/latest/corporations/98000001/assets/"
+CORP_NAMES_URL = "https://esi.test/latest/corporations/98000001/assets/names/"
+CORP_BLUEPRINTS_URL = "https://esi.test/latest/corporations/98000001/blueprints/"
+CORP_JOBS_URL = "https://esi.test/latest/corporations/98000001/industry/jobs/"
+ROLES_URL = "https://esi.test/latest/characters/1234/roles/"
+
+# The corp-sync grant the refresh needs: the roles gate plus the
+# assets kind (the narrowing means the other kinds' scopes never trip).
+REFRESH_GRANT = [
+    "publicData",
+    "esi-characters.read_corporation_roles.v1",
+    "esi-assets.read_corporation_assets.v1",
+]
+
+
+async def _login_with_corp_grant(client):
+    """The plans-routes _login with the corporation grant in the token
+    (the refresh's corp asset sync gates on it)."""
+    respx.post(SSO_TOKEN_URL).respond(
+        json=token_response(access_token=make_access_token(scopes=REFRESH_GRANT))
+    )
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+def _corp_asset(item_id: int, type_id: int, quantity: int, flag: str) -> dict:
+    """One ESI corp-asset row in the fixture's office shape: everything
+    hangs off the item-typed office container id (8000) that is never
+    an asset row — the marker (OfficeFolder) and the hangar contents
+    (CorpSAG1) alike."""
+    return {
+        "item_id": item_id,
+        "type_id": type_id,
+        "quantity": quantity,
+        "location_id": 8000,
+        "location_type": "item",
+        "location_flag": flag,
+        "is_singleton": type_id == 27,
+    }
+
+
+@respx.mock
+async def test_plan_refresh_requires_auth(client):
+    response = await client.post("/plans/1/refresh", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/"
+
+
+@respx.mock
+async def test_plan_refresh_unknown_plan(client, chain_db):  # noqa: F811
+    await _login(client)
+    response = await client.post("/plans/999/refresh", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/plans"
+
+
+@respx.mock
+async def test_plan_refresh_syncs_assets_and_remeasures(client, chain_db):  # noqa: F811
+    """The soak workflow's one click (issue #216's verification loop):
+    POST refresh forces the corporation's ASSET sync — the assets kind
+    ALONE, never the blueprints/jobs/wallets kinds — and re-measures
+    the plan, so materials moved into a source in-game show up without
+    waiting for the background tick. The viewed tab rides the form and
+    the redirect (the land-where-you-acted rule)."""
+    # The office's station pre-resolved so the sync's best-effort
+    # location pass never needs HTTP.
+    chain_db.add(
+        UniverseLocation(location_id=8000, kind="station", name="Test Station")
+    )
+    await chain_db.commit()
+    await _login_with_corp_grant(client)
+    plan_id = await _export(client)
+
+    # The button renders on the draft detail.
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert f'action="/plans/{plan_id}/refresh"' in detail.text
+
+    # The exported measurement: the fixture office's partial Tritanium.
+    material = (
+        await chain_db.execute(
+            select(BuildPlanMaterial).where(
+                BuildPlanMaterial.plan_id == plan_id,
+                BuildPlanMaterial.type_id == TRITANIUM,
+            )
+        )
+    ).scalar_one()
+    assert material.available_qty == 2_000_000
+
+    # The corp world moves in-game: the office now holds covering
+    # Tritanium (the ETag-cached re-sync ESI's contract allows).
+    roles = respx.get(ROLES_URL).respond(json={"roles": ["Director"]})
+    assets = respx.get(CORP_ASSETS_URL).respond(
+        json=[
+            _corp_asset(9100, 27, 1, "OfficeFolder"),
+            _corp_asset(9104, 34, 70_000_000, "CorpSAG1"),
+        ],
+        headers={"X-Pages": "1"},
+    )
+    respx.post(CORP_NAMES_URL).respond(json=[])
+    blueprints = respx.get(CORP_BLUEPRINTS_URL).respond(
+        json=[], headers={"X-Pages": "1"}
+    )
+    jobs = respx.get(CORP_JOBS_URL).respond(json=[], headers={"X-Pages": "1"})
+    # Universe metadata for the payload's types (the names pass's
+    # renamable classification).
+    respx.get("https://esi.test/latest/universe/types/34/").respond(
+        json={"name": "Tritanium", "volume": 0.01, "group_id": 18}
+    )
+    respx.get("https://esi.test/latest/universe/types/27/").respond(
+        json={"name": "Office", "volume": None, "group_id": 25}
+    )
+    respx.get("https://esi.test/latest/universe/groups/18/").respond(
+        json={"name": "Mineral", "category_id": 4}
+    )
+    respx.get("https://esi.test/latest/universe/groups/25/").respond(
+        json={"name": "Station Offices", "category_id": 66}
+    )
+    respx.get("https://esi.test/latest/universe/categories/4/").respond(
+        json={"name": "Material"}
+    )
+    respx.get("https://esi.test/latest/universe/categories/66/").respond(
+        json={"name": "Station"}
+    )
+
+    response = await client.post(
+        f"/plans/{plan_id}/refresh",
+        data={"tab": "materials"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}?tab=materials"
+    assert roles.call_count == 1
+    assert assets.call_count == 1
+    # The narrowing: the assets kind alone — blueprints, jobs, and
+    # wallets stay on their own cadence.
+    assert blueprints.call_count == 0
+    assert jobs.call_count == 0
+
+    # The re-measure read the synced world: Tritanium now covered.
+    await chain_db.refresh(material)
+    assert material.available_qty == 70_000_000
+
+
+@respx.mock
+async def test_plan_refresh_skips_abandoned(client, chain_db):  # noqa: F811
+    """An abandoned plan has nothing left to measure — the refresh is a
+    plain redirect and never touches ESI."""
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/abandon")
+    assets = respx.get(CORP_ASSETS_URL).respond(json=[], headers={"X-Pages": "1"})
+
+    response = await client.post(f"/plans/{plan_id}/refresh", follow_redirects=False)
+
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}"
+    assert assets.call_count == 0
