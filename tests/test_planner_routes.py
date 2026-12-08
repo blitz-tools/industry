@@ -221,9 +221,13 @@ async def test_planner_facility_override_and_default(client, planner_db):  # noq
 async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
     """The M5 chain surfaces: the flow strip, the phase tree with
     computed stage states, the chain-wide blueprint overlay with its
-    exceptions, and the acquisition table's gaps-only default."""
+    exceptions, and the acquisition table's gaps-only default (the
+    office pinned — issue #225's default measures nothing)."""
     await _login(client)
-    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    response = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "office:8000")],
+    )
     assert response.status_code == 200
 
     # The flow strip: one card per buildable phase, target at Phase 4.
@@ -246,7 +250,7 @@ async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
     assert "short 66,582,789" in response.text
     # The counted office stock still renders under the material name
     # (the raw location id — no named location in this fixture).
-    assert "2,000,000 8000" in response.text
+    assert "2,000,000 Office — 8000" in response.text
     # The breakdown's not-counted parenthetical is gone (the panel
     # intro's "personal hangars not counted" selection note stays).
     assert "— not counted)" not in response.text
@@ -255,9 +259,14 @@ async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
 @respx.mock
 async def test_plan_page_acquisition_toggle(client, chain_db):  # noqa: F811
     """The gaps-only default hides covered terminators; `all=1` shows
-    them, and the toggle link flips the param (absence-means-default)."""
+    them, and the toggle link flips the param (absence-means-default).
+    The office is pinned — issue #225's default measures nothing, and
+    coverage needs a selection."""
     await _login(client)
-    gaps = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    gaps = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "office:8000")],
+    )
     assert gaps.status_code == 200
     # The covered ice product hides from the ACQUISITION table; the
     # footer counts it. (The Market panel legitimately names it — its
@@ -270,7 +279,8 @@ async def test_plan_page_acquisition_toggle(client, chain_db):  # noqa: F811
     assert "Show all 2 types" in gaps.text
 
     everything = await client.get(
-        "/planner/plan", params={"target": 644, "qty": 10, "all": "1"}
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "office:8000"), ("all", "1")],
     )
     assert everything.status_code == 200
     assert "Test Ice Product" in everything.text
@@ -310,34 +320,48 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
 
 @respx.mock
 async def test_material_sources_selector_and_breakdown(client, chain_db):  # noqa: F811
-    """The Material sources selector (`src` URL param, absence = the
-    offices-only default) narrows or widens the coverage measurement on
-    both pages — personal hangars opt in per location — and the
-    acquisition table's per-location breakdown shows where stock sits,
-    uncounted sources marked as such."""
+    """The Material sources selector (`src` URL param): issue #225's
+    shape — the default measures nothing (nothing pre-checked), the
+    groups are per structure with the office row, the hangar divisions,
+    containers nested, and the personal hangars; `src` narrows or
+    widens the coverage measurement on both pages."""
     await _login(client)
-    # The planner's section: the multi-select dropdown, the All-offices
-    # box checked by default, office options checked, personal-hangar
-    # options not.
+    # The planner's section: the multi-select dropdown, the
+    # measure-nothing box checked by default, no source pre-checked —
+    # one structure group (the fixture's unnamed office renders its raw
+    # id) holding the office row, the division, and the personal
+    # hangars.
     planner = await client.get("/planner", params={"target": 644, "qty": 10})
     assert planner.status_code == 200
     assert 'id="material-source-select"' in planner.text
-    assert 'id="src-all-box" checked' in planner.text
+    assert 'id="src-none-box" checked' in planner.text
     assert planner.text.count('class="src-option"') >= 3
-    assert "Personal hangars" in planner.text
-    assert 'value="office:8000" checked' in planner.text
+    assert 'value="office:8000"' in planner.text
+    assert 'value="division:8000:1"' in planner.text
+    assert 'value="office:8000" checked' not in planner.text
+    assert 'value="division:8000:1" checked' not in planner.text
     assert 'value="hangar:1234:60003743"' in planner.text
     assert 'value="hangar:1234:60003743" checked' not in planner.text
 
-    # The plan page defaults to offices with the breakdown inline —
-    # counted sources only (personal stock is noise until chipped in).
+    # The plan page defaults to measuring nothing — the full
+    # requirement reads as the gap.
     default = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert default.status_code == 200
-    assert "measured against the corp office hangars" in default.text
-    assert "short 66,582,789" in default.text
+    assert "measured against nothing" in default.text
+    assert "short 68,582,789" in default.text
     assert "— not counted)" not in default.text
 
-    # Opting a personal hangar in: the gap shrinks by exactly it.
+    # The office pinned: the covered stock renders, the gap shrinks.
+    office = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "office:8000")],
+    )
+    assert office.status_code == 200
+    assert "measured against 1 selected source" in office.text
+    assert "short 66,582,789" in office.text
+
+    # Opting a personal hangar in beside the office: the gap shrinks
+    # by exactly it.
     main_in = await client.get(
         "/planner/plan",
         params=[
@@ -350,7 +374,7 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     assert "short 65,582,789" in main_in.text
 
     # The selection serializes into the planner's state (Calculate
-    # carries it), and the empty sentinel holds an explicit nothing.
+    # carries it), and the empty sentinel still measures nothing.
     narrowed = await client.get(
         "/planner",
         params=[("target", 644), ("qty", 10), ("src", "office:8000")],
@@ -362,7 +386,7 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
         params=[("target", 644), ("qty", 10), ("src", "")],
     )
     assert empty.status_code == 200
-    assert "measured against 0 selected sources" in empty.text
+    assert "measured against nothing" in empty.text
 
 
 @respx.mock
@@ -461,18 +485,20 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
     await chain_db.commit()
     await _login(client)
 
-    # The multi-select carries all three containers under their group —
-    # including the empty one (the plan-home rule) — the named one by
-    # its custom name, the unnamed ones by the type-name fallback (the
-    # universe row names type 24; the SDE fixture lacks it).
+    # The multi-select carries all three containers nested under their
+    # hangar in the structure group — including the empty one (the
+    # plan-home rule) — the named one by its custom name, the unnamed
+    # ones by the type-name fallback (the universe row names type 24;
+    # the SDE fixture lacks it).
     planner = await client.get("/planner", params={"target": 644, "qty": 10})
     assert planner.status_code == 200
-    assert "Containers in corp hangars" in planner.text
+    assert "Containers in corp hangars" not in planner.text
     assert 'value="container:9200"' in planner.text
     assert "__typhoon build · 8000" in planner.text
     assert 'value="container:9201"' in planner.text
     assert 'value="container:9204"' in planner.text
     assert "Station Container · 8000" in planner.text
+    assert 'class="ms-option ms-nested"' in planner.text
 
     # Measuring against the named container alone: the acquisition
     # breakdown's counted line names it (and the Tritanium gap reads
@@ -783,7 +809,12 @@ async def test_plan_page_decryptor_stock_highlight(client, invention_chain_db): 
         ]
     )
     await invention_chain_db.commit()
-    response = await client.get("/planner/plan", params={"target": 22440})
+    # The office is pinned — issue #225's default measures nothing, and
+    # the decryptor stock needs a counted source.
+    response = await client.get(
+        "/planner/plan",
+        params=[("target", 22440), ("src", "office:8000")],
+    )
     assert response.status_code == 200
     assert "Attainment · 5" in response.text
     assert "chip-button stocked" in response.text
@@ -1111,7 +1142,10 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     await chain_db.commit()
     export = await client.post(
         "/plans",
-        data={"target": 644, "qty": 10, "name": "Market Panel Test"},
+        data={
+            "target": 644, "qty": 10, "name": "Market Panel Test",
+            "src": "office:8000",
+        },
         follow_redirects=False,
     )
     assert export.status_code == 303

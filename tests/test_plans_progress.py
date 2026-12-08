@@ -114,10 +114,10 @@ async def _login(client):
 
 
 async def test_availability_measures_the_pinned_source_set(chain_db):  # noqa: F811
-    """Both source modes re-measure on refresh: the default counts
-    corp-side stock only (personal hangars out); pinned refs count
-    exactly the selected sources — the same selection semantics the
-    planner page ran at export."""
+    """Both source modes re-measure on refresh: the default measures
+    NOTHING (issue #225 — the full requirement reads as the gap); pinned
+    refs count exactly the selected sources — the same selection
+    semantics the planner page ran at export."""
     default_plan = await _export(chain_db)
     scoped_plan = await _export(
         chain_db, sources=["office:8000", f"hangar:{MAIN}:60003743"]
@@ -126,10 +126,10 @@ async def test_availability_measures_the_pinned_source_set(chain_db):  # noqa: F
     await _refresh(chain_db, default_plan)
     await _refresh(chain_db, scoped_plan)
 
-    # Office 2M Tritanium only under the default; the pinned set adds
-    # the main's personal 1M.
+    # Nothing measured under the default; the pinned set reads the
+    # office's 2M plus the main's personal 1M.
     assert (await _material(chain_db, default_plan.id, TRITANIUM)).available_qty \
-        == 2_000_000
+        == 0
     assert (await _material(chain_db, scoped_plan.id, TRITANIUM)).available_qty \
         == 3_000_000
 
@@ -201,7 +201,7 @@ async def test_stock_gap_recomputed_against_fresh_availability(chain_db):  # noq
     """The fallback ladder re-derives from live stock: removing the
     office's ice flips the fuel node to stock-gap; restoring it flips
     the node back to ready — no re-export needed."""
-    plan = await _export(chain_db)
+    plan = await _export(chain_db, sources=["office:8000"])
     fuel = await _node(chain_db, plan.id, FUEL)
     assert fuel.state == "ready" and fuel.state_reason is None
 
@@ -236,7 +236,7 @@ async def test_skill_gate_refreshes_from_fresh_levels(chain_db):  # noqa: F811
     owner's 2026-11-25 call): the reaction node's level-5 gate clears
     when a pinned participant trains it — no re-plan needed, and the
     node falls through the ladder to ready (its inputs are stocked)."""
-    plan = await _export(chain_db)
+    plan = await _export(chain_db, sources=["office:8000"])
     carbide = await _node(chain_db, plan.id, CARBIDE)
     assert carbide.state == "missing" and carbide.state_reason == "skill-gated"
 
@@ -470,7 +470,7 @@ async def test_purchased_nodes_complete_on_availability(chain_db):  # noqa: F811
     node's commodity actually sits in the plan's sources (available ≥
     qty) — and a fully-purchased phase drops out of the rollup (the
     split line renders instead of a stage state)."""
-    plan = await _export(chain_db)
+    plan = await _export(chain_db, sources=["office:8000"])
     fuel = await _node(chain_db, plan.id, FUEL)
     fuel.sourcing = "purchase"
     await apply_sourcing_math(
@@ -554,7 +554,7 @@ async def test_purchased_target_completes_on_availability(chain_db):  # noqa: F8
     plan tracks only the target's pool availability — every other node
     is dead, so nothing else (not even an undelivered fuel job) blocks
     completion."""
-    plan = await _export(chain_db)
+    plan = await _export(chain_db, sources=["office:8000"])
     target = await _node(chain_db, plan.id, TYPHOON)
     target.sourcing = "purchase"
     await apply_sourcing_math(

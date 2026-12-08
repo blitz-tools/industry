@@ -47,8 +47,13 @@ async def _login(client):
 
 
 async def _export(client) -> int:
+    """POST the export form with the fixture's office pinned — issue
+    #225's default measures nothing, and these surfaces assert
+    measured stock."""
     response = await client.post(
-        "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
+        "/plans",
+        data={"target": 644, "qty": 10, "src": "office:8000"},
+        follow_redirects=False,
     )
     assert response.status_code == 303
     return int(response.headers["location"].rsplit("/", 1)[1])
@@ -81,7 +86,7 @@ async def test_plans_list_renders_the_plan(client, chain_db):  # noqa: F811
     # counts, link.
     assert "Typhoon ×10" in response.text
     assert ">Target</th>" in response.text
-    assert "Corp offices" in response.text
+    assert "1 source" in response.text
     assert "Draft" in response.text
     assert f'href="/plans/{plan_id}"' in response.text
     # Stat tiles over the snapshot.
@@ -106,7 +111,7 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     # Re-plan buttons (blue, yellow, and purple highlights).
     assert "Typhoon ×10" in response.text
     assert "Draft" in response.text
-    assert "Corp offices" in response.text
+    assert "1 source" in response.text
     assert 'class="icon-button copy"' in response.text
     assert f'href="/plans/{plan_id}/copy"' in response.text
     assert 'class="icon-button branch"' in response.text
@@ -215,7 +220,7 @@ async def test_rerun_redirects_to_the_planner_entry(client, chain_db):  # noqa: 
     )
     assert response.status_code == 303
     assert response.headers["location"] == (
-        f"/planner?target=644&qty=10&from_plan={plan_id}"
+        f"/planner?target=644&qty=10&src=office%3A8000&from_plan={plan_id}"
     )
 
 
@@ -230,7 +235,9 @@ async def test_copy_redirects_to_the_calculated_page(client, chain_db):  # noqa:
         f"/plans/{plan_id}/copy", follow_redirects=False
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/planner/plan?target=644&qty=10"
+    assert response.headers["location"] == (
+        "/planner/plan?target=644&qty=10&src=office%3A8000"
+    )
 
 
 @respx.mock
@@ -244,7 +251,7 @@ async def test_branch_redirects_to_the_planner_entry(client, chain_db):  # noqa:
         f"/plans/{plan_id}/branch", follow_redirects=False
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/planner?target=644&qty=10"
+    assert response.headers["location"] == "/planner?target=644&qty=10&src=office%3A8000"
 
 
 @respx.mock
@@ -1052,12 +1059,15 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     assert 'value="container:9200" disabled' in planner.text
     assert "owned by Typhoon build" in planner.text
     assert 'class="badge home"' not in planner.text  # no claim of this session's own
-    plan_page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    plan_page = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "office:8000")],
+    )
     assert plan_page.status_code == 200
-    # Offices only, claim excluded: the fixture's 2M is loose office
-    # stock and the container's 250k is its own bucket — the claim
-    # takes the container out of this plan's default pool, so the gap
-    # reads the loose 2M alone (no claim: 66,332,789).
+    # The office pinned (issue #225's default measures nothing): the
+    # fixture's 2M is loose office stock and the container's 250k is
+    # its own bucket — the office alone reads the loose 2M (measuring
+    # the claimed container instead: 66,332,789).
     assert "short 66,582,789" in plan_page.text
 
     # A hand-crafted double-claim degrades to no claim, never pins.
@@ -1091,12 +1101,14 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
 
     # The owning plan's Re-run keeps its own claim selectable and the
     # chip selected (the fork's origin is excluded from the claims).
+    # The plan's own src rides the Re-run (source_query carries it).
     rerun = await client.get(
         "/planner",
-        params={
-            "target": 644, "qty": 10,
-            "home": "container:9200", "from_plan": plan_id,
-        },
+        params=[
+            ("target", 644), ("qty", 10),
+            ("src", "container:9200"),
+            ("home", "container:9200"), ("from_plan", plan_id),
+        ],
     )
     assert rerun.status_code == 200
     assert 'value="container:9200" checked' in rerun.text
@@ -1109,7 +1121,8 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     await chain_db.commit()
     released = await client.get("/planner", params={"target": 644, "qty": 10})
     assert released.status_code == 200
-    assert 'value="container:9200" checked' in released.text
+    # Selectable again (nothing pre-checked under issue #225's default —
+    # selectability is the release, and the radio offers the claim).
     assert 'value="container:9200" disabled' not in released.text
     assert '<input type="radio" name="home" value="container:9200"' in released.text
 

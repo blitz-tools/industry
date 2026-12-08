@@ -1177,21 +1177,52 @@ class ChainMaterial:
 @dataclass
 class MaterialSource:
     """One location the coverage measurement can count from (M6's
-    Material sources selector): a corp office hangar, a participant's
-    personal hangar at one location, or a station container inside a
-    corp office hangar. `ref` is the selection identity used in URL
-    state and (later) the plan snapshot — "office:<structure id>",
+    Material sources selector, reworked per issue #225): a corp office
+    (all its hangar divisions at once), one corp hangar division, a
+    participant's personal hangar at one location, or a station
+    container inside a corp hangar division. `ref` is the selection
+    identity used in URL state and the plan snapshot —
+    "office:<structure id>", "division:<structure id>:<n>",
     "hangar:<character id>:<structure id>", "container:<item id>".
     `quantities` holds this source's on-hand stock per measured type.
     Labeling is the view layer's job; this read returns ids only."""
 
-    kind: str  # "office" | "hangar" | "container"
+    kind: str  # "office" | "division" | "hangar" | "container"
     ref: str
     character_id: int | None  # hangar sources only
     location_id: int | None  # structure/station the source sits at
     container_item_id: int | None = None  # container sources only
     container_type_id: int | None = None  # container sources only (labeling)
+    division: int | None = None  # division/container sources: the hangar number
     quantities: dict[int, int] = field(default_factory=dict)
+
+
+# The corp hangar division flags: an asset row's location_flag names
+# the division it sits in (a personal hangar's "Hangar" flag is not a
+# division; office markers carry the Office/OfficeFolder flags).
+CORP_DIVISION_FLAGS = {f"CorpSAG{n}": n for n in range(1, 8)}
+
+
+def select_material_sources(
+    sources: list[MaterialSource], refs: list[str] | set[str]
+) -> list[MaterialSource]:
+    """The counted sources for an explicit ref selection: each ref
+    counts its bucket, and an office ref SUBSUMES its divisions — the
+    office whole already carries every hangar's loose content, so a
+    division ref beside it never double-counts (the selector offers
+    both levels; the measurement stays disjoint either way)."""
+    selected = set(refs)
+    office_parents = {
+        int(ref.split(":")[1]) for ref in selected if ref.startswith("office:")
+    }
+    counted: list[MaterialSource] = []
+    for source in sources:
+        if source.ref not in selected:
+            continue
+        if source.kind == "division" and source.location_id in office_parents:
+            continue
+        counted.append(source)
+    return counted
 
 
 @dataclass
@@ -2378,18 +2409,23 @@ async def material_source_stock(
     participant_ids: list[int],
 ) -> list[MaterialSource]:
     """Per-source on-hand stock over the plan's material sources: one
-    MaterialSource per corp office hangar, per participant personal
-    hangar at each location, and per station container inside a corp
-    office hangar. Offices and personal hangars holding none of the
-    measured types are omitted (the selector shows only relevant
-    locations — a roster spans dozens); containers are the exception —
-    they ALWAYS list, empty ones included (issue #212's plan-home
-    candidates: a container is placed before it holds anything, and
-    corp containers are few and deliberate, not roster noise). Buckets
-    are DISJOINT: an office's quantity is its loose hangar content
-    (container contents belong to their container source, so office +
-    containers never double-count), and personal containers roll into
-    their location's hangar source. The caller applies selection (sum
+    MaterialSource per corp office (all its hangar divisions at once),
+    per corp hangar division, per participant personal hangar at each
+    location, and per station container inside a corp hangar division
+    (issue #225's rework). Offices, divisions, and personal hangars
+    holding none of the measured types are omitted (the selector shows
+    only relevant locations — a roster spans dozens); containers are
+    the exception — they ALWAYS list, empty ones included (issue
+    #212's plan-home candidates: a container is placed before it holds
+    anything, and corp containers are few and deliberate, not roster
+    noise). Buckets are DISJOINT: a division's quantity is its loose
+    hangar content, the office whole is its divisions summed, and
+    container contents belong to their container source (excluded from
+    the loose buckets at the source — the container's own flag names
+    the division it sits in) — so division + containers never
+    double-count, and office + containers neither. Personal containers
+    roll into their location's hangar
+    source. The caller applies selection (sum
     a subset, or all when no selection exists); this read never
     filters."""
     if not type_ids:
@@ -2417,58 +2453,33 @@ async def material_source_stock(
             )
         ).all()
         office_parents = [row[0] for row in office_rows]
-        per_office: dict[int, dict[int, int]] = {}
-        if office_parents:
-            rows = (
-                await db.execute(
-                    text(
-                        """
-                        SELECT a.parent_location_id, a.type_id, sum(a.quantity)
-                        FROM assets a
-                        WHERE a.owner_type = :corp_kind
-                          AND a.owner_id = :corporation_id
-                          AND a.type_id IN :type_ids
-                          AND a.type_id != :office_type
-                          AND a.parent_location_id IN :office_parents
-                        GROUP BY a.parent_location_id, a.type_id
-                        """
-                    ).bindparams(
-                        bindparam("type_ids", expanding=True),
-                        bindparam("office_parents", expanding=True),
-                    ),
-                    {
-                        "corp_kind": OWNER_CORPORATION,
-                        "corporation_id": corporation_id,
-                        "type_ids": list(type_ids),
-                        "office_type": OFFICE_TYPE_ID,
-                        "office_parents": office_parents,
-                    },
-                )
-            ).all()
-            for parent, type_id, quantity in rows:
-                per_office.setdefault(parent, {})[type_id] = quantity
-        # Containers: corp asset rows inside office hangars that other
-        # corp assets report as their location_id (the marker itself is
-        # the office, never a container), UNION the container-family
-        # singletons (the name sync's RENAMABLE_GROUPS) so an EMPTY
-        # container lists too — a plan's home candidate is placed
-        # before it holds anything (issue #212: corp containers always
-        # list; offices and personal hangars keep the measured-type
-        # relevance filter, where a roster spans dozens of locations).
-        # No offices means no corp containers either — the parent
-        # filter is what scopes them to the hangars.
+        # Containers FIRST: corp asset rows inside office hangars that
+        # other corp assets report as their location_id (the marker
+        # itself is the office, never a container), UNION the
+        # container-family singletons (the name sync's
+        # RENAMABLE_GROUPS) so an EMPTY container lists too — a plan's
+        # home candidate is placed before it holds anything (issue
+        # #212: corp containers always list; offices and personal
+        # hangars keep the measured-type relevance filter, where a
+        # roster spans dozens of locations). No offices means no corp
+        # containers either — the parent filter is what scopes them to
+        # the hangars. Detection precedes the office-content read so
+        # container contents are EXCLUDED at the source: the loose
+        # buckets never contain them, and no subtraction can
+        # mis-attribute a container's contents to the wrong division.
         per_container: dict[int, dict[int, int]] = {}
         container_parent: dict[int, int] = {}
         container_types: dict[int, int] = {}
-        container_rows: list[tuple[int, int, int]] = []
-        family_rows: list[tuple[int, int, int]] = []
+        container_divisions: dict[int, int | None] = {}
+        container_rows: list[tuple[int, int, int, str | None]] = []
+        family_rows: list[tuple[int, int, int, str | None]] = []
         if office_parents:
             container_rows = (
                 await db.execute(
                     text(
                         """
                         SELECT DISTINCT c.item_id, c.parent_location_id,
-                                        c.type_id
+                                        c.type_id, c.location_flag
                         FROM assets c
                         WHERE c.owner_type = :corp_kind
                           AND c.owner_id = :corporation_id
@@ -2498,7 +2509,8 @@ async def material_source_stock(
                 await db.execute(
                     text(
                         """
-                        SELECT a.item_id, a.parent_location_id, a.type_id
+                        SELECT a.item_id, a.parent_location_id, a.type_id,
+                               a.location_flag
                         FROM assets a
                         JOIN universe_types ut ON ut.type_id = a.type_id
                         JOIN universe_groups ug ON ug.group_id = ut.group_id
@@ -2526,6 +2538,65 @@ async def material_source_stock(
         for row in [*container_rows, *family_rows]:
             container_parent.setdefault(row[0], row[1])
             container_types.setdefault(row[0], row[2])
+            # The container's OWN row carries the division it sits in
+            # (issue #225's nesting rule).
+            container_divisions.setdefault(
+                row[0], CORP_DIVISION_FLAGS.get(row[3])
+            )
+        # Office content per (parent, division), container contents
+        # excluded: the asset row's own location_flag names the hangar
+        # division it sits in (issue #225). None-division rows
+        # (non-CorpSAG flags) still count toward the office whole
+        # without listing as a division source.
+        per_office: dict[tuple[int, int | None], dict[int, int]] = {}
+        if office_parents:
+            exclusion = (
+                "AND a.location_id NOT IN :container_ids"
+                if container_parent
+                else ""
+            )
+            rows = (
+                await db.execute(
+                    text(
+                        f"""
+                        SELECT a.parent_location_id, a.location_flag,
+                               a.type_id, sum(a.quantity)
+                        FROM assets a
+                        WHERE a.owner_type = :corp_kind
+                          AND a.owner_id = :corporation_id
+                          AND a.type_id IN :type_ids
+                          AND a.type_id != :office_type
+                          AND a.parent_location_id IN :office_parents
+                          {exclusion}
+                        GROUP BY a.parent_location_id, a.location_flag,
+                                 a.type_id
+                        """
+                    ).bindparams(
+                        bindparam("type_ids", expanding=True),
+                        bindparam("office_parents", expanding=True),
+                        *(
+                            [bindparam("container_ids", expanding=True)]
+                            if container_parent
+                            else []
+                        ),
+                    ),
+                    {
+                        "corp_kind": OWNER_CORPORATION,
+                        "corporation_id": corporation_id,
+                        "type_ids": list(type_ids),
+                        "office_type": OFFICE_TYPE_ID,
+                        "office_parents": office_parents,
+                        **(
+                            {"container_ids": list(container_parent)}
+                            if container_parent
+                            else {}
+                        ),
+                    },
+                )
+            ).all()
+            for parent, flag, type_id, quantity in rows:
+                division = CORP_DIVISION_FLAGS.get(flag)
+                per_office.setdefault((parent, division), {})[type_id] = quantity
         if container_parent:
             rows = (
                 await db.execute(
@@ -2553,16 +2624,36 @@ async def material_source_stock(
             ).all()
             for item_id, type_id, quantity in rows:
                 per_container.setdefault(item_id, {})[type_id] = quantity
-        for parent, quantities in per_office.items():
-            # Loose office stock: the office's total minus its
-            # containers' contents (disjoint buckets — see docstring).
-            loose = dict(quantities)
-            for item_id, held in per_container.items():
-                if container_parent.get(item_id) == parent:
-                    for type_id, quantity in held.items():
-                        loose[type_id] = loose.get(type_id, 0) - quantity
-            loose = {t: q for t, q in loose.items() if q > 0}
-            if loose:
+        # Division and office sources per office parent: the loose
+        # buckets are already container-free (excluded at the source),
+        # so a division IS its bucket and the office whole is the
+        # divisions summed — selecting it counts every hangar at once.
+        # Disjoint buckets throughout (see docstring).
+        parents = sorted({parent for parent, _ in per_office})
+        for parent in parents:
+            office_loose: dict[int, int] = {}
+            for (row_parent, division), quantities in sorted(
+                per_office.items(), key=lambda item: (item[0][0], item[0][1] or 0)
+            ):
+                if row_parent != parent:
+                    continue
+                if quantities:
+                    for type_id, quantity in quantities.items():
+                        office_loose[type_id] = (
+                            office_loose.get(type_id, 0) + quantity
+                        )
+                if division is not None and quantities:
+                    sources.append(
+                        MaterialSource(
+                            kind="division",
+                            ref=f"division:{parent}:{division}",
+                            character_id=None,
+                            location_id=parent,
+                            division=division,
+                            quantities=dict(quantities),
+                        )
+                    )
+            if office_loose:
                 sources.append(
                     MaterialSource(
                         kind="office",
@@ -2570,7 +2661,7 @@ async def material_source_stock(
                         character_id=None,
                         location_id=parent,
                         container_item_id=None,
-                        quantities=loose,
+                        quantities=office_loose,
                     )
                 )
         # Every detected container lists, empty ones included — the
@@ -2584,6 +2675,7 @@ async def material_source_stock(
                     location_id=container_parent.get(item_id),
                     container_item_id=item_id,
                     container_type_id=container_types.get(item_id),
+                    division=container_divisions.get(item_id),
                     quantities=per_container.get(item_id, {}),
                 )
             )

@@ -52,10 +52,11 @@ from .industry import (
     activity_skills,
     material_source_stock,
     owned_blueprints_for_types,
+    select_material_sources,
     type_names,
 )
 from .invention import INVENTION_CONFIDENCE_DEFAULT, InventionPlan
-from .locations import LocationSpec, location_paths
+from .locations import LocationSpec, hangar_division_names, location_paths
 from .markets import (
     CostBasis,
     HubRow,
@@ -1294,10 +1295,13 @@ def gating_text(node: BuildPlanNode, lp_types: set[int]) -> str | None:
 
 def pool_badge(plan: BuildPlan) -> str:
     """The read-only pool label: the snapshot's source set in badge form
-    (the pool is structural — changing it goes through Re-run)."""
+    (the pool is structural — changing it goes through Re-run). An
+    unpinned plan measures nothing (issue #225's default)."""
     if plan.sources_json is None:
-        return "Corp offices"
+        return "No sources"
     refs = json.loads(plan.sources_json)
+    if not refs:
+        return "No sources"
     if any(ref.startswith("hangar:") for ref in refs):
         return "Corp + personal"
     return f"{len(refs)} source{'s' if len(refs) != 1 else ''}"
@@ -2109,18 +2113,13 @@ async def _plan_counted_sources(
     db: AsyncSession, plan: BuildPlan, sources: list[MaterialSource]
 ) -> list[MaterialSource]:
     """The sources the plan's measurement counts: the pinned selection
-    (sources_json), or the default pool — corp-side sources only,
-    minus other live plans' claimed containers (issue #212's
-    segregation; this plan's own claim counts, it's the home)."""
+    (sources_json) — or NOTHING when unpinned (issue #225's
+    default-measure-nothing, superseding M6's source-from-all: a plan
+    with no source selection reads the full requirement as the gap).
+    An office ref subsumes its divisions (never double-count)."""
     if plan.sources_json is None:
-        claimed = await container_claims(db, exclude_plan_id=plan.id)
-        return [
-            source
-            for source in sources
-            if source.kind != "hangar" and source.container_item_id not in claimed
-        ]
-    selected = set(json.loads(plan.sources_json))
-    return [source for source in sources if source.ref in selected]
+        return []
+    return select_material_sources(sources, json.loads(plan.sources_json))
 
 
 async def plan_sources_view(
@@ -2181,11 +2180,19 @@ async def plan_sources_view(
     participant_names = {
         row["character_id"]: row["name"] for row in json.loads(plan.participants_json)
     }
+    division_names = await hangar_division_names(db, plan.corporation_id)
     views: list[dict] = []
     for source in counted:
         location = location_names.get(source.location_id) or str(source.location_id)
         if source.kind == "office":
             label = location
+        elif source.kind == "division":
+            name = division_names.get(source.division or 0)
+            label = (
+                f"Div {source.division} ({name}) · {location}"
+                if name
+                else f"Div {source.division} · {location}"
+            )
         elif source.kind == "container":
             custom = custom_names.get(source.container_item_id)
             if custom:

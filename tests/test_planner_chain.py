@@ -515,9 +515,9 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
 
     # Pool stock: the corp office holds the ice (exactly covered), fuel
     # blocks (over-stocked), and partial Tritanium; the main's personal
-    # Tritanium stays OUT of the default measurement (participants may
-    # be job-allocation positions, not material sources — the owner's
-    # corp-hangars-only call).
+    # Tritanium stays OUT of the unpinned measurement (participants may
+    # be job-allocation positions, not material sources — it counts
+    # only through an explicit hangar ref).
     planner_db.add_all(
         [
             Asset(
@@ -738,6 +738,7 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
         target_type_id=TYPHOON,
         units=10,
         facilities=await _facilities(chain_db),
+        material_sources=["office:8000"],
     )
     chain = plan.chain
 
@@ -764,7 +765,7 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
 
     # Coverage: node-level (the fuel node's own stock vs its need) and
     # terminator-level (ice exactly covered, Tritanium partial — the
-    # offices-only default: the participants' personal stock stays out
+    # pinned office only: the participants' personal stock stays out
     # of scope until chipped in).
     fuel = _node(chain, FUEL, phase=1)
     assert fuel.calc.on_hand == 40 and fuel.calc.coverage == pytest.approx(10.0)
@@ -773,14 +774,32 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
     assert by_type[TRITANIUM].on_hand == 2_000_000  # office stock only
 
 
+async def test_chain_plan_default_measures_nothing(chain_db):
+    """Issue #225's default-measure-nothing (superseding M6's
+    source-from-all): an unselected plan measures NOTHING — the full
+    requirement reads as the gap until sources are picked."""
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=await _facilities(chain_db),
+    )
+    by_type = {row.type_id: row for row in plan.chain.raw_totals}
+    assert by_type[TRITANIUM].on_hand == 0
+    assert by_type[ICE].on_hand == 0
+    fuel = _node(plan.chain, FUEL, phase=1)
+    assert fresh_node_state(fuel) == ("missing", "stock-gap")
+
+
 async def test_chain_plan_material_source_selection(chain_db):
-    """The coverage measurement defaults to the corp-side sources only
-    (offices and containers — personal hangars stay out of scope until
-    chipped in), and `material_sources` narrows or widens it to the
-    listed source refs. Refs the read doesn't know are ignored; an
-    explicitly empty selection counts nothing."""
+    """The coverage measurement counts exactly the listed source refs
+    (issue #225: the default measures nothing). An office ref subsumes
+    its divisions (select_material_sources — never double-count); refs
+    the read doesn't know are ignored; an explicitly empty selection
+    counts nothing."""
     facilities = await _facilities(chain_db)
     office = "office:8000"  # the fixture's single office structure
+    division = "division:8000:1"  # the office stock sits in CorpSAG1
     main_hangar = f"hangar:{MAIN}:60003743"
     mate_hangar = f"hangar:{CORP_MEMBER}:60003743"
 
@@ -795,10 +814,14 @@ async def test_chain_plan_material_source_selection(chain_db):
         by_type = {row.type_id: row for row in plan.chain.raw_totals}
         return by_type[TRITANIUM].on_hand
 
-    # Default: the office's 2M only (personal stock out of scope).
-    assert await on_hand() == 2_000_000
-    # The office alone (same as the default, explicitly).
+    # Default: measure nothing (issue #225).
+    assert await on_hand() == 0
+    # The office whole.
     assert await on_hand(material_sources=[office]) == 2_000_000
+    # The division alone (same stock — it all sits in division 1).
+    assert await on_hand(material_sources=[division]) == 2_000_000
+    # Office + division: the office subsumes it — never double-count.
+    assert await on_hand(material_sources=[office, division]) == 2_000_000
     # One personal hangar alone.
     assert await on_hand(material_sources=[main_hangar]) == 1_000_000
     # Office + the main's hangar.
