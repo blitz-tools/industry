@@ -220,6 +220,10 @@ class BlueprintRow:
     location_flag: str
     # Owning character's name; None on single-owner (corporation) views.
     owner_name: str | None = None
+    # The raw location id (station/structure or container item id) the
+    # one-hop location_name resolved from — the location-path resolver
+    # (app.locations) walks it to full depth.
+    location_id: int | None = None
 
     @property
     def is_original(self) -> bool:
@@ -1524,7 +1528,8 @@ async def owned_blueprints_for_types(
                        coalesce(loc.name, parent.name,
                                 '#' || b.location_id) AS location_name,
                        b.location_flag,
-                       coalesce(ch.name, uc.name) AS owner_name
+                       coalesce(ch.name, uc.name) AS owner_name,
+                       b.location_id
                 FROM blueprints b
                 LEFT JOIN sde_invTypes t ON t.typeID = b.type_id
                 LEFT JOIN universe_types ut ON ut.type_id = b.type_id
@@ -1556,7 +1561,8 @@ async def owned_blueprints_for_types(
     grouped: dict[int, list[BlueprintRow]] = {
         type_id: [] for type_id in blueprint_type_ids
     }
-    for (item_id, type_id, name, me, te, runs, location_name, flag, owner) in rows_raw:
+    for (item_id, type_id, name, me, te, runs, location_name, flag, owner,
+         location_id) in rows_raw:
         grouped.setdefault(type_id, []).append(
             BlueprintRow(
                 item_id=item_id,
@@ -1569,6 +1575,7 @@ async def owned_blueprints_for_types(
                 location_name=location_name,
                 location_flag=flag,
                 owner_name=owner,
+                location_id=location_id,
             )
         )
     return grouped
