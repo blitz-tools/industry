@@ -1,10 +1,12 @@
 """Location-path resolver tests (the plan-display design session,
 2026-12-08): the full-depth place strings — structure · division ·
 container chain — composed from the owner's asset snapshot. The hop
-walk (item id → container → … → station), the division segment from
-the hangar-level row's flag, division names from the synced
-hangar_divisions, custom container names over type-name fallbacks, and
-the never-erroring #<id> degrades."""
+walk (item id → container → … → station), the office MARKER as a
+structural row the walk ends at (the live Upwell shape: the marker is
+an asset row at the office container id, never a container segment),
+the division segment from the hangar-level row's flag, division names
+from the synced hangar_divisions, custom container names over
+type-name fallbacks, and the never-erroring #<id> degrades."""
 
 import pytest
 from sqlalchemy import text
@@ -15,11 +17,14 @@ from app.models import Asset, AssetName, HangarDivision, UniverseLocation
 
 STATION = 6001
 STATION_NAME = "Jita IV - Moon 4 CPF"
-# The live Upwell-office shape: contents' location_id is an item-typed
-# office container id that is never an asset row — it resolves as the
-# structure-level terminal.
+# The office's structure (the marker's parent).
+STRUCTURE = 6002
+STRUCTURE_NAME = "Amarr Trade Hub"
+# The live Upwell-office shape: the office container id IS an asset row
+# — the office marker (type 27, OfficeFolder flag) sitting at the
+# structure. Contents and containers hang off the id; the walk treats
+# the marker as structural, never a container segment.
 OFFICE = 9001
-OFFICE_NAME = "Amarr VIII - Trade Hub"
 CORP = 98000001
 CHAR = 1234
 
@@ -42,13 +47,20 @@ async def _seed(db_session):
         text(
             "INSERT INTO sde_invTypes (typeID, typeName) VALUES"
             " (:container, 'Station Container'),"
-            " (:nested, 'Cargo Container')"
+            " (:nested, 'Cargo Container'),"
+            " (:office, 'Office')"
         ),
-        {"container": CONTAINER_TYPE, "nested": NESTED_TYPE},
+        {
+            "container": CONTAINER_TYPE,
+            "nested": NESTED_TYPE,
+            "office": 27,
+        },
     )
     db_session.add_all([
         UniverseLocation(location_id=STATION, kind="station", name=STATION_NAME),
-        UniverseLocation(location_id=OFFICE, kind="station", name=OFFICE_NAME),
+        UniverseLocation(
+            location_id=STRUCTURE, kind="station", name=STRUCTURE_NAME
+        ),
         HangarDivision(
             owner_type=OWNER_CORPORATION, owner_id=CORP, division=3,
             name="Build Plans",
@@ -61,20 +73,29 @@ async def _seed(db_session):
             owner_type=OWNER_CORPORATION, owner_id=CORP,
             item_id=NESTED, name="__002",
         ),
+        # The office marker: the structural row at the office container
+        # id (the live shape).
+        Asset(
+            owner_type=OWNER_CORPORATION, owner_id=CORP,
+            item_id=OFFICE, type_id=27, quantity=1,
+            location_id=STRUCTURE, location_flag="OfficeFolder",
+            location_type="station", parent_location_id=STRUCTURE,
+            is_blueprint_copy=False, is_singleton=True,
+        ),
         # The container chain: __002 inside __001 inside the office's
-        # division 3 (the office container id itself is never a row).
+        # division 3.
         Asset(
             owner_type=OWNER_CORPORATION, owner_id=CORP,
             item_id=CONTAINER, type_id=CONTAINER_TYPE, quantity=1,
             location_id=OFFICE, location_flag="CorpSAG3",
-            location_type="item", parent_location_id=OFFICE,
+            location_type="item", parent_location_id=STRUCTURE,
             is_blueprint_copy=False, is_singleton=True,
         ),
         Asset(
             owner_type=OWNER_CORPORATION, owner_id=CORP,
             item_id=NESTED, type_id=NESTED_TYPE, quantity=1,
             location_id=CONTAINER, location_flag="CorpSAG3",
-            location_type="item", parent_location_id=OFFICE,
+            location_type="item", parent_location_id=STRUCTURE,
             is_blueprint_copy=False, is_singleton=True,
         ),
     ])
@@ -92,7 +113,9 @@ async def test_paths_compose_structure_division_containers(db_session):
     """The vocabulary cases in one read: loose-in-office, container,
     nested container, personal hangar, unknown terminal, and a
     character-owned corp-hangar row (division bare — the names belong
-    to the corporation)."""
+    to the corporation). The office marker ends the walk without a
+    segment — the structure names the terminal, the innermost
+    hangar-level row's flag names the division."""
     await _seed(db_session)
     # A character asset row so the personal walk owns its container:
     db_session.add(
@@ -122,15 +145,15 @@ async def test_paths_compose_structure_division_containers(db_session):
 
     assert paths == {
         # Loose in the office's division 3: the spec's own flag carries
-        # the division, named through hangar_divisions.
-        "loose": f"{OFFICE_NAME} · Div 3 (Build Plans)",
+        # the division (the marker ends the walk, never a segment).
+        "loose": f"{STRUCTURE_NAME} · Div 3 (Build Plans)",
         # In __001: the container's own flag carries the division; the
         # custom name renders over the type name.
-        "container": f"{OFFICE_NAME} · Div 3 (Build Plans) · __001",
+        "container": f"{STRUCTURE_NAME} · Div 3 (Build Plans) · __001",
         # Nested: both containers, outermost first.
-        "nested": f"{OFFICE_NAME} · Div 3 (Build Plans) · __001 · __002",
+        "nested": f"{STRUCTURE_NAME} · Div 3 (Build Plans) · __001 · __002",
         # A division with no persisted name renders bare.
-        "unnamed-division": f"{OFFICE_NAME} · Div 5",
+        "unnamed-division": f"{STRUCTURE_NAME} · Div 5",
         # Personal hangar: no division segment, the station alone.
         "personal": STATION_NAME,
         # A personal container still walks — type name when no custom
@@ -140,8 +163,10 @@ async def test_paths_compose_structure_division_containers(db_session):
         # still renders.
         "unknown": "#999999 · Div 2",
         # Character-owned rows in corp hangars render the division
-        # bare: the names belong to the corporation, not the character.
-        "char-corp-hangar": f"{OFFICE_NAME} · Div 3",
+        # bare (the names belong to the corporation) — and the walk is
+        # owner-scoped, so a character row at the corp's office id
+        # degrades its terminal honestly.
+        "char-corp-hangar": "#9001 · Div 3",
     }
 
 
@@ -153,7 +178,7 @@ async def test_paths_share_reads_across_specs(db_session):
     specs = [_spec(f"k{i}", NESTED, "CorpSAG3") for i in range(5)]
     paths = await location_paths(db_session, specs)
     assert set(paths.values()) == {
-        f"{OFFICE_NAME} · Div 3 (Build Plans) · __001 · __002"
+        f"{STRUCTURE_NAME} · Div 3 (Build Plans) · __001 · __002"
     }
 
 
@@ -167,14 +192,14 @@ async def test_paths_terminate_on_cycles(db_session):
             owner_type=OWNER_CORPORATION, owner_id=CORP,
             item_id=8001, type_id=CONTAINER_TYPE, quantity=1,
             location_id=8002, location_flag="CorpSAG2",
-            location_type="item", parent_location_id=OFFICE,
+            location_type="item", parent_location_id=STRUCTURE,
             is_blueprint_copy=False, is_singleton=True,
         ),
         Asset(
             owner_type=OWNER_CORPORATION, owner_id=CORP,
             item_id=8002, type_id=CONTAINER_TYPE, quantity=1,
             location_id=8001, location_flag="CorpSAG2",
-            location_type="item", parent_location_id=OFFICE,
+            location_type="item", parent_location_id=STRUCTURE,
             is_blueprint_copy=False, is_singleton=True,
         ),
     ])
