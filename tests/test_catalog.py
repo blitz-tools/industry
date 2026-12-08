@@ -676,10 +676,11 @@ async def test_material_source_stock_buckets_disjointly(catalog_db):
     #225): one source per corp hangar division, per office (the
     divisions summed — all hangars at once), per personal hangar at
     each location, and per container in a corp hangar — buckets
-    disjoint (a division's quantity is its loose content with the
-    containers sitting in it subtracted; container contents belong to
-    the container source), sources holding none of the measured types
-    omitted, and the office marker itself never inventory."""
+    disjoint (a division's quantity is its loose content, container
+    contents excluded at the source and belonging to the container
+    source), every source always listed (no relevance filtering — the
+    owner's 2026-12-08 review call), and the office marker itself
+    never inventory."""
     from app.industry import material_source_stock
 
     catalog_db.add_all(
@@ -762,9 +763,17 @@ async def test_material_source_stock_buckets_disjointly(catalog_db):
     assert sources["container:9005"].division == 1
     assert sources["hangar:1234:60003743"].quantities == {34: 100}
     assert sources["hangar:1234:6001"].quantities == {34: 50}
+    # ALL seven divisions list, empty ones included — the
+    # no-enumeration-filtering rule (the owner's 2026-12-08 review
+    # call: relevance is never inferred from what a source currently
+    # holds).
+    assert [sources[f"division:8000:{n}"].quantities for n in range(3, 8)] == [{}] * 5
     assert set(sources) == {
-        "office:8000", "division:8000:1", "division:8000:2", "container:9005",
-        "hangar:1234:60003743", "hangar:1234:6001",
+        "office:8000",
+        *(f"division:8000:{n}" for n in range(1, 8)),
+        "container:9005",
+        "hangar:1234:60003743",
+        "hangar:1234:6001",
     }
 
 
