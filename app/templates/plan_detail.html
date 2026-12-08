@@ -75,10 +75,14 @@
 {% endif %}
 
 <p class="meta-line" style="margin: 0 0 1rem;">
-  Exported {{ plan.created_at.strftime('%Y-%m-%d %H:%M') }} · refreshed {{ format_age(plan.refreshed_at) }} · assets synced {{ format_age(assets_synced) }} · {{ correlated_jobs }} job{{ 's' if correlated_jobs != 1 }} correlated
+  Exported {{ plan.created_at.strftime('%Y-%m-%d %H:%M') }} · refreshed {{ format_age(plan.refreshed_at) }} · assets synced {{ format_age(assets_synced) }}{% if corp_sync_issue %} <span class="badge missing" title="The last corporation asset sync did not complete — the meters read the world as last synced.">corp assets: {{ corp_sync_issue }}</span>{% endif %} · {{ correlated_jobs }} job{{ 's' if correlated_jobs != 1 }} correlated
   {% if plan.refresh_error %} <span class="badge missing" title="{{ plan.refresh_error }}">refresh failed</span>{% endif %}
   <a href="/plans">← all plans</a>
 </p>
+
+{% if sync_notice %}
+<p class="meta-line" style="margin: 0 0 1rem;">{% if sync_notice.ok %}<span class="badge owned">synced {{ sync_notice.time }}</span> Corporation asset sync ran — ESI's asset data can lag in-game moves; if a move isn't showing yet, wait a few minutes and refresh again.{% else %}<span class="badge missing">sync failed</span> Corporation asset sync did not run — {{ sync_notice.reason }}. The meters read the world as last synced.{% endif %}</p>
+{% endif %}
 
 {% if notifications %}
 <!-- Boundary-event notifications (the lifecycle variant): one box per
@@ -255,7 +259,7 @@
 {% endif %}
 
 <section class="plan-tab-panel" id="plan-tab-materials"{% if active_tab != 'materials' %} hidden{% endif %}>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {{ pool_badge | lower }} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {{ pool_badge | lower }} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases. The measurement reads ESI's synced asset snapshot, which can lag in-game moves (observed past 30 minutes) — a fresh sync that still shows the old stock is ESI catching up, not a measurement error; Refresh re-reads on demand.</p>
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (materials | length | string) + ' types' }}</a>
