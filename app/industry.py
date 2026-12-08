@@ -2412,20 +2412,19 @@ async def material_source_stock(
     MaterialSource per corp office (all its hangar divisions at once),
     per corp hangar division, per participant personal hangar at each
     location, and per station container inside a corp hangar division
-    (issue #225's rework). Offices, divisions, and personal hangars
-    holding none of the measured types are omitted (the selector shows
-    only relevant locations — a roster spans dozens); containers are
-    the exception — they ALWAYS list, empty ones included (issue
-    #212's plan-home candidates: a container is placed before it holds
-    anything, and corp containers are few and deliberate, not roster
-    noise). Buckets are DISJOINT: a division's quantity is its loose
-    hangar content, the office whole is its divisions summed, and
-    container contents belong to their container source (excluded from
-    the loose buckets at the source — the container's own flag names
-    the division it sits in) — so division + containers never
-    double-count, and office + containers neither. Personal containers
-    roll into their location's hangar
-    source. The caller applies selection (sum
+    (issue #225's rework). Every row ALWAYS lists, empty ones included
+    — every office, all seven of its divisions, every container, and
+    every personal hangar per participant per location (the owner's
+    2026-12-08 review call: names and usage change dynamically, so
+    relevance is never inferred from what a source currently holds; a
+    source is selected for what it will hold). Buckets are
+    DISJOINT: a division's quantity is its loose hangar content, the
+    office whole is its divisions summed, and container contents
+    belong to their container source (excluded from the loose buckets
+    at the source — the container's own flag names the division it
+    sits in) — so division + containers never double-count, and office
+    + containers neither. Personal containers roll into their
+    location's hangar source. The caller applies selection (sum
     a subset, or all when no selection exists); this read never
     filters."""
     if not type_ids:
@@ -2628,40 +2627,39 @@ async def material_source_stock(
         # buckets are already container-free (excluded at the source),
         # so a division IS its bucket and the office whole is the
         # divisions summed — selecting it counts every hangar at once.
-        # Disjoint buckets throughout (see docstring).
-        parents = sorted({parent for parent, _ in per_office})
-        for parent in parents:
+        # Divisions and offices ALWAYS list, all seven, empty ones
+        # included (the owner's 2026-12-08 review call: names and
+        # usage change dynamically, so relevance is never inferred
+        # from what a division currently holds). Disjoint buckets
+        # throughout (see docstring).
+        for parent in sorted(set(office_parents)):
             office_loose: dict[int, int] = {}
-            for (row_parent, division), quantities in sorted(
-                per_office.items(), key=lambda item: (item[0][0], item[0][1] or 0)
-            ):
-                if row_parent != parent:
-                    continue
-                if quantities:
-                    for type_id, quantity in quantities.items():
-                        office_loose[type_id] = (
-                            office_loose.get(type_id, 0) + quantity
-                        )
-                if division is not None and quantities:
-                    sources.append(
-                        MaterialSource(
-                            kind="division",
-                            ref=f"division:{parent}:{division}",
-                            character_id=None,
-                            location_id=parent,
-                            division=division,
-                            quantities=dict(quantities),
-                        )
-                    )
-            if office_loose:
+            for division in sorted(CORP_DIVISION_FLAGS.values()):
+                quantities = dict(per_office.get((parent, division), {}))
+                for type_id, quantity in quantities.items():
+                    office_loose[type_id] = office_loose.get(type_id, 0) + quantity
                 sources.append(
                     MaterialSource(
-                        kind="office",
-                        ref=f"office:{parent}",
+                        kind="division",
+                        ref=f"division:{parent}:{division}",
                         character_id=None,
                         location_id=parent,
-                        container_item_id=None,
-                        quantities=office_loose,
+                        division=division,
+                        quantities=quantities,
+                    )
+                )
+            # Non-CorpSAG-flagged content (None division) still counts
+            # toward the office whole without listing as a division.
+            for type_id, quantity in per_office.get((parent, None), {}).items():
+                office_loose[type_id] = office_loose.get(type_id, 0) + quantity
+            sources.append(
+                MaterialSource(
+                    kind="office",
+                    ref=f"office:{parent}",
+                    character_id=None,
+                    location_id=parent,
+                    container_item_id=None,
+                    quantities=office_loose,
                     )
                 )
         # Every detected container lists, empty ones included — the
@@ -2706,7 +2704,32 @@ async def material_source_stock(
         per_hangar: dict[tuple[int, int], dict[int, int]] = {}
         for owner, parent, type_id, quantity in rows:
             per_hangar.setdefault((owner, parent), {})[type_id] = quantity
-        for (owner, parent), quantities in per_hangar.items():
+        # Personal hangars ALWAYS list per participant per location,
+        # empty ones included — the same no-enumeration-filtering rule
+        # as the corp side (the owner's 2026-12-08 review call): every
+        # location the participant holds anything at enumerates, the
+        # measured quantities filling what they fill.
+        locations = (
+            await db.execute(
+                text(
+                    """
+                    SELECT DISTINCT a.owner_id, a.parent_location_id
+                    FROM assets a
+                    WHERE a.owner_type = :char_kind
+                      AND a.owner_id IN :participant_ids
+                    """
+                ).bindparams(
+                    bindparam("participant_ids", expanding=True),
+                ),
+                {
+                    "char_kind": OWNER_CHARACTER,
+                    "participant_ids": list(participant_ids),
+                },
+            )
+        ).all()
+        for owner, parent in locations:
+            per_hangar.setdefault((owner, parent), {})
+        for (owner, parent), quantities in sorted(per_hangar.items()):
             sources.append(
                 MaterialSource(
                     kind="hangar",

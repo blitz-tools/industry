@@ -153,8 +153,9 @@ INLINE_OTHER_CHIPS = 3
 
 
 async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
-    """The chain's relevant material sources (only those holding
-    measured types — a roster spans dozens of locations), labeled and
+    """The chain's material sources (every source enumerates — no
+    relevance filtering, the owner's 2026-12-08 review call), labeled
+    and
     carrying their per-type quantities and selection state. Divisions
     label `Div n (name)` through the synced hangar division names
     (issue #225); containers label by their custom item name when one
