@@ -249,8 +249,9 @@ async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
     assert "Tritanium" in response.text
     assert "short 66,582,789" in response.text
     # The counted office stock still renders under the material name
-    # (the raw location id — no named location in this fixture).
-    assert "2,000,000 Office — 8000" in response.text
+    # (the raw location id — no named location in this fixture); the
+    # office whole's path IS the structure.
+    assert "2,000,000 8000" in response.text
     # The breakdown's not-counted parenthetical is gone (the panel
     # intro's "personal hangars not counted" selection note stays).
     assert "— not counted)" not in response.text
@@ -509,7 +510,7 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
     )
     assert response.status_code == 200
     assert "measured against 1 selected source" in response.text
-    assert "250,000 __typhoon build · 8000" in response.text
+    assert "250,000 #8000 · Div 1 · __typhoon build" in response.text
     assert "short 68,332,789" in response.text  # 68,582,789 − 250,000
 
 

@@ -1646,6 +1646,52 @@ button.danger:hover {
   padding-left: 1.4rem;
 }
 
+/* The source chip (the plan-display design session, 2026-12-08): the
+   where-from vocabulary wherever sources list horizontally — a tinted
+   kind tag (office / division / container / hangar) beside the short
+   label, the full location path on hover. Inline so chips flow inside
+   meta lines and beside each other. */
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.kind-tag {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.kind-tag.office { color: var(--cyan); }
+.kind-tag.division { color: var(--purple); }
+.kind-tag.container { color: var(--green); }
+.kind-tag.hangar { color: var(--yellow); }
+
+/* The stacked stock line (the materials rows' per-source breakdown):
+   one `qty  path` line per counted source, under the material name. */
+.stock-line {
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* The blueprint location path (the chain badges and the roster): the
+   full-depth place string beside the badge, muted so the badge's state
+   stays the read. */
+.bp-path {
+  font-size: 0.75rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* The sources row (issue #212): the multi-select and the Exclusive
    badge share one line. Inline-flex so the row flows beside the plan
    page's gaps-only toggle chip; blockified to flex inside the entry

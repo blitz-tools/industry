@@ -91,7 +91,7 @@ from ..invention import (
     effective_probability,
     invented_blueprint,
 )
-from ..locations import hangar_division_names
+from ..locations import LocationSpec, hangar_division_names, location_paths
 from ..markets import (
     buy_market_state,
     cost_basis_label,
@@ -224,11 +224,29 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
         int(ref.split(":")[1]) for ref in selected if ref.startswith("office:")
     }
 
+    # Full-depth paths for the container sources (structure · division ·
+    # container chain) — one resolver walk, keyed by ref.
+    container_paths = await location_paths(
+        db,
+        [
+            LocationSpec(
+                key=source.ref,
+                location_id=source.container_item_id or 0,
+                location_flag=None,
+                owner_type="corporation",
+                owner_id=corp_id or 0,
+            )
+            for source in plan.source_stock
+            if source.kind == "container" and source.container_item_id
+        ],
+    )
+
     labeled = []
     for source in plan.source_stock:
         location = location_names.get(source.location_id) or str(source.location_id)
         if source.kind == "office":
             label = f"Office — {location}"
+            path = location
         elif source.kind == "division":
             name = division_names.get(source.division or 0)
             label = (
@@ -236,6 +254,10 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
                 if name
                 else f"Div {source.division}"
             )
+            segment = (
+                f"Div {source.division} ({name})" if name else f"Div {source.division}"
+            )
+            path = f"{location} · {segment}"
         elif source.kind == "container":
             custom = custom_names.get(source.container_item_id)
             if custom:
@@ -245,14 +267,18 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
                     source.container_type_id, f"Type {source.container_type_id}"
                 )
                 label = f"{type_name} · {location}"
+            path = container_paths.get(source.ref) or label
         else:
             who = participant_names.get(source.character_id, str(source.character_id))
             label = f"{who} · {location}"
+            # The participant IS the personal hangar's disambiguator.
+            path = label
         labeled.append(
             {
                 "ref": source.ref,
                 "kind": source.kind,
                 "label": label,
+                "path": path,
                 # The container item id — the claim identity (issue #212).
                 "item_id": source.container_item_id,
                 "location_id": source.location_id,
@@ -362,6 +388,7 @@ def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
             lines.setdefault(type_id, []).append(
                 {
                     "label": view["label"],
+                    "path": view["path"],
                     "qty": quantity,
                     "counted": view["selected"],
                 }

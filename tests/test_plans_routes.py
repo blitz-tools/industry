@@ -1543,13 +1543,17 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     assert detail.status_code == 200
     text = detail.text
 
-    # The materials intro names the counted source; each material row
-    # carries its per-source stock.
-    assert "measured against __qol home · Test Station" in text
-    assert "from __qol home · Test Station (250,000)" in text
-    # The wave installs overview names where the inputs stage from,
-    # beside the output expectation the cards carry.
-    assert "Inputs stage from: __qol home · Test Station." in text
+    # The materials intro names the counted source as a chip (kind tag
+    # + label, the full path on hover); each material row carries its
+    # per-source stock as a stacked path line.
+    assert 'class="source-chip"' in text
+    assert 'class="kind-tag container"' in text
+    assert 'title="Test Station · Div 1 · __qol home — container:9200"' in text
+    assert "__qol home · Test Station" in text
+    assert "250,000 Test Station · Div 1 · __qol home" in text
+    # The wave installs overview names where the inputs stage from as
+    # chips, beside the output expectation the cards carry.
+    assert "Inputs stage from:" in text
     # The blueprint badges carry where the selected blueprint is
     # stored (the fuel BPO at the named station).
     assert "Amamake Prime" in text

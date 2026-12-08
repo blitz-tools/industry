@@ -305,6 +305,7 @@ async def wave_surface_view(
     unassigned: Sequence[Mapping] | None = None,
     output_home_label: str | None = None,
     source_labels: Sequence[str] | None = None,
+    sources: Sequence[Mapping] | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -607,4 +608,5 @@ async def wave_surface_view(
         "total_jobs": sum(len(wave.jobs) for wave in schedule.waves),
         "window_chips": list(window_chips) if window_chips else None,
         "source_labels": list(source_labels) if source_labels else None,
+        "sources": list(sources) if sources else None,
     }

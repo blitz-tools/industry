@@ -1,4 +1,5 @@
 {% import "_plan_section.html" as plan_section %}
+{% import "_source_chip.html" as source_chips %}
 {# M9 9c slice 2: the wave surfaces, shared by the calculated plan page
    and the plan detail (the 9b precedent). `bar` renders above the
    sections (the mockup layout — the plan's at-a-glance schedule);
@@ -65,7 +66,8 @@
   </div>
   <span class="meta-line">{% if waves.pager.meta == 'current' %}current — installs now; paging right is view-only foresight until inputs arrive{% elif waves.pager.meta == 'past' %}past — what installed and when{% else %}future — view reached by paging right; not the plan's current wave{% endif %}</span>
 </div>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — {{ waves.pager.wave.phase_label }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %}{% if waves.source_labels %} Inputs stage from: {{ waves.source_labels | join(' · ') }}.{% endif %} Each character's jobs for this wave, from the assignments at current skills and live slot budgets — computed on render, so the schedule stays consistent as the synced world drifts; a purchase re-derives it. A future wave's job whose inputs are ready reads eligible for early start (the install is the action — there is no button); a job already running reads pre-started.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — {{ waves.pager.wave.phase_label }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %} Each character's jobs for this wave, from the assignments at current skills and live slot budgets — computed on render, so the schedule stays consistent as the synced world drifts; a purchase re-derives it. A future wave's job whose inputs are ready reads eligible for early start (the install is the action — there is no button); a job already running reads pre-started.</p>
+{% if waves.sources %}<p class="meta-line" style="margin: 0 0 0.75rem;">Inputs stage from: {% for source in waves.sources %}{{ source_chips.source_chip(source) }}{% endfor %}</p>{% endif %}
 
 {% for card in waves.cards %}
 <section class="char-card-jobs">
