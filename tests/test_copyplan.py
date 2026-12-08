@@ -323,9 +323,11 @@ async def test_schedule_plan_provisions_copies(db_session):
 @pytest.mark.usefixtures("planner_db", "chain_db")
 async def test_schedule_plan_direct_verdict_locks_the_bpo(db_session):
     """The phase-1 shape: no dead zone and building beats copying, so
-    the node goes DIRECT — its dealt jobs lock the single BPO and
-    serialize (the blueprint job-lock, now modeled for direct builds),
-    and no copy job exists."""
+    the node goes DIRECT — and its dealt jobs MERGE onto the single
+    BPO as one job (the owner's 2026-12-08 review call: the dealing's
+    slot parallelism was never real past the BPO lock — one original
+    runs one job at a time, so N dealt jobs serialized one per window
+    into N waves). No copy job exists."""
 
     plan_id = await _manual_plan(db_session)
     fuel = (
@@ -337,7 +339,7 @@ async def test_schedule_plan_direct_verdict_locks_the_bpo(db_session):
         )
     ).scalar_one()
     # Fuel's blueprint (4101) gains a copy duration; the node holds
-    # ONE original — the two dealt 1-run jobs must serialize on it.
+    # ONE original — the two dealt 1-run jobs merge onto it.
     await db_session.execute(
         text("INSERT INTO sde_industryActivity VALUES (4101, 5, 720)")
     )
@@ -364,14 +366,22 @@ async def test_schedule_plan_direct_verdict_locks_the_bpo(db_session):
     (provision,) = schedule.copies
     assert provision.verdict == DIRECT
     assert provision.copy_runs == 0
-    # The two fuel jobs serialize on the BPO: separate waves, never
-    # both at hour 0.
+    # The two dealt fuel jobs merge into ONE 2-run job on the BPO —
+    # one wave, never serialized across windows.
+    fuel_jobs = [
+        entry
+        for wave in schedule.waves
+        for entry in wave.jobs
+        if entry.type_id == 4100
+    ]
+    assert len(fuel_jobs) == 1
+    assert fuel_jobs[0].runs == 2
     fuel_waves = [
         wave.index
         for wave in schedule.waves
         if any(entry.type_id == 4100 for entry in wave.jobs)
     ]
-    assert len(fuel_waves) == 2
+    assert len(fuel_waves) == 1
 
 
 @respx.mock

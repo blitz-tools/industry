@@ -581,7 +581,45 @@ def _bpc_sched_jobs(node, provision) -> list[SchedJob]:
 def _direct_sched_jobs(node, provision) -> list[SchedJob]:
     """The direct-build jobs: the dealt jobs past the copy budget,
     activity 1, locking the BPOs (one direct job per BPO at a time —
-    scope "direct", the hybrid rule's per-hour arithmetic)."""
+    scope "direct", the hybrid rule's per-hour arithmetic).
+
+    The dealt split assumed slot parallelism the BPO lock forbids:
+    with one original, N dealt jobs serialize one per window (the
+    35-wave tail the owner's 2026-12-08 review caught — the
+    parallelism was never real). The direct runs MERGE to the BPO
+    ceiling: at most min(dealt jobs, BPOs) jobs, never fewer than
+    ceil(runs / max production limit) — the mpl is an in-game ceiling
+    that genuinely forces splits — each job up to the mpl, on the
+    fastest dealt characters first (distinct, round-robin). A
+    single-BPO node reads as one job, one wave."""
+    if not provision.direct:
+        return []
+    bpos = max(1, node.bpos)
+    total = sum(runs for _character, runs in provision.direct)
+    cap = node.mpl if node.mpl and node.mpl > 0 else total
+    job_count = max(
+        -(-total // cap),  # ceil(total / cap) — the mpl floor
+        min(len(provision.direct), bpos),  # the BPO parallelism ceiling
+    )
+    characters = sorted(
+        {character for character, _runs in provision.direct},
+        key=lambda character: (
+            node.build_per_run.get(character, float("inf")),
+            character,
+        ),
+    )
+    merged: list[tuple[int, int]] = []
+    remaining = total
+    base = total // job_count
+    for index in range(job_count):
+        # Even split with the remainder spread over the earlier jobs,
+        # clamped at the mpl.
+        share = base + (1 if index < total % job_count else 0)
+        size = min(cap, remaining if index == job_count - 1 else share)
+        if size <= 0:
+            break
+        merged.append((characters[index % len(characters)], size))
+        remaining -= size
     return [
         SchedJob(
             character_id=character,
@@ -594,7 +632,7 @@ def _direct_sched_jobs(node, provision) -> list[SchedJob]:
             job_lock=node.bpos if node.bpos > 0 else None,
             lock_scope="direct",
         )
-        for character, runs in provision.direct
+        for character, runs in merged
     ]
 
 
