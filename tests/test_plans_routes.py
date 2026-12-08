@@ -994,6 +994,9 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
     assert "Home: __typhoon build" in detail.text
+    # The multibuy dialog's staging note names the claim's container
+    # (issue #216 slice 3).
+    assert "Stage the purchase in <b>__typhoon build</b>" in detail.text
 
     # A fresh planning session: the container is displayed but greyed
     # out and unselectable, annotated with the owning plan's name, and

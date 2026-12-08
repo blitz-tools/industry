@@ -21,7 +21,7 @@ import pytest
 import respx
 from sqlalchemy import select
 
-from app.models import BuildPlan, BuildPlanAssignment, BuildPlanNode
+from app.models import AssetName, BuildPlan, BuildPlanAssignment, BuildPlanNode
 from app.plans import parse_window_hours
 from app.scheduler import (
     InstallEntry,
@@ -941,6 +941,41 @@ async def test_detail_renders_real_waves(client, chain_db):  # noqa: F811
     assert "Wall time, wave-scheduled — work" in text
     assert "+ dead" in text
     assert "Est. ISK per wall-hour" in text
+
+
+@respx.mock
+async def test_detail_install_cards_carry_the_output_expectation(
+    client, chain_db, db_session  # noqa: F811
+):
+    """Issue #216 slice 3: a plan holding a container claim renders the
+    "output →" expectation line on its install cards — the synced
+    container name at render (the item id is the association) — and a
+    plan without a claim renders none."""
+    await _login(client)
+    plan_id = await _manual_plan(chain_db)
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.owned_container_item_id = 9200
+    db_session.add(
+        AssetName(
+            owner_type="corporation",
+            owner_id=98000001,
+            item_id=9200,
+            name="__typhoon build",
+        )
+    )
+    await db_session.commit()
+
+    response = await client.get(f"/plans/{plan_id}")
+    assert response.status_code == 200
+    section = _wave_section(response.text)
+    assert "output → __typhoon build" in section
+
+    # The claim released: the expectation line never renders.
+    plan.owned_container_item_id = None
+    await db_session.commit()
+    response = await client.get(f"/plans/{plan_id}")
+    assert response.status_code == 200
+    assert "output →" not in _wave_section(response.text)
 
 
 @respx.mock

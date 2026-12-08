@@ -41,7 +41,6 @@ from ..markets import (
     parse_cost_basis,
 )
 from ..models import (
-    AssetName,
     AssetSync,
     BuildPlan,
     BuildPlanAssignment,
@@ -53,6 +52,7 @@ from ..plans import (
     apply_sourcing_math,
     assets_synced_at,
     container_claims,
+    container_label,
     contract_backfill,
     gating_text,
     lp_acquisition,
@@ -357,7 +357,20 @@ async def _plan_detail_response(
         for activity, facility in facilities.items()
         if facility
     )
-    job_views = await plan_job_views(db, plan_id)
+    job_views = await plan_job_views(
+        db, plan_id, home_item_id=plan.owned_container_item_id
+    )
+    # The owned-container claim's label (issue #212): the synced name
+    # at render — the association is the item id, so an in-game rename
+    # only changes this label. Slice 3 (issue #216) reuses it as the
+    # delivery-alignment expectation: the detail badge, the install
+    # cards' "output →" lines, and the multibuy staging note all read
+    # this one lookup.
+    home_container = (
+        await container_label(db, plan.owned_container_item_id)
+        if plan.owned_container_item_id is not None
+        else None
+    )
     # The pinned assignment facts the Wave installs section carries
     # (the owner's 2026-12-04 review call: the detail's Job allocation
     # section dropped — the phase tree and the install cards carry the
@@ -568,6 +581,7 @@ async def _plan_detail_response(
         + (("?" + urlencode(pager_params)) if pager_params else ""),
         assignment_mode=mode_label(plan.assignment_mode),
         unassigned=unassigned_nodes,
+        output_home_label=home_container,
     )
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
     # the running-estimate profit against the wave-scheduled wall
@@ -622,23 +636,11 @@ async def _plan_detail_response(
             # the synced name at render — the association is the item
             # id, so an in-game rename only changes this label.
             "home_label": (
-                (
-                    "Home: "
-                    + (
-                        (
-                            await db.execute(
-                                select(AssetName.name).where(
-                                    AssetName.item_id
-                                    == plan.owned_container_item_id
-                                )
-                            )
-                        ).scalar_one_or_none()
-                        or f"container #{plan.owned_container_item_id}"
-                    )
-                )
-                if plan.owned_container_item_id is not None
-                else None
+                f"Home: {home_container}" if home_container is not None else None
             ),
+            # The multibuy dialog's staging note (issue #216 slice 3):
+            # names the claim's container when one is held.
+            "multibuy_home": home_container,
             "status_badge": status_badge(plan),
             "gating_text": gating_text,
             "lp_types": lp_types,

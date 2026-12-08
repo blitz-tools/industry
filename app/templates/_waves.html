@@ -74,6 +74,7 @@
     <div>
       <div class="char-name">{{ card.name }}</div>
       {% if card.slots_line %}<div class="char-slots">{{ card.slots_line }}</div>{% endif %}
+      {% if card.output_home %}<div class="char-slots" title="Delivery alignment (issue #216) — point every install's output at the plan's home container; a job that lands elsewhere reads as a delivery that didn't arrive.">output → {{ card.output_home }}</div>{% endif %}
     </div>
   </div>
   {% for group in card.groups %}

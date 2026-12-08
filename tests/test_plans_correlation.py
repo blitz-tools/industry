@@ -14,6 +14,7 @@ from sqlalchemy import select
 
 from app.db import utc_now
 from app.models import (
+    AssetName,
     BuildPlan,
     BuildPlanJob,
     BuildPlanNode,
@@ -25,6 +26,7 @@ from app.plans import (
     PlanNodeRef,
     PlanRef,
     correlate_jobs,
+    plan_job_views,
     refresh_job_claims,
     snapshot_plan,
 )
@@ -325,3 +327,50 @@ def test_within_plan_a_job_claims_the_earliest_phase():
     assert [(claim.node_id, claim.job_id) for claim in claims] == [
         (11, job.job_id)
     ]
+
+
+async def test_output_alignment_flags_only_real_mismatches(chain_db):  # noqa: F811
+    """Issue #216 slice 3, the delivery-alignment read: a claimed home
+    adds the output expectation (the synced container label) to every
+    correlated node's view, and a job whose synced output_location_id
+    is not null and differs from the home flags its node — while null
+    (unknown, never a mismatch) and a matching location do not. A plan
+    without a claim reads neither."""
+    plan = await _export(chain_db)
+    plan.owned_container_item_id = 9200
+    chain_db.add(
+        AssetName(
+            owner_type="corporation",
+            owner_id=CORP,
+            item_id=9200,
+            name="__typhoon build",
+        )
+    )
+    # Fuel node: one job with a null output location (an older job or
+    # an edge install — unknown, not a mismatch), one pointed at the
+    # home. Carbide node: one job pointed elsewhere.
+    unknown = _job()
+    aligned = _job(output_location_id=9200)
+    elsewhere = _job(
+        activity_id=9, blueprint_type_id=REACTION_BP, output_location_id=9201
+    )
+    chain_db.add_all([unknown, aligned, elsewhere])
+
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    fuel = await _node(chain_db, plan.id, FUEL)
+    carbide = await _node(chain_db, plan.id, CARBIDE)
+    views = await plan_job_views(chain_db, plan.id, home_item_id=9200)
+    assert views[fuel.id]["output_home"] == "__typhoon build"
+    assert views[fuel.id]["output_mismatch"] is False
+    assert views[carbide.id]["output_home"] == "__typhoon build"
+    assert views[carbide.id]["output_mismatch"] is True
+
+    # No claim held: no expectation, and a differing output reads as
+    # nothing — there is no home to differ from.
+    plan.owned_container_item_id = None
+    await chain_db.commit()
+    views = await plan_job_views(chain_db, plan.id)
+    assert views[fuel.id]["output_home"] is None
+    assert all(not view["output_mismatch"] for view in views.values())

@@ -191,6 +191,9 @@ def _jobs_payload() -> list[dict]:
             "end_date": "2026-11-16T10:00:00Z",
             "completed_date": None,
             "station_id": STATION,
+            # Issue #216 slice 3: the output location syncs (here, a
+            # station container the installer pointed the job at).
+            "output_location_id": 1_000_060_012,
         },
         {
             "job_id": 11,
@@ -357,6 +360,11 @@ async def test_sync_character_data(app, db_session):
     assert jobs[10].status == "active"
     assert jobs[11].completed_date is not None
     assert jobs[11].activity_id == 3
+    # The output location maps when ESI sends it and reads null when it
+    # doesn't (issue #216 slice 3: null-tolerant — null is unknown,
+    # never a mismatch).
+    assert jobs[10].output_location_id == 1_000_060_012
+    assert jobs[11].output_location_id is None
 
     loyalty = {
         row.corporation_id: row

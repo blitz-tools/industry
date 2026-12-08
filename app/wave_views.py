@@ -303,6 +303,7 @@ async def wave_surface_view(
     window_chips: Sequence[Mapping] | None = None,
     assignment_mode: str | None = None,
     unassigned: Sequence[Mapping] | None = None,
+    output_home_label: str | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -315,6 +316,12 @@ async def wave_surface_view(
     rides. `assignment_mode` (already the slider-position label, M9 9e —
     Profit/Throughput, never the raw engine mode)/`unassigned` carry the
     pinned assignment
+    facts the DETAIL's section inherits (the owner's 2026-12-04 review
+    call — its Job allocation section dropped; the mode and the
+    unassigned nodes, which never wave, live here). `output_home_label`
+    (issue #216 slice 3) is the plan's claimed container's label — each
+    install card carries it as the "output →" expectation (where every
+    job's output should land); None when the plan holds no claim.
     facts the DETAIL's section inherits (the owner's 2026-12-04 review
     call — its Job allocation section dropped; the mode and the
     unassigned nodes, which never wave, live here). None when nothing
@@ -474,6 +481,11 @@ async def wave_surface_view(
                     "character_id": cid,
                     "name": row["name"],
                     "slots_line": slots_line,
+                    # The delivery-alignment expectation (issue #216
+                    # slice 3): every job's output should land in the
+                    # plan's claimed container — the installer points
+                    # the in-game install's output here.
+                    "output_home": output_home_label,
                     "groups": [
                         {"label": _POOL_LABELS.get(pool, pool), "tiles": tiles}
                         for pool, tiles in sorted(
