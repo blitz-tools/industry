@@ -39,6 +39,7 @@ from ..markets import (
     parse_cost_basis,
 )
 from ..models import (
+    AssetName,
     BuildPlan,
     BuildPlanAssignment,
     BuildPlanJob,
@@ -48,6 +49,7 @@ from ..planner import chain_plan
 from ..plans import (
     apply_sourcing_math,
     assets_synced_at,
+    container_claims,
     contract_backfill,
     gating_text,
     lp_acquisition,
@@ -57,6 +59,7 @@ from ..plans import (
     necessary_nodes,
     parse_assignment_state,
     parse_material_sources,
+    parse_owned_container,
     parse_window_hours,
     phase_views,
     plan_job_views,
@@ -572,6 +575,27 @@ async def _plan_detail_response(
             "show_all": show_all,
             "toggle_href": toggle_href,
             "pool_badge": pool_badge(plan),
+            # The owned-container claim's read-only label (issue #212):
+            # the synced name at render — the association is the item
+            # id, so an in-game rename only changes this label.
+            "home_label": (
+                (
+                    "Home: "
+                    + (
+                        (
+                            await db.execute(
+                                select(AssetName.name).where(
+                                    AssetName.item_id
+                                    == plan.owned_container_item_id
+                                )
+                            )
+                        ).scalar_one_or_none()
+                        or f"container #{plan.owned_container_item_id}"
+                    )
+                )
+                if plan.owned_container_item_id is not None
+                else None
+            ),
             "status_badge": status_badge(plan),
             "gating_text": gating_text,
             "lp_types": lp_types,
@@ -644,6 +668,14 @@ async def plans_export(request: Request, db: DbDep):
     material_sources = parse_material_sources(form)
     assignment_mode, exclusions = parse_assignment_state(form)
     window_hours = parse_window_hours(form)
+    # The container claim (issue #212): same parse as the pages; the
+    # snapshot's own guard re-checks it against the resolved chain and
+    # the other live plans' claims (never a double-claim).
+    owned_container = parse_owned_container(form)
+    from_plan_id = _int_field(form, "from_plan")
+    claims = await container_claims(db, exclude_plan_id=from_plan_id)
+    if owned_container in claims:
+        owned_container = None
     _market_hubs, market_chosen, market_default = await market_state(db, form)
     buy_market_chosen = await buy_market_state(db, form, market_chosen)
 
@@ -658,6 +690,7 @@ async def plans_export(request: Request, db: DbDep):
         material_sources=material_sources,
         decryptor=decryptor,
         invention_confidence=conf,
+        default_exclude_refs={f"container:{item}" for item in claims},
     )
     if resolved is None:
         return RedirectResponse("/planner", status_code=303)
@@ -687,16 +720,18 @@ async def plans_export(request: Request, db: DbDep):
             assignment_mode=assignment_mode,
             exclusions=exclusions,
             window_hours=window_hours,
+            owned_container=owned_container,
         ),
         sources=material_sources,
         market=market_chosen,
         buy_market=buy_market_chosen,
         me_override=me,
         te_override=te,
-        from_plan_id=_int_field(form, "from_plan"),
+        from_plan_id=from_plan_id,
         assignment_mode=assignment_mode,
         exclusions=exclusions,
         window_hours=window_hours,
+        owned_container_item_id=owned_container,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays

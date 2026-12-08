@@ -4,7 +4,18 @@
    context. Checkbox state is local until Apply constructs the next
    URL — the server stays authoritative for every recomputation. The
    trigger uses the chip model (drop-chip): standard chip size, no
-   hover fill. #}
+   hover fill.
+
+   Issue #212 rides here: containers owned by another live plan
+   (container_claims: item id → plan name) render greyed out and
+   unselectable but stay displayed. The EXCLUSIVE selection is a radio
+   per unclaimed container (one home per plan — the owner's
+   2026-12-07 direction) plus a "No exclusive container" row to clear
+   it; both are Apply-deferred with the checkboxes, one Apply commits
+   the whole selection. The purple informational badge beside the
+   dropdown is the status read and the quick release — it never names
+   the container, so its size holds however many are in play. #}
+<div class="ms-row">
 <div class="ms-select" id="material-source-select">
   <button type="button" class="chip-button drop-chip">Material sources: {% if material_sources is none %}All offices{% else %}{{ material_sources | length }} selected{% endif %} ▾</button>
   <div class="drop-panel" hidden>
@@ -15,9 +26,19 @@
     {% for group in source_groups %}
     <div class="ms-group">{{ group.label }}</div>
     {% for view in group.views %}
-    <label class="ms-option">
-      <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}>
-      {{ view.label }}
+    {% if view.kind == 'container' and loop.first %}
+    <label class="ms-option ms-home-none">
+      <input type="radio" name="home" value=""{% if not owned_container %} checked{% endif %}>
+      <span class="muted">No exclusive container</span>
+    </label>
+    {% endif %}
+    {% set claim = view.item_id and container_claims.get(view.item_id) %}
+    <label class="ms-option{{ ' claimed' if claim }}">
+      <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}{{ ' disabled' if claim }}>
+      {{ view.label }}{% if claim %} <span class="muted">— owned by {{ claim }}</span>{% endif %}
+      {% if view.kind == 'container' and not claim %}
+      <input type="radio" name="home" value="{{ view.ref }}" class="home-radio"{% if view.item_id == owned_container %} checked{% endif %} title="Exclusive — this plan's staging home; claimed containers grey out for other plans until this one completes or is abandoned.">
+      {% endif %}
     </label>
     {% endfor %}
     {% endfor %}
@@ -25,4 +46,8 @@
       <button type="button" class="button primary" id="src-apply">Apply</button>
     </div>
   </div>
+</div>
+{% if home_chip %}
+<a class="badge home" data-keep-scroll href="{{ home_chip.href }}" title="Exclusive — this plan claims a container as its staging home. Click to release: the container returns to the shared pool for future plans.">Exclusive</a>
+{% endif %}
 </div>

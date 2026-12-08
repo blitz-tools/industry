@@ -201,6 +201,43 @@ def parse_material_sources(params) -> list[str] | None:
     return [value for value in params.getlist("src") if value.strip()]
 
 
+def parse_owned_container(params) -> int | None:
+    """`home` semantics (issue #212): the corp container this plan
+    claims as its exclusive staging home, as a `container:<item id>`
+    ref. Absent or malformed = no claim (the optional, off-by-default
+    rule; the server never trusts link construction). The item id is
+    the identity — the container's name is display-only."""
+    raw = (params.get("home", "") or "").strip()
+    prefix, _, digits = raw.partition(":")
+    if prefix == "container" and digits.isdigit():
+        return int(digits)
+    return None
+
+
+async def container_claims(
+    db: AsyncSession, *, exclude_plan_id: int | None = None
+) -> dict[int, str]:
+    """The live container claims: {container item id → plan name} over
+    every draft/active plan that owns a container. A claim holds while
+    its plan is draft or active and releases on complete/abandoned, so
+    the container returns to the shared pool. `exclude_plan_id` keeps
+    a plan's own claim visible to itself (the Re-run fork re-plans
+    with its claim intact; the fork's save auto-abandons the origin,
+    releasing it)."""
+    query = (
+        select(BuildPlan.id, BuildPlan.owned_container_item_id, BuildPlan.name)
+        .where(
+            BuildPlan.status.in_(["draft", "active"]),
+            BuildPlan.owned_container_item_id.is_not(None),
+        )
+        .order_by(BuildPlan.id)
+    )
+    if exclude_plan_id is not None:
+        query = query.where(BuildPlan.id != exclude_plan_id)
+    rows = (await db.execute(query)).all()
+    return {row[1]: row[2] for row in rows}
+
+
 def parse_assignment_state(
     params,
 ) -> tuple[str, dict[tuple[int, int], set[int]]]:
@@ -285,6 +322,7 @@ def state_pairs(
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
+    owned_container: int | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -298,8 +336,10 @@ def state_pairs(
     decryptor choice (named; absence means none), the invention
     confidence target (absence means the 0.80 default), the assignment
     state (the mode only when efficiency; one deal param per per-node
-    character exclusion — absence means the full pool), and the wave
-    scheduler's login window (only when it differs from the 6h default)."""
+    character exclusion — absence means the full pool), the wave
+    scheduler's login window (only when it differs from the 6h default),
+    and the owned-container claim (issue #212 — a container:<item id>
+    ref, absent = no claim)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -307,6 +347,8 @@ def state_pairs(
         params.append(("qty", str(qty)))
     if owned:
         params.append(("owned", "1"))
+    if owned_container is not None:
+        params.append(("home", f"container:{owned_container}"))
     if material_sources is not None:
         # The present-even-empty sentinel: an explicit empty selection
         # serializes as a bare src=.
@@ -363,6 +405,7 @@ def state_qs(
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
+    owned_container: int | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
@@ -383,6 +426,7 @@ def state_qs(
         assignment_mode,
         exclusions,
         window_hours,
+        owned_container,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -455,17 +499,22 @@ async def snapshot_plan(
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
+    owned_container_item_id: int | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
     facilities, every buildable node's identity/calc/materials/skills,
     the acquisition rows from the chain terminators, the copy readout,
     the cycle cuts, the sell-side market's identity (and the buy side's,
-    issue #189 — pinned independently when the split was chosen), and the
-    invention
-    overlays — and initializes the materialized columns from the
+    issue #189 — pinned independently when the split was chosen), the
+    invention overlays, and the owned-container claim (issue #212) —
+    and initializes the materialized columns from the
     export-time measurement (the same values the planner page
-    showed; the refresh tick owns them from here on). The tuned
+    showed; the refresh tick owns them from here on). The claim is
+    guarded at pin time: it must name a container the resolved chain
+    actually lists, and one no other live plan owns (a hand-crafted
+    URL claiming a taken container degrades to no claim — never a
+    double-claim, never a 500). The tuned
     assignment suggestion rides along: the mode and the per-node
     splits (the calculated page's chips) snapshot into
     build_plan_assignments. `from_plan_id` is the one auto-abandon
@@ -474,6 +523,22 @@ async def snapshot_plan(
     chain = resolved.chain
     target = chain.target_node
     assert target.calc is not None  # chain_plan enriches every buildable
+
+    # The claim guard: the container must be one this chain lists (the
+    # always-list rule means an empty home container is there), and one
+    # no other live plan owns — the fork's origin keeps its own claim
+    # (from_plan auto-abandons on this save, releasing it then).
+    if owned_container_item_id is not None:
+        listed = {
+            source.container_item_id
+            for source in resolved.source_stock
+            if source.kind == "container"
+        }
+        claims = await container_claims(db, exclude_plan_id=from_plan_id)
+        if owned_container_item_id not in listed or (
+            owned_container_item_id in claims
+        ):
+            owned_container_item_id = None
 
     main = (
         await db.execute(select(Character).where(Character.is_main))
@@ -518,6 +583,7 @@ async def snapshot_plan(
         ),
         assignment_mode=assignment_mode,
         window_hours=window_hours,
+        owned_container_item_id=owned_container_item_id,
     )
     db.add(plan)
     await db.flush()  # plan.id for the node rows and the fork pointer
@@ -2033,8 +2099,17 @@ async def plan_pool_on_hand(
     )
     if plan.sources_json is None:
         # The default: corp-side sources only (offices + containers);
-        # personal hangars stayed out at export and stay out.
-        counted = [source for source in sources if source.kind != "hangar"]
+        # personal hangars stayed out at export and stay out. Other
+        # live plans' claimed containers stay out too (issue #212's
+        # segregation: the default pool shrinks by their claims; this
+        # plan's own claim counts — it's the home).
+        claimed = await container_claims(db, exclude_plan_id=plan.id)
+        counted = [
+            source
+            for source in sources
+            if source.kind != "hangar"
+            and source.container_item_id not in claimed
+        ]
     else:
         selected = set(json.loads(plan.sources_json))
         counted = [source for source in sources if source.ref in selected]

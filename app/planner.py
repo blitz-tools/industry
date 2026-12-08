@@ -1008,6 +1008,7 @@ async def chain_plan(
     material_sources: list[str] | None = None,
     decryptor: str | None = None,
     invention_confidence: float = INVENTION_CONFIDENCE_DEFAULT,
+    default_exclude_refs: set[str] | None = None,
 ) -> ChainPlan | None:
     """Resolve and calculate the full chain for one commodity: the pure
     walk over the bulk-read catalog, then per-node enrichment (selection
@@ -1025,7 +1026,11 @@ async def chain_plan(
     job-allocation positions rather than material sources, so a
     personal hangar opts in per location through the selector). Refs
     the read doesn't know are ignored — an unselected location is
-    simply absent. `decryptor` names the plan's fixed decryptor choice
+    simply absent. `default_exclude_refs` (issue #212) drops refs from
+    that DEFAULT set only — other live plans' claimed containers leave
+    the shared pool (segregation); an explicit `material_sources`
+    selection is the viewer's own call and never filtered. `decryptor`
+    names the plan's fixed decryptor choice
     (the v1 UX pin — one decryptor per plan, unknown names raise), and
     `invention_confidence` is the target the invention overlays buy
     attempts to. A T2/T3 blueprint with no owned original gains an
@@ -1286,9 +1291,14 @@ async def chain_plan(
     )
     if material_sources is None:
         # The default: corp-side sources only (offices + containers);
-        # personal hangars stay out of scope until chipped in.
+        # personal hangars stay out of scope until chipped in, and
+        # other live plans' claimed containers leave the shared pool
+        # (issue #212's segregation — the caller passes their refs).
+        excluded = default_exclude_refs or set()
         counted = [
-            source for source in source_stock if source.kind != "hangar"
+            source
+            for source in source_stock
+            if source.kind != "hangar" and source.ref not in excluded
         ]
     else:
         selected = set(material_sources)

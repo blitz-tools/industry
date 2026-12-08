@@ -13,10 +13,13 @@ from sqlalchemy import select
 
 from app.models import (
     Asset,
+    AssetName,
     Blueprint,
     BuildPlan,
     BuildPlanMaterial,
     BuildPlanNode,
+    UniverseGroup,
+    UniverseType,
 )
 from tests.conftest import token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
@@ -915,3 +918,159 @@ def test_format_isk_compact():
     assert format_isk_compact(10_000_000) == "10.00 M Ƶ"
     assert format_isk_compact(1_234_567_890) == "1.23 B Ƶ"
     assert format_isk_compact(1_234_567_890_123) == "1.23 T Ƶ"
+
+
+@respx.mock
+async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
+    """Issue #212 slice 2: the exclusive container claim end to end —
+    pinned at export, displayed on the detail, greyed out (but shown)
+    for future plans, excluded from their default measurement, guarded
+    against double-claims, kept visible to the owning plan's Re-run,
+    released on completion, and renamed in-game without breaking the
+    association (the item id is the identity, the name display-only)."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    # One named corp container holding Tritanium in the office hangar.
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__typhoon build",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # Export with the claim: pinned, and the detail names the home.
+    response = await client.post(
+        "/plans",
+        data={
+            "target": "644", "qty": "10",
+            "src": "container:9200", "home": "container:9200",
+            "name": "Typhoon build",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
+    ).scalar_one()
+    assert plan.owned_container_item_id == 9200
+    assert "home=container%3A9200" in plan.source_query  # Re-run carries it
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert "Home: __typhoon build" in detail.text
+
+    # A fresh planning session: the container is displayed but greyed
+    # out and unselectable, annotated with the owning plan's name, and
+    # no Exclusive chip renders (nothing unclaimed is in play). The
+    # default measurement excludes it — the gap reads the office's
+    # 2M, not the container's 250k.
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert planner.status_code == 200
+    assert 'value="container:9200" disabled' in planner.text
+    assert "owned by Typhoon build" in planner.text
+    assert 'class="badge home"' not in planner.text  # no claim of this session's own
+    plan_page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert plan_page.status_code == 200
+    # Offices only, claim excluded: the fixture's 2M is loose office
+    # stock and the container's 250k is its own bucket — the claim
+    # takes the container out of this plan's default pool, so the gap
+    # reads the loose 2M alone (no claim: 66,332,789).
+    assert "short 66,582,789" in plan_page.text
+
+    # A hand-crafted double-claim degrades to no claim, never pins.
+    second = await client.post(
+        "/plans",
+        data={
+            "target": "644", "qty": "10",
+            "src": "container:9200", "home": "container:9200",
+        },
+        follow_redirects=False,
+    )
+    assert second.status_code == 303
+    second_id = int(second.headers["location"].rsplit("/", 1)[1])
+    second_plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == second_id))
+    ).scalar_one()
+    assert second_plan.owned_container_item_id is None
+
+    # An unknown container ref degrades the same way.
+    third = await client.post(
+        "/plans",
+        data={"target": "644", "qty": "10", "home": "container:999999"},
+        follow_redirects=False,
+    )
+    assert third.status_code == 303
+    third_id = int(third.headers["location"].rsplit("/", 1)[1])
+    third_plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == third_id))
+    ).scalar_one()
+    assert third_plan.owned_container_item_id is None
+
+    # The owning plan's Re-run keeps its own claim selectable and the
+    # chip selected (the fork's origin is excluded from the claims).
+    rerun = await client.get(
+        "/planner",
+        params={
+            "target": 644, "qty": 10,
+            "home": "container:9200", "from_plan": plan_id,
+        },
+    )
+    assert rerun.status_code == 200
+    assert 'value="container:9200" checked' in rerun.text
+    assert 'value="container:9200" disabled' not in rerun.text
+    assert '<a class="badge home"' in rerun.text
+
+    # Completion releases the claim: the container returns to the
+    # pool (selectable, chip offering the claim to the next plan).
+    plan.status = "complete"
+    await chain_db.commit()
+    released = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert released.status_code == 200
+    assert 'value="container:9200" checked' in released.text
+    assert 'value="container:9200" disabled' not in released.text
+    assert '<input type="radio" name="home" value="container:9200"' in released.text
+
+    # The rename workflow: a new synced name changes the label, never
+    # the association (the claim stays pinned to the item id).
+    name_row = (
+        await chain_db.execute(select(AssetName).where(AssetName.item_id == 9200))
+    ).scalar_one()
+    name_row.name = "__renamed home"
+    await chain_db.commit()
+    renamed = await client.get(f"/plans/{plan_id}")
+    assert renamed.status_code == 200
+    assert "Home: __renamed home" in renamed.text

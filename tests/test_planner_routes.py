@@ -433,7 +433,7 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
                 location_id=9200,
                 location_flag="Unlocked",
                 location_type="item",
-                parent_location_id=9200,
+                parent_location_id=8000,
                 is_blueprint_copy=False,
                 is_singleton=False,
             ),
@@ -446,7 +446,7 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
                 location_id=9201,
                 location_flag="Unlocked",
                 location_type="item",
-                parent_location_id=9201,
+                parent_location_id=8000,
                 is_blueprint_copy=False,
                 is_singleton=False,
             ),
@@ -485,6 +485,105 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
     assert "measured against 1 selected source" in response.text
     assert "250,000 __typhoon build · 8000" in response.text
     assert "short 68,332,789" in response.text  # 68,582,789 − 250,000
+
+
+@respx.mock
+async def test_exclusive_radio_and_chip_surfaces(client, chain_db):  # noqa: F811
+    """Issue #212 slice 2: the exclusive-container selection — a radio
+    per unclaimed container inside the Material sources panel (any
+    number of containers disambiguates; one home per plan) plus a "No
+    exclusive container" clear row, both Apply-deferred with the
+    checkboxes; the mini chip beside the box is the status read and
+    the quick release, never naming the container (stable size)."""
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            # A second container: the radio set disambiguates (the
+            # chip never had to).
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9201,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG2",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # Unclaimed: one radio per container, none picked, the clear row
+    # checked, and no chip (nothing to report outside the panel).
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert planner.status_code == 200
+    assert '<input type="radio" name="home" value="container:9200"' in planner.text
+    assert '<input type="radio" name="home" value="container:9201"' in planner.text
+    assert '<input type="radio" name="home" value="" checked>' in planner.text
+    assert "No exclusive container" in planner.text
+    assert 'class="badge home"' not in planner.text
+
+    # Claimed: the container's radio reads checked, the clear row
+    # unchecked, and the chip beside the box shows the state with a
+    # release href (the query minus home). Calculate carries the claim.
+    claimed = await client.get(
+        "/planner",
+        params={"target": 644, "qty": 10, "home": "container:9200"},
+    )
+    assert claimed.status_code == 200
+    assert 'name="home" value="container:9200" class="home-radio" checked' in claimed.text
+    assert '<input type="radio" name="home" value="" checked>' not in claimed.text
+    chip = (
+        '<a class="badge home" data-keep-scroll '
+        'href="/planner?target=644&amp;qty=10"'
+    )
+    assert chip in claimed.text
+    assert ">Exclusive</a>" in claimed.text
+    assert "home=container%3A9200" in claimed.text  # Calculate's href
+
+    # The calculated page carries the same radio set and chip, and the
+    # export form's hidden home field (Render pins the claim).
+    plan_page = await client.get(
+        "/planner/plan",
+        params={"target": 644, "qty": 10, "home": "container:9200"},
+    )
+    assert plan_page.status_code == 200
+    radio_checked = 'name="home" value="container:9200" class="home-radio" checked'
+    assert radio_checked in plan_page.text
+    assert chip.replace("/planner?", "/planner/plan?") in plan_page.text
+    assert '<input type="hidden" name="home" value="container:9200">' in plan_page.text
 
 
 @respx.mock

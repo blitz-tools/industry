@@ -1007,7 +1007,7 @@ async def test_chain_plan_measures_invention_inputs(invention_chain_db):
                 location_id=9300,
                 location_flag="Unlocked",
                 location_type="item",
-                parent_location_id=9300,
+                parent_location_id=8000,
                 is_blueprint_copy=False,
                 is_singleton=False,
             ),
