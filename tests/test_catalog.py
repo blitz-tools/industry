@@ -556,6 +556,9 @@ async def test_owned_blueprints_for_types_matches_single_read(catalog_db):
     assert {row.owner_name for row in bulk[998]} == {
         "Test Pilot", "Federal Freight"}
     assert bulk[46207] == []
+    # The raw location ids ride along (station or container item id) —
+    # the location-path resolver's walk starts from them.
+    assert {row.location_id for row in bulk[998]} == {60003743, 5000}
 
 
 async def test_pool_on_hand_measures_corp_offices_by_default(catalog_db):
