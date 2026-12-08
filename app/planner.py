@@ -444,6 +444,16 @@ class NodeCalculation:
     coverage: float | None  # on_hand ÷ qty, uncapped
     has_buildable_inputs: bool  # any demand is itself a chain node
     inputs_ready: bool  # every terminator demand covered by pool stock
+    # The pool's per-copy run counts, largest first (issue #219): the
+    # copy-bound concurrency basis — a node's parallel jobs are its
+    # distinct copies, never the slot pool alone. None: an original is
+    # owned (the copy track owns extendable parallelism there).
+    bpc_capacities: tuple[int, ...] | None = None
+    # The blueprint type's demanded runs AGGREGATED across the chain
+    # (a recurring commodity is several nodes drawing one pool — the
+    # runs-short check compares the pool against the aggregate, never
+    # one phase's share alone). None: an original is owned.
+    bp_demand_runs: int | None = None
     # One run at the facility, un-skilled — the wave scheduler's
     # per-character duration basis (each assignee's multiplier applies
     # at their own jobs). Default 0: the export's snapshot rebuild
@@ -819,6 +829,17 @@ def fresh_node_state(node: ChainNode) -> tuple[str, str | None]:
         return ("missing", None)
     if calc.selected is None:
         return ("missing", "blueprint-missing")
+    if (
+        calc.bpc_pool_runs is not None
+        and calc.bpc_pool_runs < (calc.bp_demand_runs or node.runs or 0)
+    ):
+        # Copy-backed and the pool's copies cannot cover the blueprint
+        # type's aggregated demand (a recurring commodity's phases draw
+        # one pool — the comparison is the aggregate, never one phase's
+        # share) — an acquisition action like a missing blueprint
+        # (issue #219: the check is runs, regardless of blueprint
+        # count).
+        return ("missing", "runs-short")
     if not calc.holds_gate:
         return ("missing", "skill-gated")
     if calc.has_buildable_inputs:
@@ -872,6 +893,15 @@ def active_node_state(
         return ("running", None)
     if not has_blueprint:
         return ("missing", "blueprint-missing")
+    if node.bpc_pool_runs is not None and node.bpc_pool_runs < (
+        node.bp_demand_runs or node.runs
+    ):
+        # The snapshotted copy pool cannot cover the blueprint type's
+        # aggregated demand (the pinned-calc philosophy: the pool
+        # arithmetic is export-time fact, fresh reads own blueprint
+        # EXISTENCE). The target never silently shrinks — the gating
+        # says what to acquire (issue #219).
+        return ("missing", "runs-short")
     if not holds_gate:
         return ("missing", "skill-gated")
     buildable_short = raw_short = False
@@ -1410,6 +1440,27 @@ async def chain_plan(
             selected=selected,
             has_original=has_original,
             bpc_pool_runs=None if has_original else bpc_pool_runs(owned),
+            bp_demand_runs=(
+                None if has_original else runs_by_bp.get(header.blueprint_type_id)
+            ),
+            bpc_capacities=(
+                None
+                # An original held (the copy track owns parallelism) or
+                # nothing held at all (the missing-blueprint surface
+                # owns that state — the deal stays slot-bound, never
+                # zeroed).
+                if has_original or not owned
+                else tuple(
+                    sorted(
+                        (
+                            row.runs
+                            for row in owned
+                            if row.runs is not None and row.runs >= 0
+                        ),
+                        reverse=True,
+                    )
+                )
+            ),
             materials=materials,
             base_quantities=base_quantities,
             job_seconds=per_job,

@@ -15,8 +15,11 @@ from sqlalchemy import select
 from app.db import utc_now
 from app.models import (
     AssetName,
+    Blueprint,
     BuildPlan,
+    BuildPlanAssignment,
     BuildPlanJob,
+    BuildPlanMaterial,
     BuildPlanNode,
     IndustryJob,
     Structure,
@@ -32,6 +35,7 @@ from app.plans import (
 )
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
     CARBIDE,
+    CPG,
     FUEL,
     TYPHOON,
     _facilities,
@@ -374,3 +378,111 @@ async def test_output_alignment_flags_only_real_mismatches(chain_db):  # noqa: F
     views = await plan_job_views(chain_db, plan.id)
     assert views[fuel.id]["output_home"] is None
     assert all(not view["output_mismatch"] for view in views.values())
+
+
+async def test_job_split_shape_never_changes_material_requirements(chain_db):  # noqa: F811
+    """Issue #219's verification ask: raw input requirements derive from
+    RUNS, never from the dealt job split — the same chain over a
+    two-copy pool and a one-copy pool deals different job shapes (and
+    locks different concurrency) but materializes identical acquisition
+    rows and identical node runs."""
+    from sqlalchemy import delete
+
+    plan_a = await _export(chain_db)
+
+    async def _facts(db, plan_id):
+        cpg = (
+            (
+                await db.execute(
+                    select(BuildPlanNode).where(
+                        BuildPlanNode.plan_id == plan_id,
+                        BuildPlanNode.type_id == CPG,
+                    )
+                )
+            )
+            .scalar_one()
+        )
+        dealt = (
+            (
+                await db.execute(
+                    select(BuildPlanAssignment).where(
+                        BuildPlanAssignment.node_id == cpg.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        materials = {
+            row.type_id: row.required_qty
+            for row in (
+                await db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id == plan_id
+                    )
+                )
+            ).scalars()
+        }
+        return cpg, dealt, materials
+
+    cpg_a, dealt_a, materials_a = await _facts(chain_db, plan_a.id)
+
+    # The fixture pool: two copies (5 + 6 runs). The deal caps at the
+    # copies and carries the 146-run shortfall as a remainder job.
+    assert cpg_a.runs == 157
+    assert sum(row.jobs for row in dealt_a) == 3  # 5 + 6 + the remainder
+
+    # One 11-run copy instead: a different deal — one copy-clamped job
+    # plus the remainder — over the same target.
+    await chain_db.execute(
+        delete(Blueprint).where(Blueprint.type_id == 20411)
+    )
+    chain_db.add(
+        Blueprint(
+            owner_type="corporation",
+            owner_id=CORP,
+            item_id=3009,
+            type_id=20411,
+            location_id=60003743,
+            location_flag="CorpSAG2",
+            quantity=1,
+            runs=11,
+            material_efficiency=0,
+            time_efficiency=0,
+        )
+    )
+    await chain_db.commit()
+    plan_b = await _export(chain_db)
+    cpg_b, dealt_b, materials_b = await _facts(chain_db, plan_b.id)
+
+    # Different job shapes over the identical target…
+    assert cpg_b.runs == cpg_a.runs
+    assert sum(row.jobs for row in dealt_b) == 2  # 11 + the remainder
+    # …identical raw input requirements: the split never touches the
+    # materials arithmetic (runs × per-run, ME from the same selection).
+    assert materials_b == materials_a
+
+
+async def test_runs_short_gates_the_copy_pool(chain_db):  # noqa: F811
+    """Issue #219's availability check: a copy-backed node whose pool
+    cannot cover its runs reads runs-short — the blueprint-missing
+    family (acquisition resolves it, the chain building never does) —
+    and the gating text names the pool against the need, regardless of
+    blueprint count."""
+    from app.plans import gating_text
+
+    plan = await _export(chain_db)
+    cpg = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan.id,
+                    BuildPlanNode.type_id == CPG,
+                )
+            )
+        )
+        .scalar_one()
+    )
+    assert cpg.state_reason == "runs-short"
+    assert cpg.bpc_pool_runs == 11
+    assert gating_text(cpg, set()) == "pool BPCs hold 11 of 157 runs"
