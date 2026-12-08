@@ -956,6 +956,17 @@ async def test_detail_install_cards_carry_the_output_expectation(
     await _login(client)
     plan_id = await _manual_plan(chain_db)
     plan = await db_session.get(BuildPlan, plan_id)
+    # A copy-facility pin rides the plan (the invention setup sheet's
+    # structure resolution reads it — a dict, never attribute access;
+    # the live plan-18 crash was exactly this shape).
+    plan.copy_facility_json = json.dumps(
+        {
+            "structure_type": "azbel",
+            "structure_name": "Test Azbel",
+            "te_rig": "none",
+            "security_class": "low",
+        }
+    )
     plan.owned_container_item_id = 9200
     db_session.add(
         AssetName(
