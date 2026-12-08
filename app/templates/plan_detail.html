@@ -30,6 +30,10 @@
     </form>
     {% endif %}
     {% if plan.status in ('draft', 'active') %}
+    <form method="post" action="/plans/{{ plan.id }}/refresh" class="inline-form">
+      {{ view_fields() }}
+      <button type="submit" title="Refresh — force the corporation's asset sync (the assets kind alone, ETag-cached: unchanged pages revalidate as 304s, CCP's caching contract respected) and re-measure this plan's sources now, without waiting for the background tick.">Refresh</button>
+    </form>
     <form method="post" action="/plans/{{ plan.id }}/abandon" id="abandon-form" class="inline-form">
       <button type="button" class="danger" id="abandon-open" title="Abandon — close this plan. Terminal: its jobs free up for other plans, and markings are rejected.">Abandon</button>
     </form>

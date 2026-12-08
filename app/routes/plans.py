@@ -16,7 +16,9 @@ from sqlalchemy import delete, select
 
 from ..assignment import mode_label
 from ..db import utc_now
-from ..deps import DbDep, is_authenticated
+from ..deps import DbDep, EsiDep, is_authenticated
+from ..esi.assets import KIND_CORP_ASSETS, sync_corporation
+from ..esi.universe import UniverseResolver
 from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
 from ..invention_loop import (
@@ -769,6 +771,43 @@ async def plan_activate(request: Request, db: DbDep, plan_id: int):
     # hygiene every redirect follows (the param is int-coerced by FastAPI,
     # but the loaded row is provably server-side data).
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+@router.post("/plans/{plan_id}/refresh")
+async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
+    """Refresh (the soak workflow's one click — move materials in-game,
+    click, the meters re-read): force the corporation's ASSET sync —
+    the plan's material sources' owner — then re-measure this plan now,
+    never waiting for the background tick. The sync is the assets kind
+    ALONE (the measurement's only input; blueprints, jobs, and wallets
+    stay on their own cadence) and ETag-cached, so unchanged pages
+    revalidate as 304s — there is no per-container ESI endpoint to
+    narrow further, and CCP's caching contract is respected either way.
+    A sync that cannot run (no main selected, the role gate) records
+    its own outcome and the re-measure still runs against the world as
+    synced. Abandoned plans redirect untouched (the tick skips them;
+    nothing left to measure). The viewed tab and cost basis ride the
+    form and the redirect (the land-where-you-acted rule) — the
+    materials tab is where the meters get checked."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    form = await request.form()
+    if plan.status != "abandoned":
+        resolver = UniverseResolver(db, esi, settings=request.app.state.settings)
+        await sync_corporation(db, esi, resolver=resolver, kinds=(KIND_CORP_ASSETS,))
+        await refresh_plan(db, plan)
+        await db.commit()
+    basis = parse_cost_basis(form)
+    tab = _form_tab(form)
+    view_pairs = cost_basis_pairs(basis)
+    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+        view_pairs.append(("tab", tab))
+    view_qs = urlencode(view_pairs)
+    view_qs = f"?{view_qs}" if view_qs else ""
+    return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
 
 
 @router.post("/plans/{plan_id}/notifications/{notification_id}/read")
