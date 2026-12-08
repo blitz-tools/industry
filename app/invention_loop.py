@@ -53,7 +53,7 @@ the loop halts short, never silently returning to the pool.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -818,6 +818,9 @@ async def invention_loop_view(
     *,
     plan: BuildPlan,
     inventions: Sequence = (),
+    structure_name: str | None = None,
+    home_path: str | None = None,
+    bp_paths: Mapping[int, str] | None = None,
 ) -> dict | None:
     """The plan detail's invention loop readout (the Invention tab and
     the Wave installs tab's batch cards), one entry per overlay:
@@ -829,7 +832,14 @@ async def invention_loop_view(
     when the plan carries no overlays. Side-effect-free (the render
     purity rule): statuses read what the tick materialized; a batch
     whose jobs all delivered between ticks reads installed with its
-    jobs' live statuses — honest, never guessed."""
+    jobs' live statuses — honest, never guessed.
+
+    The setup-sheet facts (the plan-display design session):
+    `structure_name` is where invention jobs run (no facility pin of
+    its own — the caller resolves copying → manufacturing until a
+    dedicated pin lands), `home_path` the claimed home container's
+    full path (input/output expectation), and `bp_paths` the live
+    location paths keyed by blueprint type (the source BPC's pool)."""
 
     loops = await read_loops(db, plan)
     if not loops:
@@ -930,6 +940,29 @@ async def invention_loop_view(
                 {
                     "seq": row.sequence,
                     "status": row.status,
+                    # The setup sheet (the plan-display design session):
+                    # the decryptor's yield line and the shared facts —
+                    # run-in structure, the source BPC's pool path, the
+                    # home container's input/output expectation.
+                    "setup": {
+                        "structure": structure_name,
+                        "decryptor_line": (
+                            f"{decryptor.name}"
+                            f" — ×{decryptor.probability_multiplier:g} p"
+                            f" · ME {decryptor.me_modifier:+d}"
+                            f" · TE {decryptor.te_modifier:+d}"
+                            f" · runs {decryptor.runs_modifier:+d}"
+                            if decryptor
+                            else None
+                        ),
+                        "bp_path": (
+                            bp_paths.get(overlay.source.source_type_id)
+                            if bp_paths and not is_t3
+                            else None
+                        ),
+                        "in_path": home_path,
+                        "out_path": home_path,
+                    },
                     "attempts": row.attempts,
                     "attempts_installed": (
                         row.attempts_installed

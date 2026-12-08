@@ -1505,7 +1505,10 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     await _login(client)
     response = await client.post(
         "/plans",
-        data={"target": "644", "qty": "10", "src": "container:9200"},
+        data={
+            "target": "644", "qty": "10",
+            "src": "container:9200", "home": "container:9200",
+        },
         follow_redirects=False,
     )
     assert response.status_code == 303
@@ -1557,3 +1560,23 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     # The blueprint badges carry where the selected blueprint is
     # stored (the fuel BPO at the named station).
     assert "Amamake Prime" in text
+
+    # The wave install tiles carry the setup sheet (the plan-display
+    # design session): the selected blueprint's live location path and
+    # the claimed home container as the input/output expectation.
+    waves = await client.get(f"/plans/{plan_id}", params={"tab": "waves"})
+    assert waves.status_code == 200
+    wave_text = waves.text
+    assert 'class="slot-setup"' in wave_text
+    # The fuel BPO sits at Amamake Prime in division 2 (its row's flag).
+    assert 'class="setup-label">blueprint</span>Amamake Prime · Div 2' in wave_text
+    # The claimed home container's full path is the input and output
+    # expectation on every manufacturing tile.
+    assert (
+        'class="setup-label">input</span>Test Station · Div 1 · __qol home'
+        in wave_text
+    )
+    assert (
+        'class="setup-label">output</span>Test Station · Div 1 · __qol home'
+        in wave_text
+    )

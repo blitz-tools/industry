@@ -20,6 +20,15 @@
 <span class="slot-meta">{{ '{:,}'.format(batch.attempts) }} attempt{{ 's' if batch.attempts != 1 }} proposed{% if batch.attempts_installed and batch.attempts_installed != batch.attempts %} · {{ '{:,}'.format(batch.attempts_installed) }} installed{% endif %}{% if batch.successes is not none %} · {{ batch.successes }} of {{ batch.successes_target }} {{ 'success' if batch.successes_target == 1 else 'successes' }}{% endif %}</span>
 <span class="slot-meta">p {{ '%.2f' | format(batch.probability_base) }}{% if batch.probability_multiplier %} × {{ '%.1f' | format(batch.probability_multiplier) }}{% endif %} → {{ '%.2f' | format(batch.probability) }}{% if batch.confidence_pct is not none %} · P(≥{{ batch.successes_target }}) {{ batch.confidence_pct }}%{% endif %}</span>
 {% if batch.cause %}<span class="slot-meta">{{ batch.cause }}</span>{% endif %}
+{% if batch.setup %}
+<div class="slot-setup" title="How to configure the install (the plan-display setup sheet) — the run-in structure (invention has no facility pin of its own: the copying pin reads first, manufacturing the fallback), the decryptor's yield line, the source BPC's pool, and the input/output expectation (the plan's claimed home container).">
+  <span class="setup-field"><span class="setup-label">structure</span>{{ batch.setup.structure or '—' }}</span>
+  <span class="setup-field"><span class="setup-label">decryptor</span>{{ batch.setup.decryptor_line or '—' }}</span>
+  <span class="setup-field"><span class="setup-label">blueprint</span>{{ batch.setup.bp_path or '—' }}</span>
+  <span class="setup-field"><span class="setup-label">input</span>{{ batch.setup.in_path or '—' }}</span>
+  <span class="setup-field"><span class="setup-label">output</span>{{ batch.setup.out_path or '—' }}</span>
+</div>
+{% endif %}
 {% if batch.jobs %}
 <span class="slot-meta">{{ batch.jobs | length }} job{{ 's' if batch.jobs | length != 1 }} — {% for job in batch.jobs %}{{ job.installer }} ×{{ '{:,}'.format(job.runs) }}{% if job.status == 'delivered' %} ✓ {{ job.successes or 0 }}{% elif job.status == 'cancelled' %} ✕{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
 {% endif %}

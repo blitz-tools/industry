@@ -33,6 +33,7 @@ from ..lifecycle import (
     unread_notification_counts,
     unread_notifications,
 )
+from ..locations import LocationSpec, location_paths
 from ..markets import (
     buy_market_state,
     cost_basis_label,
@@ -496,6 +497,24 @@ async def _plan_detail_response(
     # location depth — the same owned read the fresh gate uses, plus
     # the missing types' contract peeks.
     bp_roster = await blueprint_roster_view(db, nodes, owned, backfill)
+    # The blueprint location paths keyed by type — the chain badges and
+    # the setup sheets (wave tiles, invention batches) read this map.
+    bp_paths = {
+        row["blueprint_type_id"]: row["location_path"]
+        for row in bp_roster
+        if row["location_path"]
+    }
+    # The wave tiles key by PRODUCT type (and copy tiles by the copied
+    # blueprint's type) — the nodes map product → blueprint type, so
+    # both key shapes resolve.
+    wave_bp_paths = {
+        **bp_paths,
+        **{
+            node.type_id: bp_paths[node.blueprint_type_id]
+            for node in nodes
+            if node.blueprint_type_id in bp_paths
+        },
+    }
     # The wave surfaces (M9 9c slice 2), computed on render from the
     # pinned assignments at the participants' CURRENT skills and live
     # slot budgets — the scheduler's decomposition into the bar, the
@@ -532,8 +551,43 @@ async def _plan_detail_response(
     # The invention retry loop's readout (the variant's slice 2): the
     # Invention tab's facts and decision row, plus the batch cards the
     # Wave installs tab carries. DB-pure — the tick owns every write.
+    # The setup sheets' shared facts: the run-in structure (invention
+    # has no facility pin of its own — the copying pin reads first,
+    # manufacturing the fallback, until a dedicated pin lands) and the
+    # claimed home container's full path.
+    invention_structure = (
+        (copy_facility.structure_name if copy_facility else None)
+        or (facilities.get("manufacturing") or {}).get("structure_name")
+    )
+    home_container_path = None
+    if plan.owned_container_item_id:
+        walked = (
+            await location_paths(
+                db,
+                [
+                    LocationSpec(
+                        key="home",
+                        location_id=plan.owned_container_item_id,
+                        location_flag=None,
+                        owner_type="corporation",
+                        owner_id=plan.corporation_id or 0,
+                    )
+                ],
+            )
+        ).get("home")
+        # The claim's association is the item id — when the asset row
+        # can't walk (moved, or the sync lags), the synced name still
+        # renders rather than a bare #id.
+        if walked == f"#{plan.owned_container_item_id}":
+            walked = home_container
+        home_container_path = walked
     invention = await invention_loop_view(
-        db, plan=plan, inventions=schedule.inventions
+        db,
+        plan=plan,
+        inventions=schedule.inventions,
+        structure_name=invention_structure,
+        home_path=home_container_path,
+        bp_paths=bp_paths,
     )
     # The installs tab's invention group renders only when something
     # executes (an active or complete plan with batches) — a draft's
@@ -604,6 +658,8 @@ async def _plan_detail_response(
         assignment_mode=mode_label(plan.assignment_mode),
         unassigned=unassigned_nodes,
         output_home_label=home_container,
+        bp_paths=wave_bp_paths,
+        home_path=home_container_path,
         source_labels=[source["label"] for source in sources_view],
         sources=[
             {
@@ -686,11 +742,7 @@ async def _plan_detail_response(
             "sources_by_type": sources_by_type,
             # The chain badges' blueprint location paths (the roster's
             # live read, keyed by blueprint type).
-            "bp_paths": {
-                row["blueprint_type_id"]: row["location_path"]
-                for row in bp_roster
-                if row["location_path"]
-            },
+            "bp_paths": bp_paths,
             "status_badge": status_badge(plan),
             "gating_text": gating_text,
             "lp_types": lp_types,
