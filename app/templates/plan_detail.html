@@ -218,8 +218,8 @@
           purchased{% if node.available_qty >= node.qty %} — in pool{% else %} — short {{ '{:,}'.format(node.qty - node.available_qty) }}{% endif %}
         </span>
         {% else %}
-        {% if node.has_original %}<span class="badge owned">BPO{% if node.blueprint_owner_name %} · {{ node.blueprint_owner_name }}{% endif %}</span>
-        {% elif node.bpc_pool_runs %}<span class="badge owned">BPC ×{{ '{:,}'.format(node.bpc_pool_runs) }} runs</span>
+        {% if node.has_original %}<span class="badge owned"{% if node.blueprint_location_name %} title="Where the selected original is stored"{% endif %}>BPO{% if node.blueprint_owner_name %} · {{ node.blueprint_owner_name }}{% endif %}{% if node.blueprint_location_name %} · {{ node.blueprint_location_name }}{% endif %}</span>
+        {% elif node.bpc_pool_runs %}<span class="badge owned" title="Where the pool's selected copy is stored">BPC ×{{ '{:,}'.format(node.bpc_pool_runs) }} runs{% if node.blueprint_location_name %} · {{ node.blueprint_location_name }}{% endif %}</span>
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
         <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
         {% if job_views.get(node.id) %}
@@ -260,7 +260,7 @@
 {% endif %}
 
 <section class="plan-tab-panel" id="plan-tab-materials"{% if active_tab != 'materials' %} hidden{% endif %}>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {{ pool_badge | lower }} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases. The measurement reads ESI's synced asset snapshot, which can lag in-game moves (observed past 30 minutes) — a fresh sync that still shows the old stock is ESI catching up, not a measurement error; Refresh re-reads on demand.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {% if source_labels %}{{ source_labels | join(' · ') }}{% else %}{{ pool_badge | lower }}{% endif %} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases. The measurement reads ESI's synced asset snapshot, which can lag in-game moves (observed past 30 minutes) — a fresh sync that still shows the old stock is ESI catching up, not a measurement error; Refresh re-reads on demand.</p>
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (materials | length | string) + ' types' }}</a>
@@ -284,7 +284,7 @@
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
     <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if sources_by_type.get(row.row.type_id) %}<div class="muted" style="font-size: 0.72rem;">from {% for label, qty in sources_by_type[row.row.type_id] %}{{ label }} ({{ '{:,}'.format(qty) }}){{ ' · ' if not loop.last }}{% endfor %}</div>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.required_qty) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>

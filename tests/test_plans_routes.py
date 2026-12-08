@@ -1385,3 +1385,114 @@ async def test_abandon_releases_the_container_claim(client, chain_db):  # noqa: 
     assert 'value="container:9200" disabled' not in released.text
     assert "owned by" not in released.text
     assert 'value="container:9200"' in released.text  # listed and selectable
+
+
+@respx.mock
+async def test_detail_shows_where_inputs_and_blueprints_come_from(
+    client, chain_db  # noqa: F811
+):
+    """The where-from QOL (the owner's 2026-12-08 ask): the detail
+    names the counted material sources — the materials intro, each
+    material row's per-source stock, and the wave installs overview
+    beside the output expectation — and the chain nodes' blueprint
+    badges carry where the selected blueprint is stored."""
+    from app.esi.assets import OWNER_CORPORATION
+    from app.models import BuildPlanAssignment
+
+    # The claim lifecycle test's container world, with the locations
+    # named so the labels resolve (the blueprint station included —
+    # the fixture's BPOs sit at 60003743).
+    chain_db.add_all(
+        [
+            UniverseLocation(location_id=8000, kind="station", name="Test Station"),
+            UniverseLocation(
+                location_id=60003743, kind="station", name="Amamake Prime"
+            ),
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__qol home",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+    response = await client.post(
+        "/plans",
+        data={"target": "644", "qty": "10", "src": "container:9200"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+
+    # One assignment so the wave surfaces render (the fuel node's
+    # build, on the first pinned participant).
+    fuel = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan_id, BuildPlanNode.type_id == FUEL
+                )
+            )
+        )
+        .scalar_one()
+    )
+    plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
+    ).scalar_one()
+    participant = json.loads(plan.participants_json)[0]["character_id"]
+    chain_db.add(
+        BuildPlanAssignment(
+            plan_id=plan_id,
+            node_id=fuel.id,
+            character_id=participant,
+            jobs=1,
+            runs=fuel.runs,
+            run_sizes_json=json.dumps([fuel.runs]),
+        )
+    )
+    await chain_db.commit()
+
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    text = detail.text
+
+    # The materials intro names the counted source; each material row
+    # carries its per-source stock.
+    assert "measured against __qol home · Test Station" in text
+    assert "from __qol home · Test Station (250,000)" in text
+    # The wave installs overview names where the inputs stage from,
+    # beside the output expectation the cards carry.
+    assert "Inputs stage from: __qol home · Test Station." in text
+    # The blueprint badges carry where the selected blueprint is
+    # stored (the fuel BPO at the named station).
+    assert "Amamake Prime" in text

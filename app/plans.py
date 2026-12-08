@@ -46,6 +46,7 @@ from .facilities import (
     default_facilities,
 )
 from .industry import (
+    MaterialSource,
     active_skill_levels,
     activity_skills,
     material_source_stock,
@@ -79,6 +80,7 @@ from .models import (
     LpOfferRequirement,
     Structure,
     UniverseCorporation,
+    UniverseLocation,
     UniverseRegion,
 )
 from .planner import (
@@ -2100,6 +2102,110 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
 # --- Progress refresh (M6 PR 7: the materialization tick + state machine) --------
 
 
+async def _plan_counted_sources(
+    db: AsyncSession, plan: BuildPlan, sources: list[MaterialSource]
+) -> list[MaterialSource]:
+    """The sources the plan's measurement counts: the pinned selection
+    (sources_json), or the default pool — corp-side sources only,
+    minus other live plans' claimed containers (issue #212's
+    segregation; this plan's own claim counts, it's the home)."""
+    if plan.sources_json is None:
+        claimed = await container_claims(db, exclude_plan_id=plan.id)
+        return [
+            source
+            for source in sources
+            if source.kind != "hangar" and source.container_item_id not in claimed
+        ]
+    selected = set(json.loads(plan.sources_json))
+    return [source for source in sources if source.ref in selected]
+
+
+async def plan_sources_view(
+    db: AsyncSession,
+    plan: BuildPlan,
+    nodes: list[BuildPlanNode],
+    materials: list[BuildPlanMaterial],
+) -> list[dict]:
+    """The plan's counted material sources, LABELED, each carrying its
+    per-type on-hand quantities — the detail's where-from surfaces (the
+    wave installs overview, the Raw materials rows) read this one
+    shape; plan_pool_on_hand is its sum. Labels mirror the planner's
+    Material sources section: offices and containers by location (a
+    container by its synced custom name), personal hangars by
+    participant · location. Render-time DB reads only — the same live
+    assets the refresh measures."""
+    participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
+    measured = list({node.type_id for node in nodes} | {row.type_id for row in materials})
+    sources = await material_source_stock(
+        db,
+        measured,
+        corporation_id=plan.corporation_id,
+        participant_ids=participant_ids,
+    )
+    counted = await _plan_counted_sources(db, plan, sources)
+    location_ids = {source.location_id for source in counted if source.location_id}
+    location_names: dict[int, str | None] = {}
+    if location_ids:
+        location_names = dict(
+            (
+                await db.execute(
+                    select(UniverseLocation.location_id, UniverseLocation.name).where(
+                        UniverseLocation.location_id.in_(location_ids)
+                    )
+                )
+            ).all()
+        )
+    container_type_ids = {
+        source.container_type_id for source in counted if source.container_type_id
+    }
+    container_names = (
+        await type_names(db, list(container_type_ids)) if container_type_ids else {}
+    )
+    container_item_ids = {
+        source.container_item_id for source in counted if source.container_item_id
+    }
+    custom_names: dict[int, str] = {}
+    if container_item_ids:
+        custom_names = dict(
+            (
+                await db.execute(
+                    select(AssetName.item_id, AssetName.name).where(
+                        AssetName.item_id.in_(container_item_ids)
+                    )
+                )
+            ).all()
+        )
+    participant_names = {
+        row["character_id"]: row["name"] for row in json.loads(plan.participants_json)
+    }
+    views: list[dict] = []
+    for source in counted:
+        location = location_names.get(source.location_id) or str(source.location_id)
+        if source.kind == "office":
+            label = location
+        elif source.kind == "container":
+            custom = custom_names.get(source.container_item_id)
+            if custom:
+                label = f"{custom} · {location}"
+            else:
+                type_name = container_names.get(
+                    source.container_type_id, f"Type {source.container_type_id}"
+                )
+                label = f"{type_name} · {location}"
+        else:
+            who = participant_names.get(source.character_id, str(source.character_id))
+            label = f"{who} · {location}"
+        views.append(
+            {
+                "ref": source.ref,
+                "kind": source.kind,
+                "label": label,
+                "quantities": dict(source.quantities),
+            }
+        )
+    return views
+
+
 async def plan_pool_on_hand(
     db: AsyncSession,
     plan: BuildPlan,
@@ -2119,22 +2225,7 @@ async def plan_pool_on_hand(
         corporation_id=plan.corporation_id,
         participant_ids=participant_ids,
     )
-    if plan.sources_json is None:
-        # The default: corp-side sources only (offices + containers);
-        # personal hangars stayed out at export and stay out. Other
-        # live plans' claimed containers stay out too (issue #212's
-        # segregation: the default pool shrinks by their claims; this
-        # plan's own claim counts — it's the home).
-        claimed = await container_claims(db, exclude_plan_id=plan.id)
-        counted = [
-            source
-            for source in sources
-            if source.kind != "hangar"
-            and source.container_item_id not in claimed
-        ]
-    else:
-        selected = set(json.loads(plan.sources_json))
-        counted = [source for source in sources if source.ref in selected]
+    counted = await _plan_counted_sources(db, plan, sources)
     on_hand = {type_id: 0 for type_id in measured}
     for source in counted:
         for type_id, quantity in source.quantities.items():

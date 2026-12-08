@@ -304,6 +304,7 @@ async def wave_surface_view(
     assignment_mode: str | None = None,
     unassigned: Sequence[Mapping] | None = None,
     output_home_label: str | None = None,
+    source_labels: Sequence[str] | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -322,6 +323,9 @@ async def wave_surface_view(
     (issue #216 slice 3) is the plan's claimed container's label — each
     install card carries it as the "output →" expectation (where every
     job's output should land); None when the plan holds no claim.
+    `source_labels` (the where-from QOL, 2026-12-08) names the counted
+    material sources on the section's meta line — where the jobs'
+    inputs stage from, beside where the output lands.
     facts the DETAIL's section inherits (the owner's 2026-12-04 review
     call — its Job allocation section dropped; the mode and the
     unassigned nodes, which never wave, live here). None when nothing
@@ -602,4 +606,5 @@ async def wave_surface_view(
         "unassigned": unassigned,
         "total_jobs": sum(len(wave.jobs) for wave in schedule.waves),
         "window_chips": list(window_chips) if window_chips else None,
+        "source_labels": list(source_labels) if source_labels else None,
     }
