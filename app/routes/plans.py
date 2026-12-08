@@ -17,7 +17,7 @@ from sqlalchemy import delete, select
 from ..assignment import mode_label
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
-from ..esi.assets import KIND_CORP_ASSETS, sync_corporation
+from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.universe import UniverseResolver
 from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
@@ -42,6 +42,7 @@ from ..markets import (
 )
 from ..models import (
     AssetName,
+    AssetSync,
     BuildPlan,
     BuildPlanAssignment,
     BuildPlanJob,
@@ -96,6 +97,18 @@ def _int_field(form, key: str) -> int | None:
 
 # The detail page's first tab — Reverse chain, the loading default.
 DETAIL_TAB_DEFAULT = "chain"
+
+# The refresh outcome's failure states as fixed display text (the soak's
+# 2026-12-08 finding: a sync that cannot run must never read the same as
+# a stale one). "ok" renders the success notice instead; the same map
+# labels a persistently-failed corporation sync on the detail's header.
+SYNC_STATE_TEXT = {
+    "no-main": "no main character is selected",
+    "no-roles": "the main holds no Director/CEO role",
+    "no-scope": "the token lacks the corporation-assets scope",
+    "reauth": "the main character needs re-authing",
+    "error": "the sync errored — see Admin → Observability",
+}
 
 
 def _form_tab(form) -> str | None:
@@ -296,6 +309,34 @@ async def _plan_detail_response(
     # redirects — the panel a viewer acted from is the panel they
     # land on.
     cost_basis = basis if basis is not None else parse_cost_basis(request.query_params)
+    # The refresh action's outcome (a one-shot `sync` redirect param,
+    # validated against the states the sync can report — garbage and
+    # stale links render nothing) and the persistent corporation-sync
+    # state: a sync that cannot run must never read the same as a
+    # stale one, on the page or after the click (the soak's 2026-12-08
+    # finding).
+    sync_state = (request.query_params.get("sync") or "").strip()
+    corp_sync = (
+        await db.get(AssetSync, (OWNER_CORPORATION, plan.corporation_id))
+        if plan.corporation_id is not None
+        else None
+    )
+    sync_notice = (
+        {
+            "ok": sync_state == "ok",
+            "time": (
+                corp_sync.synced_at.strftime("%H:%M")
+                if corp_sync is not None
+                else None
+            ),
+            "reason": SYNC_STATE_TEXT.get(sync_state),
+        }
+        if sync_state == "ok" or sync_state in SYNC_STATE_TEXT
+        else None
+    )
+    corp_sync_issue = (
+        SYNC_STATE_TEXT.get(corp_sync.status) if corp_sync is not None else None
+    )
     # The acquisition toggle lives on the materials tab, so its link
     # carries the tab (the land-where-you-acted rule's tab half).
     toggle_params = [("tab", "materials")]
@@ -609,6 +650,8 @@ async def _plan_detail_response(
             "build_count": len(build_nodes),
             "delivered_nodes": delivered_nodes,
             "assets_synced": await assets_synced_at(db),
+            "sync_notice": sync_notice,
+            "corp_sync_issue": corp_sync_issue,
             "totals": {
                 "runs": sum(node.runs for node in nodes),
                 "jobs": sum(node.jobs for node in nodes),
@@ -788,16 +831,31 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     synced. Abandoned plans redirect untouched (the tick skips them;
     nothing left to measure). The viewed tab and cost basis ride the
     form and the redirect (the land-where-you-acted rule) — the
-    materials tab is where the meters get checked."""
+    materials tab is where the meters get checked — and the sync's
+    outcome rides the redirect as the `sync` param, rendered as the
+    detail's one-shot notice (success names the sync time and the
+    ESI-lag caveat; a failure names its reason)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
     form = await request.form()
+    sync_state = None
     if plan.status != "abandoned":
         resolver = UniverseResolver(db, esi, settings=request.app.state.settings)
-        await sync_corporation(db, esi, resolver=resolver, kinds=(KIND_CORP_ASSETS,))
+        outcomes = await sync_corporation(
+            db, esi, resolver=resolver, kinds=(KIND_CORP_ASSETS,)
+        )
+        # The outcome rides the redirect (the detail renders it as the
+        # sync notice): "ok" when the assets pass synced, the failure
+        # state when it could not run — a failed refresh must never
+        # read the same as a successful one.
+        sync_state = (
+            "no-main"
+            if outcomes is None
+            else "ok" if outcomes[0].status == "synced" else outcomes[0].status
+        )
         await refresh_plan(db, plan)
         await db.commit()
     basis = parse_cost_basis(form)
@@ -805,6 +863,8 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     view_pairs = cost_basis_pairs(basis)
     if tab is not None and tab != DETAIL_TAB_DEFAULT:
         view_pairs.append(("tab", tab))
+    if sync_state is not None:
+        view_pairs.append(("sync", sync_state))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""
     return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)

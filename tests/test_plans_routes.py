@@ -1213,13 +1213,25 @@ async def test_plan_refresh_syncs_assets_and_remeasures(client, chain_db):  # no
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == f"/plans/{plan_id}?tab=materials"
+    assert response.headers["location"] == (
+        f"/plans/{plan_id}?tab=materials&sync=ok"
+    )
     assert roles.call_count == 1
     assert assets.call_count == 1
     # The narrowing: the assets kind alone — blueprints, jobs, and
     # wallets stay on their own cadence.
     assert blueprints.call_count == 0
     assert jobs.call_count == 0
+
+    # The outcome renders as the one-shot notice: the sync time and
+    # the ESI-lag caveat (a fresh sync can still read the pre-move
+    # world — the soak's 2026-12-08 finding).
+    followed = await client.get(response.headers["location"])
+    assert followed.status_code == 200
+    assert "Corporation asset sync ran" in followed.text
+    assert "ESI's asset data can lag in-game moves" in followed.text
+    # A clean sync leaves no persistent header issue.
+    assert "corp assets:" not in followed.text
 
     # The re-measure read the synced world: Tritanium now covered.
     await chain_db.refresh(material)
@@ -1240,3 +1252,58 @@ async def test_plan_refresh_skips_abandoned(client, chain_db):  # noqa: F811
     assert response.status_code == 303
     assert response.headers["location"] == f"/plans/{plan_id}"
     assert assets.call_count == 0
+
+
+@respx.mock
+async def test_plan_refresh_failure_notice(client, chain_db):  # noqa: F811
+    """A sync that cannot run must never read the same as a successful
+    one: the role gate failing rides the redirect as its state and the
+    detail names the reason (the meters still re-measure the world as
+    last synced)."""
+    await _login_with_corp_grant(client)
+    plan_id = await _export(client)
+    respx.get(ROLES_URL).respond(json={"roles": []})  # not a Director
+    assets = respx.get(CORP_ASSETS_URL).respond(json=[], headers={"X-Pages": "1"})
+
+    response = await client.post(
+        f"/plans/{plan_id}/refresh", data={"tab": "materials"}, follow_redirects=False
+    )
+
+    assert response.status_code == 303
+    assert "sync=no-roles" in response.headers["location"]
+    assert assets.call_count == 0  # the gate never reached the kind
+    followed = await client.get(response.headers["location"])
+    assert followed.status_code == 200
+    assert "Corporation asset sync did not run" in followed.text
+    assert "the main holds no Director/CEO role" in followed.text
+
+
+@respx.mock
+async def test_detail_marks_persistent_corp_sync_failure(client, chain_db):  # noqa: F811
+    """A persistently-failed corporation sync shows on the header stamp
+    (independent of any refresh click), and the one-shot notice ignores
+    garbage `sync` values — stale or hand-built links render nothing."""
+    from app.db import utc_now
+    from app.models import AssetSync
+
+    await _login(client)
+    plan_id = await _export(client)
+    chain_db.add(
+        AssetSync(
+            owner_type="corporation",
+            owner_id=98000001,
+            status="reauth",
+            detail="refresh token dead",
+            synced_at=utc_now(),
+        )
+    )
+    await chain_db.commit()
+
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert "corp assets: the main character needs re-authing" in detail.text
+    assert "sync failed" not in detail.text  # no one-shot notice without a click
+
+    stale = await client.get(f"/plans/{plan_id}", params={"sync": "garbage"})
+    assert stale.status_code == 200
+    assert "Corporation asset sync" not in stale.text
