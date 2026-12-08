@@ -1693,9 +1693,11 @@ button.danger:hover {
 }
 
 /* The setup sheet (the plan-display design session): the install
-   tile's how-to-configure block — labeled fields (blueprint / input /
+   job's how-to-configure block — labeled fields (blueprint / input /
    output, structure / decryptor on the invention batches), static
-   scaffolding with computed values in the slots. */
+   scaffolding with computed values in the slots. Fields WRAP (the
+   full location path always renders — never truncated, the owner's
+   2026-12-08 review round); the label sits beside its value. */
 .slot-setup {
   display: flex;
   flex-direction: column;
@@ -1707,14 +1709,11 @@ button.danger:hover {
 
 .setup-field {
   font-size: 0.75rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .setup-label {
   display: inline-block;
-  min-width: 4.5rem;
+  margin-right: 0.35rem;
   font-size: 0.66rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -3619,8 +3618,37 @@ main.is-loading::after {
 
 .slot-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
   gap: 0.5rem;
+}
+
+/* Wave install jobs read as ROWS (the owner's 2026-12-08 review
+   round): one job per line at full card width — the head and run
+   facts flow on the first line, the setup sheet's fields wrap below,
+   so the full location paths never truncate. The invention batch
+   cards keep the wider panel grid above (their fact stack is taller
+   than a job's). */
+.slot-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.slot-rows .slot {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.6rem;
+  min-height: 0;
+}
+
+.slot-rows .slot .slot-setup {
+  flex-basis: 100%;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 0.05rem 1rem;
+  margin: 0;
+  padding-top: 0.3rem;
 }
 
 .slot {
