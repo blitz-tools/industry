@@ -35,6 +35,7 @@ from ..models import (
     Character,
     CharacterLoyalty,
     DataSync,
+    HangarDivision,
     IndustryJob,
     Skill,
     SkillQueue,
@@ -1221,6 +1222,10 @@ async def _sync_corp_assets(
         owner_type=OWNER_CORPORATION,
         owner_id=corp_id,
     )
+    # Hangar division names ride the corp snapshot too (issue #225): the
+    # assets' location_flags name divisions, and the names should land
+    # with the rows that need them — same best-effort contract.
+    await _refresh_division_names(db, esi, main, corp_id)
 
     return SyncOutcome(corp_id, label, "synced", item_count=len(rows))
 
@@ -1415,20 +1420,23 @@ async def _sync_corp_wallets(
         replace=replace,
     )
     if outcome.status == "synced":
-        await _refresh_wallet_division_names(db, esi, main, corp_id)
+        await _refresh_division_names(db, esi, main, corp_id)
     return outcome
 
 
-async def _refresh_wallet_division_names(
+async def _refresh_division_names(
     db: AsyncSession,
     esi: ESIClient,
     main: Character,
     corp_id: int,
 ) -> None:
-    """Best-effort division-name enrichment: needs the divisions scope
-    on the main's grant (portal-registered 2026-12-06; older grants lack
-    it). Silent no-op without the scope, silent failure on ESI errors —
-    the balances and journal are complete without names."""
+    """Best-effort division-name enrichment, both halves of the
+    corporations/divisions payload: the wallet names (M16's config
+    surface) and the hangar names (issue #225's location-path
+    vocabulary). Needs the divisions scope on the main's grant
+    (portal-registered 2026-12-06; older grants lack it). Silent no-op
+    without the scope, silent failure on ESI errors — the balances,
+    journal, and assets are complete without names."""
     if CORP_DIVISIONS_SCOPE not in main.scopes.split():
         return
     try:
@@ -1445,6 +1453,26 @@ async def _refresh_wallet_division_names(
                     "division": row["division"],
                     "name": row.get("name"),
                     "reconcile": False,
+                }
+            )
+            .on_conflict_do_update(
+                index_elements=[
+                    "owner_type",
+                    "owner_id",
+                    "division",
+                ],
+                set_={"name": row.get("name")},
+            )
+        )
+    for row in payload.get("hangar", []):
+        await db.execute(
+            sqlite_insert(HangarDivision)
+            .values(
+                {
+                    "owner_type": OWNER_CORPORATION,
+                    "owner_id": corp_id,
+                    "division": row["division"],
+                    "name": row.get("name"),
                 }
             )
             .on_conflict_do_update(
