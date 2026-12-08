@@ -19,6 +19,7 @@
   <div class="actions">
     <span class="badge {{ status_badge }}" title="A plan activates when its first job installs and completes when every node is delivered.">{{ plan.status | capitalize }}</span>
     <span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan or Copy.">{{ pool_badge }}</span>
+    {% if home_label %}<span class="badge owned" title="The plan's exclusive container (issue #212) — materials stage here and the claim holds while the plan is draft or active; other plans see the container greyed out. The association is the container's item id, so renaming it in-game only changes this label.">{{ home_label }}</span>{% endif %}
     {% if plan.status == 'draft' %}
     <form method="post" action="/plans/{{ plan.id }}/activate" class="inline-form">
       <button type="submit" class="primary" title="Activate now — the counterweight to correlation misses: a plan whose jobs the matcher didn't catch still tracks. Plans also activate on their own when the first job correlates.">Activate</button>

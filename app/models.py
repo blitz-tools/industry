@@ -702,6 +702,14 @@ class BuildPlan(Base, TimestampMixin):
     # empty sentinel included. Subsumes the old build_plan_containers
     # table: a container is one source kind among the refs.
     sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The exclusive container claim at export (issue #212): the item id
+    # of the corp container this plan owns as its staging home — the
+    # identity, never the name (AssetName re-syncs each pass; an
+    # in-game rename only changes the displayed label). Holds while
+    # the plan is draft or active; complete/abandoned releases it.
+    owned_container_item_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
     # Activity key → pinned registration facts (JSON; null values where
     # no facility is registered for the activity).
     facilities_json: Mapped[str] = mapped_column(Text, nullable=False)

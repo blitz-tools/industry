@@ -1632,6 +1632,55 @@ button.danger:hover {
   background: var(--hover);
 }
 
+/* A container owned by another live plan (issue #212): displayed but
+   greyed out and unselectable — the claim releases when its plan
+   completes or is abandoned. */
+.ms-option.claimed {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* The sources row (issue #212): the multi-select and the Exclusive
+   badge share one line. Inline-flex so the row flows beside the plan
+   page's gaps-only toggle chip; blockified to flex inside the entry
+   card's flex-column body — either way the badge sits right of the
+   dropdown instead of stretching beneath it. */
+.ms-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+/* The Exclusive status (issue #212): the informational badge shape
+   (round-corner rectangle, not the pill chip), purple — informational
+   vocabulary, distinct from the green/cyan/pink action states. It
+   never names the container, so its size holds however many are in
+   play. */
+a.badge.home,
+.badge.home {
+  border-color: var(--purple);
+  color: var(--purple);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.badge.home:hover {
+  background: color-mix(in srgb, var(--purple) 10%, transparent);
+}
+
+/* The exclusive-container radio (issue #212) sits at the row's right
+   end — the checkbox and the label stay the row's primary read; the
+   radio is the one-per-plan pick. */
+.home-radio {
+  margin-left: auto;
+  flex: none;
+}
+
+.ms-option.claimed:hover {
+  background: transparent;
+}
+
 .ms-group {
   font-size: 0.72rem;
   color: var(--muted);

@@ -306,10 +306,14 @@ window.initPlanPage = () => {
     const button = select.querySelector(".drop-chip");
     const panel = select.querySelector(".drop-panel");
     const allBox = select.querySelector("#src-all-box");
+    // Claimed containers (issue #212) render disabled and unchecked;
+    // the all-box logic skips them — the default set already excludes
+    // them server-side, so a claimed box must not read as a deviation
+    // from the default.
+    const selectable = () =>
+      [...select.querySelectorAll(".src-option:not([disabled])")];
     const corpBoxes = () =>
-      [...select.querySelectorAll(".src-option")].filter(
-        (box) => !box.value.startsWith("hangar:")
-      );
+      selectable().filter((box) => !box.value.startsWith("hangar:"));
 
     // "All offices" is checked exactly when the selection IS the
     // default set: every corp-side source on, no personal hangar —
@@ -317,7 +321,7 @@ window.initPlanPage = () => {
     // on the same state (and Apply's drop-to-default is never wrong).
     const syncAllBox = () => {
       const corp = corpBoxes();
-      const personal = [...select.querySelectorAll(".src-option")].filter(
+      const personal = selectable().filter(
         (box) => box.value.startsWith("hangar:")
       );
       allBox.checked =
@@ -331,11 +335,12 @@ window.initPlanPage = () => {
     });
     // "All offices" is a select-all over the corp-side sources: on
     // checks every office/container option (personal stays off), off
-    // clears them. syncAllBox keeps the box in step with manual
+    // clears them — claimed containers stay untouched either way.
+    // syncAllBox keeps the box in step with manual
     // changes, so both paths land on the same state.
     allBox?.addEventListener("change", () => {
       const corpOn = allBox.checked;
-      select.querySelectorAll(".src-option").forEach((box) => {
+      selectable().forEach((box) => {
         box.checked = corpOn && !box.value.startsWith("hangar:");
       });
     });
@@ -351,6 +356,16 @@ window.initPlanPage = () => {
           .map((box) => box.value);
         if (refs.length) refs.forEach((ref) => next.append("src", ref));
         else next.append("src", "");  // explicit-empty sentinel
+      }
+      // The exclusive-container radio rides the same Apply (issue
+      // #212): a container ref claims, the empty "No exclusive
+      // container" value clears. Absent radios (no containers, or
+      // every one claimed) leave the param untouched — the server
+      // stays authoritative over stale claims anyway.
+      const homeRadio = select.querySelector('input[name="home"]:checked');
+      if (homeRadio) {
+        if (homeRadio.value) next.set("home", homeRadio.value);
+        else next.delete("home");
       }
       const query = next.toString();
       const base = window.location.pathname;
