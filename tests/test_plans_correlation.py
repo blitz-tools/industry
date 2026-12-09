@@ -335,26 +335,38 @@ def test_within_plan_a_job_claims_the_earliest_phase():
 
 
 async def test_output_alignment_flags_only_real_mismatches(chain_db):  # noqa: F811
-    """Issue #216 slice 3, the delivery-alignment read: a claimed home
-    adds the output expectation (the synced container label) to every
-    correlated node's view, and a job whose synced output_location_id
-    is not null and differs from the home flags its node — while null
-    (unknown, never a mismatch) and a matching location do not. A plan
-    without a claim reads neither."""
+    """Issue #216 slice 3 → #244: the delivery-alignment read, per
+    node. A claimed home adds the output expectation (the synced
+    container label) to every correlated node's view — each node
+    reading ITS OWN facility kind's claim — and a job whose synced
+    output_location_id is not null and differs from ITS home flags its
+    node, while null (unknown, never a mismatch) and a matching
+    location do not. A plan without a claim reads neither."""
     plan = await _export(chain_db)
+    # A split claim: the manufacturing home differs from the
+    # reaction home, so carbide's expectation can't drift in from the
+    # fuel node's.
     plan.owned_containers_json = json.dumps(
-        {"manufacturing": 9200, "reactions": 9200}
+        {"manufacturing": 9200, "reactions": 9300}
     )
-    chain_db.add(
-        AssetName(
-            owner_type="corporation",
-            owner_id=CORP,
-            item_id=9200,
-            name="__typhoon build",
-        )
+    chain_db.add_all(
+        [
+            AssetName(
+                owner_type="corporation",
+                owner_id=CORP,
+                item_id=9200,
+                name="__typhoon build",
+            ),
+            AssetName(
+                owner_type="corporation",
+                owner_id=CORP,
+                item_id=9300,
+                name="__typhoon rxn home",
+            ),
+        ]
     )
     # Fuel node: one job with a null output location (an older job or
-    # an edge install — unknown, not a mismatch), one pointed at the
+    # an edge install — unknown, not a mismatch), one pointed at ITS
     # home. Carbide node: one job pointed elsewhere.
     unknown = _job()
     aligned = _job(output_location_id=9200)
@@ -368,10 +380,14 @@ async def test_output_alignment_flags_only_real_mismatches(chain_db):  # noqa: F
 
     fuel = await _node(chain_db, plan.id, FUEL)
     carbide = await _node(chain_db, plan.id, CARBIDE)
-    views = await plan_job_views(chain_db, plan.id, home_item_id=9200)
+    views = await plan_job_views(
+        chain_db,
+        plan.id,
+        home_item_ids={fuel.id: 9200, carbide.id: 9300},
+    )
     assert views[fuel.id]["output_home"] == "__typhoon build"
     assert views[fuel.id]["output_mismatch"] is False
-    assert views[carbide.id]["output_home"] == "__typhoon build"
+    assert views[carbide.id]["output_home"] == "__typhoon rxn home"
     assert views[carbide.id]["output_mismatch"] is True
 
     # No claim held: no expectation, and a differing output reads as
