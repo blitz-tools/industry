@@ -1127,9 +1127,17 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     released = await client.get("/planner", params={"target": 644, "qty": 10})
     assert released.status_code == 200
     # Selectable again (nothing pre-checked under issue #225's default —
-    # selectability is the release, and the radio offers the claim).
+    # selectability is the release, and the per-kind radios offer the
+    # claim).
     assert 'value="container:9200" disabled' not in released.text
-    assert '<input type="radio" name="home" value="container:9200"' in released.text
+    assert (
+        '<input type="radio" name="home-manufacturing" value="container:9200"'
+        in released.text
+    )
+    assert (
+        '<input type="radio" name="home-reactions" value="container:9200"'
+        in released.text
+    )
 
     # The rename workflow: a new synced name changes the label, never
     # the association (the claim stays pinned to the item id).

@@ -516,12 +516,14 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
 
 @respx.mock
 async def test_exclusive_radio_and_chip_surfaces(client, chain_db):  # noqa: F811
-    """Issue #212 slice 2: the exclusive-container selection — a radio
-    per unclaimed container inside the Material sources panel (any
-    number of containers disambiguates; one home per plan) plus a "No
-    exclusive container" clear row, both Apply-deferred with the
-    checkboxes; the mini chip beside the box is the status read and
-    the quick release, never naming the container (stable size)."""
+    """Issues #212/#244: the exclusive-container selection — one radio
+    group per pinned facility kind, a kind-tagged radio per unclaimed
+    container inside the Material sources panel (any number of
+    containers disambiguates; one home per facility) plus a "No
+    exclusive home" clearer per kind, both Apply-deferred with the
+    checkboxes; the mini chips beside the box are the status read and
+    the per-kind quick release, never naming the container (stable
+    size)."""
     chain_db.add_all(
         [
             UniverseGroup(group_id=649, name="Cargo Container"),
@@ -572,45 +574,110 @@ async def test_exclusive_radio_and_chip_surfaces(client, chain_db):  # noqa: F81
     await chain_db.commit()
     await _login(client)
 
-    # Unclaimed: one radio per container, none picked, the clear row
-    # checked, and no chip (nothing to report outside the panel).
+    # Unclaimed: one radio per container per pinned facility kind
+    # (the fixture registers manufacturing and reactions), none
+    # picked, the clear row's kind clearers checked, and no chip
+    # (nothing to report outside the panel).
     planner = await client.get("/planner", params={"target": 644, "qty": 10})
     assert planner.status_code == 200
-    assert '<input type="radio" name="home" value="container:9200"' in planner.text
-    assert '<input type="radio" name="home" value="container:9201"' in planner.text
-    assert '<input type="radio" name="home" value="" checked>' in planner.text
-    assert "No exclusive container" in planner.text
+    assert (
+        '<input type="radio" name="home-manufacturing" value="container:9200"'
+        in planner.text
+    )
+    assert (
+        '<input type="radio" name="home-reactions" value="container:9201"'
+        in planner.text
+    )
+    assert (
+        '<input type="radio" name="home-manufacturing" value="" '
+        'class="home-radio" checked>' in planner.text
+    )
+    assert "No exclusive home" in planner.text
     assert 'class="badge home"' not in planner.text
 
-    # Claimed: the container's radio reads checked, the clear row
-    # unchecked, and the chip beside the box shows the state with a
-    # release href (the query minus home). Calculate carries the claim.
+    # Claimed (the legacy plan-wide ref: both kinds claim 9200): the
+    # container's radios read checked in both groups, the clear row
+    # unchecked, and one chip per claimed kind beside the box — each
+    # releasing its kind alone (the href keeps the other kind's ref).
     claimed = await client.get(
         "/planner",
         params={"target": 644, "qty": 10, "home": "container:9200"},
     )
     assert claimed.status_code == 200
-    assert 'name="home" value="container:9200" class="home-radio" checked' in claimed.text
-    assert '<input type="radio" name="home" value="" checked>' not in claimed.text
-    chip = (
-        '<a class="badge home" data-keep-scroll '
-        'href="/planner?target=644&amp;qty=10"'
+    radio_checked = (
+        'name="home-manufacturing" value="container:9200" '
+        'class="home-radio" checked'
     )
-    assert chip in claimed.text
-    assert ">Exclusive</a>" in claimed.text
+    assert radio_checked in claimed.text
+    assert (
+        'name="home-reactions" value="container:9200" class="home-radio" checked'
+        in claimed.text
+    )
+    assert (
+        '<input type="radio" name="home-manufacturing" value="" '
+        'class="home-radio" checked>' not in claimed.text
+    )
+    mfg_chip = (
+        '<a class="badge home" data-keep-scroll '
+        'href="/planner?target=644&amp;qty=10&amp;'
+        'home=reactions%3Acontainer%3A9200"'
+    )
+    rxn_chip = (
+        '<a class="badge home" data-keep-scroll '
+        'href="/planner?target=644&amp;qty=10&amp;'
+        'home=manufacturing%3Acontainer%3A9200"'
+    )
+    assert mfg_chip in claimed.text
+    assert rxn_chip in claimed.text
+    assert ">Exclusive mfg</a>" in claimed.text
+    assert ">Exclusive rxn</a>" in claimed.text
     assert "home=container%3A9200" in claimed.text  # Calculate's href
 
-    # The calculated page carries the same radio set and chip, and the
-    # export form's hidden home field (Render pins the claim).
+    # The calculated page carries the same radio set and chips, and
+    # the export form's hidden home field (Render pins the claim —
+    # the plan-wide claim serializes as the legacy single ref).
     plan_page = await client.get(
         "/planner/plan",
         params={"target": 644, "qty": 10, "home": "container:9200"},
     )
     assert plan_page.status_code == 200
-    radio_checked = 'name="home" value="container:9200" class="home-radio" checked'
     assert radio_checked in plan_page.text
-    assert chip.replace("/planner?", "/planner/plan?") in plan_page.text
+    assert mfg_chip.replace("/planner?", "/planner/plan?") in plan_page.text
+    assert rxn_chip.replace("/planner?", "/planner/plan?") in plan_page.text
     assert '<input type="hidden" name="home" value="container:9200">' in plan_page.text
+
+    # A split claim (issue #244: one container per kind) checks each
+    # group's own container — 9200 homes manufacturing, 9201 reactions
+    # — and each chip's release leaves the other kind's ref standing.
+    split = await client.get(
+        "/planner",
+        params=[
+            ("target", 644),
+            ("qty", 10),
+            ("home", "manufacturing:container:9200"),
+            ("home", "reactions:container:9201"),
+        ],
+    )
+    assert split.status_code == 200
+    assert radio_checked in split.text
+    assert (
+        'name="home-reactions" value="container:9201" '
+        'class="home-radio" checked' in split.text
+    )
+    assert (
+        'name="home-reactions" value="container:9200" '
+        'class="home-radio" checked' not in split.text
+    )
+    assert (
+        '<a class="badge home" data-keep-scroll '
+        'href="/planner?target=644&amp;qty=10&amp;'
+        'home=reactions%3Acontainer%3A9201"'
+    ) in split.text
+    assert (
+        '<a class="badge home" data-keep-scroll '
+        'href="/planner?target=644&amp;qty=10&amp;'
+        'home=manufacturing%3Acontainer%3A9200"'
+    ) in split.text
 
 
 @respx.mock
