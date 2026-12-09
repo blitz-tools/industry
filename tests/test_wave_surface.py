@@ -967,7 +967,11 @@ async def test_detail_install_cards_carry_the_output_expectation(
             "security_class": "low",
         }
     )
-    plan.owned_container_item_id = 9200
+    # The plan-wide claim (every facility kind agreeing — the legacy
+    # #212 shape): the setup sheets read the single home.
+    plan.owned_containers_json = json.dumps(
+        {"manufacturing": 9200, "reactions": 9200}
+    )
     db_session.add(
         AssetName(
             owner_type="corporation",
@@ -987,7 +991,7 @@ async def test_detail_install_cards_carry_the_output_expectation(
     assert 'class="setup-label">output</span>__typhoon build' in section
 
     # The claim released: the output field reads —.
-    plan.owned_container_item_id = None
+    plan.owned_containers_json = None
     await db_session.commit()
     response = await client.get(f"/plans/{plan_id}")
     assert response.status_code == 200

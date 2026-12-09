@@ -6,6 +6,7 @@ fixtures create their schema from the models, never the migrations).
 Runs the real upgrade chain against a scratch SQLite database and
 compares every table's columns."""
 
+import json
 import os
 import sqlite3
 import subprocess
@@ -90,3 +91,68 @@ def test_upgrade_chain_matches_the_models():
             assert migrated_schema[table] == modeled_schema[table], (
                 f"columns of {table} differ between the migration chain and the models"
             )
+
+
+def test_0039_backfills_the_single_claim_to_the_plan_wide_map():
+    """Issue #244's migration: each single owned_container_item_id
+    becomes the plan-wide map — the id under every claim kind (inert
+    where the plan pins no facility for the kind) — so every reader
+    sees the same container it did; claim-free plans stay null; the
+    old column drops."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "backfill.db"
+        env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}"}
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "0038"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        # One claiming plan and one claim-free plan, at the pre-0039
+        # shape (TimestampMixin columns carry no server defaults, so
+        # the raw insert supplies them).
+        conn.execute(
+            "INSERT INTO build_plans (name, target_type_id, target_name, units,"
+            " status, participants_json, facilities_json, source_query,"
+            " cycles_json, assignment_mode, window_hours, created_at,"
+            " updated_at, owned_container_item_id)"
+            " VALUES ('__claiming', 644, 'Typhoon', 9, 'draft', '[]', '{}', '',"
+            " '[]', 'throughput', 6, '2026-12-08 00:00:00',"
+            " '2026-12-08 00:00:00', 9200)"
+        )
+        conn.execute(
+            "INSERT INTO build_plans (name, target_type_id, target_name, units,"
+            " status, participants_json, facilities_json, source_query,"
+            " cycles_json, assignment_mode, window_hours, created_at,"
+            " updated_at, owned_container_item_id)"
+            " VALUES ('__free', 644, 'Typhoon', 9, 'draft', '[]', '{}', '',"
+            " '[]', 'throughput', 6, '2026-12-08 00:00:00',"
+            " '2026-12-08 00:00:00', NULL)"
+        )
+        conn.commit()
+        conn.close()
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "head"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            maps = dict(
+                conn.execute("SELECT name, owned_containers_json FROM build_plans")
+            )
+            assert json.loads(maps["__claiming"]) == {
+                "manufacturing": 9200,
+                "reactions": 9200,
+            }
+            assert maps["__free"] is None
+            columns = [
+                row[1] for row in conn.execute("PRAGMA table_info(build_plans)")
+            ]
+            assert "owned_container_item_id" not in columns
+        finally:
+            conn.close()

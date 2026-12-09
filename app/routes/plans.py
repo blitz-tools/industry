@@ -64,9 +64,10 @@ from ..plans import (
     necessary_nodes,
     parse_assignment_state,
     parse_material_sources,
-    parse_owned_container,
+    parse_owned_containers,
     parse_window_hours,
     phase_views,
+    plan_home_id,
     plan_job_views,
     plan_market_view,
     plan_read,
@@ -362,9 +363,13 @@ async def _plan_detail_response(
         for activity, facility in facilities.items()
         if facility
     )
-    job_views = await plan_job_views(
-        db, plan_id, home_item_id=plan.owned_container_item_id
-    )
+    # The single plan-wide home (issue #244's slice-1 read): the claims'
+    # unique container when every facility kind agrees — the legacy #212
+    # shape the pre-per-facility surfaces read. The per-facility
+    # surfaces (setup sheets, delivery alignment) resolve their own
+    # kind as they generalize.
+    home_id = plan_home_id(plan)
+    job_views = await plan_job_views(db, plan_id, home_item_id=home_id)
     # The owned-container claim's label (issue #212): the synced name
     # at render — the association is the item id, so an in-game rename
     # only changes this label. Slice 3 (issue #216) reuses it as the
@@ -372,9 +377,7 @@ async def _plan_detail_response(
     # cards' "output →" lines, and the multibuy staging note all read
     # this one lookup.
     home_container = (
-        await container_label(db, plan.owned_container_item_id)
-        if plan.owned_container_item_id is not None
-        else None
+        await container_label(db, home_id) if home_id is not None else None
     )
     # The counted material sources, labeled with full-depth paths (the
     # where-from surfaces): the wave installs overview and the materials
@@ -560,14 +563,14 @@ async def _plan_detail_response(
         or (facilities.get("manufacturing") or {}).get("structure_name")
     )
     home_container_path = None
-    if plan.owned_container_item_id:
+    if home_id:
         walked = (
             await location_paths(
                 db,
                 [
                     LocationSpec(
                         key="home",
-                        location_id=plan.owned_container_item_id,
+                        location_id=home_id,
                         location_flag=None,
                         owner_type="corporation",
                         owner_id=plan.corporation_id or 0,
@@ -578,7 +581,7 @@ async def _plan_detail_response(
         # The claim's association is the item id — when the asset row
         # can't walk (moved, or the sync lags), the synced name still
         # renders rather than a bare #id.
-        if walked == f"#{plan.owned_container_item_id}":
+        if walked == f"#{home_id}":
             walked = home_container
         home_container_path = walked
     invention = await invention_loop_view(
@@ -818,14 +821,18 @@ async def plans_export(request: Request, db: DbDep):
     material_sources = parse_material_sources(form)
     assignment_mode, exclusions = parse_assignment_state(form)
     window_hours = parse_window_hours(form)
-    # The container claim (issue #212): same parse as the pages; the
-    # snapshot's own guard re-checks it against the resolved chain and
-    # the other live plans' claims (never a double-claim).
-    owned_container = parse_owned_container(form)
+    # The staging-home claims (issues #212/#244): same parse as the
+    # pages; the snapshot's own guard re-checks each entry against the
+    # resolved chain and the other live plans' claims (never a
+    # double-claim).
+    owned_containers = parse_owned_containers(form)
     from_plan_id = _int_field(form, "from_plan")
     claims = await container_claims(db, exclude_plan_id=from_plan_id)
-    if owned_container in claims:
-        owned_container = None
+    owned_containers = {
+        kind: item_id
+        for kind, item_id in owned_containers.items()
+        if item_id not in claims
+    }
     _market_hubs, market_chosen, market_default = await market_state(db, form)
     buy_market_chosen = await buy_market_state(db, form, market_chosen)
 
@@ -870,7 +877,7 @@ async def plans_export(request: Request, db: DbDep):
             assignment_mode=assignment_mode,
             exclusions=exclusions,
             window_hours=window_hours,
-            owned_container=owned_container,
+            owned_containers=owned_containers,
         ),
         sources=material_sources,
         market=market_chosen,
@@ -881,7 +888,7 @@ async def plans_export(request: Request, db: DbDep):
         assignment_mode=assignment_mode,
         exclusions=exclusions,
         window_hours=window_hours,
-        owned_container_item_id=owned_container,
+        owned_containers=owned_containers,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays
