@@ -40,6 +40,10 @@ DUMP_ROWS = {
     "invMarketGroups": [(2, None, "Blueprints & Reactions"), (204, 2, "Ships")],
     "invMetaTypes": [(644, 644, 1)],
     "invMetaGroups": [(1, "Tech I")],
+    # The reprocessing-yield table (#188's ore calculator): raw and
+    # compressed rows share the portion basis — 400 Tritanium either
+    # way (the #188 golden).
+    "invTypeMaterials": [(1230, 34, 400), (62516, 34, 400), (62572, 34, 48000)],
     # The dogma attribute table (M13's prerequisite tree): the
     # requiredSkill1 pair — a skill ref and its level.
     "dgmTypeAttributes": [(3388, 182, None, 3380.0), (3388, 277, None, 5.0)],
@@ -74,6 +78,7 @@ SOURCE_COLUMNS = {
     "invMarketGroups": ["marketGroupID", "parentGroupID", "marketGroupName"],
     "invMetaTypes": ["typeID", "parentTypeID", "metaGroupID"],
     "invMetaGroups": ["metaGroupID", "metaGroupName"],
+    "invTypeMaterials": ["typeID", "materialTypeID", "quantity"],
     "dgmTypeAttributes": ["typeID", "attributeID", "valueInt", "valueFloat"],
     "mapSolarSystems": ["solarSystemID", "solarSystemName"],
     "mapSolarSystemJumps": ["fromRegionID", "fromConstellationID",

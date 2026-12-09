@@ -2123,6 +2123,110 @@ async def material_categories(
     return categories
 
 
+# --- #188: the compressed-ore catalog (M1) -----------------------------------
+
+
+# The eight minerals the ore purchase calculator targets (#188) —
+# Tritanium 34 through Megacyte 40, plus Morphite 11399. Ice products
+# stay absent (the ice target set is a later track), and this filter is
+# exactly what self-excludes compressed ice from the catalog:
+# live 2026-12-09, Compressed Blue Ice 28433 reprocesses into fuel and
+# isotopes (Heavy Water, Liquid Ozone, Strontium Clathrates, Oxygen
+# Isotopes) — not one mineral.
+MINERAL_IDS: tuple[int, ...] = (34, 35, 36, 37, 38, 39, 40, 11399)
+
+# Dogma attribute 790 (`reprocessingSkillType`): every ore type names
+# its ore-family Processing skill. Live rows ride the valueFloat side
+# (2026-12-09): compressed Veldspar → Simple Ore Processing 60377,
+# Spodumain → Complex Ore Processing 60380, Mercoxit → Mercoxit Ore
+# Processing 12189, ice → Ice Processing 18025, moon → 46152 (the
+# Ubiquitous family). One pinned constant carries the whole mapping —
+# the per-ore skills the prior art knew are unpublished today.
+ORE_SKILL_ATTRIBUTE = 790
+
+
+@dataclass
+class OreType:
+    """One compressed-ore catalog entry. Live-probed shapes 2026-12-09:
+    compressed ore rides the BASE ore's group (62516 "Compressed
+    Veldspar" sits in group "Veldspar" beside raw 1230), never a
+    "Compressed X" group; moon ores carry mineral rows too (compressed
+    Coesite yields Pyerite and Mexallon beside Silicates), so only ice
+    self-excludes. `yields` are invTypeMaterials.quantity — the base
+    mineral amounts per one 100-unit portion, the same basis raw and
+    compressed; `skill_id` is attribute 790's family skill."""
+
+    type_id: int
+    name: str
+    group_name: str | None
+    volume: float | None
+    skill_id: int | None
+    yields: dict[int, int]
+
+
+async def compressed_ore_catalog(db: AsyncSession) -> list[OreType]:
+    """The compressed-ore catalog the ore purchase calculator solves
+    over: every published Asteroid-category `Compressed %` type carrying
+    at least one mineral yield, with its per-portion yields and its
+    ore-family skill. Types with no mineral rows drop (ice); the
+    category rule keeps out the dump's other "Compressed ..." names
+    (blueprints, celestials), the prefix rule keeps out raw ore and the
+    legacy `Batch Compressed` family. An empty mirror reads as an empty
+    catalog — the caller degrades, never errors."""
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT t.typeID, t.typeName, t.volume, g.groupName,
+                       coalesce(d.valueInt, d.valueFloat) AS skill_id,
+                       m.materialTypeID, m.quantity
+                FROM sde_invTypes t
+                JOIN sde_invGroups g ON g.groupID = t.groupID
+                JOIN sde_invCategories c ON c.categoryID = g.categoryID
+                LEFT JOIN sde_dgmTypeAttributes d
+                       ON d.typeID = t.typeID
+                      AND d.attributeID = :skill_attribute
+                LEFT JOIN sde_invTypeMaterials m
+                       ON m.typeID = t.typeID
+                      AND m.materialTypeID IN :minerals
+                WHERE c.categoryName = 'Asteroid'
+                  AND t.typeName LIKE 'Compressed %'
+                  AND t.published = 1
+                ORDER BY t.typeName, m.materialTypeID
+                """
+            ).bindparams(bindparam("minerals", expanding=True)),
+            {
+                "skill_attribute": ORE_SKILL_ATTRIBUTE,
+                "minerals": list(MINERAL_IDS),
+            },
+        )
+    ).all()
+    catalog: dict[int, OreType] = {}
+    for (
+        type_id,
+        name,
+        volume,
+        group_name,
+        skill_id,
+        material_id,
+        quantity,
+    ) in rows:
+        entry = catalog.get(type_id)
+        if entry is None:
+            entry = OreType(
+                type_id=type_id,
+                name=name,
+                group_name=group_name,
+                volume=volume,
+                skill_id=int(skill_id) if skill_id is not None else None,
+                yields={},
+            )
+            catalog[type_id] = entry
+        if material_id is not None:
+            entry.yields[int(material_id)] = int(quantity)
+    return [entry for entry in catalog.values() if entry.yields]
+
+
 # ---------------------------------------------------------------------------
 # Chain read helpers (M5) — set-at-a-time reads for the recursive resolver.
 # The single-commodity reads above run several queries per type, fine for

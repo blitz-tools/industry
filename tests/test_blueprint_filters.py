@@ -45,12 +45,12 @@ EXTRA_ROWS = {
         (212, 2, "Structures"),  # a second depth-1 family
     ],
     "sde_invTypes": [
-        (300, 110, "Loki Defensive Coercion Matrix Blueprint", 209),
-        (301, 111, "Fleet Typhoon Blueprint", 210),
-        (302, 112, "Naglfar Blueprint", 211),
-        (303, 113, "Capital Armor Repair System Blueprint", None),
-        (304, 114, "Anshar Blueprint", None),
-        (305, 115, "Astrahus Blueprint", 212),
+        (300, 110, "Loki Defensive Coercion Matrix Blueprint", 209, None, 1),
+        (301, 111, "Fleet Typhoon Blueprint", 210, None, 1),
+        (302, 112, "Naglfar Blueprint", 211, None, 1),
+        (303, 113, "Capital Armor Repair System Blueprint", None, None, 1),
+        (304, 114, "Anshar Blueprint", None, None, 1),
+        (305, 115, "Astrahus Blueprint", 212, None, 1),
     ],
     "sde_invMetaTypes": [
         (30000, 29970, 14),  # the subsystem product: Tech III

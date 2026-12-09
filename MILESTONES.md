@@ -4579,14 +4579,18 @@ from this session).
 ## Later tracks (from TODO, not re-planned here)
 
 - **Reprocessing & acquisition efficiency** (noted 2026-11-16;
-  direction extended 2026-12-02):
+  direction extended 2026-12-02; shape settled 2026-12-09):
   extends M5's raw-material acquisition table from "what to obtain"
   into "how much ore/ice to process for it" — yield math for
   reprocessing compressed veldspar et al. from character skills,
-  implants, and structure bonuses (rigs, faction-warfare system
-  bonus, security status). Deliberately out of the chain planner,
-  which stops at the raw material input; this is a standalone
-  calculator against the acquisition table. Natural pairing with
+  implants, and structure bonuses (rigs, security status; the
+  faction-warfare bonus is cut — the 2026-12-09 planning pass found
+  no such term in the current in-game formula). Deliberately out of
+  the chain planner, which stops at the raw material input; the
+  planning pass (issue #188, milestones approved 2026-12-09) settled
+  the surface: an **Ore panel on the plan detail page** against the
+  acquisition table first — a standalone calculator page is a later
+  track. Natural pairing with
   M13's skill recommendations (Reprocessing skill family). **The
   2026-12-02 extension (owner, from the cost-basis review): an ORE
   PURCHASE CALCULATOR** — buy compressed ore at market, refine with
