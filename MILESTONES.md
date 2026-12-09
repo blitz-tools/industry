@@ -4596,7 +4596,8 @@ from this session).
   calculator; reviewed in the 2026-12-09 planning pass on #188 —
   GPL-3.0-or-later, credited by name and license wherever the
   implementing code pins its constants and approaches, per the
-  2026-12-09 license review). Integration point now concrete: the
+  2026-12-09 license review; the central credit record is
+  THIRD_PARTY_NOTICES.md). Integration point now concrete: the
   Market panel's cost-basis control is where an ore-refine basis would slot —
   mineral terminators priced at the cheaper of the market basis and
   the compressed-ore path (ore cost ÷ character yield), feeding the
