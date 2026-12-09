@@ -1636,6 +1636,22 @@ button.danger:hover {
   width: 34rem;
 }
 
+/* The facility/market/basis selector chips (issue #252's follow-up,
+   the owner's sizing call): one consistent box across the
+   application — every CLOSED drop-chip inside a facility-drop
+   renders at the same fixed width, wide enough for the longest label
+   it can carry (the basis's "Buy order (+N% over the top bid)"), so
+   the box never bounces as a selection changes. Left-aligned — the
+   chips read as form fields — and the width moves them off the pill
+   radius onto the standard one. */
+.facility-drop > .drop-chip {
+  width: 20rem;
+  max-width: 100%;
+  text-align: left;
+  white-space: nowrap;
+  border-radius: var(--radius);
+}
+
 /* The counted-sources list (issue #252): one bullet per line — each
    office, division, container, and personal hangar reads as its own
    row beside the surface's fact line, never a run-on chip soup. The
