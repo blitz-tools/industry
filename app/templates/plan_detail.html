@@ -53,7 +53,7 @@
 <dialog id="multibuy-dialog" aria-labelledby="multibuy-title">
   <h3 id="multibuy-title">Multibuy shopping list</h3>
   <p class="field-hint">{% if multibuy_text %}One line per short acquisition row (item name, quantity) — copy and paste into the in-game multibuy window.{% else %}Nothing short — the plan's sources cover every acquisition line.{% endif %}</p>
-  {% if multibuy_home %}<p class="field-hint">Stage the purchase in <b>{{ multibuy_home }}</b> — the plan's home container, where its materials and job outputs measure.</p>{% endif %}
+  {% if home_views %}<p class="field-hint">Stage the purchase per facility: {% for hv in home_views %}<b>{{ hv.container }}</b> ({{ hv.kind_label }} — {{ hv.structure }}){{ ' · ' if not loop.last }}{% endfor %} — each facility's materials measure in its claimed container.</p>{% endif %}
   <textarea id="multibuy-text" class="multibuy-text" readonly spellcheck="false">{{ multibuy_text }}</textarea>
   <div class="form-actions">
     <button type="button" id="multibuy-copy" class="primary">Copy</button>
@@ -262,7 +262,7 @@
 {% endif %}
 
 <section class="plan-tab-panel" id="plan-tab-materials"{% if active_tab != 'materials' %} hidden{% endif %}>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {% if sources %}{% for source in sources %}{{ source_chips.source_chip(source) }}{% endfor %}{% else %}{{ pool_badge | lower }}{% endif %} — re-measured by the refresh tick as assets sync. Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases. The measurement reads ESI's synced asset snapshot, which can lag in-game moves (observed past 30 minutes) — a fresh sync that still shows the old stock is ESI catching up, not a measurement error; Refresh re-reads on demand.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {% if sources %}{% for source in sources %}{{ source_chips.source_chip(source) }}{% endfor %}{% else %}{{ pool_badge | lower }}{% endif %} — re-measured by the refresh tick as assets sync.{% if home_views %} Materials stage per facility: {% for hv in home_views %}{{ hv.kind_label }} → <b>{{ hv.container }}</b> at {{ hv.structure }}{{ ' · ' if not loop.last }}{% endfor %} — each facility's materials track in its claimed container.{% endif %} Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases. The measurement reads ESI's synced asset snapshot, which can lag in-game moves (observed past 30 minutes) — a fresh sync that still shows the old stock is ESI catching up, not a measurement error; Refresh re-reads on demand.</p>
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (materials | length | string) + ' types' }}</a>
@@ -286,7 +286,7 @@
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
     <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if row.at %} <span class="route-chips">{% for structure in row.at %}<span class="route-chip" title="Required at — the pinned facility this material stages at (issue #244, per-facility routing); both facilities list when a type feeds two.">{{ structure }}</span>{% endfor %}</span>{% endif %}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.required_qty) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>

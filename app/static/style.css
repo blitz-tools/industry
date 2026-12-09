@@ -1749,6 +1749,26 @@ a.badge.home,
   background: color-mix(in srgb, var(--purple) 10%, transparent);
 }
 
+/* The "required at" designation (issue #244): the pinned facility a
+   material stages at — inline after the row's name, one chip per
+   facility kind, both when a type feeds two facilities. Muted tone:
+   a staging fact, not a state. */
+.route-chips {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-left: 0.35rem;
+  vertical-align: middle;
+}
+
+.route-chip {
+  padding: 0.05rem 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 /* The per-kind home picks (issues #212/#244) sit at the container
    row's right end — the checkbox and the label stay the row's primary
    read, and each pinned facility kind's radio is its own
