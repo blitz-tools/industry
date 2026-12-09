@@ -63,3 +63,10 @@ for the full path.
   [`reference/chains/`](reference/chains/) chain documents
   (`TYPHOON-CHAIN.md` is the golden-values reference for the standing
   validation case).
+
+## License & notices
+
+Source code is licensed under the [GPLv3 `LICENSE`](LICENSE) — it covers
+the code only; game data, icons, and trademarks remain CCP's. External
+references, prior-art credit, and data-source notices live centrally in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
