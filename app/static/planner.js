@@ -240,8 +240,10 @@ window.initPlanPage = () => {
   // handler intercepts, except the Material sources multi-select — the
   // one control both pages carry, so it binds here (initPlanPage runs
   // on both; initPlannerPage early-returns wherever the search box is
-  // absent). Checkbox state is local until Apply constructs the next
-  // URL; the swap keeps the viewport.
+  // absent). Selections apply THEMSELVES (owner direction 2026-12-09 —
+  // no Apply button): every change builds the next URL and swaps, the
+  // swap keeps the viewport, and the rebuilt panel re-opens so the
+  // list never collapses under a mid-selection cursor.
   // Saving is an intentional departure: clear the unsaved-plan flag on
   // submit so the export POST navigates without the guard.
   document.querySelector("main .export-form")?.addEventListener(
@@ -324,23 +326,14 @@ window.initPlanPage = () => {
       noneBox.checked = selectable().every((box) => !box.checked);
     };
 
-    button.addEventListener("click", () => {
-      panel.hidden = !panel.hidden;
-    });
-    // "Measure nothing" clears every selectable source (claimed
-    // containers stay untouched); unchecking it does nothing by
-    // itself — sources are then picked individually. syncNoneBox keeps
-    // the box in step with manual changes, so both paths land on the
-    // same state.
-    noneBox?.addEventListener("change", () => {
-      if (noneBox.checked) {
-        selectable().forEach((box) => (box.checked = false));
-      }
-    });
-    select.querySelectorAll(".src-option").forEach((box) => {
-      box.addEventListener("change", syncNoneBox);
-    });
-    select.querySelector("#src-apply")?.addEventListener("click", () => {
+    // Selections apply THEMSELVES: every change builds exactly the URL
+    // the old Apply button built and swaps the page. Rapid toggles
+    // coalesce into one swap (a 300ms trailing debounce) — picking
+    // several sources is the common case, and one re-render per burst
+    // keeps the list stable under the cursor instead of rebuilding per
+    // click.
+    let applyTimer = null;
+    const applySelection = () => {
       const next = new URLSearchParams(window.location.search);
       next.delete("src");
       const refs = [...select.querySelectorAll(".src-option")]
@@ -349,7 +342,7 @@ window.initPlanPage = () => {
       // No checked refs = no src param: absent and empty both measure
       // nothing under issue #225's default.
       if (refs.length) refs.forEach((ref) => next.append("src", ref));
-      // The per-kind home radios ride the same Apply (issues #212/#244):
+      // The per-kind home radios ride the same apply (issues #212/#244):
       // each facility kind's group (home-<kind>) claims one container
       // (the radio's container ref) or none (the empty clearer). The
       // params rebuild from the groups present — a kind with no pinned
@@ -359,10 +352,43 @@ window.initPlanPage = () => {
       [...select.querySelectorAll(".home-radio")]
         .filter((radio) => radio.checked && radio.value)
         .forEach((radio) => next.append("home", `${radio.name.slice(5)}:${radio.value}`));
+      // The panel re-opens after its own swap (the rebuild resets it
+      // hidden) — a live selection must not abandon the list mid-click.
+      msPanelReopen = true;
       const query = next.toString();
       const base = window.location.pathname;
       swapMain(base + (query ? "?" + query : ""), true, true);
+    };
+    const queueApply = () => {
+      window.clearTimeout(applyTimer);
+      applyTimer = window.setTimeout(applySelection, 300);
+    };
+
+    button.addEventListener("click", () => {
+      panel.hidden = !panel.hidden;
     });
+    // "Measure nothing" clears every selectable source (claimed
+    // containers stay untouched) and applies; unchecking it does
+    // nothing by itself until sources are picked individually.
+    noneBox?.addEventListener("change", () => {
+      if (noneBox.checked) {
+        selectable().forEach((box) => (box.checked = false));
+      }
+      queueApply();
+    });
+    select.querySelectorAll(".src-option").forEach((box) => {
+      box.addEventListener("change", () => {
+        syncNoneBox();
+        queueApply();
+      });
+    });
+    select.querySelectorAll(".home-radio").forEach((radio) => {
+      radio.addEventListener("change", queueApply);
+    });
+    if (msPanelReopen) {
+      msPanelReopen = false;
+      panel.hidden = false;
+    }
   }
 };
 
@@ -381,6 +407,10 @@ window.initPlanPage = () => {
 let unsavedPlanUrl = null;
 let pendingLeave = null;
 let pendingStay = null;
+// The Material sources panel's self-apply handoff: set before the
+// apply-swap, consumed by the rebuilt panel's init so the list stays
+// open across its own re-render (owner direction 2026-12-09).
+let msPanelReopen = false;
 
 function refreshUnsavedPlan() {
   unsavedPlanUrl = document.querySelector("main .export-form")

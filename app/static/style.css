@@ -1585,6 +1585,14 @@ button.danger:hover {
   display: inline-block;
 }
 
+/* The Material sources panel grows up to 90% of the screen (owner
+   direction 2026-12-09): the list is the whole interaction now that
+   selections apply live, and a longer visible list beats paging a
+   capped 22rem window. Other drop panels keep the standard cap. */
+.ms-select .drop-panel {
+  max-height: 90vh;
+}
+
 /* The markets panel (issue #189): the buy selector (input) left, the
    sell selector (output) right; the buy drop's first option is "Same
    as sell-side" — the drop's default id, so picking it drops the
@@ -1855,21 +1863,6 @@ a.badge.home,
   margin: 0.55rem 0 0.2rem;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-}
-
-.ms-actions {
-  margin-top: 0.6rem;
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
-/* The panel's Apply is a panel-level control, not a page action —
-   80% of the primary button's size. Scoped past .button.primary: equal
-   specificity loses to whichever rule comes later in the file. */
-.ms-actions .button.primary {
-  font-size: 0.84rem;
-  padding: 0 1.4rem;
 }
 
 .char-cards {
