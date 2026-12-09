@@ -120,6 +120,11 @@ context.
   Dedicated invention facility pin (filed from the plan-display design
   session; the setup sheets fall back copying-pin → manufacturing-pin
   until it lands)
+- [#244](https://github.com/blitz-tools/industry/issues/244) —
+  Per-facility staging homes and facility-aware material locations
+  (one exclusive home per facility; the Raw materials tab names where
+  each material stages and which container tracks it, per facility —
+  filed from the 2026-12-08 review round; design-first)
 
 ---
 
