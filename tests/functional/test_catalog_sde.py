@@ -38,7 +38,7 @@ from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import Base
-from app.industry import commodity_recipe, search_catalog
+from app.industry import commodity_recipe, compressed_ore_catalog, search_catalog
 from app.models import Blueprint  # noqa: F401  (register models)
 
 PROOF_DB = os.environ.get("SDE_PROOF_DB")
@@ -304,3 +304,27 @@ def test_dump_has_no_duplicate_material_rows(sde):
         " GROUP BY 1, 2, 3, 4 HAVING COUNT(*) > 1)"
     ).fetchone()[0]
     assert duplicates == 0
+
+
+# --- 3. The compressed-ore catalog goldens (#188 M1) -------------------------
+
+
+async def test_ore_catalog_goldens_against_the_live_mirror(db):
+    """The fixture suite rides live-probed shapes; this fuse pins the
+    #188 golden values against whatever the current dump actually
+    holds — compressed Veldspar's 400 Tritanium per portion, the
+    Spodumain and Mercoxit mixes (matching the prior-art constants
+    credited in THIRD_PARTY_NOTICES.md), and the attribute-790 skill
+    mapping (Simple/Complex/Mercoxit families). A failure here means a
+    dump release changed the reprocessing tables, not a test bug."""
+    ores = {ore.type_id: ore for ore in await compressed_ore_catalog(db)}
+    assert ores[62516].yields == {34: 400}
+    assert ores[62572].yields == {34: 48000, 37: 1000, 38: 160, 39: 80, 40: 40}
+    assert ores[62586].yields == {11399: 140}
+    assert ores[62516].skill_id == 60377
+    assert ores[62572].skill_id == 60380
+    assert ores[62586].skill_id == 12189
+    # Compressed Blue Ice self-excludes: fuel and isotope yields only.
+    assert 28433 not in ores
+    # Raw ore rides the same group but never matches the prefix.
+    assert 1230 not in ores

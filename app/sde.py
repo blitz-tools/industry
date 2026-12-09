@@ -63,6 +63,13 @@ MIRROR_TABLES: tuple[str, ...] = (
     # storyline/faction/pirate groups = faction).
     "invMetaTypes",
     "invMetaGroups",
+    # The reprocessing-yield table (#188's ore purchase calculator): ore
+    # → mineral base amounts per 100-unit portion, keyed on raw and
+    # compressed type ids alike — same numbers both sides, since one
+    # portion is 100 units either way (cross-verified against the
+    # prior-art constants 2026-12-09; prior art and credit recorded in
+    # THIRD_PARTY_NOTICES.md).
+    "invTypeMaterials",
     "industryBlueprints",
     "ramActivities",
     "industryActivity",
