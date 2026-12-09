@@ -443,12 +443,16 @@
       <button type="submit" class="chip-button" title="Mark every purchase-marked commodity back to Build{% if locked_marked %} — {{ locked_marked | length }} locked node{{ 's' if locked_marked | length != 1 }} whose blueprint left the pool stay{{ 's' if locked_marked | length == 1 }} Purchase (the fresh gate){% endif %}.">Reset to Build</button>
     </form>
     {% endif %}
-  {% else %}
+  {% elif market_panel.flippable_verdicts %}
+  {# The apply chip renders ONLY when a still-Build node's verdict says
+     Buy (the owner's 2026-12-08 review catch: the raw-gap rows' Buy
+     chips are facts about the shortfall, never flippable nodes — a
+     plan with zero buy-verdict builds rendered a dead button). #}
   <form method="post" action="/plans/{{ plan.id }}/sourcing" style="display: inline;">
     <input type="hidden" name="apply" value="verdicts">
     <input type="hidden" name="sourcing" value="purchase">
     {{ view_fields() }}
-    <button type="submit" class="chip-button" title="Mark every still-Build commodity whose verdict says Buy for purchase — the chips stay individually flippable afterwards.">Apply buy verdicts</button>
+    <button type="submit" class="chip-button" title="Mark every still-Build commodity whose verdict says Buy for purchase — the chips stay individually flippable afterwards.">Apply buy verdicts ({{ market_panel.flippable_verdicts }})</button>
   </form>
   {% endif %}
 </div>

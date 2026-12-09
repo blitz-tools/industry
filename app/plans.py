@@ -1034,6 +1034,23 @@ async def plan_market_view(
         return None
     chain, economics, hub, buy_hub = computed
     view = market_panel_view(chain, economics, phase_names)
+    # The bulk-apply chip's honest gate (the owner's 2026-12-08 review
+    # catch): the count of still-Build, non-target nodes whose verdict
+    # says Buy — exactly what the action flips. The raw-gap rows' Buy
+    # chips are facts about the shortfall, never flippable nodes, so a
+    # plan with zero buy-verdict builds renders no dead button.
+    buy_keys = {
+        (verdict.type_id, verdict.phase)
+        for verdict in economics.verdicts
+        if verdict.verdict == "buy"
+    }
+    view["flippable_verdicts"] = sum(
+        1
+        for node in nodes
+        if (node.type_id, node.phase) in buy_keys
+        and node.sourcing != "purchase"
+        and not node.is_target
+    )
     raw_names = {row.type_id: row.name for row in materials if not row.is_purchase_line}
     for row in view["raw_rows"]:
         row["name"] = raw_names.get(row["type_id"], row["name"])

@@ -1202,9 +1202,72 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     restored = await client.get(f"/plans/{plan_id}")
     assert restored.status_code == 200
     assert "prices say" not in restored.text
-    # And the chip flips back.
-    assert "Apply buy verdicts" in restored.text
+    # And the chip flips back — carrying the flippable count.
+    assert "Apply buy verdicts (" in restored.text
     assert "Reset to Build" not in restored.text
+
+
+@respx.mock
+async def test_market_apply_chip_hidden_without_buy_verdict_nodes(
+    client, chain_db  # noqa: F811
+):
+    """The apply chip's honest gate (the owner's 2026-12-08 review
+    catch): the raw-gap rows' Buy chips are facts about the shortfall,
+    never flippable nodes — a plan whose every node verdict says Build
+    renders NO apply chip instead of a button that clicks to nothing.
+    Same world as the bulk-flip test, CPG priced to build."""
+    from datetime import datetime
+
+    from app.models import MarketOrder
+
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=701, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # CPG EXPENSIVE on the book: its verdict reads Build.
+            MarketOrder(
+                order_id=703, region_id=10000002, type_id=20410,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=500_000.0, volume_remain=10_000, volume_total=10_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=704, region_id=10000002, type_id=16672,
+                system_id=30000142, location_id=60003760, is_buy_order=False,
+                price=20.0, volume_remain=1_000_000, volume_total=1_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=707, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "name": "No buy verdicts", "src": "office:8000"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1])
+
+    detail = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert detail.status_code == 200
+    # The panel renders with raw-gap Buy chips (facts about the
+    # shortfall) but no node verdict says Buy — no dead button.
+    assert "Raw gaps — the market is the floor" in detail.text
+    assert 'verdict-chip purchase">Buy' in detail.text
+    assert "Apply buy verdicts" not in detail.text
 
 
 @respx.mock
