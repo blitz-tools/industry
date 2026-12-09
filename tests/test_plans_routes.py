@@ -1050,9 +1050,15 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
     assert "Home: __typhoon build" in detail.text
-    # The multibuy dialog's staging note names the claim's container
-    # (issue #216 slice 3).
-    assert "Stage the purchase in <b>__typhoon build</b>" in detail.text
+    # The multibuy dialog's staging note names each facility kind's
+    # claimed container (issue #244: the plan-wide legacy claim homes
+    # both kinds, and both pins render — the fixture's Azbel and
+    # Tatara defaults).
+    assert (
+        "Stage the purchase per facility: <b>__typhoon build</b>"
+        " (mfg — Amamake - Test Azbel) · <b>__typhoon build</b>"
+        " (rxn — Amamake - Test Tatara)" in detail.text
+    )
 
     # A fresh planning session: the container is displayed but greyed
     # out and unselectable, annotated with the owning plan's name, and
@@ -1231,11 +1237,16 @@ async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
     assert "home=reactions%3Acontainer%3A9201" in plan.source_query
     assert "home=container%3A" not in plan.source_query
     # The pre-per-facility surfaces read the plan-wide home only: a
-    # split claim carries none, so no Home badge and no staging note.
+    # split claim carries none, so no Home badge (the per-kind badges
+    # are slice 4) — but slice 3's surfaces name each facility's home.
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
     assert "Home:" not in detail.text
-    assert "Stage the purchase in" not in detail.text
+    assert (
+        "Stage the purchase per facility: <b>__mfg home</b>"
+        " (mfg — Amamake - Test Azbel) · <b>__rxn home</b>"
+        " (rxn — Amamake - Test Tatara)" in detail.text
+    )
 
     # Both containers grey out for the next plan, annotated with the
     # owning plan's name; the third stays selectable.
@@ -1268,6 +1279,116 @@ async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
     # The surviving entry alone serializes.
     assert "home=reactions%3Acontainer%3A9202" in second_plan.source_query
     assert "home=manufacturing%3Acontainer%3A9200" not in second_plan.source_query
+
+
+@respx.mock
+async def test_materials_tab_routes_per_facility(client, chain_db):  # noqa: F811
+    """Issue #244 slice 3: the Raw materials tab routes — each
+    acquisition row carries the pinned facilities its type stages at
+    (Tritanium feeds BOTH the fuel-block manufacturing and the carbide
+    reaction; the ice product feeds manufacturing only), and the intro
+    plus the multibuy note name each facility's claimed home."""
+    from app.esi.assets import OWNER_CORPORATION
+    from app.plans import type_facility_routes
+
+    # Two named containers, one per facility kind.
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            *(
+                Asset(
+                    owner_type=OWNER_CORPORATION,
+                    owner_id=98000001,
+                    item_id=item_id,
+                    type_id=24,
+                    quantity=1,
+                    location_id=8000,
+                    location_flag="CorpSAG1",
+                    location_type="item",
+                    parent_location_id=8000,
+                    is_blueprint_copy=False,
+                    is_singleton=True,
+                )
+                for item_id in (9200, 9201)
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__mfg home",
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9201,
+                name="__rxn home",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # Export with a per-facility claim: the fixture pins manufacturing
+    # at the Test Azbel and reactions at the Test Tatara (both kinds'
+    # defaults). No src selection: everything reads short, so the
+    # gaps-only default keeps every row visible.
+    response = await client.post(
+        "/plans",
+        content=(
+            "target=644&qty=10"
+            "&home=manufacturing%3Acontainer%3A9200"
+            "&home=reactions%3Acontainer%3A9201"
+        ),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+
+    # The routing derivation (render-time, from the snapshot's demands
+    # and activities): Tritanium consumed at both activities; the ice
+    # product only by the fuel block's manufacturing.
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    routes = type_facility_routes(nodes)
+    assert routes[34] == {"manufacturing", "reactions"}
+    assert routes[4102] == {"manufacturing"}
+
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    # The both-facilities row carries both structures' chips, in kind
+    # order; the manufacturing-only row carries the Azbel alone. The
+    # row's name cell (up to its </td>) holds the chips.
+    i = detail.text.index('alt="">Tritanium')
+    trit_cell = detail.text[i : detail.text.index("</td>", i)]
+    assert "Amamake - Test Azbel" in trit_cell
+    assert "Amamake - Test Tatara" in trit_cell
+    i = detail.text.index('alt="">Test Ice Product')
+    ice_cell = detail.text[i : detail.text.index("</td>", i)]
+    assert "Amamake - Test Azbel" in ice_cell
+    assert "Amamake - Test Tatara" not in ice_cell
+    # The intro names each facility's tracked container; so does the
+    # multibuy note.
+    assert (
+        "Materials stage per facility: mfg → <b>__mfg home</b>"
+        " at Amamake - Test Azbel · rxn → <b>__rxn home</b>"
+        " at Amamake - Test Tatara — each facility's materials track"
+        " in its claimed container." in detail.text
+    )
+    assert (
+        "Stage the purchase per facility: <b>__mfg home</b>"
+        " (mfg — Amamake - Test Azbel) · <b>__rxn home</b>"
+        " (rxn — Amamake - Test Tatara) — each facility's materials"
+        " measure in its claimed container." in detail.text
+    )
 
 
 # --- Plan refresh (the soak workflow's one click) --------------------------------------

@@ -50,6 +50,8 @@ from ..models import (
 )
 from ..planner import chain_plan
 from ..plans import (
+    HOME_KIND_LABELS,
+    HOME_KINDS,
     apply_sourcing_math,
     assets_synced_at,
     blueprint_roster_view,
@@ -68,6 +70,7 @@ from ..plans import (
     parse_window_hours,
     phase_views,
     plan_home_id,
+    plan_homes,
     plan_job_views,
     plan_market_view,
     plan_read,
@@ -83,6 +86,7 @@ from ..plans import (
     state_qs,
     status_badge,
     stock_gap_meters,
+    type_facility_routes,
 )
 from ..scheduler import schedule_plan
 from ..templates import templates
@@ -305,7 +309,29 @@ async def _plan_detail_response(
         return RedirectResponse("/plans", status_code=302)
     plan, nodes, materials = read
     target_node = next((node for node in nodes if node.is_target), None)
-    groups = material_groups(materials)
+    # The Raw materials tab's routing (issue #244): each type maps to
+    # its consuming necessary nodes' activities → the pinned facilities
+    # (the "required at" chips), and each facility kind's claimed home
+    # names its tracked container (the intro). Render-time derivations
+    # — the same necessary_nodes walk the sourcing math owns, so
+    # purchase-marking amends the routing live.
+    facilities = json.loads(plan.facilities_json)
+    facility_structures = {
+        kind: (facilities.get(kind) or {}).get("structure_name")
+        for kind in HOME_KINDS
+    }
+    routes = type_facility_routes(nodes)
+    groups = material_groups(materials, routes, facility_structures)
+    home_views = [
+        {
+            "key": kind,
+            "kind_label": HOME_KIND_LABELS[kind],
+            "structure": facility_structures[kind],
+            "container": await container_label(db, item_id),
+        }
+        for kind, item_id in plan_homes(plan).items()
+        if facility_structures.get(kind)
+    ]
     covered_count = sum(
         1 for _label, rows in groups for row in rows if row["meter"] == "full"
     )
@@ -357,7 +383,6 @@ async def _plan_detail_response(
         if plan.copy_facility_json is not None
         else None
     )
-    facilities = json.loads(plan.facilities_json)
     facilities_line = " · ".join(
         f"{activity} — {facility['structure_name']}"
         for activity, facility in facilities.items()
@@ -729,9 +754,10 @@ async def _plan_detail_response(
             "home_label": (
                 f"Home: {home_container}" if home_container is not None else None
             ),
-            # The multibuy dialog's staging note (issue #216 slice 3):
-            # names the claim's container when one is held.
-            "multibuy_home": home_container,
+            # The multibuy dialog's staging note (issue #244): one
+            # entry per facility kind holding a claim — each facility's
+            # materials stage and measure in its own container.
+            "home_views": home_views,
             "source_labels": [source["label"] for source in sources_view],
             "sources": [
                 {

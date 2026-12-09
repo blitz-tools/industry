@@ -1341,12 +1341,39 @@ def phase_views(nodes: list[BuildPlanNode], needed: set[int] | None = None) -> l
     return views
 
 
+def type_facility_routes(nodes: list[BuildPlanNode]) -> dict[int, set[str]]:
+    """Per material type, the facility kinds its consuming necessary
+    build nodes run at (issue #244's render-time routing): each
+    necessary build-marked node's demands route to the node's activity
+    — the walk `necessary_nodes` and the sourcing math already own, so
+    purchase-marking amends the routing live (a purchased node's
+    demands die with it; the purchase LINE's type routes through its
+    consumers, which the same demand edges carry). A type consumed at
+    both activities maps to both kinds — the both-facilities case."""
+    needed = necessary_nodes(nodes)
+    routes: dict[int, set[str]] = {}
+    for node in nodes:
+        if node.id not in needed or node.sourcing == "purchase":
+            continue
+        activity = SDE_ACTIVITY_KEYS.get(node.activity_id)
+        if activity is None:
+            continue
+        for demand in json.loads(node.materials_json):
+            routes.setdefault(demand["type_id"], set()).add(activity)
+    return routes
+
+
 def material_groups(
     materials: list[BuildPlanMaterial],
+    routes: dict[int, set[str]] | None = None,
+    structures: Mapping[str, str | None] | None = None,
 ) -> list[tuple[str, list[dict]]]:
     """The acquisition table's grouping: rows by display label, largest
     requirement first within each group, each row carrying its meter
-    class and gap (the gaps-only default hides covered rows)."""
+    class, gap, and — with `routes`/`structures` (issue #244) — the
+    pinned facilities the type stages at, one per consuming kind, an
+    unpinned kind reading nothing (the gaps-only default hides covered
+    rows)."""
     groups: dict[str, list[dict]] = {}
     for row in materials:
         label = raw_label(row.category_name, row.group_name, row.name)
@@ -1356,6 +1383,14 @@ def material_groups(
             meter = "warn"
         else:
             meter = "low"
+        at: tuple[str, ...] = ()
+        if routes is not None and structures is not None:
+            at = tuple(
+                structures[kind]
+                for kind in HOME_KINDS
+                if kind in routes.get(row.type_id, ())
+                and structures.get(kind)
+            )
         groups.setdefault(label, []).append(
             {
                 "row": row,
@@ -1367,6 +1402,7 @@ def material_groups(
                 ),
                 "meter": meter,
                 "gap": max(0, row.required_qty - row.available_qty),
+                "at": at,
             }
         )
     return sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))

@@ -8,6 +8,7 @@ through the DB pass (refresh_job_claims) over the miniature golden
 chain so the pinned facilities and node rows are real exports, plus
 one hand-built-refs test for the within-plan phase preference."""
 
+import json
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -341,7 +342,9 @@ async def test_output_alignment_flags_only_real_mismatches(chain_db):  # noqa: F
     (unknown, never a mismatch) and a matching location do not. A plan
     without a claim reads neither."""
     plan = await _export(chain_db)
-    plan.owned_container_item_id = 9200
+    plan.owned_containers_json = json.dumps(
+        {"manufacturing": 9200, "reactions": 9200}
+    )
     chain_db.add(
         AssetName(
             owner_type="corporation",
@@ -373,7 +376,7 @@ async def test_output_alignment_flags_only_real_mismatches(chain_db):  # noqa: F
 
     # No claim held: no expectation, and a differing output reads as
     # nothing — there is no home to differ from.
-    plan.owned_container_item_id = None
+    plan.owned_containers_json = None
     await chain_db.commit()
     views = await plan_job_views(chain_db, plan.id)
     assert views[fuel.id]["output_home"] is None
