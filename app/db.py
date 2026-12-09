@@ -49,22 +49,27 @@ def make_engine(database_url: str, **engine_kwargs) -> AsyncEngine:
         # deleting a parent row orphans its children.
         #
         # WAL + busy_timeout: the concurrency hardening (2026-12-04,
-        # after the "database is locked" 500s on the roster page). The
-        # world sync's snapshot replaces (the orders book's ~100k-row
-        # delete+insert pass) hold the write lock for seconds at a
-        # time; in rollback-journal mode a hot journal blocks READS
-        # too, and writers past the sqlite3 default 5s timeout fail
-        # outright — page renders and the roster's per-card ESI-cache
-        # writes collided with every big sync pass. WAL lets readers
-        # through during writes; busy_timeout makes writers queue
-        # (30s covers the longest observed replace) instead of 500ing.
+        # after the "database is locked" 500s on the roster page;
+        # raised 2026-12-09 after the export POST 500'd despite it).
+        # The world sync's snapshot replaces (the orders book's
+        # ~100k-row delete+insert pass) hold the write lock for
+        # seconds at a stretch — LONGER when the WAL has grown (a
+        # pinned read mark keeps checkpoints from resetting it, and a
+        # 100MB WAL makes every replace slower); in rollback-journal
+        # mode a hot journal blocks READS too, and writers past the
+        # sqlite3 default 5s timeout fail outright — page renders and
+        # the roster's per-card ESI-cache writes collided with every
+        # big sync pass. WAL lets readers through during writes;
+        # busy_timeout makes writers queue instead of 500ing — 120s
+        # covers a replace running against a months-bloated WAL, so a
+        # slow-but-succeeding export beats a 500 either way.
         # In-memory databases (the test fixtures) read WAL as "memory"
         # and carry on unaffected.
         @event.listens_for(engine.sync_engine, "connect")
         def _sqlite_pragmas(dbapi_connection, _connection_record):
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.execute("PRAGMA busy_timeout=30000")
+            cursor.execute("PRAGMA busy_timeout=120000")
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
     return engine
