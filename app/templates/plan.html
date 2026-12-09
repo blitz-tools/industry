@@ -442,7 +442,7 @@
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
       <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
-      <td><span class="verdict-chip purchase">Buy</span></td>
+      <td><span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, never a build-vs-buy verdict (the owner's 2026-12-08 vocabulary call).">Market</span></td>
     </tr>
     {% endfor %}
     {% endif %}

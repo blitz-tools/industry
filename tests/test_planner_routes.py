@@ -925,7 +925,8 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     # renders as a row with a Buy chip.
     assert '<span class="muted">— the target</span>' not in response.text
     assert 'class="verdict-chip build">Build' in response.text
-    assert 'class="verdict-chip purchase">Buy' in response.text
+    assert 'class="verdict-chip purchase"' in response.text
+    assert '>Market</span>' in response.text
     # The raw group with the floor note — from zero (the draft stage
     # prices the full walked need; pool stock never credits it). The
     # raw rows carry their names (joined from the chain's terminators,
@@ -1266,7 +1267,7 @@ async def test_market_apply_chip_hidden_without_buy_verdict_nodes(
     # The panel renders with raw-gap Buy chips (facts about the
     # shortfall) but no node verdict says Buy — no dead button.
     assert "Raw gaps — the market is the floor" in detail.text
-    assert 'verdict-chip purchase">Buy' in detail.text
+    assert '>Market</span>' in detail.text
     assert "Apply buy verdicts" not in detail.text
 
 
