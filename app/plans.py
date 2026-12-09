@@ -217,6 +217,29 @@ def parse_material_sources(params) -> list[str] | None:
 # until the dedicated invention pin (issue #236) lands with its own key.
 HOME_KINDS = ("manufacturing", "reactions")
 
+# The compact UI tag per claim kind (the selector's radio labels and
+# the Exclusive chips); the full name and the pinned structure ride
+# the tooltips.
+HOME_KIND_LABELS = {"manufacturing": "mfg", "reactions": "rxn"}
+
+
+def home_params(owned_containers: dict[str, int]) -> list[tuple[str, str]]:
+    """The `home` params for a claims map — state_pairs' serialization
+    shared with the Exclusive chips' release hrefs: the plan-wide claim
+    every kind agrees on serializes as the legacy single ref (issue
+    #212's shape, so Re-run URLs stay stable), a split claim as one
+    per-kind ref."""
+    if not owned_containers:
+        return []
+    if set(owned_containers) == set(HOME_KINDS) and unique_home_id(
+        owned_containers
+    ) is not None:
+        return [("home", f"container:{unique_home_id(owned_containers)}")]
+    return [
+        ("home", f"{kind}:container:{item_id}")
+        for kind, item_id in sorted(owned_containers.items())
+    ]
+
 
 def parse_owned_containers(params) -> dict[str, int]:
     """`home` semantics (issues #212/#244): the corp containers this
@@ -424,19 +447,7 @@ def state_pairs(
         params.append(("qty", str(qty)))
     if owned:
         params.append(("owned", "1"))
-    if owned_containers:
-        if set(owned_containers) == set(HOME_KINDS) and unique_home_id(
-            owned_containers
-        ) is not None:
-            # The plan-wide claim: every kind agreeing on one container
-            # serializes as the legacy single ref (Re-run URLs stay
-            # stable across the #244 generalization).
-            params.append(("home", f"container:{unique_home_id(owned_containers)}"))
-        else:
-            params.extend(
-                ("home", f"{kind}:container:{item_id}")
-                for kind, item_id in sorted(owned_containers.items())
-            )
+    params.extend(home_params(owned_containers or {}))
     if material_sources is not None:
         # The present-even-empty sentinel: an explicit empty selection
         # serializes as a bare src=.

@@ -343,16 +343,16 @@ window.initPlanPage = () => {
       // No checked refs = no src param: absent and empty both measure
       // nothing under issue #225's default.
       if (refs.length) refs.forEach((ref) => next.append("src", ref));
-      // The exclusive-container radio rides the same Apply (issue
-      // #212): a container ref claims, the empty "No exclusive
-      // container" value clears. Absent radios (no containers, or
-      // every one claimed) leave the param untouched — the server
-      // stays authoritative over stale claims anyway.
-      const homeRadio = select.querySelector('input[name="home"]:checked');
-      if (homeRadio) {
-        if (homeRadio.value) next.set("home", homeRadio.value);
-        else next.delete("home");
-      }
+      // The per-kind home radios ride the same Apply (issues #212/#244):
+      // each facility kind's group (home-<kind>) claims one container
+      // (the radio's container ref) or none (the empty clearer). The
+      // params rebuild from the groups present — a kind with no pinned
+      // facility renders no group, so its stale claim drops — and the
+      // server stays authoritative over whatever lands.
+      next.delete("home");
+      [...select.querySelectorAll(".home-radio")]
+        .filter((radio) => radio.checked && radio.value)
+        .forEach((radio) => next.append("home", `${radio.name.slice(5)}:${radio.value}`));
       const query = next.toString();
       const base = window.location.pathname;
       swapMain(base + (query ? "?" + query : ""), true, true);

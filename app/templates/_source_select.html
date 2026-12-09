@@ -17,13 +17,16 @@
 
    Issue #212 rides here: containers owned by another live plan
    (container_claims: item id → plan name) render greyed out and
-   unselectable but stay displayed. The EXCLUSIVE selection is a radio
-   per unclaimed container (one home per plan — the owner's
-   2026-12-07 direction) plus a "No exclusive container" row to clear
-   it; both are Apply-deferred with the checkboxes, one Apply commits
-   the whole selection. The purple informational badge beside the
-   dropdown is the status read and the quick release — it never names
-   the container, so its size holds however many are in play. #}
+   unselectable but stay displayed. The EXCLUSIVE selection (issue
+   #244's per-facility shape) is one radio group per facility kind the
+   session pins (`home_kinds`) — each unclaimed container row carries
+   a compact kind-tagged radio per group, so two containers can home
+   the two facilities; the "No exclusive home" row holds each group's
+   clearer. All of it is Apply-deferred with the checkboxes, one Apply
+   commits the whole selection. The purple informational badges beside
+   the dropdown are the status read and the quick per-kind release —
+   they never name the container, so their size holds however many are
+   in play. #}
 <div class="ms-row">
 <div class="ms-select" id="material-source-select">
   <button type="button" class="chip-button drop-chip">Material sources: {% if material_sources %}{{ material_sources | length }} selected{% else %}none selected{% endif %} ▾</button>
@@ -32,21 +35,50 @@
       <input type="checkbox" id="src-none-box"{% if not material_sources %} checked{% endif %}>
       Measure nothing <span class="muted">(default — the full requirement reads as the gap until sources are selected)</span>
     </label>
-    <label class="ms-option ms-home-none">
-      <input type="radio" name="home" value=""{% if not owned_container %} checked{% endif %}>
-      <span class="muted">No exclusive container</span>
-    </label>
+    {% if home_kinds %}
+    <div class="ms-option ms-home-none">
+      <span class="muted">No exclusive home</span>
+      <span class="home-radios">
+        {% for hk in home_kinds %}
+        <label class="home-pick" title="Clear the {{ hk.label }} staging home — the container returns to the shared pool for future plans.">
+          <input type="radio" name="home-{{ hk.key }}" value="" class="home-radio"{% if not owned_containers.get(hk.key) %} checked{% endif %}>
+          <span>{{ hk.label }}</span>
+        </label>
+        {% endfor %}
+      </span>
+    </div>
+    {% endif %}
     {% for group in source_groups %}
     <div class="ms-group">{{ group.label }}</div>
     {% for view in group.views %}
     {% set claim = view.item_id and container_claims.get(view.item_id) %}
-    <label class="ms-option{{ ' claimed' if claim }}{{ ' ms-nested' if view.nested }}">
-      <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}{{ ' disabled' if claim }}>
-      {{ view.label }}{% if claim %} <span class="muted">— owned by {{ claim }}</span>{% endif %}
-      {% if view.kind == 'container' and not claim %}
-      <input type="radio" name="home" value="{{ view.ref }}" class="home-radio"{% if view.item_id == owned_container %} checked{% endif %} title="Exclusive — this plan's staging home; claimed containers grey out for other plans until this one completes or is abandoned.">
+    {% if view.kind == 'container' %}
+    {# The container row carries the per-kind home picks beside its
+       checkbox — outside the checkbox's label, since each pick brings
+       its own kind tag. A claimed container (the grey-out rule) keeps
+       its row whole: no picks, never selectable per kind. #}
+    <div class="ms-option{{ ' claimed' if claim }}{{ ' ms-nested' if view.nested }}">
+      <label class="ms-option-main">
+        <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}{{ ' disabled' if claim }}>
+        {{ view.label }}{% if claim %} <span class="muted">— owned by {{ claim }}</span>{% endif %}
+      </label>
+      {% if not claim and home_kinds %}
+      <span class="home-radios">
+        {% for hk in home_kinds %}
+        <label class="home-pick" title="Exclusive {{ hk.label }} home — stages at {{ hk.structure }}; claimed containers grey out for other plans until this one completes or is abandoned.">
+          <input type="radio" name="home-{{ hk.key }}" value="{{ view.ref }}" class="home-radio"{% if view.item_id == owned_containers.get(hk.key) %} checked{% endif %}>
+          <span>{{ hk.label }}</span>
+        </label>
+        {% endfor %}
+      </span>
       {% endif %}
+    </div>
+    {% else %}
+    <label class="ms-option{{ ' ms-nested' if view.nested }}">
+      <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}>
+      {{ view.label }}
     </label>
+    {% endif %}
     {% endfor %}
     {% endfor %}
     <div class="ms-actions">
@@ -54,7 +86,7 @@
     </div>
   </div>
 </div>
-{% if home_chip %}
-<a class="badge home" data-keep-scroll href="{{ home_chip.href }}" title="Exclusive — this plan claims a container as its staging home. Click to release: the container returns to the shared pool for future plans.">Exclusive</a>
-{% endif %}
+{% for chip in home_chips %}
+<a class="badge home" data-keep-scroll href="{{ chip.href }}" title="Exclusive — this plan claims a container as this facility kind's staging home. Click to release: the container returns to the shared pool for future plans.">{{ chip.label }}</a>
+{% endfor %}
 </div>

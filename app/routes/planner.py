@@ -109,10 +109,13 @@ from ..planner import (
     phase_state,
 )
 from ..plans import (
+    HOME_KIND_LABELS,
+    HOME_KINDS,
     RAW_ACQUIRE,
     REASON_TEXT,
     container_claims,
     contract_backfill,
+    home_params,
     lp_acquisition,
     lp_gate_text,
     lp_offer_types,
@@ -125,7 +128,6 @@ from ..plans import (
     raw_label,
     state_pairs,
     state_qs,
-    unique_home_id,
 )
 from ..scheduler import schedule_chain
 from ..templates import templates
@@ -353,24 +355,52 @@ def _apply_container_claims(
             view["selected"] = False
 
 
-def _home_chip_view(request: Request, owned_containers: dict[str, int]) -> dict | None:
-    """The Exclusive status chip beside the Material sources box (issue
-    #212): rendered only while this session carries a claim, tinted,
-    clicking it releases (the href drops the `home` params over the
-    current query). Selection lives INSIDE the panel — a radio per
-    unclaimed container plus a "No exclusive container" row — so any
-    number of containers disambiguates and the chip's size never
-    depends on the container's name."""
-    if not owned_containers:
-        return None
-    pairs = [
-        (key, value)
-        for key, value in request.query_params.multi_items()
-        if key != "home"
-    ]
-    return {
-        "href": request.url.path + (("?" + urlencode(pairs)) if pairs else ""),
-    }
+def _home_kind_views(chosen: dict[str, object | None]) -> list[dict]:
+    """The selector's per-kind home radio groups (issue #244): one per
+    facility kind the session pins — a kind with no pinned facility
+    stages nothing, so it offers no home. The label is the compact kind
+    tag; the pinned structure rides the radio's tooltip."""
+    views = []
+    for kind in HOME_KINDS:
+        row = chosen.get(kind)
+        if row is None:
+            continue
+        views.append(
+            {
+                "key": kind,
+                "label": HOME_KIND_LABELS[kind],
+                "structure": row.structure_name,
+            }
+        )
+    return views
+
+
+def _home_chip_views(request: Request, owned_containers: dict[str, int]) -> list[dict]:
+    """The Exclusive status chips beside the Material sources box
+    (issues #212/#244): one per claimed facility kind, tinted, clicking
+    it releases that kind alone (the href rewrites the `home` params
+    from the remaining claims — a plan-wide legacy claim releasing one
+    kind narrows to the other kinds' refs). The chips never name the
+    container, so their size holds however many are in play."""
+    chips = []
+    for kind in owned_containers:
+        remaining = {
+            other: item_id
+            for other, item_id in owned_containers.items()
+            if other != kind
+        }
+        pairs = [
+            (key, value)
+            for key, value in request.query_params.multi_items()
+            if key != "home"
+        ] + home_params(remaining)
+        chips.append(
+            {
+                "label": f"Exclusive {HOME_KIND_LABELS[kind]}",
+                "href": request.url.path + (("?" + urlencode(pairs)) if pairs else ""),
+            }
+        )
+    return chips
 
 
 def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
@@ -797,7 +827,7 @@ async def planner_page(
     )
     labeled_sources = await _labeled_sources(db, plan)
     _apply_container_claims(labeled_sources, claims, set(owned_containers.values()))
-    home_chip = _home_chip_view(request, owned_containers)
+    home_chips = _home_chip_views(request, owned_containers)
     # The Tier-1 peek: per missing blueprint, the synced contract
     # market's exact-contents matches (an unscanned market renders the
     # plain dead-end text instead). lp_types carries the synced offer
@@ -838,11 +868,12 @@ async def planner_page(
             "material_sources": material_sources,
             "source_groups": _source_groups(labeled_sources),
             "container_claims": claims,
-            # The selector's radio checked-state reads the single
-            # plan-wide home (the legacy shape); a per-facility split
-            # claim shows no radio until the per-kind selector lands.
-            "owned_container": unique_home_id(owned_containers),
-            "home_chip": home_chip,
+            # The selector's per-kind state (issue #244): the
+            # radio groups render one per pinned facility kind, each
+            # reading its own claim's checked state.
+            "home_kinds": _home_kind_views(chosen),
+            "owned_containers": owned_containers,
+            "home_chips": home_chips,
             "me_override": me,
             "te_override": te,
             "plan": plan,
@@ -1397,7 +1428,7 @@ async def planner_plan_page(
         ]
     labeled_sources = await _labeled_sources(db, plan)
     _apply_container_claims(labeled_sources, claims, set(owned_containers.values()))
-    home_chip = _home_chip_view(request, owned_containers)
+    home_chips = _home_chip_views(request, owned_containers)
     raw_groups = _raw_groups(plan.chain, plan.t1_input_types)
     covered_count = sum(
         1 for _label, rows in raw_groups for row in rows if row["meter"] == "full"
@@ -1539,11 +1570,12 @@ async def planner_plan_page(
             ],
             "source_groups": _source_groups(labeled_sources),
             "container_claims": claims,
-            # The selector's radio checked-state reads the single
-            # plan-wide home (the legacy shape); a per-facility split
-            # claim shows no radio until the per-kind selector lands.
-            "owned_container": unique_home_id(owned_containers),
-            "home_chip": home_chip,
+            # The selector's per-kind state (issue #244): the
+            # radio groups render one per pinned facility kind, each
+            # reading its own claim's checked state.
+            "home_kinds": _home_kind_views(chosen),
+            "owned_containers": owned_containers,
+            "home_chips": home_chips,
             "stock_lines": _stock_lines(plan, labeled_sources),
             "me_override": me,
             "te_override": te,

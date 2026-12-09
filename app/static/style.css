@@ -1749,12 +1749,35 @@ a.badge.home,
   background: color-mix(in srgb, var(--purple) 10%, transparent);
 }
 
-/* The exclusive-container radio (issue #212) sits at the row's right
-   end — the checkbox and the label stay the row's primary read; the
-   radio is the one-per-plan pick. */
-.home-radio {
+/* The per-kind home picks (issues #212/#244) sit at the container
+   row's right end — the checkbox and the label stay the row's primary
+   read, and each pinned facility kind's radio is its own
+   one-per-plan group. The picks carry their own kind-tag labels, so
+   they live outside the row's checkbox label. */
+.home-radios {
   margin-left: auto;
+  display: flex;
+  gap: 0.55rem;
   flex: none;
+}
+
+.home-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  cursor: pointer;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+/* The container row's checkbox half: grows to fill the row the home
+   picks sit at the end of. */
+.ms-option-main {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex: 1 1 auto;
+  cursor: pointer;
 }
 
 .ms-option.claimed:hover {
