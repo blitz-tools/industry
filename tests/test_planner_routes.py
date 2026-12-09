@@ -515,6 +515,67 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
 
 
 @respx.mock
+async def test_selector_nests_containers_under_their_own_division(
+    client, chain_db  # noqa: F811
+):
+    """The selector's container nesting (the owner's slice-2 review
+    find): a container renders directly beneath the division row its
+    OWN flag names — the kind-ordered sort put every container after
+    every division, so a Div 1 container indented right under the last
+    division row (Div 7) and misread as its child, while the Raw
+    materials screen showed the true division."""
+    # Three containers across three hangars: Div 1, Div 3, Div 7.
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            *(
+                Asset(
+                    owner_type=OWNER_CORPORATION,
+                    owner_id=98000001,
+                    item_id=9200 + division,
+                    type_id=24,
+                    quantity=1,
+                    location_id=8000,
+                    location_flag=f"CorpSAG{division}",
+                    location_type="item",
+                    parent_location_id=8000,
+                    is_blueprint_copy=False,
+                    is_singleton=True,
+                )
+                for division in (1, 3, 7)
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert planner.status_code == 200
+    # The checkboxes' rendered order (the home radios repeat the
+    # container values, so the class anchors the match), from the
+    # office row: each division row immediately followed by its own
+    # container. (The fixture's second structure group — a personal
+    # hangar at #5678 — sorts before this one by label.)
+    order = re.findall(r'class="src-option" value="([^"]+)"', planner.text)
+    start = order.index("office:8000")
+    expected = [
+        "office:8000",
+        "division:8000:1",
+        "container:9201",  # CorpSAG1
+        "division:8000:2",
+        "division:8000:3",
+        "container:9203",  # CorpSAG3
+        "division:8000:4",
+        "division:8000:5",
+        "division:8000:6",
+        "division:8000:7",
+        "container:9207",  # CorpSAG7 — the previously-misplaced case
+    ]
+    assert order[start : start + len(expected)] == expected
+
+
+@respx.mock
 async def test_exclusive_radio_and_chip_surfaces(client, chain_db):  # noqa: F811
     """Issues #212/#244: the exclusive-container selection — one radio
     group per pinned facility kind, a kind-tagged radio per unclaimed
