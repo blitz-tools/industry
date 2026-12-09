@@ -309,12 +309,34 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
 
 _SELECTOR_KIND_ORDER = {"office": 0, "division": 1, "container": 2, "hangar": 3}
 
+# The row buckets within one structure group (the nesting fix, issue
+# #248): the office row first, then each division row IMMEDIATELY
+# followed by its own containers (bucket = the division number, 1–7),
+# the division-less containers after the divisions block, and the
+# personal hangars last. Kind order alone put every container after
+# every division — a Div 3 container indented right under the last
+# division row, misreading as its child.
+_SELECTOR_OFFICE_BUCKET = 0
+_SELECTOR_UNSCOPED_BUCKET = 90  # containers no CorpSAG flag names
+_SELECTOR_HANGAR_BUCKET = 100
+
+
+def _selector_bucket(view: dict) -> int:
+    """The row's nesting bucket: the division a container sits in, so
+    it sorts directly beneath its own division row."""
+    if view["kind"] == "office":
+        return _SELECTOR_OFFICE_BUCKET
+    if view["kind"] == "hangar":
+        return _SELECTOR_HANGAR_BUCKET
+    return view["division"] or _SELECTOR_UNSCOPED_BUCKET
+
 
 def _source_groups(labeled: list[dict]) -> list[dict]:
     """The Material sources selector's groups (issue #225's shape): one
-    per structure — the office row, its hangar divisions, the
-    containers nested under their hangar, and the personal hangars at
-    that structure."""
+    per structure — the office row, each hangar division with its
+    containers nested directly beneath it (issue #248's fix: the
+    container's own flag names the division it sits in, never the last
+    division row), and the personal hangars at that structure."""
     by_location: dict[int | None, list[dict]] = {}
     labels: dict[int | None, str] = {}
     for view in labeled:
@@ -325,8 +347,8 @@ def _source_groups(labeled: list[dict]) -> list[dict]:
         views = sorted(
             by_location[location],
             key=lambda view: (
+                _selector_bucket(view),
                 _SELECTOR_KIND_ORDER.get(view["kind"], 4),
-                view["division"] or 0,
                 view["label"],
             ),
         )
