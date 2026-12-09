@@ -21,6 +21,7 @@ owns plan semantics, not chain math:
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
 from types import UnionType
@@ -211,41 +212,92 @@ def parse_material_sources(params) -> list[str] | None:
     return [value for value in params.getlist("src") if value.strip()]
 
 
-def parse_owned_container(params) -> int | None:
-    """`home` semantics (issue #212): the corp container this plan
-    claims as its exclusive staging home, as a `container:<item id>`
-    ref. Absent or malformed = no claim (the optional, off-by-default
-    rule; the server never trusts link construction). The item id is
-    the identity — the container's name is display-only."""
-    raw = (params.get("home", "") or "").strip()
-    prefix, _, digits = raw.partition(":")
-    if prefix == "container" and digits.isdigit():
-        return int(digits)
-    return None
+# The staging-home claim kinds (issue #244): the facility kinds whose
+# pins stage materials. Copying/invention ride manufacturing's home
+# until the dedicated invention pin (issue #236) lands with its own key.
+HOME_KINDS = ("manufacturing", "reactions")
+
+
+def parse_owned_containers(params) -> dict[str, int]:
+    """`home` semantics (issues #212/#244): the corp containers this
+    plan claims as its exclusive staging homes, one per facility kind,
+    as repeatable `home=<kind>:container:<item id>` refs. The legacy
+    `home=container:<item id>` form (a Re-run replaying a pre-#244
+    source_query) claims every kind — inert where the plan pins no
+    facility for the kind, since nothing reads a home for an unpinned
+    facility. Absent or malformed entries drop silently (the optional,
+    off-by-default rule; the server never trusts link construction).
+    The item id is the identity — the container's name is
+    display-only."""
+    homes: dict[str, int] = {}
+    for raw in params.getlist("home"):
+        parts = [part.strip() for part in (raw or "").split(":")]
+        if len(parts) == 2 and parts[0] == "container" and parts[1].isdigit():
+            for kind in HOME_KINDS:
+                homes[kind] = int(parts[1])
+        elif (
+            len(parts) == 3
+            and parts[0] in HOME_KINDS
+            and parts[1] == "container"
+            and parts[2].isdigit()
+        ):
+            homes[parts[0]] = int(parts[2])
+    return homes
+
+
+def plan_homes(plan: BuildPlan) -> dict[str, int]:
+    """The plan's claimed staging homes by facility kind (issue #244):
+    {activity key → container item id} over the claim kinds — the
+    render-time read of the snapshot blob. Unknown keys (a kind a
+    future pin adds) are dropped, never rendered."""
+    if plan.owned_containers_json is None:
+        return {}
+    homes = json.loads(plan.owned_containers_json)
+    return {kind: homes[kind] for kind in HOME_KINDS if kind in homes}
+
+
+def unique_home_id(homes: Mapping[str, int]) -> int | None:
+    """The single plan-wide home id: the claims' unique container when
+    every kind agrees (the legacy #212 shape — the pre-#244 surfaces
+    that read one home), None when the kinds claim different
+    containers or nothing. The per-facility surfaces resolve their own
+    kind."""
+    ids = set(homes.values())
+    return ids.pop() if len(ids) == 1 else None
+
+
+def plan_home_id(plan: BuildPlan) -> int | None:
+    """`unique_home_id` over the plan's snapshot claims."""
+    return unique_home_id(plan_homes(plan))
 
 
 async def container_claims(
     db: AsyncSession, *, exclude_plan_id: int | None = None
 ) -> dict[int, str]:
     """The live container claims: {container item id → plan name} over
-    every draft/active plan that owns a container. A claim holds while
-    its plan is draft or active and releases on complete/abandoned, so
-    the container returns to the shared pool. `exclude_plan_id` keeps
-    a plan's own claim visible to itself (the Re-run fork re-plans
-    with its claim intact; the fork's save auto-abandons the origin,
-    releasing it)."""
+    every draft/active plan that owns containers — the per-facility
+    maps' values flattened (a container homing two kinds of one plan
+    claims once; exclusivity is cross-plan). A claim holds while its
+    plan is draft or active and releases on complete/abandoned, so the
+    container returns to the shared pool. `exclude_plan_id` keeps a
+    plan's own claims visible to itself (the Re-run fork re-plans with
+    its claims intact; the fork's save auto-abandons the origin,
+    releasing them)."""
     query = (
-        select(BuildPlan.id, BuildPlan.owned_container_item_id, BuildPlan.name)
+        select(BuildPlan.id, BuildPlan.owned_containers_json, BuildPlan.name)
         .where(
             BuildPlan.status.in_(["draft", "active"]),
-            BuildPlan.owned_container_item_id.is_not(None),
+            BuildPlan.owned_containers_json.is_not(None),
         )
         .order_by(BuildPlan.id)
     )
     if exclude_plan_id is not None:
         query = query.where(BuildPlan.id != exclude_plan_id)
-    rows = (await db.execute(query)).all()
-    return {row[1]: row[2] for row in rows}
+    claims: dict[int, str] = {}
+    for _plan_id, blob, name in (await db.execute(query)).all():
+        for item_id in json.loads(blob).values():
+            claims[item_id] = name
+    return claims
 
 
 async def container_label(db: AsyncSession, item_id: int) -> str:
@@ -345,7 +397,7 @@ def state_pairs(
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
-    owned_container: int | None = None,
+    owned_containers: dict[str, int] | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -361,8 +413,10 @@ def state_pairs(
     state (the mode only when efficiency; one deal param per per-node
     character exclusion — absence means the full pool), the wave
     scheduler's login window (only when it differs from the 6h default),
-    and the owned-container claim (issue #212 — a container:<item id>
-    ref, absent = no claim)."""
+    and the staging-home claims (issues #212/#244 — one `home` ref per
+    facility kind, `<kind>:container:<item id>`; the plan-wide claim
+    every kind agrees on serializes as the legacy single
+    `container:<item id>` ref, absent = no claim)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -370,8 +424,19 @@ def state_pairs(
         params.append(("qty", str(qty)))
     if owned:
         params.append(("owned", "1"))
-    if owned_container is not None:
-        params.append(("home", f"container:{owned_container}"))
+    if owned_containers:
+        if set(owned_containers) == set(HOME_KINDS) and unique_home_id(
+            owned_containers
+        ) is not None:
+            # The plan-wide claim: every kind agreeing on one container
+            # serializes as the legacy single ref (Re-run URLs stay
+            # stable across the #244 generalization).
+            params.append(("home", f"container:{unique_home_id(owned_containers)}"))
+        else:
+            params.extend(
+                ("home", f"{kind}:container:{item_id}")
+                for kind, item_id in sorted(owned_containers.items())
+            )
     if material_sources is not None:
         # The present-even-empty sentinel: an explicit empty selection
         # serializes as a bare src=.
@@ -428,7 +493,7 @@ def state_qs(
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
-    owned_container: int | None = None,
+    owned_containers: dict[str, int] | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
@@ -449,7 +514,7 @@ def state_qs(
         assignment_mode,
         exclusions,
         window_hours,
-        owned_container,
+        owned_containers,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -522,7 +587,7 @@ async def snapshot_plan(
     assignment_mode: str = "throughput",
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
-    owned_container_item_id: int | None = None,
+    owned_containers: dict[str, int] | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -530,14 +595,15 @@ async def snapshot_plan(
     the acquisition rows from the chain terminators, the copy readout,
     the cycle cuts, the sell-side market's identity (and the buy side's,
     issue #189 — pinned independently when the split was chosen), the
-    invention overlays, and the owned-container claim (issue #212) —
-    and initializes the materialized columns from the
+    invention overlays, and the staging-home claims (issues #212/#244
+    — one container per facility kind) — and initializes the
+    materialized columns from the
     export-time measurement (the same values the planner page
-    showed; the refresh tick owns them from here on). The claim is
-    guarded at pin time: it must name a container the resolved chain
-    actually lists, and one no other live plan owns (a hand-crafted
-    URL claiming a taken container degrades to no claim — never a
-    double-claim, never a 500). The tuned
+    showed; the refresh tick owns them from here on). The claims are
+    guarded at pin time, per entry: each must name a container the
+    resolved chain actually lists, and one no other live plan owns (a
+    hand-crafted URL claiming a taken container degrades that entry
+    alone — never a double-claim, never a 500). The tuned
     assignment suggestion rides along: the mode and the per-node
     splits (the calculated page's chips) snapshot into
     build_plan_assignments. `from_plan_id` is the one auto-abandon
@@ -547,21 +613,23 @@ async def snapshot_plan(
     target = chain.target_node
     assert target.calc is not None  # chain_plan enriches every buildable
 
-    # The claim guard: the container must be one this chain lists (the
-    # always-list rule means an empty home container is there), and one
-    # no other live plan owns — the fork's origin keeps its own claim
-    # (from_plan auto-abandons on this save, releasing it then).
-    if owned_container_item_id is not None:
+    # The claim guard, per entry: each container must be one this chain
+    # lists (the always-list rule means an empty home container is
+    # there), and one no other live plan owns — the fork's origin keeps
+    # its own claims (from_plan auto-abandons on this save, releasing
+    # them then).
+    if owned_containers:
         listed = {
             source.container_item_id
             for source in resolved.source_stock
             if source.kind == "container"
         }
         claims = await container_claims(db, exclude_plan_id=from_plan_id)
-        if owned_container_item_id not in listed or (
-            owned_container_item_id in claims
-        ):
-            owned_container_item_id = None
+        owned_containers = {
+            kind: item_id
+            for kind, item_id in owned_containers.items()
+            if item_id in listed and item_id not in claims
+        }
 
     main = (
         await db.execute(select(Character).where(Character.is_main))
@@ -606,7 +674,9 @@ async def snapshot_plan(
         ),
         assignment_mode=assignment_mode,
         window_hours=window_hours,
-        owned_container_item_id=owned_container_item_id,
+        owned_containers_json=(
+            json.dumps(owned_containers) if owned_containers else None
+        ),
     )
     db.add(plan)
     await db.flush()  # plan.id for the node rows and the fork pointer

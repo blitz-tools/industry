@@ -1040,7 +1040,12 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
-    assert plan.owned_container_item_id == 9200
+    # The legacy single-ref claim snapshots as the plan-wide map
+    # (issue #244): the id under every claim kind.
+    assert json.loads(plan.owned_containers_json) == {
+        "manufacturing": 9200,
+        "reactions": 9200,
+    }
     assert "home=container%3A9200" in plan.source_query  # Re-run carries it
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
@@ -1084,7 +1089,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     second_plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == second_id))
     ).scalar_one()
-    assert second_plan.owned_container_item_id is None
+    assert second_plan.owned_containers_json is None
 
     # An unknown container ref degrades the same way.
     third = await client.post(
@@ -1097,7 +1102,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     third_plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == third_id))
     ).scalar_one()
-    assert third_plan.owned_container_item_id is None
+    assert third_plan.owned_containers_json is None
 
     # The owning plan's Re-run keeps its own claim selectable and the
     # chip selected (the fork's origin is excluded from the claims).
@@ -1136,6 +1141,125 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     renamed = await client.get(f"/plans/{plan_id}")
     assert renamed.status_code == 200
     assert "Home: __renamed home" in renamed.text
+
+
+@respx.mock
+async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
+    """Issue #244 slice 1: the staging-home claims generalize per
+    facility kind — repeatable `home=<kind>:container:<item id>` refs
+    snapshot as the per-facility map, serialize back as per-kind params
+    (only the plan-wide claim every kind agrees on stays the legacy
+    single ref), grey out each claimed container for other plans, and
+    degrade per entry (a taken or unknown container drops alone, the
+    rest hold). The pre-per-facility surfaces read the single
+    plan-wide home only — a split claim shows no Home badge."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    # Three corp containers in the office hangar (the always-list rule
+    # lists them empty), two named.
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            *(
+                Asset(
+                    owner_type=OWNER_CORPORATION,
+                    owner_id=98000001,
+                    item_id=item_id,
+                    type_id=24,
+                    quantity=1,
+                    location_id=8000,
+                    location_flag="CorpSAG1",
+                    location_type="item",
+                    parent_location_id=8000,
+                    is_blueprint_copy=False,
+                    is_singleton=True,
+                )
+                for item_id in (9200, 9201, 9202)
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__mfg home",
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9201,
+                name="__rxn home",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # Export with a split claim: one container per facility kind. The
+    # repeatable `home` fields go as explicit urlencoded content —
+    # this httpx builds a sync stream for list-of-tuples `data` on an
+    # async client.
+    response = await client.post(
+        "/plans",
+        content=(
+            "target=644&qty=10"
+            "&home=manufacturing%3Acontainer%3A9200"
+            "&home=reactions%3Acontainer%3A9201"
+            "&name=Typhoon split"
+        ),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
+    ).scalar_one()
+    assert json.loads(plan.owned_containers_json) == {
+        "manufacturing": 9200,
+        "reactions": 9201,
+    }
+    # The split claim serializes as per-kind params (Re-run replays it).
+    assert "home=manufacturing%3Acontainer%3A9200" in plan.source_query
+    assert "home=reactions%3Acontainer%3A9201" in plan.source_query
+    assert "home=container%3A" not in plan.source_query
+    # The pre-per-facility surfaces read the plan-wide home only: a
+    # split claim carries none, so no Home badge and no staging note.
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert "Home:" not in detail.text
+    assert "Stage the purchase in" not in detail.text
+
+    # Both containers grey out for the next plan, annotated with the
+    # owning plan's name; the third stays selectable.
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert planner.status_code == 200
+    assert "owned by Typhoon split" in planner.text
+    assert 'value="container:9200" disabled' in planner.text
+    assert 'value="container:9201" disabled' in planner.text
+    assert 'value="container:9202" disabled' not in planner.text
+
+    # Per-entry degradation: a claim mixing one taken container with
+    # one free container keeps only the free entry — never a
+    # double-claim, never a dropped plan.
+    second = await client.post(
+        "/plans",
+        content=(
+            "target=644&qty=10"
+            "&home=manufacturing%3Acontainer%3A9200"
+            "&home=reactions%3Acontainer%3A9202"
+        ),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+    assert second.status_code == 303
+    second_id = int(second.headers["location"].rsplit("/", 1)[1])
+    second_plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == second_id))
+    ).scalar_one()
+    assert json.loads(second_plan.owned_containers_json) == {"reactions": 9202}
+    # The surviving entry alone serializes.
+    assert "home=reactions%3Acontainer%3A9202" in second_plan.source_query
+    assert "home=manufacturing%3Acontainer%3A9200" not in second_plan.source_query
 
 
 # --- Plan refresh (the soak workflow's one click) --------------------------------------

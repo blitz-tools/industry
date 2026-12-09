@@ -119,12 +119,13 @@ from ..plans import (
     market_panel_view,
     parse_assignment_state,
     parse_material_sources,
-    parse_owned_container,
+    parse_owned_containers,
     parse_window_hours,
     planner_state,
     raw_label,
     state_pairs,
     state_qs,
+    unique_home_id,
 )
 from ..scheduler import schedule_chain
 from ..templates import templates
@@ -335,32 +336,32 @@ def _source_groups(labeled: list[dict]) -> list[dict]:
 
 
 def _apply_container_claims(
-    labeled: list[dict], claims: dict[int, str], owned_container: int | None
+    labeled: list[dict], claims: dict[int, str], owned_ids: set[int]
 ) -> None:
     """The grey-out rule (issue #212): a container owned by another live
     plan renders unselected and unselectable in the Material sources
     list — in the DEFAULT mode too, where the server-side measurement
     already excludes it (the selector and the meters must agree). The
-    session's own claim (the `home` param) keeps its container
+    session's own claims (the `home` params) keep their containers
     selected; the template adds the disabled state and the owning
     plan's name from the claims map."""
     for view in labeled:
         if view["kind"] != "container":
             continue
         item_id = view["item_id"]
-        if item_id in claims and item_id != owned_container:
+        if item_id in claims and item_id not in owned_ids:
             view["selected"] = False
 
 
-def _home_chip_view(request: Request, owned_container: int | None) -> dict | None:
+def _home_chip_view(request: Request, owned_containers: dict[str, int]) -> dict | None:
     """The Exclusive status chip beside the Material sources box (issue
     #212): rendered only while this session carries a claim, tinted,
-    clicking it releases (the href drops the `home` param over the
+    clicking it releases (the href drops the `home` params over the
     current query). Selection lives INSIDE the panel — a radio per
     unclaimed container plus a "No exclusive container" row — so any
     number of containers disambiguates and the chip's size never
     depends on the container's name."""
-    if owned_container is None:
+    if not owned_containers:
         return None
     pairs = [
         (key, value)
@@ -740,15 +741,19 @@ async def planner_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
-    # The container claim (issue #212): optional, off by default. A
-    # `home` ref naming a container another live plan owns is stale or
-    # hand-built — it reads as no claim here and the export guard
-    # drops it; the fork's origin keeps its own claim selectable.
+    # The staging-home claims (issues #212/#244): optional, off by
+    # default. A `home` ref naming a container another live plan owns
+    # is stale or hand-built — that entry reads as dropped here and
+    # the export guard drops it again; the fork's origin keeps its own
+    # claims selectable.
     from_plan_id = int(from_plan) if from_plan.strip().isdigit() else None
     claims = await container_claims(db, exclude_plan_id=from_plan_id)
-    owned_container = parse_owned_container(request.query_params)
-    if owned_container in claims:
-        owned_container = None
+    owned_containers = parse_owned_containers(request.query_params)
+    owned_containers = {
+        kind: item_id
+        for kind, item_id in owned_containers.items()
+        if item_id not in claims
+    }
     market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
@@ -788,11 +793,11 @@ async def planner_page(
         market=market_chosen,
         market_default=market_default,
         buy_market=buy_market_chosen,
-        owned_container=owned_container,
+        owned_containers=owned_containers,
     )
     labeled_sources = await _labeled_sources(db, plan)
-    _apply_container_claims(labeled_sources, claims, owned_container)
-    home_chip = _home_chip_view(request, owned_container)
+    _apply_container_claims(labeled_sources, claims, set(owned_containers.values()))
+    home_chip = _home_chip_view(request, owned_containers)
     # The Tier-1 peek: per missing blueprint, the synced contract
     # market's exact-contents matches (an unscanned market renders the
     # plain dead-end text instead). lp_types carries the synced offer
@@ -833,7 +838,10 @@ async def planner_page(
             "material_sources": material_sources,
             "source_groups": _source_groups(labeled_sources),
             "container_claims": claims,
-            "owned_container": owned_container,
+            # The selector's radio checked-state reads the single
+            # plan-wide home (the legacy shape); a per-facility split
+            # claim shows no radio until the per-kind selector lands.
+            "owned_container": unique_home_id(owned_containers),
             "home_chip": home_chip,
             "me_override": me,
             "te_override": te,
@@ -1201,13 +1209,17 @@ async def planner_plan_page(
     # Re-run visit keeps its source plan; a fresh visit never carries
     # it and never touches siblings.
     fork_id = int(from_plan) if from_plan.strip().isdigit() else None
-    # The container claim (issue #212): same rules as the entry page —
-    # optional, off by default, a ref owned by another live plan reads
-    # as no claim, and the fork's origin keeps its own claim.
+    # The staging-home claims (issues #212/#244): same rules as the
+    # entry page — optional, off by default, a ref owned by another
+    # live plan reads as a dropped entry, and the fork's origin keeps
+    # its own claims.
     claims = await container_claims(db, exclude_plan_id=fork_id)
-    owned_container = parse_owned_container(request.query_params)
-    if owned_container in claims:
-        owned_container = None
+    owned_containers = parse_owned_containers(request.query_params)
+    owned_containers = {
+        kind: item_id
+        for kind, item_id in owned_containers.items()
+        if item_id not in claims
+    }
     _market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
     )
@@ -1251,7 +1263,7 @@ async def planner_plan_page(
             assignment_mode=assignment_mode,
             exclusions=exclusions,
             window_hours=window_hours,
-            owned_container=owned_container,
+            owned_containers=owned_containers,
         )
 
     def _href_for(mode, node_exclusions) -> str:
@@ -1272,7 +1284,7 @@ async def planner_plan_page(
             assignment_mode=mode,
             exclusions=node_exclusions,
             window_hours=window_hours,
-            owned_container=owned_container,
+            owned_containers=owned_containers,
         )
         # The fork context rides every link (a save from a Re-run visit
         # keeps its source plan) — the assignment chips included.
@@ -1384,8 +1396,8 @@ async def planner_plan_page(
             for level in (0.80, 0.90, 0.95)
         ]
     labeled_sources = await _labeled_sources(db, plan)
-    _apply_container_claims(labeled_sources, claims, owned_container)
-    home_chip = _home_chip_view(request, owned_container)
+    _apply_container_claims(labeled_sources, claims, set(owned_containers.values()))
+    home_chip = _home_chip_view(request, owned_containers)
     raw_groups = _raw_groups(plan.chain, plan.t1_input_types)
     covered_count = sum(
         1 for _label, rows in raw_groups for row in rows if row["meter"] == "full"
@@ -1527,7 +1539,10 @@ async def planner_plan_page(
             ],
             "source_groups": _source_groups(labeled_sources),
             "container_claims": claims,
-            "owned_container": owned_container,
+            # The selector's radio checked-state reads the single
+            # plan-wide home (the legacy shape); a per-facility split
+            # claim shows no radio until the per-kind selector lands.
+            "owned_container": unique_home_id(owned_containers),
             "home_chip": home_chip,
             "stock_lines": _stock_lines(plan, labeled_sources),
             "me_override": me,
@@ -1551,7 +1566,7 @@ async def planner_plan_page(
                 assignment_mode=assignment_mode,
                 exclusions=exclusions,
                 window_hours=window_hours,
-                owned_container=owned_container,
+                owned_containers=owned_containers,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,
