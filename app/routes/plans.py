@@ -64,12 +64,12 @@ from ..plans import (
     material_groups,
     multibuy_body,
     necessary_nodes,
+    node_home_map,
     parse_assignment_state,
     parse_material_sources,
     parse_owned_containers,
     parse_window_hours,
     phase_views,
-    plan_home_id,
     plan_homes,
     plan_job_views,
     plan_market_view,
@@ -322,14 +322,24 @@ async def _plan_detail_response(
     }
     routes = type_facility_routes(nodes)
     groups = material_groups(materials, routes, facility_structures)
+    # The staging homes, per facility kind (issue #244): each claimed
+    # kind's container — the synced name at render, so an in-game
+    # rename only changes the label; the association is the item id.
+    # Every surface resolves its own kind: the delivery alignment
+    # reads the node's home (node_home_map), the setup sheets the
+    # tile's pool's, the detail badges and the tab intro one per kind.
+    homes = plan_homes(plan)
+    home_kind_labels = {
+        kind: await container_label(db, item_id) for kind, item_id in homes.items()
+    }
     home_views = [
         {
             "key": kind,
             "kind_label": HOME_KIND_LABELS[kind],
             "structure": facility_structures[kind],
-            "container": await container_label(db, item_id),
+            "container": home_kind_labels[kind],
         }
-        for kind, item_id in plan_homes(plan).items()
+        for kind in homes
         if facility_structures.get(kind)
     ]
     covered_count = sum(
@@ -389,20 +399,12 @@ async def _plan_detail_response(
         if facility
     )
     # The single plan-wide home (issue #244's slice-1 read): the claims'
-    # unique container when every facility kind agrees — the legacy #212
-    # shape the pre-per-facility surfaces read. The per-facility
-    # surfaces (setup sheets, delivery alignment) resolve their own
-    # kind as they generalize.
-    home_id = plan_home_id(plan)
-    job_views = await plan_job_views(db, plan_id, home_item_id=home_id)
-    # The owned-container claim's label (issue #212): the synced name
-    # at render — the association is the item id, so an in-game rename
-    # only changes this label. Slice 3 (issue #216) reuses it as the
-    # delivery-alignment expectation: the detail badge, the install
-    # cards' "output →" lines, and the multibuy staging note all read
-    # this one lookup.
-    home_container = (
-        await container_label(db, home_id) if home_id is not None else None
+    # The per-node delivery-alignment expectations (issue #216 slice 3
+    # → #244): each node reads its own facility kind's claimed
+    # container, so a job's output judges against the facility it
+    # actually feeds.
+    job_views = await plan_job_views(
+        db, plan_id, home_item_ids=node_home_map(nodes, homes)
     )
     # The counted material sources, labeled with full-depth paths (the
     # where-from surfaces): the wave installs overview and the materials
@@ -587,34 +589,40 @@ async def _plan_detail_response(
         (copy_facility or {}).get("structure_name")
         or (facilities.get("manufacturing") or {}).get("structure_name")
     )
-    home_container_path = None
-    if home_id:
-        walked = (
-            await location_paths(
-                db,
-                [
-                    LocationSpec(
-                        key="home",
-                        location_id=home_id,
-                        location_flag=None,
-                        owner_type="corporation",
-                        owner_id=plan.corporation_id or 0,
-                    )
-                ],
+    # Each claimed kind's home walked to its full path (one resolver
+    # batch): a kind with no claim reads no path, and the association
+    # stays the item id — when an asset row can't walk (moved, or the
+    # sync lags), the synced name still renders rather than a bare
+    # #id. Invention/copying ride manufacturing's home until #236.
+    home_kind_paths: dict[str, str | None] = {}
+    if homes:
+        walked = await location_paths(
+            db,
+            [
+                LocationSpec(
+                    key=kind,
+                    location_id=item_id,
+                    location_flag=None,
+                    owner_type="corporation",
+                    owner_id=plan.corporation_id or 0,
+                )
+                for kind, item_id in homes.items()
+            ],
+        )
+        home_kind_paths = {
+            kind: (
+                home_kind_labels[kind]
+                if walked.get(kind) == f"#{item_id}"
+                else walked.get(kind)
             )
-        ).get("home")
-        # The claim's association is the item id — when the asset row
-        # can't walk (moved, or the sync lags), the synced name still
-        # renders rather than a bare #id.
-        if walked == f"#{home_id}":
-            walked = home_container
-        home_container_path = walked
+            for kind, item_id in homes.items()
+        }
     invention = await invention_loop_view(
         db,
         plan=plan,
         inventions=schedule.inventions,
         structure_name=invention_structure,
-        home_path=home_container_path,
+        home_path=home_kind_paths.get("manufacturing"),
         bp_paths=bp_paths,
     )
     # The installs tab's invention group renders only when something
@@ -685,9 +693,14 @@ async def _plan_detail_response(
         + (("?" + urlencode(pager_params)) if pager_params else ""),
         assignment_mode=mode_label(plan.assignment_mode),
         unassigned=unassigned_nodes,
-        output_home_label=home_container,
         bp_paths=wave_bp_paths,
-        home_path=home_container_path,
+        # The setup sheets read each tile's pool's home (issue #244) —
+        # keyed by slot pool, the reaction pool from the reactions-kind
+        # claim.
+        home_paths={
+            "manufacturing": home_kind_paths.get("manufacturing"),
+            "reaction": home_kind_paths.get("reactions"),
+        },
         source_labels=[source["label"] for source in sources_view],
         sources=[
             {
@@ -748,12 +761,6 @@ async def _plan_detail_response(
             "show_all": show_all,
             "toggle_href": toggle_href,
             "pool_badge": pool_badge(plan),
-            # The owned-container claim's read-only label (issue #212):
-            # the synced name at render — the association is the item
-            # id, so an in-game rename only changes this label.
-            "home_label": (
-                f"Home: {home_container}" if home_container is not None else None
-            ),
             # The multibuy dialog's staging note (issue #244): one
             # entry per facility kind holding a claim — each facility's
             # materials stage and measure in its own container.

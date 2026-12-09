@@ -303,11 +303,10 @@ async def wave_surface_view(
     window_chips: Sequence[Mapping] | None = None,
     assignment_mode: str | None = None,
     unassigned: Sequence[Mapping] | None = None,
-    output_home_label: str | None = None,
     source_labels: Sequence[str] | None = None,
     sources: Sequence[Mapping] | None = None,
     bp_paths: Mapping[int, str] | None = None,
-    home_path: str | None = None,
+    home_paths: Mapping[str, str | None] | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -322,16 +321,16 @@ async def wave_surface_view(
     pinned assignment
     facts the DETAIL's section inherits (the owner's 2026-12-04 review
     call — its Job allocation section dropped; the mode and the
-    unassigned nodes, which never wave, live here). `output_home_label`
-    (issue #216 slice 3) is the plan's claimed container's label — each
-    install card carries it as the "output →" expectation (where every
-    job's output should land); None when the plan holds no claim.
+    unassigned nodes, which never wave, live here). `home_paths`
+    (issue #244) keys each slot pool's claimed container's full path
+    (manufacturing, reaction) — every tile's setup sheet reads its own
+    pool's home for the input/output expectation, the research pool
+    (copying and invention) riding manufacturing's home until the
+    dedicated invention pin (issue #236) lands with its own.
     `source_labels` (the where-from QOL, 2026-12-08) names the counted
     material sources on the section's meta line — where the jobs'
     inputs stage from, beside where the output lands.
-    facts the DETAIL's section inherits (the owner's 2026-12-04 review
-    call — its Job allocation section dropped; the mode and the
-    unassigned nodes, which never wave, live here). None when nothing
+    None when nothing
     waves, nothing is unschedulable, and nothing is unassigned — the
     honest empty state (a pre-9b plan with no assignment rows)."""
 
@@ -425,6 +424,16 @@ async def wave_surface_view(
         wave_jobs: dict[int, list] = {}
         for entry in wave.jobs:
             wave_jobs.setdefault(entry.character_id, []).append(entry)
+
+        def _tile_home(pool: str) -> str | None:
+            """The tile's home path (issue #244): its slot pool's
+            claimed container, with the research pool (copying and
+            invention) riding manufacturing's home until issue #236's
+            dedicated invention pin lands with its own claim key."""
+            if pool in ("manufacturing", "reaction"):
+                return (home_paths or {}).get(pool)
+            return (home_paths or {}).get("manufacturing")
+
         for row in characters:
             cid = row["character_id"]
             install_list = schedule.install_lists.get(cid)
@@ -444,20 +453,23 @@ async def wave_surface_view(
                         "duration": format_duration(int(entry.hours * 3600)),
                         "facility": facility_labels.get(pool),
                         "activity_id": entry.activity_id,
-                        # The setup sheet (the plan-display design session):
-                        # exactly how to configure the install — the
-                        # selected blueprint's live location path, and the
-                        # input/output expectation (the claimed home
-                        # container; copying consumes only the BPO, so its
-                        # input reads —).
+                        # The setup sheet (the plan-display design
+                        # session): exactly how to configure the
+                        # install — the selected blueprint's live
+                        # location path, and the input/output
+                        # expectation (the tile's pool's claimed home
+                        # container, per facility — issue #244; copying
+                        # consumes only the BPO, so its input reads —).
                         "setup": {
                             "bp_path": (
                                 bp_paths.get(entry.type_id) if bp_paths else None
                             ),
                             "in_path": (
-                                None if entry.activity_id == 5 else home_path
+                                None
+                                if entry.activity_id == 5
+                                else _tile_home(pool)
                             ),
-                            "out_path": home_path,
+                            "out_path": _tile_home(pool),
                         },
                         "state_class": state_class,
                         "status": status,
@@ -504,11 +516,6 @@ async def wave_surface_view(
                     "character_id": cid,
                     "name": row["name"],
                     "slots_line": slots_line,
-                    # The delivery-alignment expectation (issue #216
-                    # slice 3): every job's output should land in the
-                    # plan's claimed container — the installer points
-                    # the in-game install's output here.
-                    "output_home": output_home_label,
                     "groups": [
                         {"label": _POOL_LABELS.get(pool, pool), "tiles": tiles}
                         for pool, tiles in sorted(

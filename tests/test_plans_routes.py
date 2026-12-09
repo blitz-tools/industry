@@ -1049,7 +1049,9 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     assert "home=container%3A9200" in plan.source_query  # Re-run carries it
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
-    assert "Home: __typhoon build" in detail.text
+    # The plan-wide claim renders one badge per pinned, claimed kind.
+    assert "Home mfg: __typhoon build" in detail.text
+    assert "Home rxn: __typhoon build" in detail.text
     # The multibuy dialog's staging note names each facility kind's
     # claimed container (issue #244: the plan-wide legacy claim homes
     # both kinds, and both pins render — the fixture's Azbel and
@@ -1154,7 +1156,8 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     await chain_db.commit()
     renamed = await client.get(f"/plans/{plan_id}")
     assert renamed.status_code == 200
-    assert "Home: __renamed home" in renamed.text
+    assert "Home mfg: __renamed home" in renamed.text
+    assert "Home rxn: __renamed home" in renamed.text
 
 
 @respx.mock
@@ -1236,12 +1239,12 @@ async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
     assert "home=manufacturing%3Acontainer%3A9200" in plan.source_query
     assert "home=reactions%3Acontainer%3A9201" in plan.source_query
     assert "home=container%3A" not in plan.source_query
-    # The pre-per-facility surfaces read the plan-wide home only: a
-    # split claim carries none, so no Home badge (the per-kind badges
-    # are slice 4) — but slice 3's surfaces name each facility's home.
+    # Each facility kind carries its own badge (issue #244 slice 4)
+    # and its own tracked-container naming (slice 3).
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
-    assert "Home:" not in detail.text
+    assert "Home mfg: __mfg home" in detail.text
+    assert "Home rxn: __rxn home" in detail.text
     assert (
         "Stage the purchase per facility: <b>__mfg home</b>"
         " (mfg — Amamake - Test Azbel) · <b>__rxn home</b>"
@@ -1389,6 +1392,152 @@ async def test_materials_tab_routes_per_facility(client, chain_db):  # noqa: F81
         " (rxn — Amamake - Test Tatara) — each facility's materials"
         " measure in its claimed container." in detail.text
     )
+
+
+@respx.mock
+async def test_setup_sheets_read_each_pools_home(client, chain_db):  # noqa: F811
+    """Issue #244 slice 4, the setup sheets: each tile's input/output
+    expectation reads ITS slot pool's claimed home — the fuel block's
+    manufacturing tile expects the mfg home's full path, the carbide
+    reaction tile the rxn home's — never one plan-wide container."""
+    from app.esi.assets import OWNER_CORPORATION
+    from app.models import BuildPlanAssignment
+
+    # The where-from QOL test's named-station world, with one
+    # container per hangar division so the walked paths disambiguate.
+    chain_db.add_all(
+        [
+            UniverseLocation(location_id=8000, kind="station", name="Test Station"),
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            *(
+                Asset(
+                    owner_type=OWNER_CORPORATION,
+                    owner_id=98000001,
+                    item_id=item_id,
+                    type_id=24,
+                    quantity=1,
+                    location_id=8000,
+                    location_flag=flag,
+                    location_type="item",
+                    parent_location_id=8000,
+                    is_blueprint_copy=False,
+                    is_singleton=True,
+                )
+                for item_id, flag in ((9200, "CorpSAG1"), (9300, "CorpSAG2"))
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__mfg home",
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9300,
+                name="__rxn home",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # The carbide reaction gates on level 5 (the gate the pool fails
+    # by default) — the main holds it so the reaction node waves.
+    from sqlalchemy import text as sql_text
+
+    await chain_db.execute(
+        sql_text(
+            "UPDATE skills SET trained_skill_level = 5, active_skill_level = 5"
+            " WHERE owner_type = 'character' AND owner_id = 1234"
+            " AND skill_id = 22242"
+        )
+    )
+    await chain_db.commit()
+
+    # Export with a split claim: each facility kind homes its own
+    # container, both counted as sources.
+    response = await client.post(
+        "/plans",
+        content=(
+            "target=644&qty=10"
+            "&src=container%3A9200&src=container%3A9300"
+            "&home=manufacturing%3Acontainer%3A9200"
+            "&home=reactions%3Acontainer%3A9300"
+        ),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+
+    # One assignment per node so both pools' tiles wave.
+    plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
+    ).scalar_one()
+    participant = json.loads(plan.participants_json)[0]["character_id"]
+    for type_id in (FUEL, CARBIDE):
+        node = await _reload_node(chain_db, plan_id, type_id)
+        chain_db.add(
+            BuildPlanAssignment(
+                plan_id=plan_id,
+                node_id=node.id,
+                character_id=participant,
+                jobs=1,
+                runs=node.runs,
+                run_sizes_json=json.dumps([node.runs]),
+            )
+        )
+    await chain_db.commit()
+
+    waves = await client.get(f"/plans/{plan_id}", params={"tab": "waves"})
+    assert waves.status_code == 200
+    text = waves.text
+    assert 'class="slot-setup"' in text
+    # Each pool's tiles read their own home's full path — the right
+    # pairings render, the crossed pairings never. (The reaction tile
+    # carries its home on both ends: reactions consume inputs.)
+    assert (
+        'class="setup-label">output</span>Test Station · Div 1 · __mfg home'
+        in text
+    )
+    # The carbide reaction installs in a later wave than the pager's
+    # current page (wave 1 of 6 holds the fuel block's tiles) — fetch
+    # the next pages for the reaction tile's sheet.
+    later_pages = []
+    for number in (2, 3):
+        later_pages.append(
+            (
+                await client.get(
+                    f"/plans/{plan_id}", params={"tab": "waves", "wave": number}
+                )
+            ).text
+        )
+    later = "".join(later_pages)
+    assert (
+        'class="setup-label">output</span>Test Station · Div 2 · __rxn home'
+        in later
+    )
+    assert (
+        'class="setup-label">input</span>Test Station · Div 2 · __rxn home'
+        in later
+    )
+    assert "output</span>Test Station · Div 2 · __mfg home" not in text
+    assert "output</span>Test Station · Div 1 · __rxn home" not in text
 
 
 # --- Plan refresh (the soak workflow's one click) --------------------------------------

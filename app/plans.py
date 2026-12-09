@@ -21,7 +21,7 @@ owns plan semantics, not chain math:
 import asyncio
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
 from types import UnionType
@@ -292,6 +292,20 @@ def unique_home_id(homes: Mapping[str, int]) -> int | None:
 def plan_home_id(plan: BuildPlan) -> int | None:
     """`unique_home_id` over the plan's snapshot claims."""
     return unique_home_id(plan_homes(plan))
+
+
+def node_home_map(
+    nodes: Sequence[BuildPlanNode], homes: Mapping[str, int]
+) -> dict[int, int | None]:
+    """Per node, its facility kind's claimed container (issue #244):
+    the node's activity → the claim kind → the homes map — the
+    delivery-alignment expectation and the per-node surfaces read
+    their own facility's home. Nodes whose activity holds no claim
+    kind (nothing stages there) map to None."""
+    return {
+        node.id: homes.get(SDE_ACTIVITY_KEYS.get(node.activity_id, ""))
+        for node in nodes
+    }
 
 
 async def container_claims(
@@ -2727,7 +2741,10 @@ async def assets_synced_at(db: AsyncSession) -> datetime | None:
 
 
 async def plan_job_views(
-    db: AsyncSession, plan_id: int, *, home_item_id: int | None = None
+    db: AsyncSession,
+    plan_id: int,
+    *,
+    home_item_ids: Mapping[int, int | None] | None = None,
 ) -> dict[int, dict]:
     """The detail page's per-node matched-jobs summaries — the eyeball
     surface for the correlation heuristic: installer names, run counts,
@@ -2735,12 +2752,14 @@ async def plan_job_views(
     node's in-flight jobs). Claims whose job left the sync window drop
     out (the next tick rewrites them away).
 
-    `home_item_id` (the plan's pinned container claim, issue #216
-    slice 3) adds the delivery-alignment read: every view carries the
-    output expectation (the home's label), and a correlated job whose
-    synced output_location_id is not null and differs flags the node —
-    informational only (a delivery that didn't arrive where expected);
-    null is unknown, never a mismatch, and the meters stay physical."""
+    `home_item_ids` (issue #244's per-facility generalization of the
+    issue #216 alignment read) keys the delivery-alignment expectation
+    per node: node id → its facility kind's claimed container. Every
+    view carries ITS home's label as the output expectation, and a
+    correlated job whose synced output_location_id is not null and
+    differs from ITS NODE'S home flags the node — informational only
+    (a delivery that didn't arrive where expected); null is unknown,
+    never a mismatch, and the meters stay physical."""
     rows = (
         await db.execute(
             select(BuildPlanJob, IndustryJob)
@@ -2764,19 +2783,22 @@ async def plan_job_views(
                 )
             ).scalars()
         }
-    home_label = (
-        await container_label(db, home_item_id) if home_item_id is not None else None
-    )
+    home_item_ids = home_item_ids or {}
+    home_labels = {
+        item_id: await container_label(db, item_id)
+        for item_id in sorted({item for item in home_item_ids.values() if item})
+    }
     views: dict[int, dict] = {}
     now = utc_now()
     for claim, job in rows:
+        node_home = home_item_ids.get(claim.node_id)
         view = views.setdefault(
             claim.node_id,
             {
                 "jobs": [],
                 "installers": [],
                 "deliver_in": None,
-                "output_home": home_label,
+                "output_home": home_labels.get(node_home),
                 "output_mismatch": False,
             },
         )
@@ -2789,9 +2811,9 @@ async def plan_job_views(
             if view["deliver_in"] is None or remaining > view["deliver_in"]:
                 view["deliver_in"] = remaining
         if (
-            home_item_id is not None
+            node_home is not None
             and job.output_location_id is not None
-            and job.output_location_id != home_item_id
+            and job.output_location_id != node_home
         ):
             view["output_mismatch"] = True
     return views
