@@ -1627,6 +1627,35 @@ button.danger:hover {
   white-space: nowrap;
 }
 
+/* The cost-basis dropdown (issue #252's owner call): priced at two
+   stat panels wide — every option, including its "— <description>"
+   clause, reads on one line instead of sitting at the drop panel's
+   18rem floor. Both instances share the data-activity hook (the
+   plan page's and the plan detail's market panel). */
+.facility-drop[data-activity="basis"] .drop-panel {
+  width: 34rem;
+}
+
+/* The counted-sources list (issue #252): one bullet per line — each
+   office, division, container, and personal hangar reads as its own
+   row beside the surface's fact line, never a run-on chip soup. The
+   chips themselves are unchanged; the list wraps them. */
+.source-list {
+  margin: 0 0 0.75rem;
+  font-size: 0.83rem;
+  color: var(--muted);
+  max-width: 48rem;
+}
+
+.source-list-label {
+  display: block;
+  margin-bottom: 0.2rem;
+}
+
+.source-list > .source-row {
+  margin: 0.12rem 0;
+}
+
 .drop-option:hover,
 .ms-option:hover {
   background: var(--hover);
@@ -3685,11 +3714,13 @@ main.is-loading::after {
   min-height: 0;
 }
 
+/* The setup sheet inside a wave row: one field per line (issue #252's
+   owner call — the row flow put blueprint and input on one line with
+   output alone on the next). */
 .slot-rows .slot .slot-setup {
   flex-basis: 100%;
-  flex-direction: row;
-  flex-wrap: wrap;
-  gap: 0.05rem 1rem;
+  flex-direction: column;
+  gap: 0.15rem;
   margin: 0;
   padding-top: 0.3rem;
 }

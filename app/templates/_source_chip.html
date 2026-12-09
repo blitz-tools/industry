@@ -1,13 +1,24 @@
 {# The source chip (the plan-display design session, 2026-12-08): the
-   where-from vocabulary wherever sources list horizontally — the
-   materials intro, the wave installs overview. A tinted kind tag
+   where-from vocabulary wherever sources list — A tinted kind tag
    (office / division / container / hangar) beside the short label;
    the full location path and the ref ride the title. Import with:
 
      {% import "_source_chip.html" as source_chips %}
      {{ source_chips.source_chip(source) }}
 
-   `source` carries kind, label, path (and optionally ref). #}
+   `source` carries kind, label, path (and optionally ref).
+
+   source_list (issue #252's owner call): where a surface names its
+   counted sources, the entries render ONE PER LINE (`.source-list`
+   in style.css) — the horizontal chip soup read as a run-on. #}
 {% macro source_chip(source) -%}
 <span class="source-chip"{% if source.path %} title="{{ source.path }}{% if source.ref %} — {{ source.ref }}{% endif %}"{% endif %}><span class="kind-tag {{ source.kind }}">{{ source.kind }}</span>{{ source.label }}</span>
+{%- endmacro %}
+{% macro source_list(label, sources) -%}
+<div class="source-list">
+  <span class="source-list-label">{{ label }}</span>
+  {%- for source in sources %}
+  <div class="source-row">{{ source_chip(source) }}</div>
+  {%- endfor %}
+</div>
 {%- endmacro %}
