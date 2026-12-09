@@ -125,7 +125,7 @@ context.
   (one exclusive home per facility; the Raw materials tab names where
   each material stages and which container tracks it, per facility —
   filed from the 2026-12-08 review round; design-first; **landed
-  2026-12-08/09 in five slices — PRs #246/#247/#249/#250/#252: the
+  2026-12-08/09 in five slices — PRs #246/#247/#249/#250/#251: the
   claims map + migration, the per-kind selector, the division-nesting
   fix (#248), the Raw materials routing, and the per-facility
   where-from surfaces. Visual/verbosity refinements follow under
