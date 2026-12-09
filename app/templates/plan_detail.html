@@ -262,7 +262,14 @@
 {% endif %}
 
 <section class="plan-tab-panel" id="plan-tab-materials"{% if active_tab != 'materials' %} hidden{% endif %}>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, measured against {% if sources %}{% for source in sources %}{{ source_chips.source_chip(source) }}{% endfor %}{% else %}{{ pool_badge | lower }}{% endif %} — re-measured by the refresh tick as assets sync.{% if home_views %} Materials stage per facility: {% for hv in home_views %}{{ hv.kind_label }} → <b>{{ hv.container }}</b> at {{ hv.structure }}{{ ' · ' if not loop.last }}{% endfor %} — each facility's materials track in its claimed container.{% endif %} Green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases. The measurement reads ESI's synced asset snapshot, which can lag in-game moves (observed past 30 minutes) — a fresh sync that still shows the old stock is ESI catching up, not a measurement error; Refresh re-reads on demand.</p>
+{# Context moved out of the render (issue #252's verbosity call): the
+   meters read MEASURED stock, not stock depleted across phases (an
+   earlier phase's delivery feeds its consumer); ESI's synced asset
+   snapshot can lag in-game moves past 30 minutes — a fresh sync that
+   still shows the old stock is ESI catching up, not a measurement
+   error, and the Refresh action re-reads on demand. #}
+<p class="meta-line" style="margin: 0 0 0.75rem;">Chain terminators summed across all phases, re-measured by the refresh tick as assets sync.{% if home_views %} Materials stage per facility: {% for hv in home_views %}{{ hv.kind_label }} → <b>{{ hv.container }}</b> at {{ hv.structure }}{{ ' · ' if not loop.last }}{% endfor %} — each facility's materials track in its claimed container.{% endif %} Green = covered, yellow = partial, pink = under half. Gaps only by default.</p>
+{% if sources %}{{ source_chips.source_list("Measured against:", sources) }}{% else %}<div class="source-list"><span class="source-list-label">Measured against:</span><div class="source-row">{{ pool_badge | lower }}</div></div>{% endif %}
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (materials | length | string) + ' types' }}</a>
@@ -401,7 +408,21 @@
 
 {% if market_panel %}
 <section class="plan-tab-panel" id="plan-tab-market"{% if active_tab != 'market' %} hidden{% endif %}>
-<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>{% if market_panel.buy_hub_label %}, buying at <b>{{ market_panel.buy_hub_label }}</b>{% endif %}) — prices are live reads, so the numbers re-check with every sync, with buy sides at the cost basis ({{ cost_basis_label }}; a view state, never pinned). The estimated profit counts the TOTAL input bill — every raw material's full requirement plus install, subtracted from the finished product's sell value (not counting materials already held inflated the estimate; the owner's 2026-12-04 correction) — while the REMAINING input cost reads what is still to acquire against materialized stock. What we hold reconciles against the books only as M16's ledger. The verdict table lists OPEN decisions only: a row retires when its jobs install or its purchase arrives, rolling into the settled line below the table instead of disappearing. The sell side re-checks at wave boundaries — when a wave's deliveries land, the reading is recorded and the drift shows against the at-calculation pin. The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. The plan's Purchase ⇄ Build chips are authoritative: the input costs and profit below follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot — never the target.{% endif %}</p>
+{# Context moved out of the render (issue #252's verbosity call):
+   prices are live reads, so the numbers re-check with every sync.
+   The estimated profit counts the TOTAL input bill — every raw
+   material's full requirement plus install, against the sell value
+   (pricing only the still-to-acquire inflated the estimate; the
+   owner's 2026-12-04 correction) — while the remaining input cost
+   reads the still-to-acquire against materialized stock; what we
+   hold reconciles against the books only as M16's ledger. Verdict
+   rows are OPEN decisions only: a row retires when its jobs install
+   or its purchase arrives, rolling into the settled line below the
+   table. The sell side re-checks at wave boundaries — each landed
+   wave's reading is recorded, the drift showing against the
+   at-calculation pin. The target never appears as a verdict row; a
+   cheaper-to-buy target renders as the flag line below the tiles. #}
+<p class="meta-line" style="margin: 0 0 0.75rem;">Build-vs-buy verdicts at the pinned market (<b>{{ market_panel.hub_label }}</b>{% if market_panel.buy_hub_label %}, buying at <b>{{ market_panel.buy_hub_label }}</b>{% endif %}) — buy sides at the cost basis ({{ cost_basis_label }}; a view state, never pinned). The Purchase ⇄ Build chips are authoritative: the input costs and profit follow the chips, and a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy, in one shot — never the target.{% endif %}</p>
 
 <div class="drop-select facility-drop" data-activity="basis" data-default-id="ask" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Cost basis: {{ cost_basis_label }} ▾</button>
