@@ -264,17 +264,23 @@ window.initPlanPage = () => {
     });
   }
 
-  // Export plan (↗): the multibuy shopping list in an on-page dialog —
-  // a large fixed-width text box to copy from, not a file download
-  // (the link stays the no-script fallback and downloads the .txt).
-  // The list rides the page render (the same materialized acquisition
-  // rows the table shows), so the dialog opens instantly and never
-  // disagrees with the table.
-  const exportLink = document.getElementById("export-plan");
-  const exportDialog = document.getElementById("multibuy-dialog");
-  if (exportLink && exportDialog) {
-    const textBox = document.getElementById("multibuy-text");
-    const copyButton = document.getElementById("multibuy-copy");
+  // Export dialogs (↗ the acquisition list, ⚒ the ore bill): each
+  // shopping list in an on-page dialog — a large fixed-width text box
+  // to copy from, not a file download (the link stays the no-script
+  // fallback and downloads the .txt). Both lists ride the page render
+  // (the same rows the tables show), so a dialog opens instantly and
+  // never disagrees with its table (#188's ore export joined the
+  // multibuy handler — one block, two configs).
+  const EXPORT_DIALOGS = [
+    ["export-plan", "multibuy-dialog", "multibuy-text", "multibuy-copy", "multibuy-close"],
+    ["export-ore", "ore-multibuy-dialog", "ore-multibuy-text", "ore-multibuy-copy", "ore-multibuy-close"],
+  ];
+  for (const [linkId, dialogId, textId, copyId, closeId] of EXPORT_DIALOGS) {
+    const exportLink = document.getElementById(linkId);
+    const exportDialog = document.getElementById(dialogId);
+    if (!exportLink || !exportDialog) continue;
+    const textBox = document.getElementById(textId);
+    const copyButton = document.getElementById(copyId);
     exportLink.addEventListener("click", (event) => {
       event.preventDefault();
       exportDialog.showModal();
@@ -296,7 +302,7 @@ window.initPlanPage = () => {
       }
     });
     exportDialog.addEventListener("click", (event) => {
-      if (event.target.id === "multibuy-close" || event.target === exportDialog) {
+      if (event.target.id === closeId || event.target === exportDialog) {
         exportDialog.close();
       }
     });

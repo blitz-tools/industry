@@ -28,7 +28,7 @@ from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urlencode
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, inspect, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
@@ -42,15 +42,19 @@ from .esi.world import (
 )
 from .facilities import (
     ACTIVITIES,
+    STRUCTURE_TYPES,
     RegistrationRow,
     activity_registrations,
     default_facilities,
+    refinery_rows,
 )
 from .industry import (
+    MINERAL_IDS,
     BlueprintRow,
     MaterialSource,
     active_skill_levels,
     activity_skills,
+    compressed_ore_catalog,
     material_source_stock,
     owned_blueprints_for_types,
     select_material_sources,
@@ -61,6 +65,8 @@ from .locations import LocationSpec, hangar_division_names, location_paths
 from .markets import (
     CostBasis,
     HubRow,
+    hub_ask_prices,
+    hub_ask_volumes,
     hub_label,
     hub_rows,
     market_state,
@@ -99,6 +105,16 @@ from .planner import (
     active_node_state,
     fresh_node_state,
     select_blueprint,
+)
+from .refinery import (
+    SKILL_REPROCESSING,
+    SKILL_REPROCESSING_EFFICIENCY,
+    STRATEGY_MIN_COST,
+    STRATEGY_MIN_HAUL,
+    build_candidates,
+    ore_multibuy_body,
+    refine_rate,
+    solve_ore_mix,
 )
 from .scheduler import WINDOW_HOURS
 from .schema_gate import schema_pending
@@ -1070,6 +1086,390 @@ def market_panel_view(
         "profit_high": economics.profit_high,
         "target_flag": target_flag,
         "from_zero": from_zero,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Ore panel (M3, #188): compressed-ore sourcing for the mineral gaps.
+# The panel composes the catalog (compressed_ore_catalog), the roster's
+# synced skills, the buy hub's books, and app/refinery.py's pure engine
+# — grouped BY ORE FAMILY (the owner's 2026-12-09 direction, recorded on
+# #188: ores refine through distinct family Processing skills, and the
+# family a character has at 5 vs 0 is a significant yield swing, so the
+# mix follows the roster's actual training).
+# ---------------------------------------------------------------------------
+
+# Manual-pick chips (the MVP decision recorded on #188: hardwirings are
+# dogma attributes the synced skills sheet cannot see; an ESI implant
+# scope waits behind #186's least-privilege refinement).
+ORE_RIG_LABELS: dict[str, str] = {
+    "none": "No rig",
+    "t1": "T1 rig (base +1%)",
+    "t2": "T2 rig (base +3%)",
+}
+ORE_IMPLANT_LABELS: dict[str, str] = {
+    "none": "No implant",
+    "rx801": "RX-801 (+1%)",
+    "rx802": "RX-802 (+2%)",
+    "rx804": "RX-804 (+4%)",
+}
+ORE_STRATEGY_LABELS: dict[str, str] = {
+    STRATEGY_MIN_COST: "Cheapest mix",
+    STRATEGY_MIN_HAUL: "Least hauling (m³)",
+}
+
+# The no-refinery context: the NPC-station branch (50% base, no rig,
+# security, or hull terms — app/refinery's separate formula path).
+ORE_DEFAULT_REFINERY = ("station", 0)
+
+
+@dataclass(frozen=True)
+class OreView:
+    """The Ore panel's URL state (a view state, never pinned at
+    export): the refining participant (default: the first pinned), the
+    registry refinery pick (default: the NPC-station context), the rig
+    and implant chips, the mix strategy, and the ore families EXCLUDED
+    from the mix (default: every family participates)."""
+
+    participant_id: int | None = None
+    refinery_id: int | None = None
+    rig: str = "none"
+    implant: str = "none"
+    strategy: str = STRATEGY_MIN_COST
+    excluded_families: frozenset[int] = frozenset()
+
+
+def parse_ore_view(params, participant_ids: Sequence[int]) -> OreView:
+    """orep/oref/orer/orei/ores/orexf query semantics (the
+    parse_cost_basis rule: absence means the default, and an unknown or
+    stale value falls back to it, never errors): orep the refining
+    participant, oref a registry refinery structure, orer the rig tier,
+    orei the implant, ores the mix strategy, and orexf the
+    comma-separated ore-family skill ids excluded from the mix."""
+    def pick(name: str, valid, default: str) -> str:
+        raw = str(params.get(name, "") or "").strip()
+        return raw if raw in valid else default
+
+    participant_id = None
+    raw = str(params.get("orep", "") or "").strip()
+    if raw.isdigit() and int(raw) in participant_ids:
+        participant_id = int(raw)
+    refinery_id = None
+    raw = str(params.get("oref", "") or "").strip()
+    if raw.isdigit():
+        refinery_id = int(raw)  # validated against the registry in the builder
+    excluded = frozenset(
+        int(token)
+        for token in str(params.get("orexf", "") or "").split(",")
+        if token.strip().isdigit()
+    )
+    return OreView(
+        participant_id=participant_id,
+        refinery_id=refinery_id,
+        rig=pick("orer", ORE_RIG_LABELS, "none"),
+        implant=pick("orei", ORE_IMPLANT_LABELS, "none"),
+        strategy=pick("ores", ORE_STRATEGY_LABELS, STRATEGY_MIN_COST),
+        excluded_families=excluded,
+    )
+
+
+def ore_view_pairs(
+    view: OreView, *, first_participant: int | None = None
+) -> list[tuple[str, str]]:
+    """The view as URL param pairs — parse_ore_view's inverse with the
+    same absence-means-default rule (cost_basis_pairs' twin): every
+    default serializes to nothing so links stay honest."""
+    pairs: list[tuple[str, str]] = []
+    if view.participant_id is not None and view.participant_id != first_participant:
+        pairs.append(("orep", str(view.participant_id)))
+    if view.refinery_id is not None:
+        pairs.append(("oref", str(view.refinery_id)))
+    if view.rig != "none":
+        pairs.append(("orer", view.rig))
+    if view.implant != "none":
+        pairs.append(("orei", view.implant))
+    if view.strategy != STRATEGY_MIN_COST:
+        pairs.append(("ores", view.strategy))
+    if view.excluded_families:
+        joined = ",".join(str(skill_id) for skill_id in sorted(view.excluded_families))
+        pairs.append(("orexf", joined))
+    return pairs
+
+
+def _ore_href(plan_id: int, base_pairs, pairs) -> str:
+    params = list(base_pairs) + list(pairs)
+    return f"/plans/{plan_id}?{urlencode(params)}"
+
+
+async def ore_panel_view(
+    db: AsyncSession,
+    plan: BuildPlan,
+    materials: list[BuildPlanMaterial],
+    view: OreView,
+    base_pairs,
+) -> dict | None:
+    """The Ore panel's view model: the mineral gaps re-solved as a
+    compressed-ore bill, grouped by ore family with the participant's
+    live skill levels, priced at the plan's buy hub with each ore's
+    book volume (plentiful before efficient — a thin book reads beside
+    its ask), plus the ore multibuy body and the family chips' hrefs.
+    None when the plan has no mineral gap (the tab hides — the
+    conditional-panels rule); the needs-only degrade dictionary when
+    the mirror or the market cannot serve a bill (the degrade
+    convention: facts go missing, the panel stays honest)."""
+    gaps: dict[int, int] = {}
+    for row in materials:
+        if row.type_id in MINERAL_IDS:
+            gap = (row.required_qty or 0) - (row.available_qty or 0)
+            if gap > 0:
+                gaps[row.type_id] = gap
+    if not gaps:
+        return None
+    participants = json.loads(plan.participants_json)
+    participant_ids = [row["character_id"] for row in participants]
+    first_participant = participant_ids[0] if participant_ids else None
+    chosen_id = (
+        view.participant_id
+        if view.participant_id in participant_ids
+        else first_participant
+    )
+    name_by_char = {row["character_id"]: row["name"] for row in participants}
+    levels: dict[int, int] = {}
+    if chosen_id is not None:
+        levels = (await active_skill_levels(db, [chosen_id])).get(chosen_id, {})
+
+    # The reprocessing table rides the SDE import — a deployment whose
+    # mirror predates #188's M1 has no sde_invTypeMaterials yet, and
+    # the panel degrades to the note rather than 500ing the plan page
+    # (the forced re-import is the fix the note names).
+    has_reprocessing_table = await db.run_sync(
+        lambda sync_session: inspect(sync_session.get_bind()).has_table(
+            "sde_invTypeMaterials"
+        )
+    )
+    ores = (
+        await compressed_ore_catalog(db) if has_reprocessing_table else []
+    )
+    mineral_names = await type_names(db, sorted(gaps))
+    needs_rows = {
+        type_id: {
+            "name": mineral_names.get(type_id, f"#{type_id}"),
+            "need": need,
+        }
+        for type_id, need in gaps.items()
+    }
+
+    def degrade(note: str) -> dict:
+        return {
+            "needs": [
+                dict(
+                    needs_rows[type_id],
+                    produced=0,
+                    surplus=0,
+                    shortfall=needs_rows[type_id]["need"],
+                )
+                for type_id in sorted(needs_rows)
+            ],
+            "note": note,
+            "families": [],
+            "bill": [],
+            "unmet_names": [],
+            "cost_total": None,
+            "volume_total": None,
+            "multibuy_text": "",
+            "context": {
+                "participant": name_by_char.get(chosen_id),
+                "rig": ORE_RIG_LABELS[view.rig],
+                "implant": ORE_IMPLANT_LABELS[view.implant],
+                "strategy": ORE_STRATEGY_LABELS[view.strategy],
+                "refinery": None,
+                "hub": None,
+            },
+            "participants": [],
+            "refineries": [],
+        }
+
+    if not ores:
+        return degrade(
+            "The mirror carries no reprocessing table — an SDE re-import"
+            " feeds this panel."
+            if not has_reprocessing_table
+            else "The mirror carries no ore catalog — an SDE re-import feeds this panel."
+        )
+
+    hub = await _resolve_pinned_market(db, plan.market_json)
+    buy_hub = await _resolve_buy_market(db, plan, hub)
+    if buy_hub is None:
+        return degrade(
+            "No market resolves for this plan — an enabled hub prices the bill."
+        )
+    ore_ids = [ore.type_id for ore in ores]
+    asks = await hub_ask_prices(
+        db, buy_hub.region_id, ore_ids, location_id=buy_hub.location_id
+    )
+    book_volumes = await hub_ask_volumes(
+        db, buy_hub.region_id, ore_ids, location_id=buy_hub.location_id
+    )
+    if not asks:
+        return degrade(
+            f"No compressed-ore sell orders at {hub_label(buy_hub)} — the"
+            " bill needs a hub that lists ore."
+        )
+
+    refineries = await refinery_rows(db)
+    refinery = (
+        next((row for row in refineries if row.id == view.refinery_id), None)
+        if view.refinery_id is not None
+        else None
+    )
+    if refinery is None:
+        structure_type, security = ORE_DEFAULT_REFINERY
+    else:
+        structure_type = refinery.structure_type
+        security = refinery.security_class or "high"
+
+    # Families: the catalog grouped by its skill ids (the dogma-790
+    # mapping), named, leveled, and rated at the participant's live
+    # level — the chips the owner's grouping requirement centers.
+    grouped: dict[int | None, list] = {}
+    for ore in ores:
+        grouped.setdefault(ore.skill_id, []).append(ore)
+    family_names = await type_names(db, sorted(sid for sid in grouped if sid))
+    families = []
+    allowed_ores = []
+    for skill_id in sorted(grouped, key=lambda sid: (sid is None, sid)):
+        members = grouped[skill_id]
+        label_key = skill_id if skill_id is not None else -1
+        level = levels.get(skill_id, 0) if skill_id is not None else 0
+        family_rate = refine_rate(
+            reprocessing=levels.get(SKILL_REPROCESSING, 0),
+            efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
+            ore_skill=level,
+            rig=view.rig,
+            implant=view.implant,
+            security=security,
+            structure_type=structure_type,
+        )
+        included = label_key not in view.excluded_families
+        variant = OreView(
+            participant_id=chosen_id,
+            refinery_id=refinery.id if refinery else None,
+            rig=view.rig,
+            implant=view.implant,
+            strategy=view.strategy,
+            excluded_families=(
+                view.excluded_families | {label_key}
+                if included
+                else view.excluded_families - {label_key}
+            ),
+        )
+        families.append(
+            {
+                "skill_id": label_key,
+                "name": (
+                    family_names.get(skill_id, f"#{skill_id}")
+                    if skill_id is not None
+                    else "Unmapped family"
+                ),
+                "level": level,
+                "member_count": len(members),
+                "rate": family_rate,
+                "included": included,
+                "href": _ore_href(
+                    plan.id,
+                    base_pairs,
+                    ore_view_pairs(variant, first_participant=first_participant),
+                ),
+            }
+        )
+        if included:
+            allowed_ores.extend(members)
+
+    candidates = build_candidates(
+        allowed_ores,
+        reprocessing=levels.get(SKILL_REPROCESSING, 0),
+        efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
+        rig=view.rig,
+        implant=view.implant,
+        security=security,
+        structure_type=structure_type,
+        skill_levels=levels,
+        unit_costs=asks,
+    )
+    solution = solve_ore_mix(gaps, candidates, view.strategy)
+    unmet_names = ",".join(needs_rows[t]["name"] for t in solution.unmet) or None
+
+    bill = []
+    for row in solution.rows:
+        line_cost = row.unit_cost * row.units if row.unit_cost is not None else None
+        line_volume = (
+            row.batch_volume * row.batches if row.batch_volume is not None else None
+        )
+        bill.append(
+            {
+                "name": row.name,
+                "type_id": row.type_id,
+                "units": row.units,
+                "unit_price": asks.get(row.type_id),
+                "line_cost": line_cost,
+                "line_volume": line_volume,
+                "book_units": book_volumes.get(row.type_id),
+            }
+        )
+    needs = []
+    for type_id in sorted(gaps):
+        mineral = needs_rows[type_id]["name"]
+        total = solution.totals.get(type_id)
+        needs.append(
+            {
+                "name": mineral,
+                "need": gaps[type_id],
+                "produced": total.produced if total else 0,
+                "surplus": total.surplus if total else 0,
+                "shortfall": total.shortfall if total else gaps[type_id],
+            }
+        )
+    return {
+        "needs": needs,
+        "note": None,
+        "families": families,
+        "bill": bill,
+        "unmet_names": unmet_names,
+        "cost_total": solution.cost_total,
+        "volume_total": solution.volume_total,
+        "multibuy_text": ore_multibuy_body(solution) if solution.rows else "",
+        "context": {
+            "participant": name_by_char.get(chosen_id),
+            "rig": ORE_RIG_LABELS[view.rig],
+            "implant": ORE_IMPLANT_LABELS[view.implant],
+            "strategy": ORE_STRATEGY_LABELS[view.strategy],
+            "refinery": (
+                f"{refinery.name} — "
+                + STRUCTURE_TYPES.get(
+                    refinery.structure_type, refinery.structure_type
+                )
+                if refinery
+                else "NPC station (50% base)"
+            ),
+            "hub": hub_label(buy_hub),
+        },
+        # The drop-select chips' option lists (the facility-drop
+        # machinery consumes these client-side).
+        "participants": [
+            {"id": row["character_id"], "name": row["name"]} for row in participants
+        ],
+        "refineries": [
+            {
+                "id": row.id,
+                "label": (
+                    f"{row.name} — "
+                    + STRUCTURE_TYPES.get(row.structure_type, row.structure_type)
+                    + f' ({row.security_class or "?"}sec)'
+                ),
+            }
+            for row in refineries
+        ],
+        "first_participant": first_participant,
     }
 
 
