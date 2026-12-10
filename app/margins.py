@@ -240,8 +240,8 @@ async def catalog_margins(
 
     # #188's fifth basis at ranking scale: the ore side is hub-global
     # — read ONCE here (the buy-hub asks over the compressed-ore
-    # catalog at the recorded v1 context, analysis.ore_path_unit_costs)
-    # and applied per product inside the loop.
+    # catalog at the default refiner context, analysis.
+    # ore_path_unit_costs) and applied per product inside the loop.
     ore_costs = (
         await ore_path_unit_costs(db, buy_hub if buy_hub else hub)
         if basis is not None and basis.mode == BASIS_ORE

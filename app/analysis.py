@@ -77,6 +77,7 @@ from .refinery import (
     SKILL_REPROCESSING_EFFICIENCY,
     OreCandidate,
     build_candidates,
+    default_refiner,
     mineral_unit_costs,
 )
 
@@ -417,28 +418,38 @@ async def ore_path_unit_costs(
     costs over the priced candidates. `prepared` (the plan surfaces'
     per-context path — the Ore tab's own refiner/refinery/implant/
     family state, plans.ore_basis_candidates) wins when given; the
-    default context is the recorded v1 — the MAIN character's live
-    skills (the roster's de-facto refiner, the same default on every
-    ranking or calculated surface) at the NPC-station default (no
-    rig, security, or hull claims: a deliberately conservative yield,
-    so the ore side wins only when it truly wins). Empty when the
-    mirror carries no catalog or the hub lists no ore — the basis
-    degrades to the plain walk, never a guessed number."""
+    default context — one roster, one de-facto refiner, the same
+    default the Ore tab carries (the 2026-12-10 owner direction) — is
+    the roster's MOST-TRAINED REPROCESSOR's live skills at the
+    NPC-station default (no rig, security, or hull claims: a
+    deliberately conservative yield, so the ore side wins only when
+    it truly wins). Empty when the mirror carries no catalog or the
+    hub lists no ore — the basis degrades to the plain walk, never a
+    guessed number."""
     if prepared is not None:
         return {
             mineral: float(cost)
             for mineral, cost in mineral_unit_costs(prepared).items()
         }
-    main = (
-        await db.execute(select(Character).where(Character.is_main))
-    ).scalar_one_or_none()
-    levels = (
-        (await active_skill_levels(db, [main.character_id])).get(
-            main.character_id, {}
+    roster = (
+        (
+            await db.execute(
+                select(Character.character_id, Character.name).order_by(
+                    Character.name
+                )
+            )
         )
-        if main is not None
+        .all()
+    )
+    levels_by_char: dict[int, dict[int, int]] = (
+        (
+            await active_skill_levels(db, [character_id for character_id, _ in roster])
+        )
+        if roster
         else {}
     )
+    best = default_refiner(roster, levels_by_char)
+    levels = levels_by_char.get(best, {}) if best is not None else {}
     ores = await compressed_ore_catalog(db)
     if not ores:
         return {}

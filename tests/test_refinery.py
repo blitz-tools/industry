@@ -13,9 +13,12 @@ from decimal import Decimal
 
 from app.industry import OreType
 from app.refinery import (
+    SKILL_REPROCESSING,
+    SKILL_REPROCESSING_EFFICIENCY,
     STRATEGY_MIN_COST,
     STRATEGY_MIN_HAUL,
     build_candidates,
+    default_refiner,
     mineral_unit_costs,
     ore_multibuy_body,
     ore_multibuy_lines,
@@ -336,3 +339,38 @@ def test_mineral_unit_costs_take_the_cheapest_batch_per_mineral():
     # Only Spodumain carries Isogen: 2000 × 100 / 1000 = 200.
     assert costs[37] == Decimal("200")
     assert set(costs) == {34, 37}
+
+
+# --- The default refiner pick (the 2026-12-10 owner direction) ------------------
+
+
+def test_default_refiner_ranks_by_reprocessing_training():
+    """The roster's most-trained reprocessor wins: highest Reprocessing
+    level first, then Reprocessing Efficiency, ties name-ascending —
+    and the untrained never win a trained character."""
+    roster = [(1, "Alpha"), (2, "Beta"), (3, "Gamma")]
+    # Reprocessing outranks Efficiency: Alpha (Rep 4, Eff 0) stays
+    # over Beta (Rep 3, Eff 5); the Rep tie between Alpha and Gamma
+    # breaks down the Efficiency column — Gamma's Eff 1 wins.
+    levels = {
+        1: {SKILL_REPROCESSING: 4, SKILL_REPROCESSING_EFFICIENCY: 0},
+        2: {SKILL_REPROCESSING: 3, SKILL_REPROCESSING_EFFICIENCY: 5},
+        3: {SKILL_REPROCESSING: 4, SKILL_REPROCESSING_EFFICIENCY: 1},
+    }
+    assert default_refiner(roster, levels) == 3
+    # The name is the final tie-break: identical sheets read
+    # ascending.
+    levels[3] = {SKILL_REPROCESSING: 4, SKILL_REPROCESSING_EFFICIENCY: 0}
+    assert default_refiner(roster, levels) == 1
+
+
+def test_default_refiner_gates_on_any_reprocessing_training():
+    """A sheet untouched by either reprocessing skill never wins — the
+    training page's no-holder state (a fleet of haulers at 0/0 defers
+    to the one character training Efficiency, whose live gate must
+    be Reprocessing IV, the game's own prerequisite)."""
+    roster = [(1, "Hauler A"), (2, "Hauler B"), (3, "The Refiner")]
+    levels = {1: {}, 2: {}, 3: {18025: 5}}  # an unrelated skill
+    assert default_refiner(roster, levels) is None
+    levels[3] = {SKILL_REPROCESSING_EFFICIENCY: 4}
+    assert default_refiner(roster, levels) == 3
