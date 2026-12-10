@@ -368,10 +368,16 @@
   </div>
 </div>
 
-<div class="drop-select facility-drop" data-activity="oref" data-default-id="station" style="margin-bottom: 0.75rem;">
+{# The default refining facility (the 2026-12-10 owner direction): the
+   registry's refining registration flag — set on the Structures page —
+   is the default pick here; picking it serializes no oref, and the
+   0 sentinel pins the NPC-station branch explicitly (picking it when
+   a registry default is flagged serializes oref=0; with no default
+   flagged it IS the default and serializes nothing). #}
+<div class="drop-select facility-drop" data-activity="oref" data-default-id="{{ ore_panel.default_refinery or '0' }}" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Refine at: {{ ore_panel.context.refinery }} ▾</button>
   <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="station" title="The NPC-station branch: 50% base, no rig, security, or hull terms.">NPC station (50% base)</button>
+    <button type="button" class="drop-option" data-id="0" title="The NPC-station branch: 50% base, no rig, security, or hull terms.">NPC station (50% base)</button>
     {% for r in ore_panel.refineries %}
     <button type="button" class="drop-option" data-id="{{ r.id }}" title="The registry structure's yield context: hull bonus from the structure type, rig scaling from its security class.">{{ r.label }}</button>
     {% endfor %}

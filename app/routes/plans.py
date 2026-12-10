@@ -19,6 +19,7 @@ from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.universe import UniverseResolver
+from ..facilities import default_refinery
 from ..industry import owned_blueprints_for_types
 from ..invention import DECRYPTORS
 from ..invention_loop import (
@@ -53,6 +54,7 @@ from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
     ORE_MINERALS_ORE,
+    ORE_STATION,
     apply_sourcing_math,
     assets_synced_at,
     blueprint_roster_view,
@@ -538,7 +540,15 @@ async def _plan_detail_response(
     # export link's href rides the ore view state so the no-script
     # fallback route agrees with the dialog.
     multibuy_replaces = bool(ore_panel and ore_panel["export_replaces"])
-    _multibuy_pairs = ore_view_pairs(ore_view)
+    # The export link's default refinery is the registry's flagged one:
+    # an explicit station pick (oref=0) must serialize when a registry
+    # default is flagged, or the no-script fallback would compose at
+    # the refinery the URL never chose.
+    _flagged = await default_refinery(db)
+    _multibuy_pairs = ore_view_pairs(
+        ore_view,
+        default_refinery=(_flagged.id if _flagged else ORE_STATION),
+    )
     multibuy_qs = (
         "?" + urlencode(_multibuy_pairs) if _multibuy_pairs else ""
     )

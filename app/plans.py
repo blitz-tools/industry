@@ -46,6 +46,7 @@ from .facilities import (
     RegistrationRow,
     activity_registrations,
     default_facilities,
+    default_refinery,
     refinery_rows,
 )
 from .industry import (
@@ -1141,6 +1142,11 @@ ORE_MINERALS_LABELS: dict[str, str] = {
 # security, or hull terms — app/refinery's separate formula path).
 ORE_DEFAULT_REFINERY = ("station", "high")
 
+# The Ore view's explicit NPC-station pick (`oref=0`): the sentinel
+# that pins the station branch when the default is a registry
+# refinery — absence means the default, never the station literally.
+ORE_STATION = 0
+
 
 @dataclass(frozen=True)
 class OreView:
@@ -1148,14 +1154,17 @@ class OreView:
     export): the refining participant (default: the roster's
     most-trained reprocessor — the first pinned participant when
     nobody trains reprocessing), the registry refinery pick (default:
-    the NPC-station context — the rig rides the pick, a curated
-    registry fact since the 2026-12-09 direction retired the manual
-    Rig selector), the implant chip, the mix strategy, the ore
-    families EXCLUDED from the mix (default: every family
-    participates), the rare low-market-volume class's inclusion
-    (default: allowed — the 2026-12-10 direction, curated after
-    Triff.tools), and the BUY EXPORT's mineral composition (raw by
-    default; `ore` composes the export at this tab's own context)."""
+    the registry's DEFAULT REFINING FACILITY — the Structures page's
+    refining registration flag, the 2026-12-10 owner direction —
+    else the NPC-station context; 0 pins the station explicitly; the
+    rig rides the pick, a curated registry fact since the 2026-12-09
+    direction retired the manual Rig selector), the implant chip, the
+    mix strategy, the ore families EXCLUDED from the mix (default:
+    every family participates), the rare low-market-volume class's
+    inclusion (default: allowed — the 2026-12-10 direction, curated
+    after Triff.tools), and the BUY EXPORT's mineral composition (raw
+    by default; `ore` composes the export at this tab's own
+    context)."""
 
     participant_id: int | None = None
     refinery_id: int | None = None
@@ -1173,14 +1182,17 @@ def parse_ore_view(params) -> OreView:
     character (#260: any character on the synced roster, not just the
     plan's pinned participants — refined against the roster in the
     builder; the default is the roster's most-trained reprocessor,
-    `oref`'s rule), oref a registry refinery structure (whose
+    `oref`'s rule), oref a registry refinery structure id (whose
     curated rig rides the pick — `orer` retired 2026-12-09 and its
-    stale links simply read as the pick's rig), orei the implant, ores
-    the mix strategy, orexf the comma-separated ore-family skill ids
-    excluded from the mix, orem the BUY EXPORT's mineral composition
-    (raw minerals, default, or the Ore tab's compressed-ore bill
-    replacing them — the 2026-12-10 owner direction), and orex the
-    rare low-market-volume class's exclusion (`0` drops Spodumain,
+    stale links simply read as the pick's rig), 0 the explicit
+    NPC-station branch, absent the registry's DEFAULT REFINING
+    FACILITY (the Structures page's refining flag) with the station
+    when none is flagged; orei the implant, ores the mix strategy,
+    orexf the comma-separated ore-family skill ids excluded from the
+    mix, orem the BUY EXPORT's mineral composition (raw minerals,
+    default, or the Ore tab's compressed-ore bill replacing them —
+    the 2026-12-10 owner direction), and orex the rare
+    low-market-volume class's exclusion (`0` drops Spodumain,
     Bezdnacine, Rakovene, Talassonite from the mix and the basis;
     anything else or absence keeps them)."""
     def pick(name: str, valid, default: str) -> str:
@@ -1194,7 +1206,8 @@ def parse_ore_view(params) -> OreView:
     refinery_id = None
     raw = str(params.get("oref", "") or "").strip()
     if raw.isdigit():
-        refinery_id = int(raw)  # validated against the registry in the builder
+        # 0 is the explicit NPC-station sentinel (ORE_STATION).
+        refinery_id = int(raw)
     excluded = frozenset(
         int(token)
         for token in str(params.get("orexf", "") or "").split(",")
@@ -1212,16 +1225,23 @@ def parse_ore_view(params) -> OreView:
 
 
 def ore_view_pairs(
-    view: OreView, *, default_participant: int | None = None
+    view: OreView,
+    *,
+    default_participant: int | None = None,
+    default_refinery: int = ORE_STATION,
 ) -> list[tuple[str, str]]:
     """The view as URL param pairs — parse_ore_view's inverse with the
     same absence-means-default rule (cost_basis_pairs' twin): every
     default serializes to nothing so links stay honest (a view whose
-    refiner IS the default pick carries no orep)."""
+    refiner IS the default pick carries no orep; a refinery matching
+    `default_refinery` (id or the station sentinel) carries no oref —
+    the raw-view callers leave the default at the station and an
+    explicit station serializes only when it differs, which it never
+    does there)."""
     pairs: list[tuple[str, str]] = []
     if view.participant_id is not None and view.participant_id != default_participant:
         pairs.append(("orep", str(view.participant_id)))
-    if view.refinery_id is not None:
+    if view.refinery_id is not None and view.refinery_id != default_refinery:
         pairs.append(("oref", str(view.refinery_id)))
     if view.implant != "none":
         pairs.append(("orei", view.implant))
@@ -1301,11 +1321,21 @@ async def _ore_refine_context(
     if chosen_id is not None:
         levels = roster_levels.get(chosen_id, {})
     refineries = await refinery_rows(db)
-    refinery = (
-        next((row for row in refineries if row.id == view.refinery_id), None)
-        if view.refinery_id is not None
-        else None
-    )
+    # The refinery resolution (the 2026-12-10 owner direction):
+    # `oref=0` pins the NPC-station branch EXPLICITLY; a picked id
+    # reads its registry row; an absent or stale pick falls back to
+    # the registry's DEFAULT REFINING FACILITY (the Structures page's
+    # refining registration flag — default_refinery), the NPC-station
+    # context when nothing is flagged (the prior default, unchanged
+    # for an unflagged registry).
+    refinery = None
+    if view.refinery_id != ORE_STATION:
+        if view.refinery_id is not None:
+            refinery = next(
+                (row for row in refineries if row.id == view.refinery_id), None
+            )
+        if refinery is None:
+            refinery = await default_refinery(db)
     if refinery is None:
         structure_type, security, rig = *ORE_DEFAULT_REFINERY, "none"
     else:
@@ -1318,6 +1348,10 @@ async def _ore_refine_context(
         "participant_ids": participant_ids,
         "in_plan_ids": in_plan_ids,
         "default_refiner": default_refiner_id,
+        # The default REFINERY id (or the station sentinel when none
+        # is flagged) — the drop's default-id and the chip hrefs'
+        # omission rule ride it.
+        "default_refinery": refinery.id if refinery else ORE_STATION,
         "roster": roster,
         "roster_ids": roster_ids,
         "chosen_id": chosen_id,
@@ -1412,10 +1446,12 @@ async def ore_panel_view(
     participant_ids = context["participant_ids"]
     in_plan_ids = context["in_plan_ids"]
     default_refiner_id = context["default_refiner"]
+    default_refinery_id = context["default_refinery"]
     roster = context["roster"]
     chosen_id = context["chosen_id"]
     levels = context["levels"]
     refineries = context["refineries"]
+    refinery = context["refinery"]
 
     # The reprocessing table rides the SDE import — a deployment whose
     # mirror predates #188's M1 has no sde_invTypeMaterials yet, and
@@ -1503,7 +1539,6 @@ async def ore_panel_view(
             " bill needs a hub that lists ore."
         )
 
-    refinery = context["refinery"]
     structure_type = context["structure_type"]
     security = context["security"]
     rig = context["rig"]
@@ -1535,9 +1570,14 @@ async def ore_panel_view(
             structure_type=structure_type,
         )
         included = label_key not in view.excluded_families
+        # The variant pins the RESOLVED context (a stale pick's chip
+        # links self-heal onto the default; the resolved refinery — a
+        # registry row's id or the explicit station sentinel — rides
+        # `default_refinery`, so a default-context view carries no
+        # oref at all).
         variant = OreView(
             participant_id=chosen_id,
-            refinery_id=refinery.id if refinery else None,
+            refinery_id=refinery.id if refinery else ORE_STATION,
             implant=view.implant,
             strategy=view.strategy,
             excluded_families=(
@@ -1563,7 +1603,11 @@ async def ore_panel_view(
                 "href": _ore_href(
                     plan.id,
                     base_pairs,
-                    ore_view_pairs(variant, default_participant=default_refiner_id),
+                    ore_view_pairs(
+                        variant,
+                        default_participant=default_refiner_id,
+                        default_refinery=default_refinery_id,
+                    ),
                 ),
             }
         )
@@ -1688,8 +1732,12 @@ async def ore_panel_view(
         # carry the roster order (participants first, #260), the
         # in-plan marker beside out-of-plan names, and the DEFAULT
         # pick — the most-trained reprocessor — as the drop's
-        # default-id (picking them serializes no orep).
+        # default-id (picking them serializes no orep). The refinery
+        # drop's default-id rides the SAME rule on the structure side:
+        # the registry's flagged default refining facility, or the
+        # station sentinel when none is flagged.
         "default_refiner": default_refiner_id,
+        "default_refinery": default_refinery_id,
         "participants": [
             {
                 "id": character_id,

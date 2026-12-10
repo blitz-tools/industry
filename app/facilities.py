@@ -87,6 +87,20 @@ ACTIVITY_RIG_FIELDS: dict[str, tuple[str, ...]] = {
     "copying": (),
 }
 
+# The registry page's own activity spelling: the planner's four plus
+# REFINING, the #188 Ore panel's registration row (#188 refinement,
+# the 2026-12-10 owner direction: the default refining facility is
+# configured here — its registration's default flag — and the Ore tab
+# reads it as its refinery pick). Planner surfaces NEVER iterate this:
+# they iterate ACTIVITIES, so refining never gains a facility picker,
+# a pin, or a planner URL param; the Ore surfaces read the refining
+# default through `default_refinery` below.
+REFINING_ACTIVITY = "refining"
+REGISTRY_ACTIVITIES: tuple[str, ...] = (*ACTIVITIES, REFINING_ACTIVITY)
+ACTIVITY_LABELS[REFINING_ACTIVITY] = "Refining"
+ACTIVITY_STRUCTURE_TYPES[REFINING_ACTIVITY] = ("station", "athanor", "tatara")
+ACTIVITY_RIG_FIELDS[REFINING_ACTIVITY] = ()
+
 SECURITY_CLASSES: dict[str, str] = {
     "high": "highsec",
     "low": "lowsec",
@@ -332,6 +346,51 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
         )
         for id, name, structure_type, security_class, refinery_rig in rows
     ]
+
+
+async def default_refinery(db: AsyncSession) -> RefineryRow | None:
+    """The registry's default refining facility (the 2026-12-10 owner
+    direction): the REFINING registration flagged default on the
+    Structures page, joined to its structure — exactly one via the
+    registration table's per-activity partial unique index. None when
+    no default is flagged: the Ore surfaces fall back to the
+    NPC-station context, and an unflagged registry never changes the
+    panel behind the owner's back. Deliberately flag-only — no
+    first-registration fallback (default_facilities' planner
+    convenience would move yield context silently)."""
+    row = (
+        await db.execute(
+            select(
+                Structure.id,
+                Structure.name,
+                Structure.structure_type,
+                Structure.security_class,
+                Structure.refinery_rig,
+            )
+            .join(
+                StructureRegistration,
+                StructureRegistration.structure_id == Structure.id,
+            )
+            .where(
+                StructureRegistration.activity == REFINING_ACTIVITY,
+                StructureRegistration.is_default,
+                Structure.structure_type.in_(
+                    ACTIVITY_STRUCTURE_TYPES[REFINING_ACTIVITY]
+                ),
+            )
+            .order_by(Structure.id)
+        )
+    ).first()
+    if row is None:
+        return None
+    id, name, structure_type, security_class, refinery_rig = row
+    return RefineryRow(
+        id=id,
+        name=name,
+        structure_type=structure_type,
+        security_class=security_class,
+        refinery_rig=refinery_rig,
+    )
 
 
 async def import_candidates(db: AsyncSession) -> list[ImportCandidate]:
