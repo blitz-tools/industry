@@ -63,6 +63,7 @@ from .industry import (
 from .invention import INVENTION_CONFIDENCE_DEFAULT, InventionPlan
 from .locations import LocationSpec, hangar_division_names, location_paths
 from .markets import (
+    BASIS_ORE,
     CostBasis,
     HubRow,
     hub_ask_prices,
@@ -111,6 +112,7 @@ from .refinery import (
     SKILL_REPROCESSING_EFFICIENCY,
     STRATEGY_MIN_COST,
     STRATEGY_MIN_HAUL,
+    OreCandidate,
     build_candidates,
     ore_multibuy_body,
     refine_rate,
@@ -1120,7 +1122,7 @@ ORE_STRATEGY_LABELS: dict[str, str] = {
 
 # The no-refinery context: the NPC-station branch (50% base, no rig,
 # security, or hull terms — app/refinery's separate formula path).
-ORE_DEFAULT_REFINERY = ("station", 0)
+ORE_DEFAULT_REFINERY = ("station", "high")
 
 
 @dataclass(frozen=True)
@@ -1203,6 +1205,110 @@ def _ore_href(plan_id: int, base_pairs, pairs) -> str:
     return f"/plans/{plan_id}?{urlencode(params)}"
 
 
+async def _ore_refine_context(
+    db: AsyncSession, plan: BuildPlan, view: OreView
+) -> dict:
+    """The Ore SURFACES' shared refining context — everything the
+    panel's bill and the fifth basis's ore side compose from (#260's
+    roster pick, the registry refinery's curated rig and security,
+    the panel's URL state): the chosen refiner over the FULL synced
+    roster (participant-ids sharp, default the first pinned; names
+    from the live Character rows, never the pin snapshot's aged
+    copies; a stale orep falls back per the parse rule), their live
+    skill levels, and the registry context — structure type, security
+    class, and the rig off the picked refinery row (the NPC-station
+    default: no rig, no security scaling, no hull terms)."""
+    participants = json.loads(plan.participants_json)
+    participant_ids = [row["character_id"] for row in participants]
+    in_plan_ids = set(participant_ids)
+    first_participant = participant_ids[0] if participant_ids else None
+    roster = (
+        await db.execute(
+            select(Character.character_id, Character.name).order_by(Character.name)
+        )
+    ).all()
+    roster_ids = {character_id for character_id, _name in roster}
+    name_by_char = {character_id: name for character_id, name in roster}
+    chosen_id = (
+        view.participant_id
+        if view.participant_id in roster_ids
+        else first_participant
+    )
+    levels: dict[int, int] = {}
+    if chosen_id is not None:
+        levels = (await active_skill_levels(db, [chosen_id])).get(chosen_id, {})
+    refineries = await refinery_rows(db)
+    refinery = (
+        next((row for row in refineries if row.id == view.refinery_id), None)
+        if view.refinery_id is not None
+        else None
+    )
+    if refinery is None:
+        structure_type, security, rig = *ORE_DEFAULT_REFINERY, "none"
+    else:
+        structure_type = refinery.structure_type
+        security = refinery.security_class or "high"
+        # The rig rides the pick — the registry row's curated fact.
+        rig = refinery.refinery_rig or "none"
+    return {
+        "name_by_char": name_by_char,
+        "participant_ids": participant_ids,
+        "in_plan_ids": in_plan_ids,
+        "first_participant": first_participant,
+        "roster": roster,
+        "roster_ids": roster_ids,
+        "chosen_id": chosen_id,
+        "levels": levels,
+        "refineries": refineries,
+        "refinery": refinery,
+        "structure_type": structure_type,
+        "security": security,
+        "rig": rig,
+    }
+
+
+async def ore_basis_candidates(
+    db: AsyncSession,
+    plan: BuildPlan,
+    view: OreView,
+    buy_hub: HubRow,
+) -> list[OreCandidate]:
+    """The fifth basis's ore side AT THE PLAN'S OWN ORE CONTEXT (the
+    per-plan refiner context refinement, 2026-12-10): candidates built
+    at exactly the refiner / registry refinery / implant / family-
+    exclusion state the Ore tab carries — one page URL, one context,
+    the land-where-you-acted rule across panels. Empty when the
+    mirror can't serve (the basis degrades to the plain walk, never a
+    guess)."""
+    context = await _ore_refine_context(db, plan, view)
+    ores = await compressed_ore_catalog(db)
+    if not ores:
+        return []
+    asks = await hub_ask_prices(
+        db,
+        buy_hub.region_id,
+        [ore.type_id for ore in ores],
+        location_id=buy_hub.location_id,
+    )
+    allowed = [
+        ore
+        for ore in ores
+        if (ore.skill_id if ore.skill_id is not None else -1)
+        not in view.excluded_families
+    ]
+    return build_candidates(
+        allowed,
+        reprocessing=context["levels"].get(SKILL_REPROCESSING, 0),
+        efficiency=context["levels"].get(SKILL_REPROCESSING_EFFICIENCY, 0),
+        rig=context["rig"],
+        implant=view.implant,
+        security=context["security"],
+        structure_type=context["structure_type"],
+        skill_levels=context["levels"],
+        unit_costs=asks,
+    )
+
+
 async def ore_panel_view(
     db: AsyncSession,
     plan: BuildPlan,
@@ -1229,30 +1335,18 @@ async def ore_panel_view(
                 gaps[row.type_id] = gap
     if not gaps:
         return None
-    participants = json.loads(plan.participants_json)
-    participant_ids = [row["character_id"] for row in participants]
-    in_plan_ids = set(participant_ids)
-    first_participant = participant_ids[0] if participant_ids else None
-    # The refiner roster (#260): every character on the synced sheet,
-    # pinned participants first, everyone else after (name-ordered) —
-    # names from the live Character rows, never the pin snapshot's
-    # potentially-aged copies. A stale orep (past a forgotten character)
-    # falls back to the default, the parse rule.
-    roster = (
-        await db.execute(
-            select(Character.character_id, Character.name).order_by(Character.name)
-        )
-    ).all()
-    roster_ids = {character_id for character_id, _name in roster}
-    name_by_char = {character_id: name for character_id, name in roster}
-    chosen_id = (
-        view.participant_id
-        if view.participant_id in roster_ids
-        else first_participant
-    )
-    levels: dict[int, int] = {}
-    if chosen_id is not None:
-        levels = (await active_skill_levels(db, [chosen_id])).get(chosen_id, {})
+    # The shared refining context (#260's roster, the registry
+    # refinery's curated rig) — the same truth the fifth basis
+    # composes from (ore_basis_candidates).
+    context = await _ore_refine_context(db, plan, view)
+    name_by_char = context["name_by_char"]
+    participant_ids = context["participant_ids"]
+    in_plan_ids = context["in_plan_ids"]
+    first_participant = context["first_participant"]
+    roster = context["roster"]
+    chosen_id = context["chosen_id"]
+    levels = context["levels"]
+    refineries = context["refineries"]
 
     # The reprocessing table rides the SDE import — a deployment whose
     # mirror predates #188's M1 has no sde_invTypeMaterials yet, and
@@ -1333,22 +1427,10 @@ async def ore_panel_view(
             " bill needs a hub that lists ore."
         )
 
-    refineries = await refinery_rows(db)
-    refinery = (
-        next((row for row in refineries if row.id == view.refinery_id), None)
-        if view.refinery_id is not None
-        else None
-    )
-    if refinery is None:
-        structure_type, security = ORE_DEFAULT_REFINERY
-        rig = "none"  # the station context: NPC stations host no rigs
-    else:
-        structure_type = refinery.structure_type
-        security = refinery.security_class or "high"
-        # The rig rides the pick — the registry row's curated fact
-        # (2026-12-09 direction: a registered refinery knows its own
-        # rig; the manual selector retired). Un-curated reads none.
-        rig = refinery.refinery_rig or "none"
+    refinery = context["refinery"]
+    structure_type = context["structure_type"]
+    security = context["security"]
+    rig = context["rig"]
 
     # Families: the catalog grouped by its skill ids (the dogma-790
     # mapping), named, leveled, and rated at the participant's live
@@ -1532,18 +1614,30 @@ async def _plan_economics(
     nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
     basis: CostBasis | None = None,
+    *,
+    ore_view: OreView | None = None,
 ) -> tuple[ChainResult, ChainEconomics, HubRow, HubRow] | None:
     """The snapshot chain, its economics, and the resolved markets
     (sell hub, then buy hub — issue #189's split; equal when the plan
     pinned no separate buy side) — chip states authoritative in the
     walk; `basis` re-prices the buy side (a view state, never pinned
-    at export). None when no market resolves."""
+    at export). At the fifth basis, `ore_view` composes the ore side
+    at the PLAN'S OWN Ore-panel context (refiner, refinery, implant,
+    family exclusions — one page URL, one truth); None (the
+    calculated page, the margins path) keeps the recorded default
+    context in analysis.ore_path_unit_costs. None when no market
+    resolves."""
     hub = await _resolve_pinned_market(db, plan.market_json)
     if hub is None:
         return None
     buy_hub = await _resolve_buy_market(db, plan, hub)
     acquisition = [row for row in materials if not row.is_purchase_line]
     chain = _snapshot_chain(plan, nodes)
+    ore_candidates = (
+        await ore_basis_candidates(db, plan, ore_view, buy_hub)
+        if basis is not None and basis.mode == BASIS_ORE and ore_view is not None
+        else None
+    )
     economics = await economics_at_hub(
         db,
         chain,
@@ -1558,6 +1652,7 @@ async def _plan_economics(
         },
         basis=basis,
         buy_hub=buy_hub,
+        ore_candidates=ore_candidates,
     )
     if economics is None:
         return None
@@ -1571,13 +1666,18 @@ async def plan_market_view(
     materials: list[BuildPlanMaterial],
     phase_names: dict[int, str],
     basis: CostBasis | None = None,
+    *,
+    ore_view: OreView | None = None,
 ) -> dict | None:
     """The rendered plan's Market panel: the snapshot chain walked at
     the pinned market with the chip states authoritative, raw gaps
     measured against the acquisition rows' materialized stock — buy
-    sides priced at `basis` (the view control, never pinned). None
-    when no market resolves."""
-    computed = await _plan_economics(db, plan, nodes, materials, basis)
+    sides priced at `basis` (the view control, never pinned; at the
+    fifth basis, `ore_view` composes the ore side at the Ore tab's
+    context). None when no market resolves."""
+    computed = await _plan_economics(
+        db, plan, nodes, materials, basis, ore_view=ore_view
+    )
     if computed is None:
         return None
     chain, economics, hub, buy_hub = computed

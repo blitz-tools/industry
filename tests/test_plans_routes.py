@@ -2382,3 +2382,76 @@ async def test_market_panel_prices_minerals_at_the_ore_basis(client, chain_db): 
     ).text
     assert "(5.00 Ƶ each)" in default
     assert "4.03" not in default
+
+
+@respx.mock
+async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, chain_db):  # noqa: F811
+    """The per-plan refiner context (the #264 live finding's landing):
+    at the fifth basis the ore side composes at the SAME context the
+    Ore tab carries — one URL, one truth. With the curated T2 Athanor
+    (lowsec) picked and the RX-804 set, Tritanium's ore unit reads
+    the rigged context ((0.5+0.03) × 1.06 × 1.02 × 1.15 × 1.08 × 1.04
+    = 74.02% → 296/batch → 3.38/unit), well below the conservative
+    default's 4.03 (248/batch at 62.10%) and the 5.00 walk; excluding
+    the Veldspar family hands Tritanium to the dear Spodumain side
+    (5.63) and the walk honestly wins."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    athanor = Structure(
+        name="Amamake - Test Athanor",
+        structure_type="athanor",
+        system_id=30002510,
+        system_name="Amamake",
+        security_class="low",
+        refinery_rig="t2",
+    )
+    chain_db.add(athanor)
+    chain_db.add(
+        MarketOrder(
+            order_id=900003,
+            region_id=ORE_REGION,
+            type_id=TRITANIUM,
+            location_id=60003760,
+            is_buy_order=False,
+            price=5.0,
+            volume_remain=10_000_000,
+            volume_total=10_000_000,
+            min_volume=1,
+            range="region",
+            issued=datetime(2026, 1, 1),
+            duration=90,
+        )
+    )
+    await chain_db.flush()
+    plan_id = await _export(client)
+
+    contexted = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={"tab": "market", "basis": "ore", "oref": athanor.id, "orei": "rx804"},
+        )
+    ).text
+    assert "(3.38 Ƶ each)" in contexted
+    assert "(5.00 Ƶ each)" not in contexted
+
+    # Without the Ore context, the recorded default (main, station):
+    # the conservative 4.03 still beats the 5.00 walk.
+    default = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "market", "basis": "ore"})
+    ).text
+    assert "(4.03 Ƶ each)" in default
+
+    # Excluding the Veldspar family turns the ore side over to the
+    # dear Spodumain (5.63) — the walk honestly wins; the family
+    # exclusions the panel carries price the basis too.
+    excluded = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={
+                "tab": "market", "basis": "ore", "oref": athanor.id,
+                "orei": "rx804", "orexf": "60377",
+            },
+        )
+    ).text
+    assert "(5.00 Ƶ each)" in excluded
+    assert "(3.38 Ƶ each)" not in excluded

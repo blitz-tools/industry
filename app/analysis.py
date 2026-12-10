@@ -51,6 +51,7 @@ Everything here is pure: the chain arrives resolved and enriched
 measured. The route layer owns the reads and the rendering.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
@@ -74,6 +75,7 @@ from .planner import ChainPlan, ChainResult, InstallCost
 from .refinery import (
     SKILL_REPROCESSING,
     SKILL_REPROCESSING_EFFICIENCY,
+    OreCandidate,
     build_candidates,
     mineral_unit_costs,
 )
@@ -406,18 +408,27 @@ def _quote_demands(
 
 
 async def ore_path_unit_costs(
-    db: AsyncSession, buy_hub: HubRow
+    db: AsyncSession,
+    buy_hub: HubRow,
+    *,
+    prepared: Sequence[OreCandidate] | None = None,
 ) -> dict[int, float]:
     """The ore basis's ore side (#188's fifth basis): per-mineral unit
-    costs over the compressed-ore catalog at the buy hub's asks, at
-    the recorded v1 yield context — the MAIN character's live skills
-    (the roster's de-facto refiner, the same default on every surface
-    ranking or pricing) at the NPC-station default (no rig, security,
-    or hull claims: a deliberately conservative yield, so the ore side
-    wins only when it truly wins; a per-plan refiner context rides a
-    later refinement). Empty when the mirror carries no catalog or the
-    hub lists no ore — the basis degrades to the plain walk, never a
-    guessed number."""
+    costs over the priced candidates. `prepared` (the plan surfaces'
+    per-context path — the Ore tab's own refiner/refinery/implant/
+    family state, plans.ore_basis_candidates) wins when given; the
+    default context is the recorded v1 — the MAIN character's live
+    skills (the roster's de-facto refiner, the same default on every
+    ranking or calculated surface) at the NPC-station default (no
+    rig, security, or hull claims: a deliberately conservative yield,
+    so the ore side wins only when it truly wins). Empty when the
+    mirror carries no catalog or the hub lists no ore — the basis
+    degrades to the plain walk, never a guessed number."""
+    if prepared is not None:
+        return {
+            mineral: float(cost)
+            for mineral, cost in mineral_unit_costs(prepared).items()
+        }
     main = (
         await db.execute(select(Character).where(Character.is_main))
     ).scalar_one_or_none()
@@ -466,6 +477,7 @@ async def economics_at_hub(
     sourcing: dict[tuple[int, int], str] | None = None,
     basis: CostBasis | None = None,
     buy_hub: HubRow | None = None,
+    ore_candidates: Sequence[OreCandidate] | None = None,
 ) -> ChainEconomics | None:
     """A chain's economics at one market hub: reads the hub's book (a
     region hub's rows, or a player market's location-scoped book with
@@ -530,7 +542,9 @@ async def economics_at_hub(
             # #188's fifth basis: the catalog-driven ore side over the
             # plain walk — mineral terminators at the cheaper of the
             # two, everything else untouched.
-            ore_costs = await ore_path_unit_costs(db, buy)
+            ore_costs = await ore_path_unit_costs(
+                db, buy, prepared=ore_candidates
+            )
             quotes = apply_cost_basis(quotes, basis, ore_minerals=ore_costs)
         else:
             quotes = apply_cost_basis(quotes, basis)

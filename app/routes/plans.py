@@ -367,6 +367,10 @@ async def _plan_detail_response(
     # redirects — the panel a viewer acted from is the panel they
     # land on.
     cost_basis = basis if basis is not None else parse_cost_basis(request.query_params)
+    # The Ore view parses here (before the Market panel — the fifth
+    # basis composes its ore side at this same context, one URL one
+    # truth), the panel builds below.
+    ore_view = parse_ore_view(request.query_params)
     # The refresh action's outcome (a one-shot `sync` redirect param,
     # validated against the states the sync can report — garbage and
     # stale links render nothing) and the persistent corporation-sync
@@ -482,6 +486,7 @@ async def _plan_detail_response(
         materials,
         {view["phase"]: view["name"] for view in views},
         basis=cost_basis,
+        ore_view=ore_view,
     )
     if market_panel:
         # The chips ride the verdict rows: a purchase-marked commodity
@@ -521,8 +526,8 @@ async def _plan_detail_response(
     # chips' hrefs preserve the cost basis so the panel a viewer acted
     # from is the panel they land on, and the panel renders only when
     # a mineral gap exists (the tab's conditional rule). None for the
-    # tab means hidden.
-    ore_view = parse_ore_view(request.query_params)
+    # tab means hidden. ore_view parses once above — the fifth basis's
+    # ore side composes at the same context: one URL, one truth.
     ore_base_pairs = [("tab", "ore")] + cost_basis_pairs(cost_basis)
     ore_panel = await ore_panel_view(db, plan, materials, ore_view, ore_base_pairs)
     # The LP acquisition front (the fresh gate, not the export-time
