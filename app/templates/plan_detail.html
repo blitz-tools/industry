@@ -343,7 +343,7 @@
    one off and the bill re-solves without it. "At hub" reads the book's
    total sell volume: plentiful before efficient is a visible fact, not
    folklore. None costs read as em-dashes — the degrade convention. #}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Compressed ore to buy and refine into this plan's mineral gaps — refining by <b>{{ ore_panel.context.participant or 'no pinned participant' }}</b> at <b>{{ ore_panel.context.refinery }}</b> ({{ ore_panel.context.rig | lower }}, {{ ore_panel.context.implant | lower }}), ores priced at <b>{{ ore_panel.context.hub }}</b>, the bill minimizing {{ ore_panel.context.strategy | lower }}.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Compressed ore to buy and refine into this plan's mineral gaps — refining by <b>{{ ore_panel.context.participant or 'no pinned participant' }}</b>{% if ore_panel.context.participant is not none and not ore_panel.context.participant_in_plan %} (refining only — not scheduled on this plan){% endif %} at <b>{{ ore_panel.context.refinery }}</b> ({{ ore_panel.context.rig | lower }}, {{ ore_panel.context.implant | lower }}), ores priced at <b>{{ ore_panel.context.hub }}</b>, the bill minimizing {{ ore_panel.context.strategy | lower }}.</p>
 
 {% if ore_panel.note %}
 <p class="field-hint">{{ ore_panel.note }}</p>
@@ -353,7 +353,7 @@
   <button type="button" class="chip-button drop-chip">Refiner: {{ ore_panel.context.participant or 'none' }} ▾</button>
   <div class="drop-panel" hidden>
     {% for p in ore_panel.participants %}
-    <button type="button" class="drop-option" data-id="{{ p.id }}" title="The pinned participant whose live (active) skill levels rate the bill.">{{ p.name }}</button>
+    <button type="button" class="drop-option" data-id="{{ p.id }}"{% if p.in_plan %} title="The pinned participant whose live (active) skill levels rate the bill. The bill reads yield, never tax or standings — what this character can actually access refines is the in-game reality."{% else %} title="Refining only (issue #260): this character is NOT scheduled on the plan — skill gates, wave installs, and assignment stay with the pinned participants. The bill reads yield, never tax or standings, and a refinery's access is the in-game reality."{% endif %}>{{ p.name }}{% if not p.in_plan %} (refining only){% endif %}</button>
     {% endfor %}
   </div>
 </div>

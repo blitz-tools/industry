@@ -39,6 +39,7 @@ from tests.test_planner_chain import (  # noqa: F401  (fixture)
 from tests.test_planner_plan import (  # noqa: F401  (fixture)
     CORP_MEMBER,
     MAIN,
+    OUT_OF_CORP,
     planner_db,
 )
 
@@ -2251,3 +2252,70 @@ async def test_ore_panel_hides_when_no_mineral_gap(client, chain_db):  # noqa: F
     response = await client.get(f"/plans/{plan_id}/ore/multibuy")
     assert response.status_code == 200
     assert response.text == ""
+
+
+@respx.mock
+async def test_out_of_plan_refiner_refines_without_scheduling(client, chain_db):  # noqa: F811
+    """Issue #260: the refiner pool is the FULL synced roster, not the
+    plan's pinned participants. The fixture's out-of-corp Outsider —
+    a better refiner than any in-plan picker — selects through `orep`
+    and re-rates the bill at their live sheet, while the plan's pinned
+    roster (the scheduling surface) never gains them."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    # The Outsider's sheet beats the in-plan default: Reprocessing 5 +
+    # Simple family 5 rates 0.5 × 1.15 × 1.10 = 63.25% at the station
+    # context, i.e. 253 Tritanium per 100-unit batch.
+    chain_db.add_all(
+        [
+            Skill(
+                owner_type=OWNER_CHARACTER,
+                owner_id=OUT_OF_CORP,
+                skill_id=3385,
+                trained_skill_level=5,
+                active_skill_level=5,
+                skillpoints_in_skill=5000,
+            ),
+            Skill(
+                owner_type=OWNER_CHARACTER,
+                owner_id=OUT_OF_CORP,
+                skill_id=60377,
+                trained_skill_level=5,
+                active_skill_level=5,
+                skillpoints_in_skill=5000,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    units = -(-gap // 253) * 100
+
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "ore", "orep": OUT_OF_CORP}
+        )
+    ).text
+    # The chip and the options list both read honestly: the chosen
+    # name, the refining-only marker, and the re-rated families.
+    assert (
+        "refining by <b>Outsider</b> (refining only — not scheduled"
+        " on this plan)" in html
+    )
+    assert "Outsider (refining only)" in html
+    assert "63.25%" in html
+    assert f"Compressed Veldspar\t{units}\n" in html
+    # The export follows the same view state.
+    response = await client.get(
+        f"/plans/{plan_id}/ore/multibuy", params={"orep": OUT_OF_CORP}
+    )
+    assert response.text == f"Compressed Veldspar\t{units}\n"
+    # Scheduling stays with the pinned participants — the roster pin
+    # never gains the outsider.
+    pinned = (
+        await chain_db.execute(
+            select(BuildPlan.participants_json).where(BuildPlan.id == plan_id)
+        )
+    ).scalar_one()
+    assert str(OUT_OF_CORP) not in pinned
