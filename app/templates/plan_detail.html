@@ -460,6 +460,40 @@
 </table>
 <br>
 
+{# The M13 pairing (the 2026-12-10 design call): the refining skills'
+   next training steps beside the yield readout — every family's
+   Processing skill plus the two shared reprocessing skills, each at
+   the chosen refiner's live sheet and synced queue. Family rows read
+   their own yield pair; the shared skills read the relative lift
+   (the multiplicative factor, exact for every family). Times at the
+   /training page's stated baseline; the prerequisites column names
+   what gates a skill not yet trainable (the shared-skill walk the
+   dearer families need). Static scaffolding, computed slots. #}
+{% if ore_panel.training %}
+<p class="meta-line" style="margin: 0 0 0.5rem;">Training — the refining skills' next steps for <b>{{ ore_panel.context.participant or 'no pinned participant' }}</b>; times at base attributes (20/20, no implants, boosters, or remap).</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Skill</th>
+      <th class="num">Step</th>
+      <th class="num">Yield</th>
+      <th>Training</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in ore_panel.training %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td class="num">{% if row.to_level %}{{ row.held_level }} → {{ row.to_level }}{% else %}{{ row.held_level }} — max{% endif %}</td>
+      <td class="num">{% if row.rate is not none %}{{ '{:.2%}'.format(row.rate) }} → {{ '{:.2%}'.format(row.rate_next) }}{% elif row.relative_lift is not none and row.to_level %}+{{ '{:.2%}'.format(row.relative_lift - 1) }} · every family{% else %}—{% endif %}</td>
+      <td class="muted">{% if not row.to_level %}held{% else %}{% if row.queued_to %}queued to {{ row.queued_to }}{% if row.queue_finishes %} · {{ row.queue_finishes.strftime('%Y-%m-%d') }}{% else %} · paused{% endif %} ·{% elif row.prereqs %}requires{% for name, level in row.prereqs %} {{ name }} {{ ['0', 'I', 'II', 'III', 'IV', 'V'][level] }} ·{% endfor %}{% endif %} ~{{ '%.1f' | format(row.train_seconds_at_step / 86400) }} d{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<br>
+{% endif %}
+
 <table class="asset-table">
   <thead>
     <tr>

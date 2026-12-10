@@ -26,6 +26,7 @@ from app.models import (
     BuildPlanNode,
     MarketOrder,
     Skill,
+    SkillQueue,
     Structure,
     UniverseGroup,
     UniverseLocation,
@@ -2016,9 +2017,14 @@ ORE_WORLD = {
     "sde_invTypes": [
         (62516, "Compressed Veldspar", 0.001, 0.001, 462, 1, None),
         (62572, "Compressed Spodumain", 0.16, 0.16, 461, 1, None),
-        # The family chips name the skills (type_names resolves them).
+        # The family chips name the skills (type_names resolves them);
+        # the shared reprocessing skills and Science for the training
+        # readout's names.
         (60377, "Simple Ore Processing", 0.01, 0.01, 269, 1, None),
         (60380, "Complex Ore Processing", 0.01, 0.01, 269, 1, None),
+        (3385, "Reprocessing", 0.01, 0.01, 269, 1, None),
+        (3389, "Reprocessing Efficiency", 0.01, 0.01, 269, 1, None),
+        (3402, "Science", 0.01, 0.01, 269, 1, None),
     ],
     "sde_invTypeMaterials": [
         (62516, 34, 400),
@@ -2028,6 +2034,15 @@ ORE_WORLD = {
     "sde_dgmTypeAttributes": [
         (62516, 790, None, 60377.0),  # Simple Ore Processing
         (62572, 790, None, 60380.0),  # Complex Ore Processing
+        # The training readout's facts: Simple Ore Processing's rank
+        # (skillTimeConstant 275) and the Complex family's prerequisite
+        # slots (live dogma shapes: 182/277 the first required-skill
+        # ref/level pair, 183/278 the second).
+        (60377, 275, None, 5.0),
+        (60380, 182, None, 3389.0),
+        (60380, 277, None, 5.0),
+        (60380, 183, None, 3402.0),
+        (60380, 278, None, 4.0),
     ],
 }
 
@@ -2296,6 +2311,58 @@ async def test_ore_panel_default_refiner_is_most_trained(client, chain_db):  # n
     assert f"orep={MAIN}" not in html
     # The bill follows the default refiner's rated yields.
     assert f"Compressed Veldspar\t{units}\n" in html
+
+
+@respx.mock
+async def test_ore_panel_training_readout_beside_the_yield(client, chain_db):  # noqa: F811
+    """The M13 pairing (the 2026-12-10 design call): the refining
+    skills' next training steps render as a sub-table beside the
+    family table's yield readout — every family's Processing skill
+    plus the two shared reprocessing skills, at the chosen refiner's
+    live sheet and SYNCED QUEUE. The fixture's default refiner (Corp
+    Mate, the name-broken 5/0 tie) holds Reprocessing 5 / Simple 4:
+    the Simple row reads its own yield pair (62.10% → 63.25%) with
+    the queued step (level 5, 2026-12-20) and the rank-5 baseline
+    time (~24.4 d); the untrained Complex family reads its 0 → 1 walk
+    gated by the unheld shared-skill prerequisites; the shared
+    Reprocessing Efficiency row reads the RELATIVE lift (+2.00% —
+    multiplicative, exact for every family, never a sampled percent);
+    maxed rows read held."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    # Corp Mate's queue already walks the Simple family to 5.
+    chain_db.add(
+        SkillQueue(
+            character_id=CORP_MEMBER,
+            skill_id=60377,
+            finished_level=5,
+            queue_position=0,
+            start_date=None,
+            finish_date=datetime(2026, 12, 20),
+            level_start_sp=None,
+            level_end_sp=None,
+        )
+    )
+    await chain_db.commit()
+    plan_id = await _export(client)
+
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    # The sub-table names the refiner its queue read rides.
+    assert (
+        "Training — the refining skills' next steps for"
+        " <b>Corp Mate</b>" in html
+    )
+    # The family rows, at their own Processing levels.
+    assert '<td class="num">4 → 5</td>' in html
+    assert "62.10% → 63.25%" in html
+    assert "queued to 5 · 2026-12-20 · ~24.4 d" in html
+    assert '<td class="num">0 → 1</td>' in html
+    assert "57.50% → 58.65%" in html
+    assert "requires Reprocessing Efficiency V · Science IV · ~0.0 d" in html
+    # The shared skills: the exact relative lift, and the maxed read.
+    assert "+2.00% · every family" in html
+    assert '<td class="num">5 — max</td>' in html
+    assert ">held</td>" in html
 
 
 @respx.mock
