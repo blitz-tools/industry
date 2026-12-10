@@ -402,3 +402,39 @@ def ore_multibuy_body(solution: OreSolution) -> str:
     return "".join(
         f"{name}\t{quantity}\n" for name, quantity in ore_multibuy_lines(solution)
     )
+
+
+def default_refiner(
+    roster: Sequence[tuple[int, str]],
+    levels_by_char: Mapping[int, Mapping[int, int]],
+) -> int | None:
+    """The roster's most-trained reprocessor — the default refiner pick
+    (the 2026-12-10 owner direction: the character with the
+    reprocessing skills and the implant refines): highest Reprocessing
+    level, then Reprocessing Efficiency, ties name-ascending for
+    determinism. A character trains by holding either skill at all —
+    Efficiency cannot exist without Reprocessing IV, so the gate
+    catches every real sheet. None when nobody on the roster trains
+    reprocessing; the callers fall back to their own previous default
+    (pure)."""
+    trained = [
+        (character_id, name)
+        for character_id, name in roster
+        if levels_by_char.get(character_id, {}).get(SKILL_REPROCESSING, 0) > 0
+        or levels_by_char.get(character_id, {})
+        .get(SKILL_REPROCESSING_EFFICIENCY, 0)
+        > 0
+    ]
+    if not trained:
+        return None
+
+    def rank(entry: tuple[int, str]):
+        character_id, name = entry
+        levels = levels_by_char.get(character_id, {})
+        return (
+            -levels.get(SKILL_REPROCESSING, 0),
+            -levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
+            name,
+        )
+
+    return min(trained, key=rank)[0]

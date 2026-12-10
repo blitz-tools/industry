@@ -353,7 +353,7 @@
 <p class="field-hint">{{ ore_panel.note }}</p>
 {% endif %}
 
-<div class="drop-select facility-drop" data-activity="orep" data-default-id="{{ ore_panel.first_participant or '' }}" style="margin-bottom: 0.75rem;">
+<div class="drop-select facility-drop" data-activity="orep" data-default-id="{{ ore_panel.default_refiner or '' }}" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Refiner: {{ ore_panel.context.participant or 'none' }} ▾</button>
   <div class="drop-panel" hidden>
     {% for p in ore_panel.participants %}

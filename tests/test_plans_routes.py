@@ -10,10 +10,13 @@ import json
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
+import pytest
 import respx
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
+from app.analysis import ore_path_unit_costs
 from app.esi.assets import OWNER_CHARACTER
+from app.markets import HubRow
 from app.models import (
     Asset,
     AssetName,
@@ -2254,6 +2257,74 @@ async def test_ore_panel_unknown_params_degrade_to_defaults(client, chain_db):  
 
 
 @respx.mock
+async def test_ore_panel_default_refiner_is_most_trained(client, chain_db):  # noqa: F811
+    """The 2026-12-10 owner direction: the default refiner is the
+    roster's MOST-TRAINED REPROCESSOR — the character with the skills
+    and the implant refines — not the first pinned participant. Test
+    Pilot's Reprocessing Efficiency V breaks the seeded (5, absent)
+    tie Corp Mate (the name-ordered pool's head, the previous default)
+    holds, so the default render (no orep) names Test Pilot and rates
+    at their sheet: 0.5 × 1.15 × 1.10 × 1.08 = 68.31%, 273 Tritanium
+    per Veldspar batch. The refiner drop's default-id rides the same
+    pick, so family-chip links serialize no orep —
+    absence-means-default, and the default is whoever the ranking
+    picks."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    chain_db.add(
+        Skill(
+            owner_type=OWNER_CHARACTER,
+            owner_id=MAIN,
+            skill_id=3389,
+            trained_skill_level=5,
+            active_skill_level=5,
+            skillpoints_in_skill=5000,
+        )
+    )
+    await chain_db.commit()
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    per_batch = 273  # 400 × 68.31% floored
+    units = -(-gap // per_batch) * 100
+
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    assert "refining by <b>Test Pilot</b>" in html
+    assert "refining by <b>Corp Mate</b>" not in html
+    assert "68.31%" in html
+    assert 'data-activity="orep" data-default-id="1234"' in html
+    assert f"orep={MAIN}" not in html
+    # The bill follows the default refiner's rated yields.
+    assert f"Compressed Veldspar\t{units}\n" in html
+
+
+@respx.mock
+async def test_ore_panel_default_refiner_falls_back_when_untrained(client, chain_db):  # noqa: F811
+    """A roster where nobody trains reprocessing keeps the previous
+    default: the FIRST PINNED participant — Corp Mate, the
+    name-ordered pool's head — rating the honest 50.00% NPC-station
+    base over their live (all-zero) sheet; a leftover trained sheet
+    would rate 57.50%+, so the base itself proves the gate empty."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    await chain_db.execute(
+        delete(Skill).where(Skill.skill_id.in_([3385, 60377]))
+    )
+    await chain_db.commit()
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    per_batch = 200  # 400 × 50.00% — no skill term lifts the base
+    units = -(-gap // per_batch) * 100
+
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    assert "refining by <b>Corp Mate</b>" in html
+    assert "57.50%" not in html
+    assert "50.00%" in html
+    assert f"Compressed Veldspar\t{units}\n" in html
+
+
+@respx.mock
 async def test_ore_panel_hides_when_no_mineral_gap(client, chain_db):  # noqa: F811
     """No mineral shortfall means no Ore anything: the tab hides (the
     conditional-panels rule), the ⚒ stays off the header, and the
@@ -2434,8 +2505,8 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
     assert "(3.38 Ƶ each)" in contexted
     assert "(5.00 Ƶ each)" not in contexted
 
-    # Without the Ore context, the recorded default (main, station):
-    # the conservative 4.03 still beats the 5.00 walk.
+    # Without the Ore context, the default refiner at the station
+    # context: the conservative 4.03 still beats the 5.00 walk.
     default = (
         await client.get(f"/plans/{plan_id}", params={"tab": "market", "basis": "ore"})
     ).text
@@ -2455,3 +2526,38 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
     ).text
     assert "(5.00 Ƶ each)" in excluded
     assert "(3.38 Ƶ each)" not in excluded
+
+
+@respx.mock
+async def test_ore_basis_fallback_reads_the_most_trained_refiner(client, chain_db):  # noqa: F811
+    """The no-context fallback (the margins path and the calculated
+    page — analysis.ore_path_unit_costs without prepared candidates)
+    reads the SAME default refiner as the Ore tab (the 2026-12-10
+    direction, one roster one de-facto refiner): Corp Mate's
+    Reprocessing Efficiency V prices Tritanium's ore side at
+    1000 / 273 ≈ 3.66 (the Veldspar batch at 10/unit over 273), not
+    the first-pinned sheet's 1000 / 248 ≈ 4.03."""
+    await _seed_ore_world(chain_db)
+    chain_db.add(
+        Skill(
+            owner_type=OWNER_CHARACTER,
+            owner_id=CORP_MEMBER,
+            skill_id=3389,
+            trained_skill_level=5,
+            active_skill_level=5,
+            skillpoints_in_skill=5000,
+        )
+    )
+    await chain_db.commit()
+    hub = HubRow(
+        id=1, kind="region", name="The Forge", region_id=ORE_REGION,
+        location_id=60003760, enabled=True, is_seed=True, hub_system="Jita",
+        system_name=None,
+    )
+    costs = await ore_path_unit_costs(chain_db, hub)
+    assert set(costs) == {TRITANIUM, 37}
+    assert costs[TRITANIUM] == pytest.approx(1000 / 273)
+    # The Spodumain-only Isogen side rates at Corp Mate's sheet too —
+    # the Complex family (60380) they DON'T hold: 2000 × 100 over
+    # (1000 × (0.5 × 1.15 × 1.10) floored 632).
+    assert costs[37] == pytest.approx(200_000 / 632)

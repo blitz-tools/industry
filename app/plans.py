@@ -114,6 +114,7 @@ from .refinery import (
     STRATEGY_MIN_HAUL,
     OreCandidate,
     build_candidates,
+    default_refiner,
     ore_multibuy_body,
     refine_rate,
     solve_ore_mix,
@@ -1128,12 +1129,14 @@ ORE_DEFAULT_REFINERY = ("station", "high")
 @dataclass(frozen=True)
 class OreView:
     """The Ore panel's URL state (a view state, never pinned at
-    export): the refining participant (default: the first pinned), the
-    registry refinery pick (default: the NPC-station context — the rig
-    rides the pick, a curated registry fact since the 2026-12-09
-    direction retired the manual Rig selector), the implant chip, the
-    mix strategy, and the ore families EXCLUDED from the mix (default:
-    every family participates)."""
+    export): the refining participant (default: the roster's
+    most-trained reprocessor — the first pinned participant when
+    nobody trains reprocessing), the registry refinery pick (default:
+    the NPC-station context — the rig rides the pick, a curated
+    registry fact since the 2026-12-09 direction retired the manual
+    Rig selector), the implant chip, the mix strategy, and the ore
+    families EXCLUDED from the mix (default: every family
+    participates)."""
 
     participant_id: int | None = None
     refinery_id: int | None = None
@@ -1148,7 +1151,8 @@ def parse_ore_view(params) -> OreView:
     stale value falls back to it, never errors): orep the refining
     character (#260: any character on the synced roster, not just the
     plan's pinned participants — refined against the roster in the
-    builder, `oref`'s rule), oref a registry refinery structure (whose
+    builder; the default is the roster's most-trained reprocessor,
+    `oref`'s rule), oref a registry refinery structure (whose
     curated rig rides the pick — `orer` retired 2026-12-09 and its
     stale links simply read as the pick's rig), orei the implant, ores
     the mix strategy, and orexf the comma-separated ore-family skill
@@ -1180,13 +1184,14 @@ def parse_ore_view(params) -> OreView:
 
 
 def ore_view_pairs(
-    view: OreView, *, first_participant: int | None = None
+    view: OreView, *, default_participant: int | None = None
 ) -> list[tuple[str, str]]:
     """The view as URL param pairs — parse_ore_view's inverse with the
     same absence-means-default rule (cost_basis_pairs' twin): every
-    default serializes to nothing so links stay honest."""
+    default serializes to nothing so links stay honest (a view whose
+    refiner IS the default pick carries no orep)."""
     pairs: list[tuple[str, str]] = []
-    if view.participant_id is not None and view.participant_id != first_participant:
+    if view.participant_id is not None and view.participant_id != default_participant:
         pairs.append(("orep", str(view.participant_id)))
     if view.refinery_id is not None:
         pairs.append(("oref", str(view.refinery_id)))
@@ -1212,12 +1217,15 @@ async def _ore_refine_context(
     panel's bill and the fifth basis's ore side compose from (#260's
     roster pick, the registry refinery's curated rig and security,
     the panel's URL state): the chosen refiner over the FULL synced
-    roster (participant-ids sharp, default the first pinned; names
-    from the live Character rows, never the pin snapshot's aged
-    copies; a stale orep falls back per the parse rule), their live
-    skill levels, and the registry context — structure type, security
-    class, and the rig off the picked refinery row (the NPC-station
-    default: no rig, no security scaling, no hull terms)."""
+    roster (participant-ids sharp, default the roster's MOST-TRAINED
+    REPROCESSOR — the 2026-12-10 owner direction: the character with
+    the skills and the implant refines — the first pinned participant
+    when nobody trains; names from the live Character rows, never the
+    pin snapshot's aged copies; a stale orep falls back to the default
+    per the parse rule), their live skill levels, and the registry
+    context — structure type, security class, and the rig off the
+    picked refinery row (the NPC-station default: no rig, no security
+    scaling, no hull terms)."""
     participants = json.loads(plan.participants_json)
     participant_ids = [row["character_id"] for row in participants]
     in_plan_ids = set(participant_ids)
@@ -1229,14 +1237,23 @@ async def _ore_refine_context(
     ).all()
     roster_ids = {character_id for character_id, _name in roster}
     name_by_char = {character_id: name for character_id, name in roster}
+    # The default refiner pick: the roster's most-trained reprocessor
+    # (roster-wide levels read, the training page's own pattern), the
+    # first pinned participant when nobody trains reprocessing at all.
+    roster_levels: dict[int, dict[int, int]] = (
+        (await active_skill_levels(db, sorted(roster_ids))) if roster_ids else {}
+    )
+    default_refiner_id = default_refiner(roster, roster_levels)
+    if default_refiner_id is None:
+        default_refiner_id = first_participant
     chosen_id = (
         view.participant_id
         if view.participant_id in roster_ids
-        else first_participant
+        else default_refiner_id
     )
     levels: dict[int, int] = {}
     if chosen_id is not None:
-        levels = (await active_skill_levels(db, [chosen_id])).get(chosen_id, {})
+        levels = roster_levels.get(chosen_id, {})
     refineries = await refinery_rows(db)
     refinery = (
         next((row for row in refineries if row.id == view.refinery_id), None)
@@ -1254,7 +1271,7 @@ async def _ore_refine_context(
         "name_by_char": name_by_char,
         "participant_ids": participant_ids,
         "in_plan_ids": in_plan_ids,
-        "first_participant": first_participant,
+        "default_refiner": default_refiner_id,
         "roster": roster,
         "roster_ids": roster_ids,
         "chosen_id": chosen_id,
@@ -1342,7 +1359,7 @@ async def ore_panel_view(
     name_by_char = context["name_by_char"]
     participant_ids = context["participant_ids"]
     in_plan_ids = context["in_plan_ids"]
-    first_participant = context["first_participant"]
+    default_refiner_id = context["default_refiner"]
     roster = context["roster"]
     chosen_id = context["chosen_id"]
     levels = context["levels"]
@@ -1485,7 +1502,7 @@ async def ore_panel_view(
                 "href": _ore_href(
                     plan.id,
                     base_pairs,
-                    ore_view_pairs(variant, first_participant=first_participant),
+                    ore_view_pairs(variant, default_participant=default_refiner_id),
                 ),
             }
         )
@@ -1575,9 +1592,11 @@ async def ore_panel_view(
         },
         # The drop-select chips' option lists (the facility-drop
         # machinery consumes these client-side). The refiner options
-        # carry the roster order (participants first, #260) and the
-        # in-plan marker the label renders beside out-of-plan names.
-        "first_participant": first_participant,
+        # carry the roster order (participants first, #260), the
+        # in-plan marker beside out-of-plan names, and the DEFAULT
+        # pick — the most-trained reprocessor — as the drop's
+        # default-id (picking them serializes no orep).
+        "default_refiner": default_refiner_id,
         "participants": [
             {
                 "id": character_id,
@@ -1624,7 +1643,7 @@ async def _plan_economics(
     at export). At the fifth basis, `ore_view` composes the ore side
     at the PLAN'S OWN Ore-panel context (refiner, refinery, implant,
     family exclusions — one page URL, one truth); None (the
-    calculated page, the margins path) keeps the recorded default
+    calculated page, the margins path) keeps the default refiner
     context in analysis.ore_path_unit_costs. None when no market
     resolves."""
     hub = await _resolve_pinned_market(db, plan.market_json)
