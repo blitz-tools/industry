@@ -374,6 +374,28 @@ def ore_multibuy_lines(solution: OreSolution) -> list[tuple[str, int]]:
     return sorted((row.name, row.units) for row in solution.rows)
 
 
+def mineral_unit_costs(candidates: Sequence[OreCandidate]) -> dict[int, Decimal]:
+    """#188's fifth basis's ore side: the cheapest per-mineral unit
+    cost over the priced candidates — for each batch, its cost
+    (unit_cost × the 100 units) spread across the minerals it yields
+    (batch_cost ÷ per-batch yield), minimum per mineral (pure). Keys
+    are mineral type ids by construction, so the basis application
+    composes by dictionary presence: non-mineral terminators never
+    see an ore side at all."""
+    costs: dict[int, Decimal] = {}
+    for candidate in candidates:
+        if candidate.unit_cost is None:
+            continue
+        batch_cost = candidate.unit_cost * BATCH_UNITS
+        for mineral, per_batch in candidate.per_batch.items():
+            if per_batch <= 0:
+                continue
+            unit = batch_cost / per_batch
+            if mineral not in costs or unit < costs[mineral]:
+                costs[mineral] = unit
+    return costs
+
+
 def ore_multibuy_body(solution: OreSolution) -> str:
     """The ore multibuy export as its paste body: one `Item Name<TAB>
     Quantity` line per row, no header or footer."""

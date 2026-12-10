@@ -15,7 +15,9 @@ from app.markets import (
     CostBasis,
     HubRow,
     apply_cost_basis,
+    basis_slug,
     cost_basis_label,
+    cost_basis_pairs,
     history_percentile_range,
     hub_ask_prices,
     hub_bid_prices,
@@ -745,3 +747,46 @@ async def test_chain_plan_economics_prices_full_need(chain_db):  # noqa: F811
     assert economics.raw_gap_cost == pytest.approx(
         trit_gap.unit_price * trit_gap.need
     )
+
+
+def test_apply_cost_basis_ore():
+    """#188's fifth basis: MINERAL terminators price at the cheaper of
+    the walked ask and the ore path (`ore_minerals`, mineral-ids
+    keyed); a mineral with no ore side and every non-mineral keep
+    their walk; totals re-derive from the winning unit."""
+    quotes = {
+        TRITANIUM: BuyQuote(
+            unit_price=2.6, total=2_600_000.0,
+            covered_volume=1_000_000, short=False,
+        ),
+        CPG: BuyQuote(
+            unit_price=100.0, total=100_000.0, covered_volume=1_000, short=False,
+        ),
+    }
+    basis = CostBasis(mode="ore")
+
+    # The ore side undercuts the walk: the mineral re-prices to it.
+    under = apply_cost_basis(quotes, basis, ore_minerals={TRITANIUM: 2.5})
+    assert under[TRITANIUM].unit_price == pytest.approx(2.5)
+    assert under[TRITANIUM].total == pytest.approx(2.5 * 1_000_000)
+    # The non-mineral (no ore side by construction) keeps its walk.
+    assert under[CPG].unit_price == pytest.approx(100.0)
+
+    # The walk undercuts the ore side: the market wins, no change.
+    over = apply_cost_basis(quotes, basis, ore_minerals={TRITANIUM: 3.0})
+    assert over[TRITANIUM].unit_price == pytest.approx(2.6)
+
+    # No ore side at all (empty catalog, hub without ore books): the
+    # plain walk stands — the degrade convention, never a guess.
+    plain = apply_cost_basis(quotes, basis, ore_minerals={})
+    assert plain[TRITANIUM].unit_price == pytest.approx(2.6)
+
+
+def test_ore_basis_param_surfaces():
+    """The fifth basis's URL identity: parse, label, pairs, and slug —
+    one param, no side values, absence-means-default either way."""
+    basis = parse_cost_basis({"basis": "ore"})
+    assert basis == CostBasis(mode="ore")
+    assert cost_basis_label(basis) == "Ore: cheaper of market and refining"
+    assert cost_basis_pairs(basis) == [("basis", "ore")]
+    assert basis_slug(basis) == "ore"

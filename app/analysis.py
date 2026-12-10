@@ -53,10 +53,13 @@ measured. The route layer owns the reads and the rendering.
 
 from dataclasses import dataclass
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .industry import active_skill_levels, compressed_ore_catalog
 from .invention import InventionPlan
 from .markets import (
+    BASIS_ORE,
     BuyQuote,
     CostBasis,
     HubRow,
@@ -66,7 +69,14 @@ from .markets import (
     hub_bid_prices,
     hub_buy_quotes,
 )
+from .models import Character
 from .planner import ChainPlan, ChainResult, InstallCost
+from .refinery import (
+    SKILL_REPROCESSING,
+    SKILL_REPROCESSING_EFFICIENCY,
+    build_candidates,
+    mineral_unit_costs,
+)
 
 
 @dataclass(frozen=True)
@@ -395,6 +405,56 @@ def _quote_demands(
     return demands
 
 
+async def ore_path_unit_costs(
+    db: AsyncSession, buy_hub: HubRow
+) -> dict[int, float]:
+    """The ore basis's ore side (#188's fifth basis): per-mineral unit
+    costs over the compressed-ore catalog at the buy hub's asks, at
+    the recorded v1 yield context — the MAIN character's live skills
+    (the roster's de-facto refiner, the same default on every surface
+    ranking or pricing) at the NPC-station default (no rig, security,
+    or hull claims: a deliberately conservative yield, so the ore side
+    wins only when it truly wins; a per-plan refiner context rides a
+    later refinement). Empty when the mirror carries no catalog or the
+    hub lists no ore — the basis degrades to the plain walk, never a
+    guessed number."""
+    main = (
+        await db.execute(select(Character).where(Character.is_main))
+    ).scalar_one_or_none()
+    levels = (
+        (await active_skill_levels(db, [main.character_id])).get(
+            main.character_id, {}
+        )
+        if main is not None
+        else {}
+    )
+    ores = await compressed_ore_catalog(db)
+    if not ores:
+        return {}
+    asks = await hub_ask_prices(
+        db,
+        buy_hub.region_id,
+        [ore.type_id for ore in ores],
+        location_id=buy_hub.location_id,
+    )
+    if not asks:
+        return {}
+    candidates = build_candidates(
+        ores,
+        reprocessing=levels.get(SKILL_REPROCESSING, 0),
+        efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
+        rig="none",
+        implant="none",
+        security="high",
+        structure_type="station",
+        skill_levels=levels,
+        unit_costs=asks,
+    )
+    return {
+        mineral: float(cost) for mineral, cost in mineral_unit_costs(candidates).items()
+    }
+
+
 async def economics_at_hub(
     db: AsyncSession,
     chain: ChainResult,
@@ -466,6 +526,12 @@ async def economics_at_hub(
                     db, buy.region_id, list(demands)
                 )
             quotes = apply_cost_basis(quotes, basis, asks=floor_asks, bids=bids)
+        elif basis.mode == BASIS_ORE:
+            # #188's fifth basis: the catalog-driven ore side over the
+            # plain walk — mineral terminators at the cheaper of the
+            # two, everything else untouched.
+            ore_costs = await ore_path_unit_costs(db, buy)
+            quotes = apply_cost_basis(quotes, basis, ore_minerals=ore_costs)
         else:
             quotes = apply_cost_basis(quotes, basis)
     return chain_economics(

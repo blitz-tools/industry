@@ -45,6 +45,7 @@
           <option value="split"{{ ' selected' if cost_basis.mode == 'split' }}>Bid/ask split</option>
           <option value="custom"{{ ' selected' if cost_basis.mode == 'custom' }}>Custom % of ask</option>
           <option value="bid"{{ ' selected' if cost_basis.mode == 'bid' }}>Filed buy order</option>
+          <option value="ore"{{ ' selected' if cost_basis.mode == 'ore' }}>Ore: cheaper of market and refining</option>
         </select>
       </span>
       {% if cost_basis.mode in ('custom', 'bid') %}

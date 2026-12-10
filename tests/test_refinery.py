@@ -16,6 +16,7 @@ from app.refinery import (
     STRATEGY_MIN_COST,
     STRATEGY_MIN_HAUL,
     build_candidates,
+    mineral_unit_costs,
     ore_multibuy_body,
     ore_multibuy_lines,
     refine_rate,
@@ -318,3 +319,20 @@ def test_multibuy_export_shape():
     assert ore_multibuy_body(solution) == (
         "Compressed Spodumain\t100\nCompressed Veldspar\t300\n"
     )
+
+
+def test_mineral_unit_costs_take_the_cheapest_batch_per_mineral():
+    """The fifth basis's ore side: each priced batch costs
+    unit_cost × 100 over its per-batch yields; the minimum wins per
+    mineral; unpriced candidates contribute nothing (their minerals
+    simply read through the walk)."""
+    spod = candidate(62572, "Compressed Spodumain", {34: 48000, 37: 1000}, unit_cost=2000)
+    veldspar = candidate(62516, "Compressed Veldspar", {34: 400}, unit_cost=10)
+    unpriced = candidate(1, "Unpriced Ore", {37: 100})
+    costs = mineral_unit_costs([spod, veldspar, unpriced])
+    # Veldspar: 10 × 100 / 400 = 2.5; Spodumain's Tritanium side:
+    # 2000 × 100 / 48000 ≈ 4.17 — the minimum wins.
+    assert costs[34] == Decimal("2.5")
+    # Only Spodumain carries Isogen: 2000 × 100 / 1000 = 200.
+    assert costs[37] == Decimal("200")
+    assert set(costs) == {34, 37}

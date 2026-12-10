@@ -706,6 +706,13 @@ BASIS_ASK = "ask"
 BASIS_SPLIT = "split"
 BASIS_CUSTOM = "custom"
 BASIS_BID = "bid"
+# #188's fifth basis: mineral terminators at the CHEAPER OF the market
+# side (the walked ask — the default this mode composes over, not
+# split/bid/custom, by the recorded v1 decision) and the ore path
+# (compressed-ore batch cost ÷ the refiner's per-batch yield). Only
+# mineral type ids ever carry an ore side; every other terminator
+# keeps its walk.
+BASIS_ORE = "ore"
 
 # The custom percentage's default — the owner's corp-purchase example.
 BASIS_PERCENT_DEFAULT = 90.0
@@ -729,11 +736,15 @@ def parse_cost_basis(params) -> CostBasis:
     means the ask walk (a stale link re-resolves, never errors — the
     market_state rule); `custom` reads `pct` as a percentage of the
     walk (90 default) and `bid` as the margin over the top bid (5
-    default), and an out-of-range or unparseable value resets to the
-    mode's default — never a guessed basis."""
+    default), `ore` is #188's fifth basis (the cheaper of the walk
+    and the ore path, no side params), and an out-of-range or
+    unparseable value resets to the mode's default — never a guessed
+    basis."""
     mode = str(params.get("basis", "") or "").strip()
     if mode == BASIS_SPLIT:
         return CostBasis(mode=BASIS_SPLIT)
+    if mode == BASIS_ORE:
+        return CostBasis(mode=BASIS_ORE)
     if mode not in (BASIS_CUSTOM, BASIS_BID):
         return CostBasis(mode=BASIS_ASK)
     percent = BASIS_PERCENT_DEFAULT if mode == BASIS_CUSTOM else BID_MARGIN_DEFAULT
@@ -759,6 +770,8 @@ def cost_basis_label(basis: CostBasis) -> str:
             f"Buy order (+{(basis.percent or BID_MARGIN_DEFAULT):g}%"
             " over the top bid)"
         )
+    if basis.mode == BASIS_ORE:
+        return "Ore: cheaper of market and refining"
     return "Ask walk"
 
 
@@ -770,6 +783,8 @@ def cost_basis_pairs(basis: CostBasis) -> list[tuple[str, str]]:
     acted from is the panel they land on."""
     if basis.mode == BASIS_SPLIT:
         return [("basis", BASIS_SPLIT)]
+    if basis.mode == BASIS_ORE:
+        return [("basis", BASIS_ORE)]
     if basis.mode in (BASIS_CUSTOM, BASIS_BID):
         return [
             ("basis", basis.mode),
@@ -781,13 +796,13 @@ def cost_basis_pairs(basis: CostBasis) -> list[tuple[str, str]]:
 def basis_slug(basis: CostBasis) -> str:
     """The basis's compact key form — the capability snapshot's margin
     pricing identity beside the market id: `ask` (the default),
-    `split`, or `custom:90` / `bid:5` carrying the percentage. Two
-    views at the same slug price identically; parse_cost_basis's
+    `split`, `ore`, or `custom:90` / `bid:5` carrying the percentage.
+    Two views at the same slug price identically; parse_cost_basis's
     absence-means-default rule keeps the ask slug the common one."""
     if basis.mode == BASIS_ASK:
         return BASIS_ASK
-    if basis.mode == BASIS_SPLIT:
-        return BASIS_SPLIT
+    if basis.mode in (BASIS_SPLIT, BASIS_ORE):
+        return basis.mode
     return f"{basis.mode}:{(basis.percent or 0):g}"
 
 
@@ -797,16 +812,20 @@ def apply_cost_basis(
     *,
     asks: dict[int, float] | None = None,
     bids: dict[int, float] | None = None,
+    ore_minerals: dict[int, float] | None = None,
 ) -> dict[int, BuyQuote]:
     """Re-price walked buy quotes at a cost basis (pure): `ask` passes
     through; `custom` scales each walked unit by the percentage;
     `split` prices at the midpoint of the hub's top bid and floor ask;
     `bid` prices a FILED BUY ORDER — the top bid plus the margin, the
     rate that heads the queue, capped at the floor ask (never above
-    instant fill). A type with no bid side keeps its walk (nothing to
-    outbid or split against), and a type with no quote stays absent
-    (the degrade convention). Totals re-derive from the new unit over
-    the walked volume."""
+    instant fill); `ore` prices MINERAL terminators at the cheaper of
+    the walk and the ore path (`ore_minerals`, the per-mineral ore unit
+    costs — keyed by mineral ids only, so every other type keeps its
+    walk; a mineral with no priced ore keeps its walk too, the degrade
+    convention). A type with no bid side keeps its walk (nothing to
+    outbid or split against), and a type with no quote stays absent.
+    Totals re-derive from the new unit over the walked volume."""
     if basis.mode == BASIS_ASK:
         return quotes
     adjusted: dict[int, BuyQuote] = {}
@@ -814,6 +833,10 @@ def apply_cost_basis(
         unit = quote.unit_price
         if basis.mode == BASIS_CUSTOM:
             unit = unit * (basis.percent or BASIS_PERCENT_DEFAULT) / 100
+        elif basis.mode == BASIS_ORE:
+            ore_unit = (ore_minerals or {}).get(type_id)
+            if ore_unit is not None and ore_unit < unit:
+                unit = ore_unit
         elif bids is not None and type_id in bids:
             if basis.mode == BASIS_SPLIT:
                 if asks is not None and type_id in asks:

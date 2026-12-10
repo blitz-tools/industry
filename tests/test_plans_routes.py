@@ -2332,3 +2332,53 @@ async def test_out_of_plan_refiner_refines_without_scheduling(client, chain_db):
         )
     ).scalar_one()
     assert str(OUT_OF_CORP) not in pinned
+
+
+@respx.mock
+async def test_market_panel_prices_minerals_at_the_ore_basis(client, chain_db):  # noqa: F811
+    """#188's fifth basis, end-to-end on the Market panel: the
+    Tritanium raw gap reads the CHEAPER OF the hub's walked ask
+    (5.00) and the ore path — the Veldspar batch at 10/unit costs
+    1000 per batch over 248 Tritanium per batch (Reprocessing 5 /
+    Simple family 4, the station context) = 4.03/unit — while the
+    default render keeps the plain walk and the panel names the
+    basis honestly."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    chain_db.add(
+        MarketOrder(
+            order_id=900003,
+            region_id=ORE_REGION,
+            type_id=TRITANIUM,
+            location_id=60003760,
+            is_buy_order=False,
+            price=5.0,
+            volume_remain=10_000_000,
+            volume_total=10_000_000,
+            min_volume=1,
+            range="region",
+            issued=datetime(2026, 1, 1),
+            duration=90,
+        )
+    )
+    await chain_db.commit()
+    plan_id = await _export(client)
+
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "market", "basis": "ore"}
+        )
+    ).text
+    # The chip names the basis; the ore option exists beside the others.
+    assert "Ore: cheaper of market and refining" in html
+    assert 'data-id="ore"' in html
+    # The raw Tritanium row reads the ore side; the walked 5.00 does
+    # not price the buy any more.
+    assert "(4.03 Ƶ each)" in html
+    assert "(5.00 Ƶ each)" not in html
+
+    default = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    ).text
+    assert "(5.00 Ƶ each)" in default
+    assert "4.03" not in default
