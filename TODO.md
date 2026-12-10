@@ -65,8 +65,6 @@ context.
   Least-privilege ESI scope refinement
 - [#187](https://github.com/blitz-tools/industry/issues/187) —
   Blueprint → plan chip — deep-link a blueprint into the planner
-- [#188](https://github.com/blitz-tools/industry/issues/188) —
-  Ore purchase calculator — compressed ore → refined minerals
 - [#189](https://github.com/blitz-tools/industry/issues/189) —
   Split market selections — a buy-side market beside the sell-side
 - [#190](https://github.com/blitz-tools/industry/issues/190) —
