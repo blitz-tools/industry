@@ -517,7 +517,7 @@ async def _plan_detail_response(
     # compressed-ore bill — family-grouped at the refining
     # participant's live family-skill levels, priced at the plan's buy
     # hub. A pure view over the export snapshot: the URL state (orep/
-    # oref/orer/orei/ores/orexf) never pins at export, the family
+    # oref/orei/ores/orexf) never pins at export, the family
     # chips' hrefs preserve the cost basis so the panel a viewer acted
     # from is the panel they land on, and the panel renders only when
     # a mineral gap exists (the tab's conditional rule). None for the

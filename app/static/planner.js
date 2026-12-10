@@ -389,6 +389,16 @@ window.initPlanPage = () => {
       msPanelReopen = false;
       panel.hidden = false;
     }
+    // The Ore panel's family table (the 2026-12-09 review call:
+    // informational rows, not chips): the Refine checkbox applies
+    // itself — the toggle URL the render serialized rides data-href,
+    // one change one swap, re-running here when the rebuilt table
+    // lands.
+    document.querySelectorAll("input.fam-option").forEach((box) => {
+      box.addEventListener("change", () => {
+        swapMain(box.dataset.href, true, true);
+      });
+    });
   }
 };
 

@@ -337,11 +337,14 @@
 {# Context moved out of the render (issue #252's rule): every ore
    refines through its family's Processing skill (the live dogma-790
    mapping — Simple, Coherent, Variegated, Complex, Abyssal, Mercoxit,
-   the moon families), so the bill rates each family at the refining
-   participant's live level: 5 vs 0 is a large yield swing and the mix
-   follows the roster's actual training. Every family starts ON — turn
-   one off and the bill re-solves without it. "At hub" reads the book's
-   total sell volume: plentiful before efficient is a visible fact, not
+   the moon families), so the family table rates each family at the
+   refining participant's live level: 5 vs 0 is a large yield swing
+   and the mix follows the roster's actual training. The rows are
+   informational; the Refine checkbox is the toggle (the sources
+   list's self-applying pattern — one change re-solves the bill,
+   the URL state never pinned). "In the bill" reads which families the
+   solved mix actually buys from, and "At hub" reads the book's total
+   sell volume: plentiful before efficient is a visible fact, not
    folklore. None costs read as em-dashes — the degrade convention. #}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Compressed ore to buy and refine into this plan's mineral gaps — refining by <b>{{ ore_panel.context.participant or 'no pinned participant' }}</b>{% if ore_panel.context.participant is not none and not ore_panel.context.participant_in_plan %} (refining only — not scheduled on this plan){% endif %} at <b>{{ ore_panel.context.refinery }}</b> ({{ ore_panel.context.rig | lower }}, {{ ore_panel.context.implant | lower }}), ores priced at <b>{{ ore_panel.context.hub }}</b>, the bill minimizing {{ ore_panel.context.strategy | lower }}.</p>
 
@@ -368,14 +371,11 @@
   </div>
 </div>
 
-<div class="drop-select facility-drop" data-activity="orer" data-default-id="none" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Rig: {{ ore_panel.context.rig }} ▾</button>
-  <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="none" title="No reprocessing rig — the plain base, and no security scaling (rigs gate it).">No rig</button>
-    <button type="button" class="drop-option" data-id="t1" title="T1 reprocessing rig: +1% on the 50% base, security-scaled when a refinery stands in low or null.">T1 rig (base +1%)</button>
-    <button type="button" class="drop-option" data-id="t2" title="T2 reprocessing rig: +3% on the 50% base, security-scaled when a refinery stands in low or null.">T2 rig (base +3%)</button>
-  </div>
-</div>
+{# The rig is a registry fact (2026-12-09 owner direction): a
+   registered refinery carries its own reprocessing rig (curated on
+   the Structures page, shown in the pick's label), and NPC stations
+   have none — no manual Rig selector. The meta line still names the
+   context's rig as a fact. #}
 
 <div class="drop-select facility-drop" data-activity="orei" data-default-id="none" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Implant: {{ ore_panel.context.implant }} ▾</button>
@@ -395,11 +395,32 @@
   </div>
 </div>
 
-<div class="chip-row" style="margin-bottom: 0.75rem;">
-  {% for f in ore_panel.families %}
-  <a class="chip-button{{ ' selected' if f.included }}" data-keep-scroll href="{{ f.href }}" title="{{ f.name }} family — {{ f.member_count }} compressed ore{{ 's' if f.member_count != 1 }}; the refiner's live level {{ f.level }} rates this family's yield at {{ '{:.2%}'.format(f.rate) }}. Click to {{ 'exclude' if f.included else 'include' }} the family from the bill.">{{ f.name }} ·{{ f.level }}</a>
-  {% endfor %}
-</div>
+<p class="meta-line" style="margin: 0 0 0.5rem;">Ore families — named by their Processing skill, rated at the refiner's live level in the context above; every family starts in the mix.</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Refine</th>
+      <th>Family</th>
+      <th class="num">Level</th>
+      <th class="num">Effective yield</th>
+      <th class="num">Ores</th>
+      <th class="num">In the bill</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for f in ore_panel.families %}
+    <tr>
+      <td><input type="checkbox" class="fam-option" data-id="{{ f.skill_id }}" data-href="{{ f.href }}"{{ ' checked' if f.included }} title="{{ 'Exclude' if f.included else 'Include' }} this family from the mix — the bill re-solves at the other families' rates (a view state, never pinned)."></td>
+      <td>{{ f.name }}{% if not f.included %} <span class="muted">— excluded</span>{% endif %}</td>
+      <td class="num">{{ f.level }}</td>
+      <td class="num">{{ '{:.2%}'.format(f.rate) }}</td>
+      <td class="num">{{ '{:,}'.format(f.member_count) }}</td>
+      <td class="num">{% if f.bill_rows %}{{ f.bill_rows }} type{{ 's' if f.bill_rows != 1 }} · {{ '{:,}'.format(f.bill_units) }} units{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<br>
 
 <table class="asset-table">
   <thead>
