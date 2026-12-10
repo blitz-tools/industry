@@ -1139,21 +1139,23 @@ class OreView:
     excluded_families: frozenset[int] = frozenset()
 
 
-def parse_ore_view(params, participant_ids: Sequence[int]) -> OreView:
+def parse_ore_view(params) -> OreView:
     """orep/oref/orer/orei/ores/orexf query semantics (the
     parse_cost_basis rule: absence means the default, and an unknown or
     stale value falls back to it, never errors): orep the refining
-    participant, oref a registry refinery structure, orer the rig tier,
-    orei the implant, ores the mix strategy, and orexf the
-    comma-separated ore-family skill ids excluded from the mix."""
+    character (#260: any character on the synced roster, not just the
+    plan's pinned participants — refined against the roster in the
+    builder, `oref`'s rule), oref a registry refinery structure, orer
+    the rig tier, orei the implant, ores the mix strategy, and orexf
+    the comma-separated ore-family skill ids excluded from the mix."""
     def pick(name: str, valid, default: str) -> str:
         raw = str(params.get(name, "") or "").strip()
         return raw if raw in valid else default
 
     participant_id = None
     raw = str(params.get("orep", "") or "").strip()
-    if raw.isdigit() and int(raw) in participant_ids:
-        participant_id = int(raw)
+    if raw.isdigit():
+        participant_id = int(raw)  # validated against the roster in the builder
     refinery_id = None
     raw = str(params.get("oref", "") or "").strip()
     if raw.isdigit():
@@ -1209,13 +1211,15 @@ async def ore_panel_view(
     base_pairs,
 ) -> dict | None:
     """The Ore panel's view model: the mineral gaps re-solved as a
-    compressed-ore bill, grouped by ore family with the participant's
-    live skill levels, priced at the plan's buy hub with each ore's
-    book volume (plentiful before efficient — a thin book reads beside
-    its ask), plus the ore multibuy body and the family chips' hrefs.
-    None when the plan has no mineral gap (the tab hides — the
-    conditional-panels rule); the needs-only degrade dictionary when
-    the mirror or the market cannot serve a bill (the degrade
+    compressed-ore bill, grouped by ore family with the refiner's live
+    skill levels, priced at the plan's buy hub with each ore's book
+    volume (plentiful before efficient — a thin book reads beside its
+    ask), plus the ore multibuy body and the family chips' hrefs. The
+    refiner pool is the FULL synced roster, participants first (#260:
+    an out-of-corp alt refines without ever entering the plan's
+    scheduling). None when the plan has no mineral gap (the tab hides —
+    the conditional-panels rule); the needs-only degrade dictionary
+    when the mirror or the market cannot serve a bill (the degrade
     convention: facts go missing, the panel stays honest)."""
     gaps: dict[int, int] = {}
     for row in materials:
@@ -1227,13 +1231,25 @@ async def ore_panel_view(
         return None
     participants = json.loads(plan.participants_json)
     participant_ids = [row["character_id"] for row in participants]
+    in_plan_ids = set(participant_ids)
     first_participant = participant_ids[0] if participant_ids else None
+    # The refiner roster (#260): every character on the synced sheet,
+    # pinned participants first, everyone else after (name-ordered) —
+    # names from the live Character rows, never the pin snapshot's
+    # potentially-aged copies. A stale orep (past a forgotten character)
+    # falls back to the default, the parse rule.
+    roster = (
+        await db.execute(
+            select(Character.character_id, Character.name).order_by(Character.name)
+        )
+    ).all()
+    roster_ids = {character_id for character_id, _name in roster}
+    name_by_char = {character_id: name for character_id, name in roster}
     chosen_id = (
         view.participant_id
-        if view.participant_id in participant_ids
+        if view.participant_id in roster_ids
         else first_participant
     )
-    name_by_char = {row["character_id"]: row["name"] for row in participants}
     levels: dict[int, int] = {}
     if chosen_id is not None:
         levels = (await active_skill_levels(db, [chosen_id])).get(chosen_id, {})
@@ -1279,6 +1295,7 @@ async def ore_panel_view(
             "multibuy_text": "",
             "context": {
                 "participant": name_by_char.get(chosen_id),
+                "participant_in_plan": chosen_id in in_plan_ids,
                 "rig": ORE_RIG_LABELS[view.rig],
                 "implant": ORE_IMPLANT_LABELS[view.implant],
                 "strategy": ORE_STRATEGY_LABELS[view.strategy],
@@ -1440,6 +1457,7 @@ async def ore_panel_view(
         "multibuy_text": ore_multibuy_body(solution) if solution.rows else "",
         "context": {
             "participant": name_by_char.get(chosen_id),
+            "participant_in_plan": chosen_id in in_plan_ids,
             "rig": ORE_RIG_LABELS[view.rig],
             "implant": ORE_IMPLANT_LABELS[view.implant],
             "strategy": ORE_STRATEGY_LABELS[view.strategy],
@@ -1454,9 +1472,18 @@ async def ore_panel_view(
             "hub": hub_label(buy_hub),
         },
         # The drop-select chips' option lists (the facility-drop
-        # machinery consumes these client-side).
+        # machinery consumes these client-side). The refiner options
+        # carry the roster order (participants first, #260) and the
+        # in-plan marker the label renders beside out-of-plan names.
+        "first_participant": first_participant,
         "participants": [
-            {"id": row["character_id"], "name": row["name"]} for row in participants
+            {
+                "id": character_id,
+                "name": name_by_char.get(character_id, f"#{character_id}"),
+                "in_plan": character_id in in_plan_ids,
+            }
+            for character_id in participant_ids
+            + [cid for cid, _name in roster if cid not in in_plan_ids]
         ],
         "refineries": [
             {
@@ -1469,7 +1496,6 @@ async def ore_panel_view(
             }
             for row in refineries
         ],
-        "first_participant": first_participant,
     }
 
 

@@ -522,10 +522,7 @@ async def _plan_detail_response(
     # from is the panel they land on, and the panel renders only when
     # a mineral gap exists (the tab's conditional rule). None for the
     # tab means hidden.
-    ore_view = parse_ore_view(
-        request.query_params,
-        [row["character_id"] for row in participants],
-    )
+    ore_view = parse_ore_view(request.query_params)
     ore_base_pairs = [("tab", "ore")] + cost_basis_pairs(cost_basis)
     ore_panel = await ore_panel_view(db, plan, materials, ore_view, ore_base_pairs)
     # The LP acquisition front (the fresh gate, not the export-time
@@ -1375,11 +1372,7 @@ async def plan_ore_multibuy(request: Request, db: DbDep, plan_id: int):
     if read is None:
         return RedirectResponse("/plans", status_code=302)
     plan, _nodes, materials = read
-    participants = json.loads(plan.participants_json)
-    view = parse_ore_view(
-        request.query_params,
-        [row["character_id"] for row in participants],
-    )
+    view = parse_ore_view(request.query_params)
     panel = await ore_panel_view(db, plan, materials, view, [("tab", "ore")])
     body = (panel.get("multibuy_text") if panel else None) or ""
     return Response(
