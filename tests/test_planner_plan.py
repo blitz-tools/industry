@@ -223,12 +223,14 @@ async def test_chain_plan_calculates_typhoon(planner_db):
     assert cpg.calc.selected is None  # no CPG blueprint seeded
     assert cpg.calc.bpc_pool_runs == 0
 
-    # Install cost bills the un-adjusted quantities (the engine's
-    # golden chain: 958,869.3744 Ƶ); the empty-material CPG node bills
+    # Install cost bills the un-adjusted quantities (the EIV
+    # composition: gross 954,098.88 = base 216,055,000 × index ×
+    # Azbel 0.96; taxes 9,722,475 = the EIV × (0.5% tax + 4% SCC) —
+    # taxes read the EIV directly); the empty-material CPG node bills
     # zero, not missing data.
-    assert target.calc.install.total == pytest.approx(958_869.3744, rel=1e-9)
+    assert target.calc.install.total == pytest.approx(10_676_573.88, rel=1e-9)
     assert cpg.calc.install.total == 0.0
-    assert chain.install_total == pytest.approx(958_869.3744, rel=1e-9)
+    assert chain.install_total == pytest.approx(10_676_573.88, rel=1e-9)
     assert chain.install_missing_nodes == 0
 
     # Time: the default pool's best multiplier is the main's 0.68 →

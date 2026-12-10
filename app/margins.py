@@ -317,6 +317,7 @@ async def catalog_margins(
                 system_index=index_cache.get(activity_key),
                 structure_type=facility.structure_type if facility else "station",
                 tax_rate=facility.tax_rate if facility else None,
+                fw_space=facility.fw_space if facility else False,
             )
 
         # The quote basis mirrors chain_plan_economics: every type the

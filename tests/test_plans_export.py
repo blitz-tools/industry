@@ -151,7 +151,7 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     assert target.has_original and target.bpc_pool_runs is None
     assert target.blueprint_name == "Typhoon Blueprint"
     assert json.loads(target.install_json)["total"] == pytest.approx(
-        958_869.3744, rel=1e-9
+        10_676_573.88, rel=1e-9
     )
     # The skills read orders level-descending.
     assert json.loads(target.skills_json) == [

@@ -700,31 +700,41 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
 
     # The carbide reaction: an original is owned, but the level-5 gate
     # fails for everybody → unskilled time at the Tatara's ×0.75.
+    # Install: EIV 27,008 (10k trit × 2.7 + 4 fuel × 2) × reaction
+    # index 0.007 = 189.056 gross (the Tatara carries no cost role);
+    # taxes read the EIV — (1% + 4% SCC) × 27,008 = 1,350.4.
     carbide = _node(chain, CARBIDE, phase=2)
     assert carbide.calc.has_original
     assert not carbide.calc.holds_gate
     assert carbide.calc.job_seconds == 2_700  # 1,800 × 2 runs × 0.75
-    assert carbide.calc.install.total == pytest.approx(190.94656, rel=1e-9)
+    assert carbide.calc.install.gross == pytest.approx(189.056, rel=1e-9)
+    assert carbide.calc.install.taxes == pytest.approx(1_350.4, rel=1e-9)
+    assert carbide.calc.install.total == pytest.approx(1_539.456, rel=1e-9)
 
     # The fuel block: owned original, gate held, time at 0.68.
+    # EIV 4,055 (1,500 trit × 2.7 + 10 ice × 0.5) → gross
+    # 4,055 × 0.0046 × 0.96 = 17.90688, taxes 4,055 × 4.5% = 182.475.
     fuel = _node(chain, FUEL, phase=1)
     assert fuel.calc.has_original and fuel.calc.holds_gate
     assert fuel.calc.job_seconds == 405  # 1,200 × 0.8 × 0.62 × 0.68
-    assert fuel.calc.install.total == pytest.approx(17.9964144, rel=1e-9)
+    assert fuel.calc.install.total == pytest.approx(200.38188, rel=1e-9)
 
-    # The target's install is M4's golden; the CPG node's bills the
-    # un-adjusted carbide base (100 × 157) at the Azbel.
+    # The target's install is the EIV-composition golden (base
+    # 216,055,000: gross × index × 0.96 = 954,098.88; taxes — the 0.5%
+    # facility tax + the 4% SCC — read the EIV directly at 4.5% =
+    # 9,722,475); the CPG node's bills the un-adjusted carbide base
+    # (100 × 157 × 20) at the Azbel: gross 1,386.624, taxes 14,130.
     target = chain.target_node
-    assert target.calc.install.total == pytest.approx(958_869.3744, rel=1e-9)
+    assert target.calc.install.total == pytest.approx(10_676_573.88, rel=1e-9)
     cpg_install = _node(chain, CPG, phase=3).calc.install.total
-    assert cpg_install == pytest.approx(1_393.55712, rel=1e-9)
+    assert cpg_install == pytest.approx(15_516.624, rel=1e-9)
 
     # Chain totals roll up from the nodes.
     assert chain.total_runs == 10 + 157 + 2 + 1
     assert chain.total_jobs == 4
     assert chain.total_seconds == 48_568 + 158_859 + 2_700 + 405
     assert chain.install_total == pytest.approx(
-        958_869.3744 + 1_393.55712 + 190.94656 + 17.9964144, rel=1e-9
+        10_676_573.88 + 15_516.624 + 1_539.456 + 200.38188, rel=1e-9
     )
     assert chain.install_missing_nodes == 0
 

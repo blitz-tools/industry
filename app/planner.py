@@ -28,11 +28,20 @@ pattern — a CCP balance pass is a table edit, never a code change):
   levels (implants/boosters included — what gameplay math sees).
 - Facility hull/rig/security multipliers: app/facilities.py (live ESI
   dogma 2026-11-23).
-- Install cost: base input value (Σ base quantity × adjusted price,
-  the UN-ME-adjusted SDE quantities — what the game bills against,
-  per community documentation) × system cost index × facility hull
-  cost bonus × (1 + tax). The in-game Typhoon hand-check (M4's exit
-  criterion) is the pin of record; if it disagrees, the fix is here.
+- Install cost (the composition pinned by the owner's live panel
+  2026-12-10 — an Algos job at Amamake - Police Weapons Facility):
+  basis = EIV (Estimated Item Value) = Σ base quantity × adjusted
+  price × runs, the UN-ME-adjusted SDE quantities (the M4 Typhoon
+  hand-check's basis survives under the game's own name); gross = EIV
+  × system cost index × (1−FW) × hull cost role (the −30% Faction
+  Warfare bonus for structures flagged in FW space —
+  structures.fw_space, facilities.FACTION_WARFARE_COST_BONUS; the
+  role is the hull's cost multiplier, Sotiyo ×0.95); taxes = EIV ×
+  (facility tax + the 4% SCC surcharge) — taxes read EIV DIRECTLY,
+  never the bonused gross; total = gross + taxes. The hand-check:
+  EIV 1,696,391, index 9.32%, FW −30%, Sotiyo role −5%, tax 0.75%,
+  SCC 4% → gross 105,127, taxes 80,579, total 185,706 — exact (the
+  SCC pin of record; if a panel disagrees, the fix is here).
 - Rounding: materials round half-up ONCE, at the end of the multiplier
   chain (the SDE math rule), with a floor of one unit per run; job
   time rounds to the second at the end of its chain.
@@ -47,7 +56,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .facilities import (
+    FACTION_WARFARE_COST_BONUS,
     HULL_BONUSES,
+    SCC_SURCHARGE,
     RegistrationRow,
     effective_rig_percent,
 )
@@ -261,15 +272,23 @@ def copy_time_seconds(
 
 @dataclass
 class InstallCost:
-    """Install cost for the plan's jobs. `total` is None whenever the
-    inputs it needs are missing (no synced cost index for the system, or
-    unpriced materials) — the readout degrades, never crashes."""
+    """Install cost for the plan's jobs. `base_value` is the EIV — Σ
+    base_qty × adjusted_price over priced inputs, the composition the
+    2026-12-10 Algos hand-check pins (see the module docstring);
+    `gross` is the index-and-bonus-scaled basis (EIV × index × (1−FW)
+    × hull cost role) and `taxes` the EIV-read surcharges (facility
+    tax + the 4% SCC), total = gross + taxes. `total` (with its parts)
+    is None whenever the inputs are missing (no synced cost index for
+    the system, or unpriced materials) — the readout degrades, never
+    crashes."""
 
     total: float | None
-    base_value: float | None  # Σ base_qty × adjusted_price over priced inputs
+    base_value: float | None  # the EIV: Σ base_qty × adjusted_price
     system_index: float | None
     priced_types: int
     missing_types: int
+    gross: float | None = None
+    taxes: float | None = None
 
 
 def install_cost(
@@ -279,12 +298,17 @@ def install_cost(
     system_index: float | None,
     structure_type: str,
     tax_rate: float | None,
+    fw_space: bool = False,
 ) -> InstallCost:
-    """Install cost = base input value × system cost index × hull cost
-    bonus × (1 + facility tax), where the base value bills the
-    UN-ME-adjusted SDE quantities (see module docstring). Materials
-    without a synced adjusted price count as missing and force
-    total=None; an NPC-set tax (None) multiplies as 1.0."""
+    """The in-game job-cost composition (pinned by the 2026-12-10
+    Algos hand-check — the module docstring's pin of record): gross =
+    EIV × system cost index × (1−FW when flagged) × hull cost role;
+    taxes = EIV × (facility tax + the 4% SCC surcharge), reading EIV
+    DIRECTLY, never the bonused gross; total = gross + taxes. The EIV
+    bills the UN-ME-adjusted SDE quantities. Materials without a
+    synced adjusted price count as missing and force the total (and
+    its parts) to None; an NPC-set tax (None) reads 0 — the SCC keeps
+    applying at every facility."""
     base_value = Decimal("0")
     priced = missing = 0
     for type_id, quantity in base_quantities.items():
@@ -295,22 +319,38 @@ def install_cost(
         priced += 1
         base_value += Decimal(quantity) * Decimal(str(price))
     total: float | None = None
+    gross: float | None = None
+    taxes_total: float | None = None
     if system_index is not None and missing == 0 and (priced or not base_quantities):
         # No materials at all bills zero (a recipe with an empty material
         # list is not missing price data).
-        tax = Decimal("1") + (Decimal(str(tax_rate)) if tax_rate is not None else 0)
-        total = float(
+        fw = (
+            Decimal("1") - Decimal(str(FACTION_WARFARE_COST_BONUS))
+            if fw_space
+            else Decimal("1")
+        )
+        gross = float(
             base_value
             * Decimal(str(system_index))
+            * fw
             * Decimal(str(facility_cost_multiplier(structure_type)))
-            * tax
         )
+        taxes_total = float(
+            base_value
+            * (
+                Decimal(str(tax_rate if tax_rate is not None else 0))
+                + Decimal(str(SCC_SURCHARGE))
+            )
+        )
+        total = gross + taxes_total
     return InstallCost(
         total=total,
         base_value=float(base_value) if priced else None,
         system_index=system_index,
         priced_types=priced,
         missing_types=missing,
+        gross=gross,
+        taxes=taxes_total,
     )
 
 
@@ -1466,6 +1506,7 @@ async def chain_plan(
                 system_index=index_cache.get(activity_key),
                 structure_type=structure_type,
                 tax_rate=facility.tax_rate if facility else None,
+                fw_space=facility.fw_space if facility else False,
             ),
             holds_gate=bool(holders),
             on_hand=on_hand.get(node.type_id),

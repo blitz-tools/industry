@@ -426,6 +426,16 @@ class Structure(Base, TimestampMixin):
     supercapital_assembly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    # Faction Warfare space (curated, structure-level): FW systems drop
+    # every industry job's GROSS cost 30% — the owner's live in-game
+    # panels at Amamake (Police Weapons Facility, Police Refinery),
+    # 2026-12-10; the Algos hand-check pins the composition (planner.
+    # install_cost). Applies to all activities a structure registers;
+    # the taxes (facility tax + SCC surcharge) read EIV directly and
+    # never see it.
+    fw_space: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
     # The curated reprocessing rig (facility.rig tiers: none/t1/t2) —
     # the #188 Ore panel's rig context comes from the picked registry
     # structure (owner direction 2026-12-09: a registered refinery

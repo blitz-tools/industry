@@ -131,6 +131,20 @@ HULL_BONUSES: dict[str, dict[str, float]] = {
     "tatara": {"reaction_time": 0.75},
 }
 
+# Faction Warfare space drops every industry job's GROSS cost 30% —
+# pinned from the owner's live in-game panels at Amamake (Police
+# Weapons Facility, Police Refinery), 2026-12-10: gross = EIV × index
+# × (1−FW) × hull cost role. The taxes (facility tax + the SCC
+# surcharge) read EIV directly and never see this bonus; a
+# structure-level curated flag (`structures.fw_space`) carries it.
+FACTION_WARFARE_COST_BONUS = 0.30
+
+# The SCC (Secure Commerce Commission) surcharge — 4% of every job's
+# EIV, at every facility including NPC stations (the same 2026-12-10
+# panels; the Algos hand-check: taxes 80,579 = EIV 1,696,391 ×
+# (0.75% facility tax + 4% SCC), exact).
+SCC_SURCHARGE = 0.04
+
 # Rig base reductions in percent, before security scaling.
 RIG_BASE_PERCENT: dict[tuple[str, str], dict[str, float]] = {
     ("manufacturing", "me"): {"t1": 2.0, "t2": 2.4},
@@ -189,6 +203,10 @@ class RegistrationRow:
     tax_rate: float | None
     is_default: bool
     supercapital_assembly: bool
+    # Faction Warfare space (structure-level): the −30% gross job-cost
+    # bonus (FACTION_WARFARE_COST_BONUS) applies to every activity the
+    # structure registers.
+    fw_space: bool
     # The reprocessing rig (structure-level, refinery hulls — #188's
     # Ore panel reads it off the registry pick).
     refinery_rig: str | None
@@ -235,6 +253,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
+            fw_space=structure.fw_space,
             refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows
@@ -269,6 +288,7 @@ async def activity_registrations(
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
+            fw_space=structure.fw_space,
             refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows

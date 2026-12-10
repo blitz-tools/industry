@@ -235,6 +235,38 @@ async def test_supercapital_requires_ec_and_system(app, client):
         assert "engineering-complex" in response.text
 
 
+async def test_fw_space_flag_persists_and_clears(app, client, db_session):
+    """The Faction Warfare flag (the 2026-12-10 job-cost pin): a
+    curated structure-level fact — checked at save, read back on the
+    registry, and CLEARED by an edit whose checkbox is off (no hidden
+    sticky state). No validation gate: FW membership is a live-world
+    fact the owner curates, unlike the validated supercapital pin."""
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await (await _login(client)).post(
+            "/structures", data=form_for(fw_space="on")
+        )
+    assert response.status_code == 303, response.text
+    structure = (
+        await db_session.execute(select(Structure))
+    ).scalar_one()
+    assert structure.fw_space
+    html = (await client.get("/structures")).text
+    assert "faction warfare · −30% job cost" in html
+    assert 'id="flag-fw"' in html  # the form's checkbox
+
+    # The edit path without the checkbox clears the flag.
+    with respx.mock:
+        response = await (await _login(client)).post(
+            "/structures", data=form_for(structure)
+        )
+    assert response.status_code == 303, response.text
+    await db_session.refresh(structure)
+    assert not structure.fw_space
+
+
 async def test_reactions_only_in_refineries(app, client):
     with respx.mock:
         respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
