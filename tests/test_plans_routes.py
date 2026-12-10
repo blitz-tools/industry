@@ -2091,8 +2091,8 @@ async def _seed_ore_world(db):
                 location_id=60003760,
                 is_buy_order=False,
                 price=10.0,
-                volume_remain=1_000_000,
-                volume_total=1_200_000,
+                volume_remain=40_000_000,
+                volume_total=42_000_000,
                 min_volume=1,
                 range="region",
                 issued=datetime(2026, 1, 1),
@@ -2163,7 +2163,7 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     # The Tritanium need resolves through the Veldspar bill.
     assert body in html
     assert "10.00" in html  # the Veldspar ask
-    assert "1,000,000" in html  # the hub book's depth
+    assert "40,000,000" in html  # the hub book's depth
     assert f"{units * 10.0:,.2f}" in html  # the line cost
     # The export is the OVERLAY ALONE (owner direction 2026-12-09):
     # the ⚒ is a button, never a link, the dialog's textarea carries
@@ -2173,6 +2173,36 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert f'href="/plans/{plan_id}/ore/multibuy"' not in html
     assert body in html  # the dialog's textarea, same as the bill
     assert (await client.get(f"/plans/{plan_id}/ore/multibuy")).status_code == 404
+
+
+@respx.mock
+async def test_ore_panel_demotes_a_thin_book_pick(client, chain_db):  # noqa: F811
+    """The tracked depth floor, end-to-end (the 2026-12-10 upgrade of
+    plentiful-before-efficient from visible to consequential): the
+    cheaper-per-Tritanium Veldspar draws a book the pick overdraws
+    (1,000 listed) and demotes below the dearer Spodumain the hub can
+    actually fill — the same 27600-per-batch successor the family
+    exclusion hands the need to, the Spod line's hub column still
+    telling the fill truth."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    await chain_db.execute(
+        text(
+            "UPDATE market_orders SET volume_remain = 1000,"
+            " volume_total = 1200 WHERE order_id = 900001"
+        )
+    )
+    await chain_db.commit()
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    # Spodumain at the default context: Complex family untrained →
+    # 0.5 × 1.15 = 57.50% → 27600 Tritanium per batch.
+    units = -(-gap // 27600) * 100
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    assert f"Compressed Spodumain\t{units}\n" in html
+    assert "Compressed Veldspar\t" not in html
+    assert "500,000" in html  # the winning line's hub book depth
 
 
 @respx.mock

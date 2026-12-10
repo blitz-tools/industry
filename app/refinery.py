@@ -39,6 +39,18 @@ differently (the owner's rationale for family grouping). A mineral
 no candidate yields lands in `unmet` (e.g. Morphite with no
 Mercoxit-family ore); an unpriced candidate never wins a priced one
 but stays as the fallback when it is all a mineral has.
+
+Book depth is consequential (the 2026-12-10 upgrade of "plentiful
+before efficient" from visible to consequential): each candidate
+carries the hub's listed sell volume (`book_units`, hub_ask_volumes —
+the ask price's twin read off the same order rows), the solver tracks
+what remains as it buys, and a pick the remaining book cannot cover
+demotes the candidate below full-depth rivals — never below an
+unpriced fallback. The strategy score still orders within each rank,
+so a uniformly thin or fact-less field picks exactly as before (the
+same honest degrade as a missing price), and the bill itself never
+caps at the book: a depth-short mix keeps its full demand line, the
+panel's hub column tells the fill truth.
 """
 
 from collections.abc import Mapping, Sequence
@@ -176,13 +188,16 @@ class OreCandidate:
     family reads its own Processing skill), the FLOORED per-batch
     mineral amounts, and the pricing/haul facts the objectives read.
     `unit_cost` prices one unit; `batch_volume` is m³ per batch
-    (100 × the unit volume)."""
+    (100 × the unit volume); `book_units` is the hub's listed sell
+    volume (the depth the pick draws against — None when the caller
+    carries no book fact, which reads as plentiful)."""
 
     ore: OreType
     yield_rate: Decimal
     per_batch: dict[int, int]
     unit_cost: Decimal | None
     batch_volume: Decimal | None
+    book_units: int | None = None
 
 
 @dataclass
@@ -235,6 +250,7 @@ def build_candidates(
     structure_type: str,
     skill_levels: Mapping[int, int],
     unit_costs: Mapping[int, Decimal | float | None],
+    book_volumes: Mapping[int, int] | None = None,
 ) -> list[OreCandidate]:
     """Turn catalog entries + the refinery context + the participant's
     skill levels + hub unit prices into solver candidates (pure). The
@@ -245,7 +261,10 @@ def build_candidates(
     families read 0 — and the per-batch yields floor at the candidate's
     own rate BEFORE any multiply (the one place flooring happens).
     Unpriced ores stay candidates — the solver keeps them as a
-    mineral's fallback, never a priced ore's rival."""
+    mineral's fallback, never a priced ore's rival. `book_volumes`
+    (hub_ask_volumes' mapping) carries each ore's hub book; left off,
+    every candidate reads book-less and the solver scores exactly as
+    the depth-less path did."""
     candidates: list[OreCandidate] = []
     for ore in ores:
         rate = refine_rate(
@@ -275,22 +294,43 @@ def build_candidates(
                     if ore.volume is not None
                     else None
                 ),
+                book_units=(
+                    book_volumes.get(ore.type_id)
+                    if book_volumes is not None
+                    else None
+                ),
             )
         )
     return candidates
 
 
-def _score(candidate: OreCandidate, mineral: int, strategy: str):
-    """(rank, score) — rank 0 are full-fact candidates, rank 1 the
-    fallbacks lacking the strategy's objective fact; ties keep catalog
-    order through min()'s stability."""
+def _score(
+    candidate: OreCandidate,
+    mineral: int,
+    strategy: str,
+    need: int,
+    book_left: Mapping[int, int],
+):
+    """(rank, score) — rank 0 are full-fact candidates whose remaining
+    hub book can cover the pick (or that carry no book fact), rank 1
+    the fact-carrying candidates whose book reads thin for this pick,
+    rank 2 the fallbacks lacking the strategy's objective fact; the
+    strategy score orders within each rank — a uniformly thin or
+    bookless field picks exactly as the depth-less solver did — and
+    ties keep catalog order through min()'s stability."""
     per_mineral = candidate.per_batch[mineral]
     if strategy == STRATEGY_MIN_HAUL:
-        if candidate.batch_volume is not None:
-            return (0, candidate.batch_volume / per_mineral)
-    elif candidate.unit_cost is not None:
-        return (0, candidate.unit_cost / per_mineral)
-    return (1, Decimal("0"))
+        fact = candidate.batch_volume
+    else:
+        fact = candidate.unit_cost
+    if fact is None:
+        return (2, Decimal("0"))
+    score = fact / per_mineral
+    remaining_book = book_left.get(candidate.ore.type_id)
+    pick_units = -(-need // per_mineral) * BATCH_UNITS  # the pick's ceil
+    if remaining_book is not None and remaining_book < pick_units:
+        return (1, score)
+    return (0, score)
 
 
 def solve_ore_mix(
@@ -302,8 +342,13 @@ def solve_ore_mix(
     greedy repair — the largest-remaining mineral (ties to the smaller
     id) picks the best candidate by strategy-per-unit, buys the ceil'd
     batches, subtracts the floored yields; a mineral nothing yields
-    lands in `unmet` and the bill proceeds without it. Zero-remaining
-    targets read as satisfied — an empty bill for an empty need."""
+    lands in `unmet` and the bill proceeds without it. Book depth is
+    the tracked floor (see the module docstring): the hub book draws
+    down as the mix buys, a pick it cannot cover demotes the candidate
+    within the fact-carrying ranks, and the bill never caps at the
+    book — the demand stays whole, the shortfall surfaces in the
+    panel's hub column. Zero-remaining targets read as satisfied — an
+    empty bill for an empty need."""
     remaining = {
         mineral: need
         for mineral, need in targets.items()
@@ -316,6 +361,11 @@ def solve_ore_mix(
     unmet: list[int] = []
     purchases: dict[int, int] = {}
     bought: dict[int, OreCandidate] = {}
+    book_left = {
+        candidate.ore.type_id: candidate.book_units
+        for candidate in candidates
+        if candidate.book_units is not None
+    }
     guard = 0
     while remaining:
         guard += 1
@@ -327,13 +377,18 @@ def solve_ore_mix(
             unmet.append(main)
             del remaining[main]
             continue
-        best = min(contenders, key=lambda c: _score(c, main, strategy))
+        best = min(
+            contenders,
+            key=lambda c: _score(c, main, strategy, remaining[main], book_left),
+        )
         per_main = best.per_batch[main]
         batches = -(-remaining[main] // per_main)  # ceil
         purchases[best.ore.type_id] = (
             purchases.get(best.ore.type_id, 0) + batches
         )
         bought[best.ore.type_id] = best
+        if best.ore.type_id in book_left:
+            book_left[best.ore.type_id] -= batches * BATCH_UNITS
         for mineral, per_batch in best.per_batch.items():
             if mineral in remaining and per_batch > 0:
                 remaining[mineral] = max(

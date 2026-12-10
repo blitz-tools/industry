@@ -6,8 +6,10 @@ the NPC-station branch, the rig-gated security factor, and the greedy
 mix solver's arithmetic — exact ceils and surpluses, the
 strategy-per-objective picks, multi-mineral ores serving two needs in
 one purchase, unmet minerals, the per-batch floor (a rate so low the
-floor zeroes the yield reads as unmet, never as an infinite loop), and
-the paste-body export shape."""
+floor zeroes the yield reads as unmet, never as an infinite loop), the
+hub-book depth floor (a thin book demotes below a deeper rival, never
+below an unpriced fallback, and wears down as the mix buys), and the
+paste-body export shape."""
 
 from decimal import Decimal
 
@@ -39,7 +41,7 @@ def ore_type(type_id, name, yields=None, volume=None, skill_id=None):
     )
 
 
-def candidate(type_id, name, per_batch, *, unit_cost=None, volume=None):
+def candidate(type_id, name, per_batch, *, unit_cost=None, volume=None, book=None):
     """A solver candidate with its floored per-batch yields already in
     place (what build_candidates produces) and hand-set facts."""
     from app.refinery import OreCandidate
@@ -52,6 +54,7 @@ def candidate(type_id, name, per_batch, *, unit_cost=None, volume=None):
         batch_volume=(
             Decimal(str(100 * volume)) if volume is not None else None
         ),
+        book_units=book,
     )
 
 
@@ -206,6 +209,26 @@ def test_untrained_family_refines_at_zero_ore_skill():
     assert candidate_entry.per_batch == {34: 301}
 
 
+def test_build_candidates_carries_the_book_fact():
+    """`book_volumes` maps each ore's hub book onto its candidate; a
+    missing (or unpassed) entry reads None — the plentiful degrade."""
+    veldspar = ore_type(
+        62516, "Compressed Veldspar", {34: 400}, volume=0.001, skill_id=60377
+    )
+    [carried] = build_candidates(
+        [veldspar],
+        skill_levels={60377: 4},
+        unit_costs={62516: 11.4},
+        book_volumes={62516: 1_000_000},
+        **CONTEXT,
+    )
+    assert carried.book_units == 1_000_000
+    [bookless] = build_candidates(
+        [veldspar], skill_levels={}, unit_costs={}, **CONTEXT
+    )
+    assert bookless.book_units is None
+
+
 # --- The greedy solver --------------------------------------------------------
 
 
@@ -304,6 +327,87 @@ def test_identical_candidates_keep_catalog_order():
     second = candidate(101, "Compressed B", {34: 100}, unit_cost=5, volume=0.1)
     solution = solve_ore_mix({34: 100}, [first, second])
     assert [row.type_id for row in solution.rows] == [100]
+
+
+# --- The hub-book depth floor (the 2026-12-10 upgrade) --------------------------
+
+
+def test_thin_book_demotes_below_a_deeper_rival():
+    """Plentiful before efficient, consequential: 8 ISK for 400
+    Tritanium with a 3,000-unit book loses the 12,100-mineral pick
+    (its 3,100-unit pick overdraws) to the 10-for-300 rival the hub
+    can actually fill."""
+    cheap_thin = candidate(
+        100, "Compressed A", {34: 400}, unit_cost=8, volume=0.2, book=3_000
+    )
+    dear_deep = candidate(
+        101, "Compressed B", {34: 300}, unit_cost=10, volume=0.001, book=400_000
+    )
+    solution = solve_ore_mix({34: 12_100}, [cheap_thin, dear_deep], STRATEGY_MIN_COST)
+    assert [row.type_id for row in solution.rows] == [101]
+    assert solution.totals[34].shortfall == 0
+
+
+def test_no_book_fact_keeps_the_fact_less_picks():
+    """The honest degrade: without book facts the same rivalry picks
+    the cheap ore again — absent depth reads like absent price, a
+    non-fact, never a disqualifier."""
+    cheap = candidate(100, "Compressed A", {34: 400}, unit_cost=8, volume=0.2)
+    dear = candidate(101, "Compressed B", {34: 300}, unit_cost=10, volume=0.001)
+    solution = solve_ore_mix({34: 12_100}, [cheap, dear], STRATEGY_MIN_COST)
+    assert [row.type_id for row in solution.rows] == [100]
+
+
+def test_uniformly_thin_books_keep_the_strategy_order():
+    """Depth demotes, it never blinds: every book thin puts every
+    candidate in the same rank, and the strategy score still orders
+    it — the cheapest wins, the bill honest about the fill."""
+    cheap_thin = candidate(100, "Compressed A", {34: 400}, unit_cost=8, book=100)
+    dear_thin = candidate(101, "Compressed B", {34: 300}, unit_cost=10, book=100)
+    solution = solve_ore_mix({34: 12_100}, [cheap_thin, dear_thin], STRATEGY_MIN_COST)
+    assert [row.type_id for row in solution.rows] == [100]
+
+
+def test_thin_but_priced_still_beats_the_unpriced_fallback():
+    """The middle rank: a real ask on a thin book outranks the
+    fact-less fallback — the depth demotion never crosses the
+    priced/unpriced line."""
+    thin = candidate(100, "Compressed A", {34: 300}, unit_cost=10, book=5)
+    unpriced = candidate(101, "Compressed B", {34: 300})
+    solution = solve_ore_mix({34: 12_000}, [unpriced, thin])
+    assert [row.type_id for row in solution.rows] == [100]
+
+
+def test_the_book_wears_down_as_the_mix_buys():
+    """Depth is tracked, not re-read: A's 250-unit book covers the first
+    Tritanium pick (200 units) but after the draw-down cannot cover the
+    Isogen pick, which defers to the deep rival that would have lost on
+    price alone."""
+    dual = candidate(
+        100, "Compressed A", {34: 100, 37: 10}, unit_cost=1, volume=0.1, book=250
+    )
+    rival = candidate(
+        101, "Compressed B", {37: 100}, unit_cost=50, volume=0.1, book=10_000
+    )
+    solution = solve_ore_mix({34: 200, 37: 150}, [dual, rival], STRATEGY_MIN_COST)
+    assert {row.type_id: row.batches for row in solution.rows} == {100: 2, 101: 2}
+    assert solution.totals[34].shortfall == 0
+    assert solution.totals[37].shortfall == 0
+
+
+def test_min_haul_applies_the_same_depth_floor():
+    """The floor is strategy-independent: under min_haul the thin book
+    demotes just the same, the density score still ordering within the
+    rank — the sparse deep ore wins the pick the dense thin one would
+    have taken."""
+    dense_thin = candidate(
+        100, "Compressed A", {34: 400}, unit_cost=1, volume=0.1, book=100
+    )
+    sparse_deep = candidate(
+        101, "Compressed B", {34: 300}, unit_cost=100, volume=1.0, book=100_000
+    )
+    by_haul = solve_ore_mix({34: 600}, [dense_thin, sparse_deep], STRATEGY_MIN_HAUL)
+    assert [row.type_id for row in by_haul.rows] == [101]
 
 
 # --- The export ---------------------------------------------------------------

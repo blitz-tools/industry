@@ -1420,7 +1420,8 @@ async def ore_panel_view(
     compressed-ore bill, grouped by ore family with the refiner's live
     skill levels, priced at the plan's buy hub with each ore's book
     volume (plentiful before efficient — a thin book reads beside its
-    ask), the refining skills' next training steps (the M13 pairing,
+    ask and now demotes in the solver's pick, the tracked depth
+    floor), the refining skills' next training steps (the M13 pairing,
     training.refining_training_rows), the ore multibuy body, and the
     family chips' hrefs. The rare low-market-volume class chips in or
     out (the 2026-12-10 direction; bill rows carry the class tag). The
@@ -1625,6 +1626,7 @@ async def ore_panel_view(
         structure_type=structure_type,
         skill_levels=levels,
         unit_costs=asks,
+        book_volumes=book_volumes,
     )
     solution = solve_ore_mix(gaps, candidates, view.strategy)
     unmet_names = ",".join(needs_rows[t]["name"] for t in solution.unmet) or None
