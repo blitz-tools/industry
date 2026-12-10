@@ -1,14 +1,15 @@
 """Engine-factory tests: the SQLite pragmas every connection carries
 (WAL + busy_timeout — the 2026-12-04 "database is locked" hardening —
-and foreign keys). The app and the test fixtures share make_engine, so
-pinning here pins both."""
+and foreign keys) plus the WAL checkpoint net (#226's transaction
+hygiene). The app and the test fixtures share make_engine, so pinning
+here pins both."""
 
 import asyncio
 
 import pytest_asyncio
 from sqlalchemy import text
 
-from app.db import make_engine, make_session_factory
+from app.db import checkpoint_wal, make_engine, make_session_factory
 
 
 @pytest_asyncio.fixture
@@ -77,3 +78,30 @@ async def test_busy_timeout_queues_writers(tmp_path):
         rows = (await db.execute(text("SELECT v FROM pin"))).scalars().all()
     await engine.dispose()
     assert sorted(rows) == ["held", "waited"]
+
+
+async def test_checkpoint_wal_resets_the_log(tmp_path):
+    """The hygiene net (#226's 2026-12-10 hunt): frames accumulated by
+    the writer survive the TRUNCATE checkpoint (data intact) while the
+    sidecar file resets — the per-tick guarantee that keeps a pinned
+    read mark from growing the log unboundedly (the 100MB WAL that
+    stretched the orders replace past the busy timeout and 500'd
+    exports)."""
+    engine = make_engine(f"sqlite+aiosqlite:///{tmp_path / 'wal.db'}")
+    factory = make_session_factory(engine)
+    async with factory() as db:
+        await db.execute(text("CREATE TABLE probe (x INTEGER)"))
+        await db.execute(text("INSERT INTO probe VALUES (7)"))
+        await db.commit()
+    # The pooled connection stays open: the sidecar persists past the
+    # write block exactly as the app's pool keeps it between requests.
+    assert (tmp_path / "wal.db-wal").exists()
+
+    await checkpoint_wal(factory)
+
+    wal = tmp_path / "wal.db-wal"
+    assert not wal.exists() or wal.stat().st_size == 0
+    async with factory() as db:
+        (value,) = (await db.execute(text("SELECT x FROM probe"))).fetchone()
+    assert value == 7
+    await engine.dispose()
