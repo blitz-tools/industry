@@ -490,11 +490,14 @@ async def test_add_form_defaults_and_markup(app, client):
     text = response.text
     # Manufacturing pre-selected on a blank form.
     assert re.search(r'value="manufacturing"[\s\S]{0,80}?checked', text)
-    # Single-quoted, parseable JSON attributes.
+    # Single-quoted, parseable JSON attributes. The registry page's
+    # activity list includes REFINING (the #188 Ore panel's
+    # default-refinery registration, the 2026-12-10 owner direction —
+    # planner surfaces never see it; the Ore tab reads the flag).
     match = re.search(r"data-activity-types='([^']*)'", text)
     assert match, "activity-types attribute must be single-quoted"
     assert sorted(jsonlib.loads(match.group(1))) == [
-        "copying", "invention", "manufacturing", "reactions"
+        "copying", "invention", "manufacturing", "reactions", "refining"
     ]
     assert re.search(r"data-activity-labels='([^']*)'", text)
     # Tax as a percent number input; no bare None anywhere.
@@ -626,3 +629,101 @@ async def test_tax_rate_two_decimal_places(app, client, db_session):
                 "activity": "manufacturing"},
     )
     assert 'value="0.25"' in form.text
+
+
+
+async def test_refining_registration_default(app, client, db_session):
+    """The registry's refining registration (#188's Ore panel, the
+    2026-12-10 owner direction): a refinery hull registers for
+    REFINING with the Default flag — the flag the Ore tab reads as its
+    default refinery — and exactly-one-default demotion works across
+    refining registrations like any other activity. Un-flagging leaves
+    refining default-less (flag-only: `default_refinery` is None, so
+    the Ore surfaces fall back to the NPC-station context, never a
+    silent first-registration fallback). The reads are column-tuple
+    selects — fresh truth from the committed rows, never the test
+    session's identity map."""
+    first = await seed_structure(
+        db_session,
+        name="Amamake - First Refinery",
+        structure_type="athanor",
+        refinery_rig="t1",
+    )
+    second = await seed_structure(
+        db_session,
+        name="Amamake - Second Refinery",
+        structure_type="tatara",
+        refinery_rig="t2",
+    )
+    await db_session.commit()
+
+    async def _refining_defaults() -> dict[int, bool]:
+        rows = (
+            await db_session.execute(
+                select(
+                    StructureRegistration.structure_id,
+                    StructureRegistration.is_default,
+                ).where(StructureRegistration.activity == "refining")
+            )
+        ).all()
+        return {structure_id: flag for structure_id, flag in rows}
+
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await (
+            await _login(client)
+        ).post(
+            "/structures",
+            data=form_for(
+                first,
+                activity="refining",
+                structure_type="athanor",
+                refinery_rig="t1",
+                me_rig="none",
+                te_rig="none",
+            ),
+        )
+    assert response.status_code == 303, response.text
+    assert await _refining_defaults() == {first.id: True}
+
+    # A new refining default demotes the first — exactly one default.
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(
+                second,
+                activity="refining",
+                structure_type="tatara",
+                refinery_rig="t2",
+                me_rig="none",
+                te_rig="none",
+            ),
+        )
+    assert response.status_code == 303, response.text
+    assert await _refining_defaults() == {first.id: False, second.id: True}
+
+    # Un-flagging leaves refining default-less (flag-only, the Ore
+    # fallback stays honest).
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(
+                second,
+                activity="refining",
+                structure_type="tatara",
+                refinery_rig="t2",
+                me_rig="none",
+                te_rig="none",
+                is_default="",
+            ),
+        )
+    assert response.status_code == 303, response.text
+    assert await _refining_defaults() == {first.id: False, second.id: False}

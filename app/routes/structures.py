@@ -18,11 +18,11 @@ from sqlalchemy import select
 
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..facilities import (
-    ACTIVITIES,
     ACTIVITY_LABELS,
     ACTIVITY_RIG_FIELDS,
     ACTIVITY_STRUCTURE_TYPES,
     ENGINEERING_COMPLEXES,
+    REGISTRY_ACTIVITIES,
     RIG_TIERS,
     STRUCTURE_TYPES,
     import_candidates,
@@ -121,7 +121,7 @@ async def structures_page(
     groups = [
         (activity_key, ACTIVITY_LABELS[activity_key],
          [row for row in rows if row.activity == activity_key])
-        for activity_key in ACTIVITIES
+        for activity_key in REGISTRY_ACTIVITIES
     ]
 
     # The form's edit state: (structure, activity) selects a
@@ -133,7 +133,7 @@ async def structures_page(
     # the Add structure button and the row Edit links reveal it.
     form_structure = await _form_structure(db, structure)
     form_registration = None
-    if form_structure is not None and activity in ACTIVITIES:
+    if form_structure is not None and activity in REGISTRY_ACTIVITIES:
         form_registration = (
             await db.execute(
                 select(StructureRegistration).where(
@@ -156,13 +156,13 @@ async def structures_page(
                 )
             ).scalars()
         )
-    if activity not in ACTIVITIES:
+    if activity not in REGISTRY_ACTIVITIES:
         if form_structure is not None:
             # The add-registration mode starts on the first activity
             # the structure does not host yet; fully registered falls
             # back to its first registration (plain edit).
             activity = next(
-                (a for a in ACTIVITIES if a not in registered),
+                (a for a in REGISTRY_ACTIVITIES if a not in registered),
                 registered[0] if registered else "manufacturing",
             )
         else:
@@ -233,7 +233,7 @@ async def structures_page(
             ),
             # Form state
             "form_structure": form_structure,
-            "form_activity": activity if activity in ACTIVITIES else None,
+            "form_activity": activity if activity in REGISTRY_ACTIVITIES else None,
             "form_registration": form_registration,
             "registered_activities": registered,
             "structure_activities": structure_activities,
@@ -243,7 +243,7 @@ async def structures_page(
             "structure_types": STRUCTURE_TYPES,
             "activity_types": ACTIVITY_STRUCTURE_TYPES,
             "rig_tiers": RIG_TIERS,
-            "activities": ACTIVITIES,
+            "activities": REGISTRY_ACTIVITIES,
             "activity_labels": ACTIVITY_LABELS,
             "rig_fields": ACTIVITY_RIG_FIELDS,
         },
@@ -271,7 +271,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
 
     errors: list[str] = []
     activity = form.get("activity", "")
-    if activity not in ACTIVITIES:
+    if activity not in REGISTRY_ACTIVITIES:
         errors.append("Pick an activity.")
     name = (form.get("name", "") or "").strip()
     if not name:
@@ -279,9 +279,9 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
     structure_type = form.get("structure_type", "")
     if structure_type not in STRUCTURE_TYPES:
         errors.append("Pick a structure type.")
-    elif activity in ACTIVITIES and structure_type not in ACTIVITY_STRUCTURE_TYPES[
-        activity
-    ]:
+    elif activity in REGISTRY_ACTIVITIES and structure_type not in (
+        ACTIVITY_STRUCTURE_TYPES[activity]
+    ):
         errors.append(
             f"{STRUCTURE_TYPES[structure_type]} cannot host "
             f"{ACTIVITY_LABELS[activity].lower()} jobs."
@@ -361,7 +361,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "groups": [
                     (key, ACTIVITY_LABELS[key],
                      [r for r in rows if r.activity == key])
-                    for key in ACTIVITIES
+                    for key in REGISTRY_ACTIVITIES
                 ],
                 "counts": {
                     "registrations": len(rows),
@@ -371,13 +371,13 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "multiplier_rows": _MULTIPLIER_ROWS,
                 "form_structure": structure,
                 "show_form": True,  # errors render inside the panel
-                "form_activity": activity if activity in ACTIVITIES else None,
+                "form_activity": activity if activity in REGISTRY_ACTIVITIES else None,
                 "form_registration": None,
                 "imported": None,
                 "structure_types": STRUCTURE_TYPES,
                 "activity_types": ACTIVITY_STRUCTURE_TYPES,
                 "rig_tiers": RIG_TIERS,
-                "activities": ACTIVITIES,
+                "activities": REGISTRY_ACTIVITIES,
                 "activity_labels": ACTIVITY_LABELS,
                 "rig_fields": ACTIVITY_RIG_FIELDS,
                 "form_errors": errors,

@@ -28,6 +28,7 @@ from app.models import (
     Skill,
     SkillQueue,
     Structure,
+    StructureRegistration,
     UniverseGroup,
     UniverseLocation,
     UniverseType,
@@ -2844,3 +2845,82 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
     ).text
     assert "Rare ores (low market volume): Allowing" in html
     assert "rare — low market volume" in html
+
+
+@respx.mock
+async def test_ore_panel_defaults_to_the_registry_refinery(client, chain_db):  # noqa: F811
+    """The registry's DEFAULT REFINING FACILITY (the 2026-12-10 owner
+    direction): the refining registration's Default flag — set on the
+    Structures page — becomes the Ore tab's default refinery pick, so
+    the drop never needs the click. The flagged T2-rigged lowsec
+    Athanor rates the families at 71.17% (the refinery_context_rerates
+    context); `oref=0` pins the NPC-station branch EXPLICITLY (62.10%);
+    the family chips carry no oref at the default; the composed fifth
+    basis follows the same default (Tritanium's ore side 1000 / 284 =
+    3.52 — the station context's 4.03 read is gone); and the export
+    link's href keeps an explicit station pick as oref=0 so the
+    no-script fallback composes at the URL's own context."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    athanor = Structure(
+        name="Amamake - Test Athanor",
+        structure_type="athanor",
+        system_id=30002510,
+        system_name="Amamake",
+        security_class="low",
+        refinery_rig="t2",
+    )
+    chain_db.add(athanor)
+    await chain_db.flush()
+    chain_db.add(
+        StructureRegistration(
+            structure_id=athanor.id, activity="refining", is_default=True
+        )
+    )
+    # The walked Tritanium ask, for the basis comparison.
+    chain_db.add(
+        MarketOrder(
+            order_id=900003,
+            region_id=ORE_REGION,
+            type_id=TRITANIUM,
+            location_id=60003760,
+            is_buy_order=False,
+            price=5.0,
+            volume_remain=10_000_000,
+            volume_total=10_000_000,
+            min_volume=1,
+            range="region",
+            issued=datetime(2026, 1, 1),
+            duration=90,
+        )
+    )
+    await chain_db.flush()
+    plan_id = await _export(client)
+
+    # The default render resolves to the flagged refinery: no oref
+    # anywhere, the Athanor's context on every family row.
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    assert "Amamake - Test Athanor" in html
+    assert "71.17%" in html
+    assert f'data-activity="oref" data-default-id="{athanor.id}"' in html
+    assert "oref=" not in html
+    # The composed basis follows the same default: the rig-gated
+    # context rates Tritanium's ore side at 1000 / 284 (400 × 71.17%
+    # floored) = 3.52, beating the 5.00 walk.
+    basis = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "market", "basis": "ore"}
+        )
+    ).text
+    assert "(3.52 Ƶ each)" in basis
+    assert "(4.03 Ƶ each)" not in basis
+
+    # The explicit station pin: oref=0 returns to the 62.10% branch,
+    # and the export link serializes the pin (the registry default
+    # would otherwise shadow it in the no-script fallback).
+    html = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "ore", "oref": "0"})
+    ).text
+    assert "NPC station (50% base)" in html
+    assert "62.10%" in html
+    assert f'href="/plans/{plan_id}/multibuy?oref=0"' in html
