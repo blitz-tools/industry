@@ -52,6 +52,7 @@ from ..planner import chain_plan
 from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
+    ORE_MINERALS_ORE,
     apply_sourcing_math,
     assets_synced_at,
     blueprint_roster_view,
@@ -62,10 +63,10 @@ from ..plans import (
     lp_acquisition,
     lp_offer_types,
     material_groups,
-    multibuy_body,
     necessary_nodes,
     node_home_map,
     ore_panel_view,
+    ore_view_pairs,
     parse_assignment_state,
     parse_material_sources,
     parse_ore_view,
@@ -75,6 +76,7 @@ from ..plans import (
     plan_homes,
     plan_job_views,
     plan_market_view,
+    plan_multibuy_body,
     plan_read,
     plan_sources_view,
     plan_verdict_purchases,
@@ -530,6 +532,16 @@ async def _plan_detail_response(
     # ore side composes at the same context: one URL, one truth.
     ore_base_pairs = [("tab", "ore")] + cost_basis_pairs(cost_basis)
     ore_panel = await ore_panel_view(db, plan, materials, ore_view, ore_base_pairs)
+    # The buy export at the page's ore-minerals mode: replacement mode
+    # composes the ore panel's bill over the covered minerals
+    # (plan_multibuy_lines — the 2026-12-10 owner direction), and the
+    # export link's href rides the ore view state so the no-script
+    # fallback route agrees with the dialog.
+    multibuy_replaces = bool(ore_panel and ore_panel["export_replaces"])
+    _multibuy_pairs = ore_view_pairs(ore_view)
+    multibuy_qs = (
+        "?" + urlencode(_multibuy_pairs) if _multibuy_pairs else ""
+    )
     # The LP acquisition front (the fresh gate, not the export-time
     # snapshot): when the target's blueprint is LP-store-only and the
     # pool holds none, the table reads the PINNED participants' live
@@ -789,7 +801,9 @@ async def _plan_detail_response(
             "untagged": untagged,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
-            "multibuy_text": multibuy_body(materials),
+            "multibuy_text": plan_multibuy_body(materials, ore_panel),
+            "multibuy_replaces": multibuy_replaces,
+            "multibuy_qs": multibuy_qs,
             "ore_panel": ore_panel,
             "ore_multibuy_text": (
                 ore_panel.get("multibuy_text") if ore_panel else None
@@ -1367,15 +1381,26 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
     one `Item Name<TAB>Quantity` line per short row (raw gaps against
     the marking-amended requirement plus purchase lines), name-sorted,
     no header or footer — pastes straight into the in-game multibuy
-    window."""
+    window. At the ore-minerals replacement mode (`orem=ore`, the
+    2026-12-10 owner direction) the same composition the ↗ dialog
+    carries: the minerals the Ore bill covers drop, its ore rows join,
+    the unmet minerals stay raw. The mode and its context ride the
+    export link's href (ore_view_pairs), so the no-script fallback
+    agrees with the dialog; a bare visit reads today's raw list."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     read = await plan_read(db, plan_id)
     if read is None:
         return RedirectResponse("/plans", status_code=302)
     plan, _nodes, materials = read
+    ore_view = parse_ore_view(request.query_params)
+    ore_panel = None
+    if ore_view.ore_minerals == ORE_MINERALS_ORE:
+        ore_panel = await ore_panel_view(
+            db, plan, materials, ore_view, [("tab", "ore")]
+        )
     return Response(
-        multibuy_body(materials),
+        plan_multibuy_body(materials, ore_panel),
         media_type="text/plain",
         headers={
             "Content-Disposition": (f'attachment; filename="plan-{plan.id}-multibuy.txt"')

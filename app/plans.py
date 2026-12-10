@@ -1121,6 +1121,19 @@ ORE_STRATEGY_LABELS: dict[str, str] = {
     STRATEGY_MIN_HAUL: "Least hauling (m³)",
 }
 
+# The buy export's mineral composition (the 2026-12-10 owner direction:
+# the exported buy plan lists the minerals OR the compressed ore that
+# refines into them, never both). `raw` keeps the acquisition list as
+# it always read; `ore` replaces every mineral the Ore tab's bill
+# covers with the bill's ore rows — the UNMET minerals stay raw (the
+# honest floor: no allowed ore yields them at this context).
+ORE_MINERALS_RAW = "raw"
+ORE_MINERALS_ORE = "ore"
+ORE_MINERALS_LABELS: dict[str, str] = {
+    ORE_MINERALS_RAW: "Raw minerals",
+    ORE_MINERALS_ORE: "As compressed ore",
+}
+
 # The no-refinery context: the NPC-station branch (50% base, no rig,
 # security, or hull terms — app/refinery's separate formula path).
 ORE_DEFAULT_REFINERY = ("station", "high")
@@ -1134,15 +1147,17 @@ class OreView:
     nobody trains reprocessing), the registry refinery pick (default:
     the NPC-station context — the rig rides the pick, a curated
     registry fact since the 2026-12-09 direction retired the manual
-    Rig selector), the implant chip, the mix strategy, and the ore
+    Rig selector), the implant chip, the mix strategy, the ore
     families EXCLUDED from the mix (default: every family
-    participates)."""
+    participates), and the BUY EXPORT's mineral composition (raw by
+    default; `ore` composes the export at this tab's own context)."""
 
     participant_id: int | None = None
     refinery_id: int | None = None
     implant: str = "none"
     strategy: str = STRATEGY_MIN_COST
     excluded_families: frozenset[int] = frozenset()
+    ore_minerals: str = ORE_MINERALS_RAW
 
 
 def parse_ore_view(params) -> OreView:
@@ -1155,8 +1170,10 @@ def parse_ore_view(params) -> OreView:
     `oref`'s rule), oref a registry refinery structure (whose
     curated rig rides the pick — `orer` retired 2026-12-09 and its
     stale links simply read as the pick's rig), orei the implant, ores
-    the mix strategy, and orexf the comma-separated ore-family skill
-    ids excluded from the mix."""
+    the mix strategy, orexf the comma-separated ore-family skill ids
+    excluded from the mix, and orem the BUY EXPORT's mineral
+    composition (raw minerals, default, or the Ore tab's compressed-ore
+    bill replacing them — the 2026-12-10 owner direction)."""
     def pick(name: str, valid, default: str) -> str:
         raw = str(params.get(name, "") or "").strip()
         return raw if raw in valid else default
@@ -1180,6 +1197,7 @@ def parse_ore_view(params) -> OreView:
         implant=pick("orei", ORE_IMPLANT_LABELS, "none"),
         strategy=pick("ores", ORE_STRATEGY_LABELS, STRATEGY_MIN_COST),
         excluded_families=excluded,
+        ore_minerals=pick("orem", ORE_MINERALS_LABELS, ORE_MINERALS_RAW),
     )
 
 
@@ -1202,6 +1220,8 @@ def ore_view_pairs(
     if view.excluded_families:
         joined = ",".join(str(skill_id) for skill_id in sorted(view.excluded_families))
         pairs.append(("orexf", joined))
+    if view.ore_minerals != ORE_MINERALS_RAW:
+        pairs.append(("orem", view.ore_minerals))
     return pairs
 
 
@@ -1401,6 +1421,10 @@ async def ore_panel_view(
             "families": [],
             "bill": [],
             "unmet_names": [],
+            "unmet_type_ids": [],
+            # The composition reads raw while the panel degrades — the
+            # honest floor (no bill to replace the minerals with).
+            "export_replaces": False,
             "cost_total": None,
             "volume_total": None,
             "multibuy_text": "",
@@ -1410,6 +1434,7 @@ async def ore_panel_view(
                 "rig": ORE_RIG_LABELS["none"],
                 "implant": ORE_IMPLANT_LABELS[view.implant],
                 "strategy": ORE_STRATEGY_LABELS[view.strategy],
+                "ore_minerals": ORE_MINERALS_LABELS[view.ore_minerals],
                 "refinery": None,
                 "hub": None,
             },
@@ -1486,6 +1511,7 @@ async def ore_panel_view(
                 if included
                 else view.excluded_families - {label_key}
             ),
+            ore_minerals=view.ore_minerals,
         )
         families.append(
             {
@@ -1571,6 +1597,11 @@ async def ore_panel_view(
         "families": families,
         "bill": bill,
         "unmet_names": unmet_names,
+        # The buy export's composition inputs: the full solve leaves no
+        # guesswork downstream (the covered minerals drop, the bill's
+        # ore rows join, the unmet minerals stay raw).
+        "unmet_type_ids": solution.unmet,
+        "export_replaces": view.ore_minerals == ORE_MINERALS_ORE,
         "cost_total": solution.cost_total,
         "volume_total": solution.volume_total,
         "multibuy_text": ore_multibuy_body(solution) if solution.rows else "",
@@ -1580,6 +1611,7 @@ async def ore_panel_view(
             "rig": ORE_RIG_LABELS[rig],
             "implant": ORE_IMPLANT_LABELS[view.implant],
             "strategy": ORE_STRATEGY_LABELS[view.strategy],
+            "ore_minerals": ORE_MINERALS_LABELS[view.ore_minerals],
             "refinery": (
                 f"{refinery.name} — "
                 + STRUCTURE_TYPES.get(
@@ -2153,6 +2185,45 @@ def multibuy_body(materials: list[BuildPlanMaterial]) -> str:
     route downloads and the shopping-list dialog shows."""
     return "".join(
         f"{name}\t{quantity}\n" for name, quantity in multibuy_lines(materials)
+    )
+
+
+def plan_multibuy_lines(
+    materials: list[BuildPlanMaterial],
+    ore_panel: Mapping | None,
+) -> list[tuple[str, int]]:
+    """The buy export's rows at the page's ore-minerals mode (the
+    2026-12-10 owner direction — minerals or compressed ore listed,
+    never both): raw mode reads multibuy_lines as ever; replacement
+    mode drops every mineral the Ore tab's bill covers and joins the
+    bill's ore rows in their place, composed at the page's own ore
+    context. The UNMET minerals stay raw (the honest floor: no allowed
+    ore yields them at this context — a family exclusion or a thin
+    catalog never leaves a need silently unbought)."""
+    if not (ore_panel and ore_panel.get("export_replaces")):
+        return multibuy_lines(materials)
+    unmet = set(ore_panel.get("unmet_type_ids") or ())
+    lines = [
+        (row.name, row.required_qty - row.available_qty)
+        for row in materials
+        if row.required_qty > row.available_qty
+        and not (row.type_id in MINERAL_IDS and row.type_id not in unmet)
+    ]
+    lines.extend(
+        (row["name"], row["units"]) for row in ore_panel.get("bill", [])
+    )
+    return sorted(lines)
+
+
+def plan_multibuy_body(
+    materials: list[BuildPlanMaterial], ore_panel: Mapping | None = None
+) -> str:
+    """The buy export as its paste body — plan_multibuy_lines joined:
+    the dialog the ↗ shows and the /multibuy download the no-script
+    path serves carry the same composition."""
+    return "".join(
+        f"{name}\t{quantity}\n"
+        for name, quantity in plan_multibuy_lines(materials, ore_panel)
     )
 
 
