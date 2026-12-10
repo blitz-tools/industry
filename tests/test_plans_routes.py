@@ -2561,3 +2561,98 @@ async def test_ore_basis_fallback_reads_the_most_trained_refiner(client, chain_d
     # the Complex family (60380) they DON'T hold: 2000 × 100 over
     # (1000 × (0.5 × 1.15 × 1.10) floored 632).
     assert costs[37] == pytest.approx(200_000 / 632)
+
+
+@respx.mock
+async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # noqa: F811
+    """The buy export's ore-minerals composition (the 2026-12-10 owner
+    direction: the minerals OR the compressed ore listed, never both).
+    At `orem=ore` the ↗ dialog and the /multibuy route drop every
+    mineral the Ore tab's bill covers and join its ore rows at the
+    page's own context; the standalone ore ⚒ hides (its lines are
+    already in the plan export — pasting both would double the buy);
+    raw mode (the default) keeps today's list with the ⚒ beside it. A
+    purchase line composes through (non-mineral rows never move), and
+    minerals NO allowed ore yields stay raw (the honest floor — both
+    families excluded leaves the need honestly unbought, never
+    silently dropped)."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    # The fixture's tied default-refiner sheet (Reprocessing 5 / Simple
+    # 4) at the station context: 62.10% → 248 Tritanium per batch.
+    units = -(-gap // 248) * 100
+
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "ore", "orem": "ore"}
+        )
+    ).text
+    # The composed body replaces the mineral lines with the ore bill.
+    assert f"Compressed Veldspar\t{units}\n" in html
+    assert f"Tritanium\t{gap}\n" not in html
+    assert "compressed-ore bill replacing its minerals" in html
+    assert 'data-activity="orem" data-default-id="raw"' in html
+    assert "Minerals in the buy export: As compressed ore" in html
+    # The export link rides the mode (the no-script fallback agrees).
+    assert f'href="/plans/{plan_id}/multibuy?orem=ore"' in html
+    # The standalone ore ⚒ and its dialog hide — the ↗ carries the ore.
+    assert 'id="export-ore"' not in html
+    assert 'id="ore-multibuy-dialog"' not in html
+
+    # Raw mode (the default) keeps today's list and the ⚒ beside it.
+    raw = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    assert f"Tritanium\t{gap}\n" in raw
+    assert 'id="export-ore"' in raw
+    assert 'id="ore-multibuy-dialog"' in raw
+
+    # The no-script route composes the same body as the dialog.
+    body = (
+        await client.get(f"/plans/{plan_id}/multibuy", params={"orem": "ore"})
+    ).text
+    assert body == f"Compressed Veldspar\t{units}\n"
+    # A bare visit keeps today's raw list.
+    assert (await client.get(f"/plans/{plan_id}/multibuy")).text == (
+        f"Tritanium\t{gap}\n"
+    )
+
+    # A purchase line composes through: marking the fuel Purchase adds
+    # its line while the ore keeps replacing the minerals.
+    stock = (
+        await chain_db.execute(select(Asset).where(Asset.item_id == 9102))
+    ).scalar_one()
+    await chain_db.delete(stock)
+    await chain_db.commit()
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    # The marking amends the Tritanium gap (the purchase line's raw
+    # demands) — the ore bill re-solves at the amended requirement.
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    amended_gap = trit.required_qty - trit.available_qty
+    amended_units = -(-amended_gap // 248) * 100
+    body = (
+        await client.get(f"/plans/{plan_id}/multibuy", params={"orem": "ore"})
+    ).text
+    assert body == (
+        f"Compressed Veldspar\t{amended_units}\nTest Fuel Block\t{fuel.qty}\n"
+    )
+
+    # The honest floor: with every ore family excluded no candidate
+    # yields Tritanium, so the mineral stays raw (an exclusion never
+    # leaves a need silently unbought).
+    body = (
+        await client.get(
+            f"/plans/{plan_id}/multibuy",
+            params={"orem": "ore", "orexf": "60377,60380"},
+        )
+    ).text
+    assert body == (
+        f"Test Fuel Block\t{fuel.qty}\nTritanium\t{amended_gap}\n"
+    )
