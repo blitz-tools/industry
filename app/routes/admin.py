@@ -55,6 +55,7 @@ from ..esi.telemetry import (
 )
 from ..esi.world import (
     KIND_COST_INDICES,
+    KIND_FW_SYSTEMS,
     KIND_HISTORY,
     KIND_LP_OFFERS,
     KIND_MARKET_PRICES,
@@ -79,6 +80,7 @@ from ..models import (
     Contract,
     CostIndex,
     DataSync,
+    FwSystem,
     LpOffer,
     MarketHistory,
     MarketOrder,
@@ -232,12 +234,21 @@ _SYNC_FAMILIES = {
         "label": "LP store offers",
         "source": "fuzzwork lpstore · not ESI, no rate-limit budget",
     },
+    # The fw-systems family (2026-12-10) is APPENDED, never inserted —
+    # the sync-durations chart assigns hues by this dict's order, and
+    # the original six keep their colors and validated adjacencies
+    # (color follows the entity; charts.SERIES_HUES' seventh slot).
+    KIND_FW_SYSTEMS: {
+        "label": "FW systems",
+        "source": "/v2/fw/systems/ · the war's membership list, snapshot-replace",
+    },
 }
 
 # The live families' row-count tables (the status page's count column).
 _SYNC_TABLES = {
     KIND_COST_INDICES: CostIndex,
     KIND_MARKET_PRICES: MarketPrice,
+    KIND_FW_SYSTEMS: FwSystem,
     KIND_PUBLIC_CONTRACTS: Contract,
     KIND_ORDERS: MarketOrder,
     KIND_HISTORY: MarketHistory,

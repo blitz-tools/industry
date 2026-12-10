@@ -314,7 +314,6 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         errors.append("Pick a security class.")
 
     supercap = form.get("supercapital_assembly") == "on"
-    fw_space = form.get("fw_space") == "on"
     is_default = form.get("is_default") == "on"
     location_id = (form.get("location_id", "") or "").strip()
     location_id = int(location_id) if location_id.isdigit() else None
@@ -434,7 +433,6 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     "tax_rate": form.get("tax_rate", ""),
                     "system_id": system_id,
                     "supercapital_assembly": supercap,
-                    "fw_space": fw_space,
                     "is_default": is_default,
                     "security_class": security_class or "",
                 },
@@ -467,7 +465,6 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         structure.system_name = None
         structure.security_class = security_class
     structure.supercapital_assembly = supercap
-    structure.fw_space = fw_space
     structure.refinery_rig = (
         refinery_rig if structure_type in ("athanor", "tatara") else None
     )

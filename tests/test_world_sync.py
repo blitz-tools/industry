@@ -13,19 +13,22 @@ from sqlalchemy import func, select
 from app.esi.client import ESIClient
 from app.esi.world import (
     KIND_COST_INDICES,
+    KIND_FW_SYSTEMS,
     KIND_MARKET_PRICES,
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
     sync_cost_indices,
+    sync_fw_systems,
     sync_market_prices,
     world_sync_tick,
 )
-from app.models import CostIndex, DataSync, MarketPrice
+from app.models import CostIndex, DataSync, FwSystem, MarketPrice
 from tests.conftest import TEST_SETTINGS, token_response
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 SYSTEMS_URL = "https://esi.test/latest/industry/systems/"
 PRICES_URL = "https://esi.test/latest/markets/prices/"
+FW_URL = "https://esi.test/latest/v2/fw/systems/"
 
 PAST_EXPIRES = "Thu, 01 Jan 2026 00:00:00 GMT"
 FUTURE_EXPIRES = "Wed, 01 Jan 2031 00:00:00 GMT"
@@ -51,6 +54,27 @@ PRICES_BODY = [
     {"type_id": 34, "adjusted_price": 2.7, "average_price": 2.6},
     # average_price absent — the column is nullable, consumers degrade.
     {"type_id": 9836, "adjusted_price": 1213.0},
+]
+
+# The pinned live shape (2026-12-10): `solar_system_id` the key, the
+# contested enum as ESI spells it, owner/occupier the warring ids.
+FW_BODY = [
+    {
+        "contested": "uncontested",
+        "occupier_faction_id": 500002,
+        "owner_faction_id": 500002,
+        "solar_system_id": 30002537,
+        "victory_points": 0,
+        "victory_points_threshold": 75000,
+    },
+    {
+        "contested": "contested",
+        "occupier_faction_id": 500001,
+        "owner_faction_id": 500002,
+        "solar_system_id": 30002097,
+        "victory_points": 33817,
+        "victory_points_threshold": 75000,
+    },
 ]
 
 
@@ -108,6 +132,34 @@ async def test_cold_pull_populates_tables_and_records_ok(app, db_session):
     for kind in (KIND_COST_INDICES, KIND_MARKET_PRICES):
         sync = await _sync_row(db_session, kind)
         assert sync is not None and sync.status == "ok"
+
+
+@respx.mock
+async def test_fw_systems_snapshot_replaces_membership(app, db_session):
+    """The FW family (the 2026-12-10 job-cost pin): cold pull lands the
+    war list verbatim, and the snapshot REPLACE means a system leaving
+    the war DISAPPEARS — absence is the fact, so the −30% job-cost
+    bonus drops on the next sync with no curation step."""
+    respx.get(FW_URL).mock(
+        side_effect=[httpx.Response(200, json=FW_BODY), httpx.Response(200, json=[])]
+    )
+
+    first = await sync_fw_systems(db_session, _make_esi(app, db_session))
+    assert first.status == "synced" and first.item_count == 2
+    amamake = await db_session.get(FwSystem, 30002537)
+    assert amamake is not None
+    assert amamake.owner_faction_id == 500002
+    assert amamake.contested == "uncontested"  # ESI's enum, verbatim
+    sync = await _sync_row(db_session, KIND_FW_SYSTEMS)
+    assert sync is not None and sync.status == "ok"
+
+    # The war ends: an empty list replaces the snapshot entirely.
+    second = await sync_fw_systems(db_session, _make_esi(app, db_session))
+    assert second.status == "synced" and second.item_count == 0
+    rows = (
+        await db_session.execute(select(func.count()).select_from(FwSystem))
+    ).scalar_one()
+    assert rows == 0
 
 
 @respx.mock
@@ -206,6 +258,7 @@ def test_family_cadence_targets():
     from app.esi.world import (
         FAMILY_CADENCE_MINUTES,
         KIND_COST_INDICES,
+        KIND_FW_SYSTEMS,
         KIND_HISTORY,
         KIND_LP_OFFERS,
         KIND_MARKET_PRICES,
@@ -219,5 +272,10 @@ def test_family_cadence_targets():
     assert FAMILY_CADENCE_MINUTES[KIND_ORDERS] == 15
     assert FAMILY_CADENCE_MINUTES[KIND_HISTORY] == 60
     assert FAMILY_CADENCE_MINUTES[KIND_LP_OFFERS] == 10_080
-    for light in (KIND_COST_INDICES, KIND_MARKET_PRICES, KIND_PUBLIC_CONTRACTS):
+    for light in (
+        KIND_COST_INDICES,
+        KIND_FW_SYSTEMS,
+        KIND_MARKET_PRICES,
+        KIND_PUBLIC_CONTRACTS,
+    ):
         assert FAMILY_CADENCE_MINUTES[light] is None

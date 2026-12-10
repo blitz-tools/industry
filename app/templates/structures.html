@@ -228,11 +228,6 @@
             <label for="flag-scap">Supercapital assembly capability</label>
           </div>
           <div class="form-check">
-            <input type="checkbox" id="flag-fw" name="fw_space"
-                   {{ 'checked' if (form_values.fw_space if form_values else (form_structure.fw_space if form_structure else False)) }}>
-            <label for="flag-fw">Faction Warfare system (−30% job cost)</label>
-          </div>
-          <div class="form-check">
             <input type="checkbox" id="flag-default" name="is_default"
                    {{ 'checked' if (form_values.is_default if form_values else (form_registration.is_default if form_registration else False)) }}>
             <label for="flag-default" id="default-label">Default for {{ activity_labels[form_values.activity if form_values else form_activity] if (form_values.activity if form_values else form_activity) else 'this activity' }}</label>

@@ -37,7 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.client import ESIClient
-from .models import Structure, StructureRegistration, UniverseLocation
+from .models import FwSystem, Structure, StructureRegistration, UniverseLocation
 
 # --- Registry vocabulary ----------------------------------------------------
 
@@ -135,8 +135,10 @@ HULL_BONUSES: dict[str, dict[str, float]] = {
 # pinned from the owner's live in-game panels at Amamake (Police
 # Weapons Facility, Police Refinery), 2026-12-10: gross = EIV × index
 # × (1−FW) × hull cost role. The taxes (facility tax + the SCC
-# surcharge) read EIV directly and never see this bonus; a
-# structure-level curated flag (`structures.fw_space`) carries it.
+# surcharge) read EIV directly and never see this bonus. Membership
+# is DERIVED, never curated: fw_system_ids reads the synced
+# /v2/fw/systems/ snapshot (app.esi.world's family), so a war-front
+# flip re-reads on the next sync.
 FACTION_WARFARE_COST_BONUS = 0.30
 
 # The SCC (Secure Commerce Commission) surcharge — 4% of every job's
@@ -203,9 +205,10 @@ class RegistrationRow:
     tax_rate: float | None
     is_default: bool
     supercapital_assembly: bool
-    # Faction Warfare space (structure-level): the −30% gross job-cost
-    # bonus (FACTION_WARFARE_COST_BONUS) applies to every activity the
-    # structure registers.
+    # Faction Warfare membership, DERIVED from the synced /v2/fw/systems/
+    # snapshot (never a curated flag): the −30% gross job-cost bonus
+    # (FACTION_WARFARE_COST_BONUS) applies to every activity the
+    # structure registers while its system sits in the war.
     fw_space: bool
     # The reprocessing rig (structure-level, refinery hulls — #188's
     # Ore panel reads it off the registry pick).
@@ -224,9 +227,21 @@ class ImportCandidate:
     restricted: bool
 
 
+async def fw_system_ids(db: AsyncSession) -> set[int]:
+    """The systems currently in Faction Warfare — the synced
+    /v2/fw/systems/ snapshot's key set (app.esi.world's family). The
+    −30% gross job-cost bonus (FACTION_WARFARE_COST_BONUS) keys on
+    this, derived at read time: a war-front flip re-reads on the next
+    sync, and a system the list drops simply loses the bonus."""
+    rows = await db.execute(select(FwSystem.system_id))
+    return set(rows.scalars())
+
+
 async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
     """Every registration with its structure, name-ordered within each
-    activity group."""
+    activity group. The FW badge is derived here (fw_system_ids) —
+    membership is a synced fact, never a stored flag."""
+    fw_ids = await fw_system_ids(db)
     rows = (
         await db.execute(
             select(StructureRegistration, Structure)
@@ -253,7 +268,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
-            fw_space=structure.fw_space,
+            fw_space=structure.system_id in fw_ids,
             refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows
@@ -264,7 +279,9 @@ async def activity_registrations(
     db: AsyncSession, activity: str
 ) -> list[RegistrationRow]:
     """Every registration for one activity, name-ordered — the planner's
-    per-activity facility selector list."""
+    per-activity facility selector list. The FW badge is derived here
+    (fw_system_ids), the same read registration_rows carries."""
+    fw_ids = await fw_system_ids(db)
     rows = (
         await db.execute(
             select(StructureRegistration, Structure)
@@ -288,7 +305,7 @@ async def activity_registrations(
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
-            fw_space=structure.fw_space,
+            fw_space=structure.system_id in fw_ids,
             refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows

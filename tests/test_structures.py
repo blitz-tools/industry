@@ -12,7 +12,7 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import Structure, StructureRegistration, UniverseLocation
+from app.models import FwSystem, Structure, StructureRegistration, UniverseLocation
 from tests.conftest import token_response
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
@@ -235,36 +235,52 @@ async def test_supercapital_requires_ec_and_system(app, client):
         assert "engineering-complex" in response.text
 
 
-async def test_fw_space_flag_persists_and_clears(app, client, db_session):
-    """The Faction Warfare flag (the 2026-12-10 job-cost pin): a
-    curated structure-level fact — checked at save, read back on the
-    registry, and CLEARED by an edit whose checkbox is off (no hidden
-    sticky state). No validation gate: FW membership is a live-world
-    fact the owner curates, unlike the validated supercapital pin."""
+async def test_fw_membership_derives_from_the_synced_war_list(app, client, db_session):
+    """FW status is a synced fact, never a curated flag (the 2026-12-10
+    job-cost pin): the registry badges a structure whose system sits in
+    the /v2/fw/systems/ snapshot (app.esi.world's family) and there is
+    no form field — the badge follows the war front on the next sync.
+    A structure outside the list carries no badge."""
+    db_session.add(
+        FwSystem(
+            system_id=30004482,
+            owner_faction_id=500002,
+            occupier_faction_id=500002,
+            contested="uncontested",
+            victory_points=0,
+            victory_points_threshold=75000,
+        )
+    )
+    await db_session.commit()
     with respx.mock:
         respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
             json=AMAMAKE
         )
         response = await (await _login(client)).post(
-            "/structures", data=form_for(fw_space="on")
+            "/structures", data=form_for()
         )
     assert response.status_code == 303, response.text
-    structure = (
-        await db_session.execute(select(Structure))
-    ).scalar_one()
-    assert structure.fw_space
+
     html = (await client.get("/structures")).text
     assert "faction warfare · −30% job cost" in html
-    assert 'id="flag-fw"' in html  # the form's checkbox
+    assert 'name="fw_space"' not in html  # no curation field anywhere
 
-    # The edit path without the checkbox clears the flag.
-    with respx.mock:
-        response = await (await _login(client)).post(
-            "/structures", data=form_for(structure)
+    # A structure whose system the war list does not carry: no badge.
+    other = await seed_structure(
+        db_session,
+        name="Jita - Market Umbrella",
+        system_id=30000142,
+        system_name="Jita",
+        security_class="high",
+    )
+    db_session.add(
+        StructureRegistration(
+            structure_id=other.id, activity="manufacturing", is_default=False
         )
-    assert response.status_code == 303, response.text
-    await db_session.refresh(structure)
-    assert not structure.fw_space
+    )
+    await db_session.commit()
+    html = (await client.get("/structures")).text
+    assert html.count("faction warfare · −30% job cost") == 1
 
 
 async def test_reactions_only_in_refineries(app, client):

@@ -10,6 +10,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -426,16 +427,6 @@ class Structure(Base, TimestampMixin):
     supercapital_assembly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
-    # Faction Warfare space (curated, structure-level): FW systems drop
-    # every industry job's GROSS cost 30% — the owner's live in-game
-    # panels at Amamake (Police Weapons Facility, Police Refinery),
-    # 2026-12-10; the Algos hand-check pins the composition (planner.
-    # install_cost). Applies to all activities a structure registers;
-    # the taxes (facility tax + SCC surcharge) read EIV directly and
-    # never see it.
-    fw_space: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
     # The curated reprocessing rig (facility.rig tiers: none/t1/t2) —
     # the #188 Ore panel's rig context comes from the picked registry
     # structure (owner direction 2026-12-09: a registered refinery
@@ -547,6 +538,30 @@ class MarketPrice(Base, TimestampMixin):
     type_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     adjusted_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     average_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
+class FwSystem(Base, TimestampMixin):
+    """One Faction Warfare system, verbatim from the public
+    /v2/fw/systems/ list (the 2026-12-10 job-cost pin: structures in
+    an FW system drop every industry job's gross cost 30% — planner.
+    install_cost reads membership through facilities.fw_system_ids,
+    never a curated flag, so a war-front flip re-reads on the next
+    sync). Pinned from a live response 2026-12-10: 160 systems,
+    keyed `solar_system_id`, `contested` the enum
+    "uncontested"/"contested", owner/occupier the warring faction
+    ids; not paginated. Replaced wholesale on every sync — absence
+    from the list IS the fact that a system left the war."""
+
+    __tablename__ = "fw_systems"
+
+    system_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    owner_faction_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    occupier_faction_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    contested: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    victory_points: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    victory_points_threshold: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
 
 
 class Contract(Base, TimestampMixin):

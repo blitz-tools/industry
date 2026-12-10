@@ -16,6 +16,16 @@ snapshots M4's install-cost math consumes:
   absent per type (live 2026-11-23: adjusted present on all 16,234 rows,
   average missing on ~2,000) — consumers degrade, never crash. Not
   paginated.
+- FW systems: /v2/fw/systems/ → fw_systems, the Faction Warfare
+  membership list (the 2026-12-10 job-cost pin: planner.install_cost
+  drops a structure's gross 30% while its system sits in the war —
+  facilities.fw_system_ids, a derived read, never a curated flag).
+  Pinned from a live response 2026-12-10: 160 systems, keyed
+  `solar_system_id`, `contested` the enum
+  "uncontested"/"contested", owner/occupier the warring faction ids.
+  Not paginated. Snapshot-replaced — absence from the list IS the
+  fact that a system left the war, so a flip re-reads on the next
+  sync with no curation step.
 
 All the band's families have landed (live-verified endpoints,
 2026-11-18 → 2026-12-01):
@@ -95,6 +105,7 @@ from ..models import (
     ContractItem,
     CostIndex,
     DataSync,
+    FwSystem,
     LpOffer,
     LpOfferRequirement,
     MarketHistory,
@@ -117,6 +128,7 @@ logger = logging.getLogger(__name__)
 # data_syncs kinds for the public families (owner_type "public", owner 0).
 KIND_COST_INDICES = "cost-indices"
 KIND_MARKET_PRICES = "market-prices"
+KIND_FW_SYSTEMS = "fw-systems"
 KIND_PUBLIC_CONTRACTS = "public-contracts"
 KIND_ORDERS = "orders"
 KIND_HISTORY = "history"
@@ -182,6 +194,7 @@ FAMILY_ERROR_RETRY_MINUTES = 60
 FAMILY_CADENCE_MINUTES: dict[str, int | None] = {
     KIND_COST_INDICES: None,
     KIND_MARKET_PRICES: None,
+    KIND_FW_SYSTEMS: None,
     KIND_PUBLIC_CONTRACTS: None,
     KIND_ORDERS: ORDERS_CADENCE_MINUTES,
     # History holds an explicit hourly cadence (the 2026-12-04 retune:
@@ -308,6 +321,33 @@ async def sync_cost_indices(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
         return len(values)
 
     return await _sync_public_kind(db, kind=KIND_COST_INDICES, fetch=fetch)
+
+
+async def sync_fw_systems(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
+    """Snapshot /v2/fw/systems/ into fw_systems: the Faction Warfare
+    membership list, replaced wholesale — absence IS the fact a system
+    left the war (the 2026-12-10 job-cost pin; module docstring)."""
+
+    async def fetch() -> int:
+        systems = await esi.get_public("/v2/fw/systems/")
+        values = [
+            {
+                "system_id": row["solar_system_id"],
+                "owner_faction_id": row.get("owner_faction_id"),
+                "occupier_faction_id": row.get("occupier_faction_id"),
+                "contested": row.get("contested"),
+                "victory_points": row.get("victory_points"),
+                "victory_points_threshold": row.get("victory_points_threshold"),
+            }
+            for row in systems
+        ]
+        # Snapshot replace: strictly after the fetch (module docstring).
+        await db.execute(delete(FwSystem))
+        if values:
+            await db.execute(insert(FwSystem), values)
+        return len(values)
+
+    return await _sync_public_kind(db, kind=KIND_FW_SYSTEMS, fetch=fetch)
 
 
 async def sync_market_prices(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
@@ -871,6 +911,7 @@ async def sync_lp_offers(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
 _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = (
     (KIND_COST_INDICES, sync_cost_indices),
     (KIND_MARKET_PRICES, sync_market_prices),
+    (KIND_FW_SYSTEMS, sync_fw_systems),
     (KIND_PUBLIC_CONTRACTS, sync_public_contracts),
     (KIND_ORDERS, sync_market_orders),
     (KIND_HISTORY, sync_market_history),
