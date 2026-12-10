@@ -389,17 +389,21 @@ window.initPlanPage = () => {
       msPanelReopen = false;
       panel.hidden = false;
     }
-    // The Ore panel's family table (the 2026-12-09 review call:
-    // informational rows, not chips): the Refine checkbox applies
-    // itself — the toggle URL the render serialized rides data-href,
-    // one change one swap, re-running here when the rebuilt table
-    // lands.
-    document.querySelectorAll("input.fam-option").forEach((box) => {
-      box.addEventListener("change", () => {
-        swapMain(box.dataset.href, true, true);
-      });
-    });
   }
+  // The Ore panel's family table (the 2026-12-09 review call:
+  // informational rows, not chips): the Refine checkbox applies
+  // itself — the toggle URL the render serialized rides data-href,
+  // one change one swap, re-running here when the rebuilt table lands.
+  // OUTSIDE the sources-selector block: that block runs only where
+  // #material-source-select exists (the planner pages), but the Ore
+  // tab lives on the plan DETAIL page — the first wiring sat inside
+  // the branch and the checkboxes were inert there (the owner's
+  // review catch, 2026-12-09).
+  document.querySelectorAll("input.fam-option").forEach((box) => {
+    box.addEventListener("change", () => {
+      swapMain(box.dataset.href, true, true);
+    });
+  });
 };
 
 // --- Unsaved-plan guard (M6) ---------------------------------------------------
