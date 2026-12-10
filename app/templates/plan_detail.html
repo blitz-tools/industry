@@ -416,6 +416,23 @@
   </div>
 </div>
 
+{# The rare low-market-volume class (the 2026-12-10 owner direction;
+   the curated set follows Triff.tools' compressed-ore planner, its
+   "Ignore low-market-volume" toggle — Spodumain, Bezdnacine,
+   Rakovene, Talassonite, every grade; credit of record in
+   THIRD_PARTY_NOTICES.md). The moon rarity tiers stay plain
+   families — moon "Rare" is less rare than the name implies — and
+   bill rows carry the class tag so excluding it has a visible
+   cost. Exclusion composes into the fifth basis's ore side too
+   (one page URL, one truth). #}
+<div class="drop-select facility-drop" data-activity="orex" data-default-id="1" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Rare ores (low market volume): {{ ore_panel.context.rare }} ▾</button>
+  <div class="drop-panel" hidden>
+    <button type="button" class="drop-option" data-id="1" title="The default: the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite) participate in the mix and the basis like any candidate — expensive per unit, but the min-cost math decides.">Allowing (default)</button>
+    <button type="button" class="drop-option" data-id="0" title="Drops the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite — Triff.tools' 'Ignore low-market-volume' set) from the mix and the fifth basis's ore side: thin books, harder fills. A mineral nothing else yields stays raw (the honest floor).">Excluding</button>
+  </div>
+</div>
+
 <p class="meta-line" style="margin: 0 0 0.5rem;">Ore families — named by their Processing skill, rated at the refiner's live level in the context above; every family starts in the mix.</p>
 <table class="asset-table">
   <thead>
@@ -484,7 +501,7 @@
   <tbody>
     {% for row in ore_panel.bill %}
     <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}{% if row.rare %} <span class="muted" title="The rare low-market-volume class (Spodumain, Bezdnacine, Rakovene, Talassonite — the Triff.tools 'Ignore low-market-volume' set): thin books, harder fills. The Rare ores chip can exclude them from the mix and the basis.">rare — low market volume</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.units) }}</td>
       <td class="num">{% if row.unit_price %}{{ '{:,.2f}'.format(row.unit_price) }}{% else %}—{% endif %}</td>
       <td class="num">{% if row.line_cost %}{{ '{:,.2f}'.format(row.line_cost) }}{% else %}—{% endif %}</td>
