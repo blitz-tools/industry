@@ -2124,8 +2124,11 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     family's rated yield (informational rows, the Refine checkbox the
     toggles — the 2026-12-09 review call retired the chip row), the
     needs table, the min_cost bill (the cheaper-per-Tritanium Veldspar,
-    with its hub book beside the ask — plentiful before efficient reads
-    as data), and the ⚒ export as the OVERLAY ALONE (owner direction
+    with its hub book beside the ask — plentiful before efficient is
+    consequential in the pick), and — composed-by-default since the
+    2026-12-10 follow-up — the ↗ plan export carrying the ore bill in
+    place of the minerals, the standalone ⚒ hidden; the raw mode
+    opt-in keeps the ⚒ as the OVERLAY ALONE (owner direction
     2026-12-09: a button, a dialog textarea, never a file — no route
     behind it), agreeing with the render."""
     await _login(client)
@@ -2145,8 +2148,15 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert 'id="plan-tab-ore"' in html
     # The tab href is the absence-means-default view — no ore params.
     assert f'href="/plans/{plan_id}?tab=ore"' in html
-    assert 'id="export-ore"' in html
-    assert 'id="ore-multibuy-dialog"' in html
+    # Composed mode is the DEFAULT (the 2026-12-10 follow-up): the ↗
+    # carries the ore bill, the standalone ⚒ and its dialog hide, and
+    # the export link serializes no orem (absence means composed).
+    assert 'id="export-ore"' not in html
+    assert 'id="ore-multibuy-dialog"' not in html
+    assert "compressed-ore bill replacing its minerals" in html
+    assert 'data-activity="orem" data-default-id="ore"' in html
+    assert f'href="/plans/{plan_id}/multibuy"' in html
+    assert "Minerals in the buy export: As compressed ore" in html
     assert "NPC station (50% base)" in html
     # The family table: informational rows with levels and rated
     # yields, the Refine checkbox as the include idiom — and no chip
@@ -2165,13 +2175,19 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert "10.00" in html  # the Veldspar ask
     assert "40,000,000" in html  # the hub book's depth
     assert f"{units * 10.0:,.2f}" in html  # the line cost
-    # The export is the OVERLAY ALONE (owner direction 2026-12-09):
-    # the ⚒ is a button, never a link, the dialog's textarea carries
-    # the bill, and there is no download route at all — 404, not a
-    # text/plain file.
-    assert '<button type="button" class="icon-button export" id="export-ore"' in html
-    assert f'href="/plans/{plan_id}/ore/multibuy"' not in html
-    assert body in html  # the dialog's textarea, same as the bill
+    assert body in html  # the composed multibuy dialog, same as the bill
+
+    # Raw mode is the opt-in: the ⚒ is the OVERLAY ALONE (owner
+    # direction 2026-12-09) — a button, never a link, the ore dialog's
+    # textarea carries the bill beside the plan export's raw list, and
+    # there is no download route at all — 404, not a text/plain file.
+    raw = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "ore", "orem": "raw"})
+    ).text
+    assert '<button type="button" class="icon-button export" id="export-ore"' in raw
+    assert 'id="ore-multibuy-dialog"' in raw
+    assert f'href="/plans/{plan_id}/multibuy?orem=raw"' in raw
+    assert body in raw  # the ore dialog's textarea, same as the bill
     assert (await client.get(f"/plans/{plan_id}/ore/multibuy")).status_code == 404
 
 
@@ -2182,8 +2198,9 @@ async def test_ore_panel_demotes_a_thin_book_pick(client, chain_db):  # noqa: F8
     cheaper-per-Tritanium Veldspar draws a book the pick overdraws
     (1,000 listed) and demotes below the dearer Spodumain the hub can
     actually fill — the same 27600-per-batch successor the family
-    exclusion hands the need to, the Spod line's hub column still
-    telling the fill truth."""
+    exclusion hands the need to (`orex=1`: the class is excluded by
+    default, and the Spod successor is a class member), the Spod
+    line's hub column still telling the fill truth."""
     await _login(client)
     await _seed_ore_world(chain_db)
     await chain_db.execute(
@@ -2199,7 +2216,11 @@ async def test_ore_panel_demotes_a_thin_book_pick(client, chain_db):  # noqa: F8
     # Spodumain at the default context: Complex family untrained →
     # 0.5 × 1.15 = 57.50% → 27600 Tritanium per batch.
     units = -(-gap // 27600) * 100
-    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "ore", "orex": "1"}
+        )
+    ).text
     assert f"Compressed Spodumain\t{units}\n" in html
     assert "Compressed Veldspar\t" not in html
     assert "500,000" in html  # the winning line's hub book depth
@@ -2248,7 +2269,10 @@ async def test_ore_panel_family_checkbox_excludes(client, chain_db):  # noqa: F8
     the still-allowed (untrained, dear) Complex family takes over the
     Tritanium need — the family table's Refine checkboxes steer the
     mix toward what the roster actually trains, and a still-included
-    family's toggle URL carries only its own exclusion."""
+    family's toggle URL carries only its own exclusion. The rare class
+    is allowed explicitly (`orex=1`): the Spodumain successor is a
+    class member, and the class is excluded by default since the
+    2026-12-10 follow-up."""
     await _login(client)
     await _seed_ore_world(chain_db)
     plan_id = await _export(client)
@@ -2260,18 +2284,20 @@ async def test_ore_panel_family_checkbox_excludes(client, chain_db):  # noqa: F8
     units = batches * 100
     html = (
         await client.get(
-            f"/plans/{plan_id}", params={"tab": "ore", "orexf": "60377"}
+            f"/plans/{plan_id}",
+            params={"tab": "ore", "orexf": "60377", "orex": "1"},
         )
     ).text
     # The excluded row reads unchecked with its exclusion tagged; the
     # excluded Simple checkbox's restore target carries no exclusion
-    # (toggling back clears the param), the still-included Complex
-    # checkbox's toggle adds its own id beside the active one (urlencode
-    # splits the list: 60377%2C60380).
+    # but keeps the rare-allowing state (toggling back clears orexf,
+    # never orex), the still-included Complex checkbox's toggle adds
+    # its own id beside the active one (urlencode splits the list:
+    # 60377%2C60380).
     assert "— excluded" in html
     assert f"Compressed Spodumain\t{units}\n" in html
     assert "orexf=60377%2C60380" in html
-    assert 'data-href="/plans/1?tab=ore"' in html
+    assert 'data-href="/plans/1?tab=ore&amp;orex=1"' in html
     # The export overlay follows the same view state (the dialog's
     # textarea is the bill at this context — the html assert above).
 
@@ -2563,7 +2589,8 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
     = 74.02% → 296/batch → 3.38/unit), well below the conservative
     default's 4.03 (248/batch at 62.10%) and the 5.00 walk; excluding
     the Veldspar family hands Tritanium to the dear Spodumain side
-    (5.63) and the walk honestly wins."""
+    (5.63, the rare class allowed with orex=1 — its default exclusion
+    would drop the ore side entirely) and the walk honestly wins."""
     await _login(client)
     await _seed_ore_world(chain_db)
     athanor = Structure(
@@ -2611,14 +2638,15 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
     assert "(4.03 Ƶ each)" in default
 
     # Excluding the Veldspar family turns the ore side over to the
-    # dear Spodumain (5.63) — the walk honestly wins; the family
-    # exclusions the panel carries price the basis too.
+    # dear Spodumain (5.63 — allowed with `orex=1`, the class's
+    # default exclusion otherwise) — the walk honestly wins; the
+    # family exclusions the panel carries price the basis too.
     excluded = (
         await client.get(
             f"/plans/{plan_id}",
             params={
                 "tab": "market", "basis": "ore", "oref": athanor.id,
-                "orei": "rx804", "orexf": "60377",
+                "orei": "rx804", "orexf": "60377", "orex": "1",
             },
         )
     ).text
@@ -2664,16 +2692,16 @@ async def test_ore_basis_fallback_reads_the_most_trained_refiner(client, chain_d
 @respx.mock
 async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # noqa: F811
     """The buy export's ore-minerals composition (the 2026-12-10 owner
-    direction: the minerals OR the compressed ore listed, never both).
-    At `orem=ore` the ↗ dialog and the /multibuy route drop every
-    mineral the Ore tab's bill covers and join its ore rows at the
-    page's own context; the standalone ore ⚒ hides (its lines are
-    already in the plan export — pasting both would double the buy);
-    raw mode (the default) keeps today's list with the ⚒ beside it. A
-    purchase line composes through (non-mineral rows never move), and
-    minerals NO allowed ore yields stay raw (the honest floor — both
-    families excluded leaves the need honestly unbought, never
-    silently dropped)."""
+    direction: the minerals OR the compressed ore listed, never both —
+    composed BY DEFAULT since the same day's follow-up). The default
+    ↗ dialog and the /multibuy route drop every mineral the Ore tab's
+    bill covers and join its ore rows at the page's own context; the
+    standalone ore ⚒ hides (its lines are already in the plan export —
+    pasting both would double the buy); `orem=raw` restores today's
+    list with the ⚒ beside it. A purchase line composes through
+    (non-mineral rows never move), and minerals NO allowed ore yields
+    stay raw (the honest floor — both families excluded leaves the
+    need honestly unbought, never silently dropped)."""
     await _login(client)
     await _seed_ore_world(chain_db)
     plan_id = await _export(client)
@@ -2683,38 +2711,38 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     # 4) at the station context: 62.10% → 248 Tritanium per batch.
     units = -(-gap // 248) * 100
 
-    html = (
-        await client.get(
-            f"/plans/{plan_id}", params={"tab": "ore", "orem": "ore"}
-        )
-    ).text
-    # The composed body replaces the mineral lines with the ore bill.
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    # The composed body replaces the mineral lines with the ore bill —
+    # the default, so the export link serializes no orem.
     assert f"Compressed Veldspar\t{units}\n" in html
     assert f"Tritanium\t{gap}\n" not in html
     assert "compressed-ore bill replacing its minerals" in html
-    assert 'data-activity="orem" data-default-id="raw"' in html
+    assert 'data-activity="orem" data-default-id="ore"' in html
     assert "Minerals in the buy export: As compressed ore" in html
-    # The export link rides the mode (the no-script fallback agrees).
-    assert f'href="/plans/{plan_id}/multibuy?orem=ore"' in html
+    assert f'href="/plans/{plan_id}/multibuy"' in html
     # The standalone ore ⚒ and its dialog hide — the ↗ carries the ore.
     assert 'id="export-ore"' not in html
     assert 'id="ore-multibuy-dialog"' not in html
 
-    # Raw mode (the default) keeps today's list and the ⚒ beside it.
-    raw = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    # Raw mode (`orem=raw`, the opt-in) keeps today's list and the ⚒
+    # beside it, the export link riding the mode.
+    raw = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "ore", "orem": "raw"}
+        )
+    ).text
     assert f"Tritanium\t{gap}\n" in raw
     assert 'id="export-ore"' in raw
     assert 'id="ore-multibuy-dialog"' in raw
+    assert f'href="/plans/{plan_id}/multibuy?orem=raw"' in raw
 
-    # The no-script route composes the same body as the dialog.
-    body = (
-        await client.get(f"/plans/{plan_id}/multibuy", params={"orem": "ore"})
-    ).text
+    # The no-script route composes the same body as the dialog (the
+    # bare visit is the composed default now); raw opts back out.
+    body = (await client.get(f"/plans/{plan_id}/multibuy")).text
     assert body == f"Compressed Veldspar\t{units}\n"
-    # A bare visit keeps today's raw list.
-    assert (await client.get(f"/plans/{plan_id}/multibuy")).text == (
-        f"Tritanium\t{gap}\n"
-    )
+    assert (
+        await client.get(f"/plans/{plan_id}/multibuy", params={"orem": "raw"})
+    ).text == (f"Tritanium\t{gap}\n")
 
     # A purchase line composes through: marking the fuel Purchase adds
     # its line while the ore keeps replacing the minerals.
@@ -2735,9 +2763,7 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     trit = await _reload_material(chain_db, plan_id, TRITANIUM)
     amended_gap = trit.required_qty - trit.available_qty
     amended_units = -(-amended_gap // 248) * 100
-    body = (
-        await client.get(f"/plans/{plan_id}/multibuy", params={"orem": "ore"})
-    ).text
+    body = (await client.get(f"/plans/{plan_id}/multibuy")).text
     assert body == (
         f"Compressed Veldspar\t{amended_units}\nTest Fuel Block\t{fuel.qty}\n"
     )
@@ -2748,7 +2774,7 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     body = (
         await client.get(
             f"/plans/{plan_id}/multibuy",
-            params={"orem": "ore", "orexf": "60377,60380"},
+            params={"orexf": "60377,60380"},
         )
     ).text
     assert body == (
@@ -2759,21 +2785,23 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
 @respx.mock
 async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
     """The rare low-market-volume class (the 2026-12-10 owner direction,
-    curated after Triff.tools' compressed-ore planner): the fixture's
-    Spodumain is a class member, so excluding the Simple family hands
-    the Tritanium need to a RARE row — the bill reads the class tag
-    (excluding has a visible cost), `orex=0` drops the class from the
-    mix AND the fifth basis's ore side (one page URL, one truth), and
-    the honest floors hold: a mineral nothing else yields stays
-    unmet/short in the panel and raw in the composed buy export. A
-    stale orex value degrades to allowing — the parse rule."""
+    curated after Triff.tools' compressed-ore planner — EXCLUDED BY
+    DEFAULT since the same day's follow-up, Triff.tools' own default):
+    the fixture's Spodumain is a class member, so excluding the Simple
+    family hands the Tritanium need to a RARE row the moment the class
+    is allowed explicitly (`orex=1`) — the bill reads the class tag,
+    and the default (absence) drops the class from the mix AND the
+    fifth basis's ore side (one page URL, one truth). The honest
+    floors hold: a mineral nothing else yields stays unmet/short in
+    the panel and raw in the composed buy export. A stale orex value
+    degrades to excluding — the parse rule."""
     await _login(client)
     await _seed_ore_world(chain_db)
     # The walked Tritanium ask prices at 6.50, so the curated-context
     # Spodumain side (6.08 — 68.535% at the Athanor/rx804 context →
     # 2000 × 100 over 32,896 per batch) is the WINNER while the class
-    # is allowed — the flip the orex comparison needs: excluding the
-    # class drops the ore side and the 6.50 walk honestly wins.
+    # is allowed — the flip the orex comparison needs: the default
+    # exclusion drops the ore side and the 6.50 walk honestly wins.
     chain_db.add(
         MarketOrder(
             order_id=900003,
@@ -2805,19 +2833,47 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
     gap = trit.required_qty - trit.available_qty
     contexted = {"oref": athanor.id, "orei": "rx804"}
 
-    # Allowing (the default): the rare row wins the excluded-Simple
-    # need and reads its class tag beside the name.
+    # Allowing (`orex=1`, the opt-in): the rare row wins the
+    # excluded-Simple need and reads its class tag beside the name,
+    # the chip state riding every serialized href.
+    html = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={"tab": "ore", "orexf": "60377", "orex": "1"},
+        )
+    ).text
+    assert "rare — low market volume" in html
+    assert 'data-activity="orex" data-default-id="0"' in html
+    assert "Rare ores (low market volume): Allowing" in html
+    assert "orex=1" in html  # the family chips' hrefs ride the state
+    # The basis agrees while the class is allowed: at the curated
+    # context the Spodumain side (6.08) beats the 6.50 walk.
+    basis = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={
+                "tab": "market", "basis": "ore", "orexf": "60377",
+                "orex": "1", **contexted,
+            },
+        )
+    ).text
+    assert "(6.08 Ƶ each)" in basis
+    assert "(6.50 Ƶ each)" not in basis
+
+    # Excluding the class (the default — the param's absence): the
+    # same view has no candidate left — the need reads unmet (never
+    # silently dropped), the chip carries the exclusion with nothing
+    # serialized, and the fifth basis loses its ore side (the 6.50
+    # walk honestly wins — _rare_allowed composes both surfaces).
     html = (
         await client.get(
             f"/plans/{plan_id}", params={"tab": "ore", "orexf": "60377"}
         )
     ).text
-    assert "rare — low market volume" in html
-    assert 'data-activity="orex" data-default-id="1"' in html
-    assert "Rare ores (low market volume): Allowing" in html
-    assert "orex=0" not in html
-    # The basis agrees while the class is allowed: at the curated
-    # context the Spodumain side (6.08) beats the 6.50 walk.
+    assert "Rare ores (low market volume): Excluding" in html
+    assert "orex=" not in html  # exclusion is the default: no serialization
+    assert "No allowed ore yields Tritanium" in html
+    assert "Compressed Spodumain" not in html
     basis = (
         await client.get(
             f"/plans/{plan_id}",
@@ -2827,54 +2883,29 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
             },
         )
     ).text
-    assert "(6.08 Ƶ each)" in basis
-    assert "(6.50 Ƶ each)" not in basis
-
-    # Excluding the class: the same view has no candidate left — the
-    # need reads unmet (never silently dropped), the chip carries the
-    # exclusion, and the fifth basis loses its ore side (the 6.50 walk
-    # honestly wins — _rare_allowed composes both surfaces).
-    html = (
-        await client.get(
-            f"/plans/{plan_id}",
-            params={"tab": "ore", "orexf": "60377", "orex": "0"},
-        )
-    ).text
-    assert "Rare ores (low market volume): Excluding" in html
-    assert "orex=0" in html  # the family chips' hrefs ride the state
-    assert "No allowed ore yields Tritanium" in html
-    assert "Compressed Spodumain" not in html
-    basis = (
-        await client.get(
-            f"/plans/{plan_id}",
-            params={
-                "tab": "market", "basis": "ore", "orexf": "60377",
-                "orex": "0", **contexted,
-            },
-        )
-    ).text
     assert "(6.50 Ƶ each)" in basis
     assert "(6.08 Ƶ each)" not in basis
 
     # The composed buy export keeps the floor: with the class excluded
-    # and nothing else yielding Tritanium, the mineral stays RAW.
+    # (the default) and nothing else yielding Tritanium, the mineral
+    # stays RAW.
     body = (
         await client.get(
             f"/plans/{plan_id}/multibuy",
-            params={"orem": "ore", "orexf": "60377", "orex": "0"},
+            params={"orexf": "60377"},
         )
     ).text
     assert body == f"Tritanium\t{gap}\n"
 
-    # A stale value degrades to allowing — the parse rule.
+    # A stale value degrades to excluding (the default) — the parse rule.
     html = (
         await client.get(
             f"/plans/{plan_id}",
             params={"tab": "ore", "orexf": "60377", "orex": "bogus"},
         )
     ).text
-    assert "Rare ores (low market volume): Allowing" in html
-    assert "rare — low market volume" in html
+    assert "Rare ores (low market volume): Excluding" in html
+    assert "No allowed ore yields Tritanium" in html
 
 
 @respx.mock

@@ -351,8 +351,9 @@
    list's self-applying pattern — one change re-solves the bill,
    the URL state never pinned). "In the bill" reads which families the
    solved mix actually buys from, and "At hub" reads the book's total
-   sell volume: plentiful before efficient is a visible fact, not
-   folklore. None costs read as em-dashes — the degrade convention. #}
+   sell volume: plentiful before efficient is consequential — the
+   solver's tracked depth floor demotes picks the book cannot fill.
+   None costs read as em-dashes — the degrade convention. #}
 <p class="meta-line" style="margin: 0 0 0.75rem;">Compressed ore to buy and refine into this plan's mineral gaps — refining by <b>{{ ore_panel.context.participant or 'no pinned participant' }}</b>{% if ore_panel.context.participant is not none and not ore_panel.context.participant_in_plan %} (refining only — not scheduled on this plan){% endif %} at <b>{{ ore_panel.context.refinery }}</b> ({{ ore_panel.context.rig | lower }}, {{ ore_panel.context.implant | lower }}), ores priced at <b>{{ ore_panel.context.hub }}</b>, the bill minimizing {{ ore_panel.context.strategy | lower }}.</p>
 
 {% if ore_panel.note %}
@@ -409,16 +410,17 @@
 </div>
 
 {# The buy export's mineral composition (the 2026-12-10 owner
-   direction): raw minerals (default — the acquisition list as it
-   always read) or the compressed-ore bill replacing them, composed at
+   direction; composed-by-default the same day's follow-up): the
+   compressed-ore bill replaces the minerals by default, composed at
    THIS tab's own context (refiner, refinery, implant, exclusions —
-   one page, one ore truth). Replacement mode hides the standalone ⚒
+   one page, one ore truth), and raw minerals restore the plain
+   acquisition list. Replacement mode hides the standalone ⚒
    (the ↗ carries the ore — pasting both would double the buy). #}
-<div class="drop-select facility-drop" data-activity="orem" data-default-id="raw" style="margin-bottom: 0.75rem;">
+<div class="drop-select facility-drop" data-activity="orem" data-default-id="ore" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Minerals in the buy export: {{ ore_panel.context.ore_minerals }} ▾</button>
   <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="raw" title="The buy export's default: every short acquisition row listed raw, minerals included — today's list, and the standalone ore ⚒ stays available beside it.">Raw minerals (default)</button>
-    <button type="button" class="drop-option" data-id="ore" title="The Ore tab's bill replaces the minerals in the buy export — its compressed-ore lines join instead, at this tab's context; minerals no allowed ore yields stay raw (the honest floor), and the standalone ore ⚒ hides (its lines are already in the plan export).">As compressed ore (this tab's bill)</button>
+    <button type="button" class="drop-option" data-id="raw" title="Every short acquisition row listed raw, minerals included — the plain acquisition list, and the standalone ore ⚒ stays available beside it.">Raw minerals</button>
+    <button type="button" class="drop-option" data-id="ore" title="The default: the Ore tab's bill replaces the minerals in the buy export — its compressed-ore lines join instead, at this tab's context; minerals no allowed ore yields stay raw (the honest floor), and the standalone ore ⚒ hides (its lines are already in the plan export).">As compressed ore (default)</button>
   </div>
 </div>
 
@@ -426,16 +428,17 @@
    the curated set follows Triff.tools' compressed-ore planner, its
    "Ignore low-market-volume" toggle — Spodumain, Bezdnacine,
    Rakovene, Talassonite, every grade; credit of record in
-   THIRD_PARTY_NOTICES.md). The moon rarity tiers stay plain
-   families — moon "Rare" is less rare than the name implies — and
-   bill rows carry the class tag so excluding it has a visible
-   cost. Exclusion composes into the fifth basis's ore side too
-   (one page URL, one truth). #}
-<div class="drop-select facility-drop" data-activity="orex" data-default-id="1" style="margin-bottom: 0.75rem;">
+   THIRD_PARTY_NOTICES.md). Excluded by default (the same day's
+   follow-up — Triff.tools' own default): thin books, harder fills.
+   The moon rarity tiers stay plain families — moon "Rare" is less
+   rare than the name implies — and bill rows carry the class tag so
+   allowing it has a visible presence. Exclusion composes into the
+   fifth basis's ore side too (one page URL, one truth). #}
+<div class="drop-select facility-drop" data-activity="orex" data-default-id="0" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Rare ores (low market volume): {{ ore_panel.context.rare }} ▾</button>
   <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="1" title="The default: the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite) participate in the mix and the basis like any candidate — expensive per unit, but the min-cost math decides.">Allowing (default)</button>
-    <button type="button" class="drop-option" data-id="0" title="Drops the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite — Triff.tools' 'Ignore low-market-volume' set) from the mix and the fifth basis's ore side: thin books, harder fills. A mineral nothing else yields stays raw (the honest floor).">Excluding</button>
+    <button type="button" class="drop-option" data-id="1" title="The rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite) participate in the mix and the basis like any candidate — expensive per unit, but the min-cost math decides.">Allowing</button>
+    <button type="button" class="drop-option" data-id="0" title="The default (Triff.tools' own): drops the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite — the 'Ignore low-market-volume' set) from the mix and the fifth basis's ore side: thin books, harder fills. A mineral nothing else yields stays raw (the honest floor).">Excluding (default)</button>
   </div>
 </div>
 
@@ -551,7 +554,7 @@
     {% endfor %}
   </tbody>
 </table>
-<p class="meta-line" style="margin: 0.5rem 0 0;">Bill total: {{ '{:,.2f}'.format(ore_panel.cost_total) if ore_panel.cost_total else '—' }} ISK · {{ '{:,.2f}'.format(ore_panel.volume_total) if ore_panel.volume_total else '—' }} m³ — one line per ore above, in the ore export (⚒) for the in-game multibuy window.</p>
+<p class="meta-line" style="margin: 0.5rem 0 0;">Bill total: {{ '{:,.2f}'.format(ore_panel.cost_total) if ore_panel.cost_total else '—' }} ISK · {{ '{:,.2f}'.format(ore_panel.volume_total) if ore_panel.volume_total else '—' }} m³ — one line per ore above, in the {% if multibuy_replaces %}plan export (↗){% else %}ore export (⚒){% endif %} for the in-game multibuy window.</p>
 {% else %}
 <p class="field-hint">No ore to buy at this context — every mineral need is unmet (no family has an ore that yields it) or every family is turned off.</p>
 {% endif %}
