@@ -298,8 +298,18 @@ function swapMain(url, push = true) {
 if (!window.initStructuresPageWired) {
   window.initStructuresPageWired = true;
 
-  // Submit a form through the in-place swap machinery.
+  // Submit a form through the in-place swap machinery. An in-flight
+  // submission OWNS the form: a second submit event (the impatient
+  // double-click while a slow save resolves its system at ESI) is
+  // dropped — the duplicate the 2026-12-10 owner report found. The
+  // re-render swaps in a fresh form, so the lock clears with the
+  // response; the fetch-failure fallback releases it before the
+  // native submit.
   function submitViaFetch(form) {
+    if (form.dataset.submitting === "1") return;
+    form.dataset.submitting = "1";
+    const submitter = form.querySelector('button[type="submit"]');
+    if (submitter) submitter.disabled = true;
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -315,7 +325,11 @@ if (!window.initStructuresPageWired) {
         history.pushState({}, "", "/structures");
         window.initStructuresPage();
       })
-      .catch(() => form.submit());
+      .catch(() => {
+        delete form.dataset.submitting;
+        if (submitter) submitter.disabled = false;
+        form.submit();
+      });
   }
 
   // Delete confirmations: the in-app dialog, not the browser popup.
