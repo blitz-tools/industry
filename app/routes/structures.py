@@ -324,20 +324,61 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
     if structure_id is not None and structure is None:
         errors.append("That structure no longer exists.")
 
+    if structure is None:
+        # The double-submit adoption (the 2026-12-10 owner report: an
+        # impatient second Save during a slow first save created a
+        # duplicate facility): a CREATE whose exact facility row
+        # already exists — the same import sighting, or the same name
+        # in the same system — is the second click of the same save,
+        # never a second physical structure, so the save re-targets
+        # the existing row and lands idempotent. Facility-level
+        # identity ONLY: a registration for a different ACTIVITY on
+        # the same structure is never a duplicate (the owner's rule)
+        # — and those ride the structure_id edit path, not this one.
+        adopted: Structure | None = None
+        if location_id is not None:
+            adopted = (
+                await db.execute(
+                    select(Structure).where(Structure.location_id == location_id)
+                )
+            ).scalar_one_or_none()
+        if adopted is None:
+            match_system = int(system_id) if system_id.isdigit() else None
+            adopted = (
+                await db.execute(
+                    select(Structure).where(
+                        Structure.name == name,
+                        Structure.system_id == match_system,
+                    )
+                )
+            ).scalar_one_or_none()
+        structure = adopted
+
     resolved: tuple[str | None, str | None] | None = None
     if system_id.isdigit():
-        resolved = await resolve_system(db, esi, int(system_id))
-        if resolved is None:
-            errors.append("That system could not be resolved — pick one from the list.")
+        # Resolve ONLY when the system changed: the form round-trips
+        # system_id on every edit, and re-resolving an unchanged
+        # system paid a live ESI round trip every save — the save was
+        # slow enough to invite the double-click above (2026-12-10).
+        prior_system = structure.system_id if structure is not None else None
+        if int(system_id) != prior_system:
+            resolved = await resolve_system(db, esi, int(system_id))
+            if resolved is None:
+                errors.append(
+                    "That system could not be resolved — pick one from the list."
+                )
 
     # The capability is validated, not trusted: engineering complexes
     # in nullsec systems only (the pin — CCP docs say supercapital
-    # construction needs sov + the Supercapital Construction Facilities
+    # construction needs sov + the Supercapital Assembly Facilities
     # upgrade; the flag gates the final hull job). The security the
-    # save will store: the selected system's class when one is picked
-    # (the form round-trips system_id on edit, so it re-resolves),
-    # otherwise the hand-set class.
+    # save will store: the selected system's class when one is
+    # RESOLVED (a first pick, or a change), else the HAND-SET class —
+    # and an unchanged edit falls back to the row's stored class, so
+    # an existing nullsec EC never trips the pin on a routine re-save.
     effective_security = resolved[1] if resolved is not None else security_class
+    if effective_security is None and structure is not None:
+        effective_security = structure.security_class
     if supercap and not errors:
         if structure_type not in ENGINEERING_COMPLEXES:
             errors.append(

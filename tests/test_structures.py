@@ -727,3 +727,133 @@ async def test_refining_registration_default(app, client, db_session):
         )
     assert response.status_code == 303, response.text
     assert await _refining_defaults() == {first.id: False, second.id: False}
+
+
+@respx.mock
+async def test_unchanged_system_edit_skips_esi(app, client, db_session):
+    """The save-latency fix (the 2026-12-10 owner report): the form
+    round-trips system_id on every edit, and re-resolving an UNCHANGED
+    system paid a live ESI round trip per save — slow enough to invite
+    the double-click that duplicated a facility. An unchanged edit now
+    skips the resolver entirely (the route stays uncalled) and keeps
+    the row's stored name and class."""
+    structure = await seed_structure(db_session)
+    await db_session.commit()
+    resolve_route = respx.get(
+        "https://esi.test/latest/universe/systems/30004482/"
+    ).respond(json=AMAMAKE)
+    client = await _login(client)
+    response = await client.post(
+        "/structures", data=form_for(structure, structure_type="azbel")
+    )
+    assert response.status_code == 303, response.text
+    assert resolve_route.call_count == 0
+    rows = (
+        await db_session.execute(
+            select(Structure.system_name, Structure.security_class).where(
+                Structure.id == structure.id
+            )
+        )
+    ).all()
+    assert rows == [("Amamake", "low")]
+
+
+@respx.mock
+async def test_second_edit_of_nullsec_system_still_passes_supercap(
+    app, client, db_session
+):
+    """The resolved-skip must not break the supercapital pin: a nullsec
+    EC's routine re-save keeps its stored class (the unchanged system
+    never re-resolves), so the nullsec validation still passes."""
+    structure = await seed_structure(
+        db_session,
+        structure_type="sotiyo",
+        system_id=30004482,
+        security_class="null",
+        supercapital_assembly=True,
+    )
+    db_session.add(
+        StructureRegistration(
+            structure_id=structure.id, activity="manufacturing", is_default=True
+        )
+    )
+    await db_session.commit()
+    resolve_route = respx.get(
+        "https://esi.test/latest/universe/systems/30004482/"
+    ).respond(json=AMAMAKE)
+    client = await _login(client)
+    response = await client.post(
+        "/structures",
+        data=form_for(
+            structure,
+            structure_type="sotiyo",
+            security_class="null",
+            supercapital_assembly="on",
+            is_default="on",
+        ),
+    )
+    assert response.status_code == 303, response.text
+    assert resolve_route.call_count == 0
+    flags = (
+        await db_session.execute(
+            select(Structure.supercapital_assembly).where(
+                Structure.id == structure.id
+            )
+        )
+    ).scalars().all()
+    assert flags == [True]
+
+
+@respx.mock
+async def test_double_submit_create_adopts_the_existing_facility(
+    app, client, db_session
+):
+    """The double-submit guard, server side (the 2026-12-10 owner
+    report: an impatient second Save during the slow first save created
+    a duplicate facility row): a CREATE whose exact facility already
+    exists — same name, same system (or the same import sighting) — is
+    the second click of the same save, never a second physical
+    structure. The save re-targets the existing row, so the duplicate
+    lands an idempotent EDIT: one structure, one registration, and the
+    second click's flag state settles on the same row. Facility-level
+    identity only — a registration for another ACTIVITY is never a
+    duplicate (the owner's rule), and those ride the structure_id edit
+    path."""
+    resolve_route = respx.get(
+        "https://esi.test/latest/universe/systems/30004482/"
+    ).respond(json=AMAMAKE)
+    client = await _login(client)
+    first = form_for()
+    # The first click: a plain create, default UNSET.
+    first["is_default"] = ""
+    response = await client.post("/structures", data=first)
+    assert response.status_code == 303, response.text
+    assert resolve_route.call_count == 1
+    # The second click: the same form data, default NOW set.
+    second = dict(first)
+    second["is_default"] = "on"
+    response = await client.post("/structures", data=second)
+    assert response.status_code == 303, response.text
+    # The adopted row carries the same system — no re-resolve.
+    assert resolve_route.call_count == 1
+    # Exactly one facility; the registration carries the second click's
+    # flag state — read as column tuples (fresh truth, not the
+    # identity map).
+    structure_rows = (
+        await db_session.execute(
+            select(Structure.id, Structure.name).order_by(Structure.id)
+        )
+    ).all()
+    assert structure_rows == [
+        (structure_rows[0][0], "Amamake - Police Weapons Facility")
+    ]
+    registrations = (
+        await db_session.execute(
+            select(
+                StructureRegistration.structure_id,
+                StructureRegistration.activity,
+                StructureRegistration.is_default,
+            )
+        )
+    ).all()
+    assert registrations == [(structure_rows[0][0], "manufacturing", True)]
