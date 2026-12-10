@@ -57,6 +57,11 @@ SDE_DDL = (
     " activityID INTEGER, skillID INTEGER, level INTEGER)",
     "CREATE TABLE sde_industryActivityProbabilities (typeID INTEGER,"
     " activityID INTEGER, productTypeID INTEGER, probability REAL)",
+    # The reprocessing-yield table (#188's ore catalog) — same shape as
+    # the verbatim mirror; empty here, the ore panel's route tests load
+    # their own world into it.
+    "CREATE TABLE sde_invTypeMaterials (typeID INTEGER,"
+    " materialTypeID INTEGER, quantity INTEGER)",
     # The dogma attribute table (M13's prerequisite tree) — same shape
     # as the verbatim mirror.
     "CREATE TABLE sde_dgmTypeAttributes (typeID INTEGER,"

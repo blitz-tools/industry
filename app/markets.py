@@ -573,6 +573,41 @@ async def hub_ask_prices(
     return {type_id: price for type_id, price in rows}
 
 
+async def hub_ask_volumes(
+    db: AsyncSession,
+    region_id: int | None,
+    type_ids: list[int],
+    *,
+    location_id: int | None = None,
+) -> dict[int, int]:
+    """The total sell-order volume per type at a hub (hub_ask_prices'
+    twin): how many units the book actually offers — #188's Ore panel's
+    "plentiful before efficient" fact, so a thin book is visible beside
+    the cheapest ask. Absent types key nothing."""
+    if not type_ids:
+        return {}
+    if region_id is not None:
+        book = MarketOrder.region_id == region_id
+    else:
+        book = MarketOrder.region_id.is_(None) & (
+            MarketOrder.location_id == (location_id or 0)
+        )
+    rows = (
+        await db.execute(
+            select(
+                MarketOrder.type_id,
+                func.sum(MarketOrder.volume_remain),
+            ).where(
+                book,
+                MarketOrder.is_buy_order.is_(False),
+                MarketOrder.type_id.in_(type_ids),
+            )
+            .group_by(MarketOrder.type_id)
+        )
+    ).all()
+    return {type_id: int(volume) for type_id, volume in rows}
+
+
 async def hub_bid_prices(
     db: AsyncSession,
     region_id: int | None,

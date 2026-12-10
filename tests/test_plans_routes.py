@@ -7,11 +7,13 @@ fresh-gate lock), the multibuy export, and the on-demand refresh (the
 soak workflow's one click)."""
 
 import json
+from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
 import respx
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from app.esi.assets import OWNER_CHARACTER
 from app.models import (
     Asset,
     AssetName,
@@ -19,6 +21,9 @@ from app.models import (
     BuildPlan,
     BuildPlanMaterial,
     BuildPlanNode,
+    MarketOrder,
+    Skill,
+    Structure,
     UniverseGroup,
     UniverseLocation,
     UniverseType,
@@ -31,7 +36,11 @@ from tests.test_planner_chain import (  # noqa: F401  (fixture)
     TYPHOON,
     chain_db,
 )
-from tests.test_planner_plan import planner_db  # noqa: F401  (fixture)
+from tests.test_planner_plan import (  # noqa: F401  (fixture)
+    CORP_MEMBER,
+    MAIN,
+    planner_db,
+)
 
 ICE = 4102
 TRITANIUM = 34
@@ -1982,3 +1991,263 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
         'class="setup-label">output</span>Test Station · Div 1 · __qol home'
         in wave_text
     )
+
+
+# --- The Ore panel (#188's M3) -------------------------------------------------
+
+# The Forge (the seeded, enabled hub — panels price at the plan's buy
+# hub, which defaults to it).
+ORE_REGION = 10000002
+
+# The ore world over the planner slice — live-probed shapes, the route
+# surface kept minimal: one Simple-family ore priced deep at The Forge
+# and one Complex-family rival priced dear, so min_cost provably picks
+# the Veldspar while the Complex family's chip still rates and counts.
+ORE_WORLD = {
+    "sde_invCategories": [(25, "Asteroid")],
+    "sde_invGroups": [
+        (462, "Veldspar", 25),
+        (461, "Spodumain", 25),
+    ],
+    "sde_invTypes": [
+        (62516, "Compressed Veldspar", 0.001, 0.001, 462, 1, None),
+        (62572, "Compressed Spodumain", 0.16, 0.16, 461, 1, None),
+        # The family chips name the skills (type_names resolves them).
+        (60377, "Simple Ore Processing", 0.01, 0.01, 269, 1, None),
+        (60380, "Complex Ore Processing", 0.01, 0.01, 269, 1, None),
+    ],
+    "sde_invTypeMaterials": [
+        (62516, 34, 400),
+        (62572, 34, 48000),
+        (62572, 37, 1000),
+    ],
+    "sde_dgmTypeAttributes": [
+        (62516, 790, None, 60377.0),  # Simple Ore Processing
+        (62572, 790, None, 60380.0),  # Complex Ore Processing
+    ],
+}
+
+
+async def _seed_ore_world(db):
+    """The ore catalog slice plus the refining facts the bill needs:
+    the reprocessing sheet on BOTH pinned participants (Reprocessing 5,
+    Simple-family 4 — Reprocessing Efficiency deliberately absent, so
+    the default NPC context rates exactly 0.5 × 1.15 × 1.08 = 62.10%
+    whoever the default refiner is; the roster's own order picks the
+    first), and two sell books at The Forge."""
+    for table, rows in ORE_WORLD.items():
+        marks = ", ".join(f":c{i}" for i in range(len(rows[0])))
+        await db.execute(
+            text(f"INSERT INTO {table} VALUES ({marks})"),
+            [{f"c{i}": value for i, value in enumerate(row)} for row in rows],
+        )
+    levels = [
+        (3385, 5, 5000),
+        (60377, 4, 4000),
+    ]
+    db.add_all(
+        [
+            skill
+            for owner_id in (MAIN, CORP_MEMBER)
+            for skill in (
+                Skill(
+                    owner_type=OWNER_CHARACTER,
+                    owner_id=owner_id,
+                    skill_id=skill_id,
+                    trained_skill_level=level,
+                    active_skill_level=level,
+                    skillpoints_in_skill=points,
+                )
+                for skill_id, level, points in levels
+            )
+        ]
+    )
+    db.add_all(
+        [
+            MarketOrder(
+                order_id=900001,
+                region_id=ORE_REGION,
+                type_id=62516,
+                location_id=60003760,
+                is_buy_order=False,
+                price=10.0,
+                volume_remain=1_000_000,
+                volume_total=1_200_000,
+                min_volume=1,
+                range="region",
+                issued=datetime(2026, 1, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=900002,
+                region_id=ORE_REGION,
+                type_id=62572,
+                location_id=60003760,
+                is_buy_order=False,
+                price=2000.0,
+                volume_remain=500_000,
+                volume_total=600_000,
+                min_volume=1,
+                range="region",
+                issued=datetime(2026, 1, 1),
+                duration=90,
+            ),
+        ]
+    )
+    await db.commit()
+
+
+@respx.mock
+async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
+    """The Ore panel renders against a real ore catalogue and book:
+    family-grouped chips carrying the refiner's live levels and each
+    family's rated yield, the needs table, the min_cost bill (the
+    cheaper-per-Tritanium Veldspar, with its hub book beside the ask —
+    plentiful before efficient reads as data), and the ⚒ export in the
+    multibuy shape — dialog on the page, text/plain download behind
+    the link, both agreeing with the render."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    # The default context (NPC station, no rig/implant) at
+    # Reprocessing 5 + Simple family 4 rates 0.5 × 1.15 × 1.08 = 62.1%
+    # → 248 Tritanium per 100-unit batch.
+    per_batch = 248
+    batches = -(-gap // per_batch)
+    units = batches * 100
+    body = f"Compressed Veldspar\t{units}\n"
+
+    html = (await client.get(f"/plans/{plan_id}", params={"tab": "ore"})).text
+    assert 'id="plan-tab-ore"' in html
+    # The tab href is the absence-means-default view — no ore params.
+    assert f'href="/plans/{plan_id}?tab=ore"' in html
+    assert 'id="export-ore"' in html
+    assert 'id="ore-multibuy-dialog"' in html
+    assert "NPC station (50% base)" in html
+    assert "Simple Ore Processing ·4" in html
+    assert "Complex Ore Processing ·0" in html
+    assert "62.10%" in html
+    # The Tritanium need resolves through the Veldspar bill.
+    assert body in html
+    assert "10.00" in html  # the Veldspar ask
+    assert "1,000,000" in html  # the hub book's depth
+    assert f"{units * 10.0:,.2f}" in html  # the line cost
+    # The export route serves the same body as the page render.
+    response = await client.get(f"/plans/{plan_id}/ore/multibuy")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "attachment" in response.headers["content-disposition"]
+    assert response.text == body
+
+
+@respx.mock
+async def test_ore_panel_refinery_context_rerates(client, chain_db):  # noqa: F811
+    """A registry refinery pick plus a rig chip re-rate the bill through
+    the structure context: the Athanor (lowsec) at T2 reads
+    (0.5+0.03) × 1.06 × 1.02 × 1.15 × 1.08 = 71.17% — the rig-gated
+    security factor and hull bonus both in the chain."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    athanor = Structure(
+        name="Amamake - Test Athanor",
+        structure_type="athanor",
+        system_id=30002510,
+        system_name="Amamake",
+        security_class="low",
+    )
+    chain_db.add(athanor)
+    await chain_db.flush()
+    plan_id = await _export(client)
+    html = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={"tab": "ore", "oref": athanor.id, "orer": "t2"},
+        )
+    ).text
+    assert "Amamake - Test Athanor" in html
+    assert "T2 rig (base +3%)" in html
+    assert "71.17%" in html
+
+
+@respx.mock
+async def test_ore_panel_family_chip_excludes(client, chain_db):  # noqa: F811
+    """Excluding the Simple family reshapes the bill, not empties it:
+    the still-allowed (untrained, dear) Complex family takes over the
+    Tritanium need — the family chips steer the mix toward what the
+    roster actually trains, and a still-included family's toggle href
+    carries only its own exclusion."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    # Spodumain at the same station context rates 0.5 × 1.15 × 1.00
+    # (Complex family untrained) = 57.50% → 27600 Tritanium per batch.
+    batches = -(-gap // 27600)
+    units = batches * 100
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "ore", "orexf": "60377"}
+        )
+    ).text
+    # The excluded chip reads unselected; its toggle href carries no
+    # exclusion (toggling back clears the param); the still-included
+    # family's toggle href carries its own id.
+    assert "Compressed Spodumain" in html
+    assert f"Compressed Spodumain\t{units}\n" in html
+    # The still-included Complex chip's toggle adds its own exclusion
+    # beside the active one (urlencode splits the list: 60377%2C60380);
+    # the excluded Simple chip's restore href carries no exclusion.
+    assert "orexf=60377%2C60380" in html
+    assert 'href="/plans/1?tab=ore"' in html
+    # The export follows the same view state.
+    response = await client.get(
+        f"/plans/{plan_id}/ore/multibuy", params={"orexf": "60377"}
+    )
+    assert response.text == f"Compressed Spodumain\t{units}\n"
+
+
+@respx.mock
+async def test_ore_panel_unknown_params_degrade_to_defaults(client, chain_db):  # noqa: F811
+    """Unknown or stale ore params read as the defaults — the
+    parse_cost_basis rule: garbage rig tiers, out-of-roster
+    participants, unknown strategies, and non-numeric exclusions never
+    error, they re-render the default context."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    plan_id = await _export(client)
+    response = await client.get(
+        f"/plans/{plan_id}",
+        params={
+            "tab": "ore",
+            "orer": "bogus",
+            "orep": "999999",
+            "ores": "bogus",
+            "orexf": "abc",
+        },
+    )
+    assert response.status_code == 200
+    assert "Rig: No rig" in response.text
+    assert "Cheapest mix" in response.text
+    assert "62.10%" in response.text
+
+
+@respx.mock
+async def test_ore_panel_hides_when_no_mineral_gap(client, chain_db):  # noqa: F811
+    """No mineral shortfall means no Ore anything: the tab hides (the
+    conditional-panels rule), the ⚒ stays off the header, and the
+    export downloads an empty body — honest, never guessed."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    trit.available_qty = trit.required_qty
+    await chain_db.commit()
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert 'id="plan-tab-ore"' not in html
+    assert 'id="export-ore"' not in html
+    response = await client.get(f"/plans/{plan_id}/ore/multibuy")
+    assert response.status_code == 200
+    assert response.text == ""

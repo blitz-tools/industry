@@ -43,6 +43,7 @@
     <a class="icon-button branch" href="/plans/{{ plan.id }}/branch" title="Branch plan — the same planning setup back on the planner entry; adjust anything (target, count, participants, facilities, sources) and save as a new sibling plan. This plan is untouched — a branch diverges, it never replaces its origin." aria-label="Branch plan">⎇</a>
     <a class="icon-button replan" href="/plans/{{ plan.id }}/rerun" title="Re-plan — back to the planner entry, where the target is adjustable. Targets are a planning-phase input: the calculated chain is never edited in place, because spreading a build across multiple jobs offsets material inputs against a single-run plan (the waves and alignment model, M9). Rendering from a re-plan supersedes this plan." aria-label="Re-plan">⟳</a>
     <a class="icon-button export" id="export-plan" href="/plans/{{ plan.id }}/multibuy" title="Export plan — the multibuy shopping list in a copyable text box: item name and quantity, one line per short acquisition row (raw gaps plus purchase lines), for the in-game multibuy window." aria-label="Export plan">↗</a>
+    {% if ore_panel %}<a class="icon-button export" id="export-ore" href="/plans/{{ plan.id }}/ore/multibuy" title="Export ore bill — the compressed-ore shopping list in a copyable text box: one line per purchased ore at the Ore panel's current context, for the in-game multibuy window." aria-label="Export ore bill">⚒</a>{% endif %}
     <a class="icon-button" href="/capability/report/{{ plan.target_type_id }}" title="Capability report — this target's BPO obtainment ladder (days-saved per blueprint at this plan's count) and gap report, against the current pool." aria-label="Capability report">◱</a>
   </div>
 </div>
@@ -60,6 +61,21 @@
     <button type="button" id="multibuy-close">Close</button>
   </div>
 </dialog>
+
+{% if ore_panel %}
+<!-- The Ore panel's export dialog (the multibuy dialog's shape): the
+     solved compressed-ore bill at the panel's current context — the
+     link stays the no-script fallback and downloads the .txt -->
+<dialog id="ore-multibuy-dialog" aria-labelledby="ore-multibuy-title">
+  <h3 id="ore-multibuy-title">Ore multibuy list</h3>
+  <p class="field-hint">{% if ore_multibuy_text %}One line per purchased ore (item name, quantity) — copy and paste into the in-game multibuy window, then refine the buy into this plan's mineral gaps.{% else %}No ore to buy — the bill is empty at the Ore panel's current context.{% endif %}</p>
+  <textarea id="ore-multibuy-text" class="multibuy-text" readonly spellcheck="false">{{ ore_multibuy_text }}</textarea>
+  <div class="form-actions">
+    <button type="button" id="ore-multibuy-copy" class="primary">Copy</button>
+    <button type="button" id="ore-multibuy-close">Close</button>
+  </div>
+</dialog>
+{% endif %}
 
 {% if plan.status in ('draft', 'active') %}
 <!-- Abandon confirmation (the structures delete-dialog pattern: an
@@ -315,6 +331,133 @@
 <p class="meta-line" style="margin: 0.5rem 0 0;">{{ covered_count }} type{{ 's' if covered_count != 1 }} fully covered — hidden in this view.</p>
 {% endif %}
 </section>
+
+{% if ore_panel %}
+<section class="plan-tab-panel" id="plan-tab-ore"{% if active_tab != 'ore' %} hidden{% endif %}>
+{# Context moved out of the render (issue #252's rule): every ore
+   refines through its family's Processing skill (the live dogma-790
+   mapping — Simple, Coherent, Variegated, Complex, Abyssal, Mercoxit,
+   the moon families), so the bill rates each family at the refining
+   participant's live level: 5 vs 0 is a large yield swing and the mix
+   follows the roster's actual training. Every family starts ON — turn
+   one off and the bill re-solves without it. "At hub" reads the book's
+   total sell volume: plentiful before efficient is a visible fact, not
+   folklore. None costs read as em-dashes — the degrade convention. #}
+<p class="meta-line" style="margin: 0 0 0.75rem;">Compressed ore to buy and refine into this plan's mineral gaps — refining by <b>{{ ore_panel.context.participant or 'no pinned participant' }}</b> at <b>{{ ore_panel.context.refinery }}</b> ({{ ore_panel.context.rig | lower }}, {{ ore_panel.context.implant | lower }}), ores priced at <b>{{ ore_panel.context.hub }}</b>, the bill minimizing {{ ore_panel.context.strategy | lower }}.</p>
+
+{% if ore_panel.note %}
+<p class="field-hint">{{ ore_panel.note }}</p>
+{% endif %}
+
+<div class="drop-select facility-drop" data-activity="orep" data-default-id="{{ ore_panel.first_participant or '' }}" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Refiner: {{ ore_panel.context.participant or 'none' }} ▾</button>
+  <div class="drop-panel" hidden>
+    {% for p in ore_panel.participants %}
+    <button type="button" class="drop-option" data-id="{{ p.id }}" title="The pinned participant whose live (active) skill levels rate the bill.">{{ p.name }}</button>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="drop-select facility-drop" data-activity="oref" data-default-id="station" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Refine at: {{ ore_panel.context.refinery }} ▾</button>
+  <div class="drop-panel" hidden>
+    <button type="button" class="drop-option" data-id="station" title="The NPC-station branch: 50% base, no rig, security, or hull terms.">NPC station (50% base)</button>
+    {% for r in ore_panel.refineries %}
+    <button type="button" class="drop-option" data-id="{{ r.id }}" title="The registry structure's yield context: hull bonus from the structure type, rig scaling from its security class.">{{ r.label }}</button>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="drop-select facility-drop" data-activity="orer" data-default-id="none" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Rig: {{ ore_panel.context.rig }} ▾</button>
+  <div class="drop-panel" hidden>
+    <button type="button" class="drop-option" data-id="none" title="No reprocessing rig — the plain base, and no security scaling (rigs gate it).">No rig</button>
+    <button type="button" class="drop-option" data-id="t1" title="T1 reprocessing rig: +1% on the 50% base, security-scaled when a refinery stands in low or null.">T1 rig (base +1%)</button>
+    <button type="button" class="drop-option" data-id="t2" title="T2 reprocessing rig: +3% on the 50% base, security-scaled when a refinery stands in low or null.">T2 rig (base +3%)</button>
+  </div>
+</div>
+
+<div class="drop-select facility-drop" data-activity="orei" data-default-id="none" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Implant: {{ ore_panel.context.implant }} ▾</button>
+  <div class="drop-panel" hidden>
+    <button type="button" class="drop-option" data-id="none" title="No refinery implant.">No implant</button>
+    <button type="button" class="drop-option" data-id="rx801" title="Zainou 'Beancounter' Reprocessing RX-801: +1% yield.">RX-801 (+1%)</button>
+    <button type="button" class="drop-option" data-id="rx802" title="Zainou 'Beancounter' Reprocessing RX-802: +2% yield.">RX-802 (+2%)</button>
+    <button type="button" class="drop-option" data-id="rx804" title="Zainou 'Beancounter' Reprocessing RX-804: +4% yield.">RX-804 (+4%)</button>
+  </div>
+</div>
+
+<div class="drop-select facility-drop" data-activity="ores" data-default-id="min_cost" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Optimize for: {{ ore_panel.context.strategy }} ▾</button>
+  <div class="drop-panel" hidden>
+    <button type="button" class="drop-option" data-id="min_cost" title="The cheapest combination of ores satisfying every mineral need at the hub's asks.">Cheapest mix (default)</button>
+    <button type="button" class="drop-option" data-id="min_haul" title="The combination moving the least m³ — buying compressed ore is easier to transport, and denser still beats cheaper when hauling matters.">Least hauling (m³)</button>
+  </div>
+</div>
+
+<div class="chip-row" style="margin-bottom: 0.75rem;">
+  {% for f in ore_panel.families %}
+  <a class="chip-button{{ ' selected' if f.included }}" data-keep-scroll href="{{ f.href }}" title="{{ f.name }} family — {{ f.member_count }} compressed ore{{ 's' if f.member_count != 1 }}; the refiner's live level {{ f.level }} rates this family's yield at {{ '{:.2%}'.format(f.rate) }}. Click to {{ 'exclude' if f.included else 'include' }} the family from the bill.">{{ f.name }} ·{{ f.level }}</a>
+  {% endfor %}
+</div>
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Mineral</th>
+      <th class="num">Shortfall</th>
+      <th class="num">Refine yield</th>
+      <th class="num">Surplus</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in ore_panel.needs %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.need) }}</td>
+      <td class="num">{{ '{:,}'.format(row.produced) }}{% if row.shortfall %} — still short {{ '{:,}'.format(row.shortfall) }}{% endif %}</td>
+      <td class="num muted">{% if row.surplus %}+{{ '{:,}'.format(row.surplus) }}{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if ore_panel.unmet_names %}
+<p class="field-hint">No allowed ore yields {{ ore_panel.unmet_names }} — a family chip above is off, or no catalog ore carries that mineral.</p>
+{% endif %}
+
+{% if ore_panel.bill %}
+<br>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Ore</th>
+      <th class="num">Buy units</th>
+      <th class="num">Unit price</th>
+      <th class="num">Line cost</th>
+      <th class="num">At hub</th>
+      <th class="num">Volume</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in ore_panel.bill %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.units) }}</td>
+      <td class="num">{% if row.unit_price %}{{ '{:,.2f}'.format(row.unit_price) }}{% else %}—{% endif %}</td>
+      <td class="num">{% if row.line_cost %}{{ '{:,.2f}'.format(row.line_cost) }}{% else %}—{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(row.book_units or 0) }}</td>
+      <td class="num muted">{% if row.line_volume %}{{ '{:,.2f}'.format(row.line_volume) }} m³{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<p class="meta-line" style="margin: 0.5rem 0 0;">Bill total: {{ '{:,.2f}'.format(ore_panel.cost_total) if ore_panel.cost_total else '—' }} ISK · {{ '{:,.2f}'.format(ore_panel.volume_total) if ore_panel.volume_total else '—' }} m³ — one line per ore above, in the ore export (⚒) for the in-game multibuy window.</p>
+{% else %}
+<p class="field-hint">No ore to buy at this context — every mineral need is unmet (no family has an ore that yields it) or every family is turned off.</p>
+{% endif %}
+</section>
+{% endif %}
 
 {% if invention %}
 <section class="plan-tab-panel" id="plan-tab-invention"{% if active_tab != 'invention' %} hidden{% endif %}>

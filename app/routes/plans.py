@@ -65,8 +65,10 @@ from ..plans import (
     multibuy_body,
     necessary_nodes,
     node_home_map,
+    ore_panel_view,
     parse_assignment_state,
     parse_material_sources,
+    parse_ore_view,
     parse_owned_containers,
     parse_window_hours,
     phase_views,
@@ -151,6 +153,7 @@ def _detail_tabs(
     invention_installs,
     market_panel,
     lp_view,
+    ore_panel,
     plan_status: str,
 ) -> tuple[list[dict], str]:
     """The detail page's tab strip (the owner's 2026-12-05 layout
@@ -195,6 +198,19 @@ def _detail_tabs(
             ),
         }
     )
+    if ore_panel:
+        entries.append(
+            {
+                "key": "ore",
+                "label": "Ore",
+                "title": (
+                    "The ore purchase calculator — compressed ore to"
+                    " buy and refine into the mineral gaps, priced at"
+                    " the plan's buy hub and the refining"
+                    " participant's live family-skill levels."
+                ),
+            }
+        )
     if invention:
         entries.append(
             {
@@ -497,6 +513,21 @@ async def _plan_detail_response(
         1 for node in build_nodes if node.qty and node.delivered_qty >= node.qty
     )
     participants = json.loads(plan.participants_json)
+    # The Ore panel (issue #188's M3): the mineral gaps re-solved as a
+    # compressed-ore bill — family-grouped at the refining
+    # participant's live family-skill levels, priced at the plan's buy
+    # hub. A pure view over the export snapshot: the URL state (orep/
+    # oref/orer/orei/ores/orexf) never pins at export, the family
+    # chips' hrefs preserve the cost basis so the panel a viewer acted
+    # from is the panel they land on, and the panel renders only when
+    # a mineral gap exists (the tab's conditional rule). None for the
+    # tab means hidden.
+    ore_view = parse_ore_view(
+        request.query_params,
+        [row["character_id"] for row in participants],
+    )
+    ore_base_pairs = [("tab", "ore")] + cost_basis_pairs(cost_basis)
+    ore_panel = await ore_panel_view(db, plan, materials, ore_view, ore_base_pairs)
     # The LP acquisition front (the fresh gate, not the export-time
     # snapshot): when the target's blueprint is LP-store-only and the
     # pool holds none, the table reads the PINNED participants' live
@@ -736,6 +767,7 @@ async def _plan_detail_response(
         invention_installs=invention_installs,
         market_panel=market_panel,
         lp_view=lp_view,
+        ore_panel=ore_panel,
         plan_status=plan.status,
     )
     return templates.TemplateResponse(
@@ -756,6 +788,10 @@ async def _plan_detail_response(
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "multibuy_text": multibuy_body(materials),
+            "ore_panel": ore_panel,
+            "ore_multibuy_text": (
+                ore_panel.get("multibuy_text") if ore_panel else None
+            ) or "",
             "material_groups": groups,
             "covered_count": covered_count,
             "show_all": show_all,
@@ -1320,6 +1356,40 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     phase = selected[0].phase
     return RedirectResponse(
         f"/plans/{plan.id}{view_qs}#phase-row-{phase}", status_code=303
+    )
+
+
+@router.get("/plans/{plan_id}/ore/multibuy")
+async def plan_ore_multibuy(request: Request, db: DbDep, plan_id: int):
+    """The Ore panel's export twin of the multibuy route: the solved
+    compressed-ore bill as its paste body — `Item Name<TAB>Quantity`,
+    one line per purchased ore, ready for the in-game multibuy window.
+    The view state re-parses from the same ore params the panel's
+    chips serialized, so the download always agrees with the panel a
+    viewer acted from (the land-where-you-acted rule); a plan with no
+    mineral gap, or a panel the mirror/market cannot serve, downloads
+    an empty body — honest, never guessed."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    read = await plan_read(db, plan_id)
+    if read is None:
+        return RedirectResponse("/plans", status_code=302)
+    plan, _nodes, materials = read
+    participants = json.loads(plan.participants_json)
+    view = parse_ore_view(
+        request.query_params,
+        [row["character_id"] for row in participants],
+    )
+    panel = await ore_panel_view(db, plan, materials, view, [("tab", "ore")])
+    body = (panel.get("multibuy_text") if panel else None) or ""
+    return Response(
+        body,
+        media_type="text/plain",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="plan-{plan.id}-ore-multibuy.txt"'
+            )
+        },
     )
 
 

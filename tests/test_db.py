@@ -23,8 +23,10 @@ async def file_engine(tmp_path):
 async def test_sqlite_connection_pragmas(file_engine):
     """Every connection from the factory carries the hardening pragmas:
     WAL (readers never block on the sync loop's snapshot replaces) and
-    a 30s busy timeout (writers queue instead of raising "database is
-    locked" past sqlite3's 5s default)."""
+    a 120s busy timeout (writers queue instead of raising "database is
+    locked" — raised from 30s on 2026-12-09 after the export POST
+    queued its full 30s against a bloated-WAL replace window and 500'd;
+    a slow-but-succeeding write beats a 500 either way)."""
     factory = make_session_factory(file_engine)
     async with factory() as db:
         journal_mode = (
@@ -37,7 +39,7 @@ async def test_sqlite_connection_pragmas(file_engine):
             await db.execute(text("PRAGMA foreign_keys"))
         ).scalar_one()
     assert journal_mode == "wal"
-    assert busy_timeout == 30000
+    assert busy_timeout == 120000
     assert foreign_keys == 1
 
 

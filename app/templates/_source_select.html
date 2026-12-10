@@ -1,10 +1,12 @@
 {# The Material sources multi-select (M6, reworked per issue #225),
    shared by the planner's Material sources section and the plan page's
    acquisition controls. Expects `material_sources` (list | none) and
-   `source_groups` in context. Checkbox state is local until Apply
-   constructs the next URL — the server stays authoritative for every
-   recomputation. The trigger uses the chip model (drop-chip):
-   standard chip size, no hover fill.
+   `source_groups` in context. Selections apply THEMSELVES (owner
+   direction 2026-12-09 — no Apply button): each change rebuilds the
+   URL and swaps the page, with the panel re-opening after its own
+   re-render — the server stays authoritative for every recomputation.
+   The trigger uses the chip model (drop-chip): standard chip size, no
+   hover fill.
 
    The DEFAULT measures nothing (issue #225, superseding M6's
    source-from-all): a plan with no source selection reads the full
@@ -22,8 +24,9 @@
    session pins (`home_kinds`) — each unclaimed container row carries
    a compact kind-tagged radio per group, so two containers can home
    the two facilities; the "No exclusive home" row holds each group's
-   clearer. All of it is Apply-deferred with the checkboxes, one Apply
-   commits the whole selection. The purple informational badges beside
+   clearer. All of it applies live with the checkboxes — one swap
+   commits the whole burst (300ms debounce), no Apply. The purple
+   informational badges beside
    the dropdown are the status read and the quick per-kind release —
    they never name the container, so their size holds however many are
    in play. #}
@@ -81,9 +84,6 @@
     {% endif %}
     {% endfor %}
     {% endfor %}
-    <div class="ms-actions">
-      <button type="button" class="button primary" id="src-apply">Apply</button>
-    </div>
   </div>
 </div>
 {% for chip in home_chips %}

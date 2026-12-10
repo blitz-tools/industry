@@ -282,6 +282,50 @@ async def default_facilities(db: AsyncSession) -> dict[str, RegistrationRow | No
     return defaults
 
 
+@dataclass
+class RefineryRow:
+    """One registry structure able to host reprocessing (#188's Ore
+    panel pick, denormalized): the yield-relevant facts — structure
+    type (hull bonus) and security class (rig scaling) — without a
+    registry activity (the MVP decision recorded on #188: the panel
+    derives its context from the Structure row; a reprocessing
+    registration is a later track)."""
+
+    id: int
+    name: str
+    structure_type: str
+    security_class: str | None
+
+
+async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
+    """Every registered structure that can refine, name-ordered: NPC
+    stations and the refinery hulls (the Athanor and Tatara carry the
+    reprocessing trait rows; ECs do not)."""
+    rows = (
+        await db.execute(
+            select(
+                Structure.id,
+                Structure.name,
+                Structure.structure_type,
+                Structure.security_class,
+            )
+            .where(
+                Structure.structure_type.in_(("station", "athanor", "tatara"))
+            )
+            .order_by(Structure.name)
+        )
+    ).all()
+    return [
+        RefineryRow(
+            id=id,
+            name=name,
+            structure_type=structure_type,
+            security_class=security_class,
+        )
+        for id, name, structure_type, security_class in rows
+    ]
+
+
 async def import_candidates(db: AsyncSession) -> list[ImportCandidate]:
     """Seen-in-sync structures not yet registered. Structures without
     industry lines (market hubs) are indistinguishable in the data —
