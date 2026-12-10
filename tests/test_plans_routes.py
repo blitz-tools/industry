@@ -2662,7 +2662,11 @@ async def test_ore_basis_fallback_reads_the_most_trained_refiner(client, chain_d
     direction, one roster one de-facto refiner): Corp Mate's
     Reprocessing Efficiency V prices Tritanium's ore side at
     1000 / 273 ≈ 3.66 (the Veldspar batch at 10/unit over 273), not
-    the first-pinned sheet's 1000 / 248 ≈ 4.03."""
+    the first-pinned sheet's 1000 / 248 ≈ 4.03. The rare class stays
+    out of the fallback too (the same day's consistency follow-up):
+    the fixture's only Isogen source is the rare Spodumain, so Isogen
+    carries NO ore side at all here — hard-to-get ore never reads as
+    a priced path, and there is no orex opt-in on a view-less path."""
     await _seed_ore_world(chain_db)
     chain_db.add(
         Skill(
@@ -2681,12 +2685,10 @@ async def test_ore_basis_fallback_reads_the_most_trained_refiner(client, chain_d
         system_name=None,
     )
     costs = await ore_path_unit_costs(chain_db, hub)
-    assert set(costs) == {TRITANIUM, 37}
+    assert set(costs) == {TRITANIUM}
     assert costs[TRITANIUM] == pytest.approx(1000 / 273)
-    # The Spodumain-only Isogen side rates at Corp Mate's sheet too —
-    # the Complex family (60380) they DON'T hold: 2000 × 100 over
-    # (1000 × (0.5 × 1.15 × 1.10) floored 632).
-    assert costs[37] == pytest.approx(200_000 / 632)
+    # Isogen's only source is the rare Spodumain — excluded, gone.
+    assert 37 not in costs
 
 
 @respx.mock

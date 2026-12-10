@@ -178,6 +178,19 @@ def refine_rate(
     return rate.quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
 
 
+# --- The rare-class curation ----------------------------------------------------
+
+
+def rare_excluded(ores: Sequence[OreType]) -> list[OreType]:
+    """The catalog less the rare low-market-volume class — the default
+    curation every ore surface shares (the 2026-12-10 follow-up: the
+    class is out everywhere by default; the plan surfaces' chip opts
+    back in with orex=1, and the no-view margins fallback never reads
+    it at all — rare ores are not easy to get, so a priced path over
+    them would confuse). Pure."""
+    return [ore for ore in ores if ore.group_name not in RARE_ORE_GROUPS]
+
+
 # --- The mix solver's data shapes ----------------------------------------------
 
 

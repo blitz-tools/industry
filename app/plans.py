@@ -119,6 +119,7 @@ from .refinery import (
     build_candidates,
     default_refiner,
     ore_multibuy_body,
+    rare_excluded,
     refine_rate,
     solve_ore_mix,
 )
@@ -1273,9 +1274,7 @@ def _rare_allowed(ores: Sequence[OreType], view: OreView) -> list[OreType]:
     compose from the same allowed list (one page URL, one truth)."""
     if view.include_rare:
         return list(ores)
-    return [
-        ore for ore in ores if ore.group_name not in RARE_ORE_GROUPS
-    ]
+    return rare_excluded(ores)
 
 
 async def _ore_refine_context(
