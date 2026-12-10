@@ -50,7 +50,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .analysis import _quote_demands, chain_economics
+from .analysis import _quote_demands, chain_economics, ore_path_unit_costs
 from .facilities import default_facilities
 from .industry import adjusted_prices, cost_index, owned_blueprints_for_types
 from .invention import (
@@ -63,6 +63,7 @@ from .invention import (
     plan_invention,
 )
 from .markets import (
+    BASIS_ORE,
     CostBasis,
     HubRow,
     apply_cost_basis,
@@ -237,6 +238,16 @@ async def catalog_margins(
         else:
             _s, asks, _b = await hub_order_book(db, hub.region_id)
 
+    # #188's fifth basis at ranking scale: the ore side is hub-global
+    # — read ONCE here (the buy-hub asks over the compressed-ore
+    # catalog at the recorded v1 context, analysis.ore_path_unit_costs)
+    # and applied per product inside the loop.
+    ore_costs = (
+        await ore_path_unit_costs(db, buy_hub if buy_hub else hub)
+        if basis is not None and basis.mode == BASIS_ORE
+        else None
+    )
+
     # The shared on-cycle set — planner's SCC pass, imported from its
     # private home (match_catalog's precedent; without it every
     # resolve_chain call recomputes the catalog-wide pass, which is
@@ -321,6 +332,14 @@ async def catalog_margins(
             if basis.mode in ("split", "bid"):
                 quotes = apply_cost_basis(
                     quotes, basis, asks=floor_asks, bids=bids
+                )
+            elif basis.mode == BASIS_ORE:
+                # #188's fifth basis at ranking scale: the ore side is
+                # hub-global, computed once outside the loop and
+                # applied per product — mineral terminators at the
+                # cheaper of the walk and the ore path.
+                quotes = apply_cost_basis(
+                    quotes, basis, ore_minerals=ore_costs
                 )
             else:
                 quotes = apply_cost_basis(quotes, basis)
