@@ -13,8 +13,10 @@ efficiency, beyond eligibility) is the milestone's second slice; this
 module owns the eligibility half.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,6 +38,11 @@ from .planner import (
     SDE_ACTIVITY_KEYS,
     ChainPlan,
     skill_time_multiplier,
+)
+from .refinery import (
+    SKILL_REPROCESSING,
+    SKILL_REPROCESSING_EFFICIENCY,
+    refine_rate,
 )
 
 # The row states, in render order (the actionable set first). Static
@@ -649,3 +656,179 @@ async def train_orders(
             for sid in ordered
         ]
     return orders
+
+
+# --- The refining training readout (#188's Ore panel, the M13 pairing) ----------
+
+
+# The shared skills the refining context rates beside the family
+# Processing skills — every family's yield rides them.
+SHARED_REFINING_SKILLS = (SKILL_REPROCESSING, SKILL_REPROCESSING_EFFICIENCY)
+
+
+@dataclass(frozen=True)
+class RefiningStepRow:
+    """One refining skill's next training step, beside the Ore panel's
+    yield readout (the M13 pairing): the step (held level → next, None
+    at the 5 cap), the context yield now and after it (family rows, at
+    their own Processing level — the engine's own rule; shared-skill
+    rows read `relative_lift` instead, the multiplicative factor exact
+    for every family), the step's baseline training time, what the
+    refiner's synced queue already trains toward, and the unheld
+    prerequisites gating a skill not yet trainable (a family at 0
+    usually waits on the shared-skill walk — the dearer families need
+    Reprocessing Efficiency V first). The yield delta is the signal:
+    re-solving the mix per step mostly reads no ISK change (per-batch
+    floors absorb small rate bumps), so the readout stays on the
+    always-computable percent."""
+
+    skill_id: int
+    name: str
+    held_level: int
+    to_level: int | None
+    rate: Decimal | None
+    rate_next: Decimal | None
+    relative_lift: Decimal | None
+    train_seconds_at_step: float
+    queued_to: int | None
+    queue_finishes: datetime | None
+    prereqs: tuple[tuple[str, int], ...]
+
+
+async def refining_training_rows(
+    db: AsyncSession,
+    *,
+    character_id: int | None,
+    levels: Mapping[int, int],
+    family_skill_ids: Sequence[int],
+    rig: str,
+    implant: str,
+    security: str,
+    structure_type: str,
+) -> list[RefiningStepRow]:
+    """The Ore panel's training readout: one row per skill the refining
+    context rates — every family's Processing skill (the catalog's own
+    order, the family table's shape) then the two shared reprocessing
+    skills (the 2026-12-10 design's full-readout call). `levels` is the
+    chosen refiner's live sheet; the yields ride the same registry
+    context the bill composes at. Family rows read the yield pair at
+    their own Processing level (the pp the step moves that family);
+    the shared skills read the RELATIVE lift instead — multiplicative
+    terms apply the same factor to every family, so a sampled percent
+    would be ambiguous where "+N%, every family" is exact.
+    Queue-aware against the refiner's synced queue (M13's rule:
+    furthest queued level past what's held, its finish date). A mirror
+    without rank rows degrades to rank 1.0 (skill_ranks' own default —
+    the read never blocks a render)."""
+
+    ids = list(dict.fromkeys([*family_skill_ids, *SHARED_REFINING_SKILLS]))
+    names = await type_names(db, sorted(ids))
+    ranks = await skill_ranks(db, sorted(ids))
+    prereq_map = await skill_prerequisites(db, sorted(ids))
+    queue: list = []
+    if character_id is not None:
+        queue = (await skill_queue_steps(db, [character_id])).get(
+            character_id, []
+        )
+
+    def _rate(*, reprocessing: int, efficiency: int, ore_skill: int) -> Decimal:
+        return refine_rate(
+            reprocessing=reprocessing,
+            efficiency=efficiency,
+            ore_skill=ore_skill,
+            rig=rig,
+            implant=implant,
+            security=security,
+            structure_type=structure_type,
+        )
+
+    reprocessing_held = levels.get(SKILL_REPROCESSING, 0)
+    efficiency_held = levels.get(SKILL_REPROCESSING_EFFICIENCY, 0)
+
+    rows: list[RefiningStepRow] = []
+    for skill_id in ids:
+        held = levels.get(skill_id, 0)
+        to_level = held + 1 if held < 5 else None
+        shared = skill_id in SHARED_REFINING_SKILLS
+        rate: Decimal | None = None
+        rate_next: Decimal | None = None
+        relative: Decimal | None = None
+        if shared:
+            # The multiplicative lift: exact for every family, so the
+            # relative factor reads alone (a sampled percent would be
+            # ambiguous — every family reads a different one).
+            now = _rate(
+                reprocessing=reprocessing_held,
+                efficiency=efficiency_held,
+                ore_skill=0,
+            )
+            if to_level is None:
+                relative = Decimal("1")
+            elif skill_id == SKILL_REPROCESSING:
+                after = _rate(
+                    reprocessing=to_level,
+                    efficiency=efficiency_held,
+                    ore_skill=0,
+                )
+                relative = after / now if now > 0 else Decimal("1")
+            else:
+                after = _rate(
+                    reprocessing=reprocessing_held,
+                    efficiency=to_level,
+                    ore_skill=0,
+                )
+                relative = after / now if now > 0 else Decimal("1")
+        else:
+            rate = _rate(
+                reprocessing=reprocessing_held,
+                efficiency=efficiency_held,
+                ore_skill=held,
+            )
+            rate_next = (
+                _rate(
+                    reprocessing=reprocessing_held,
+                    efficiency=efficiency_held,
+                    ore_skill=to_level,
+                )
+                if to_level is not None
+                else rate
+            )
+
+        ahead = [s for s in queue if s.skill_id == skill_id and s.finished_level > held]
+        queued_to = max(s.finished_level for s in ahead) if ahead else None
+        finishes = (
+            next(s.finish_date for s in ahead if s.finished_level == queued_to)
+            if queued_to is not None
+            else None
+        )
+        # A skill already trainable needs no walk — its prerequisites
+        # gate the FIRST level only, so the column reads at held 0.
+        unheld = (
+            tuple(
+                (prereq.name, prereq.level)
+                for prereq in prereq_map.get(skill_id, ())
+                if levels.get(prereq.skill_id, 0) < prereq.level
+            )
+            if held == 0
+            else ()
+        )
+        rows.append(
+            RefiningStepRow(
+                skill_id=skill_id,
+                name=names.get(skill_id, f"#{skill_id}"),
+                held_level=held,
+                to_level=to_level,
+                rate=rate,
+                rate_next=rate_next,
+                relative_lift=relative,
+                train_seconds_at_step=(
+                    training_seconds(ranks.get(skill_id, 1.0), held, to_level)
+                    if to_level is not None
+                    else 0.0
+                ),
+                queued_to=queued_to,
+                queue_finishes=finishes,
+                prereqs=unheld,
+            )
+        )
+    return rows

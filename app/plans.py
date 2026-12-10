@@ -123,6 +123,7 @@ from .refinery import (
 )
 from .scheduler import WINDOW_HOURS
 from .schema_gate import schema_pending
+from .training import refining_training_rows
 from .wallet import plan_install_actuals
 from .webhooks import deliver_pending_webhooks
 
@@ -1385,15 +1386,16 @@ async def ore_panel_view(
     compressed-ore bill, grouped by ore family with the refiner's live
     skill levels, priced at the plan's buy hub with each ore's book
     volume (plentiful before efficient — a thin book reads beside its
-    ask), plus the ore multibuy body and the family chips' hrefs. The
-    rare low-market-volume class chips in or out (the 2026-12-10
-    direction; bill rows carry the class tag). The refiner pool is
-    the FULL synced roster, participants first (#260: an out-of-corp
-    alt refines without ever entering the plan's scheduling). None
-    when the plan has no mineral gap (the tab hides — the
-    conditional-panels rule); the needs-only degrade dictionary when
-    the mirror or the market cannot serve a bill (the degrade
-    convention: facts go missing, the panel stays honest)."""
+    ask), the refining skills' next training steps (the M13 pairing,
+    training.refining_training_rows), the ore multibuy body, and the
+    family chips' hrefs. The rare low-market-volume class chips in or
+    out (the 2026-12-10 direction; bill rows carry the class tag). The
+    refiner pool is the FULL synced roster, participants first (#260:
+    an out-of-corp alt refines without ever entering the plan's
+    scheduling). None when the plan has no mineral gap (the tab
+    hides — the conditional-panels rule); the needs-only degrade
+    dictionary when the mirror or the market cannot serve a bill (the
+    degrade convention: facts go missing, the panel stays honest)."""
     gaps: dict[int, int] = {}
     for row in materials:
         if row.type_id in MINERAL_IDS:
@@ -1449,6 +1451,7 @@ async def ore_panel_view(
             ],
             "note": note,
             "families": [],
+            "training": [],
             "bill": [],
             "unmet_names": [],
             "unmet_type_ids": [],
@@ -1582,6 +1585,21 @@ async def ore_panel_view(
     solution = solve_ore_mix(gaps, candidates, view.strategy)
     unmet_names = ",".join(needs_rows[t]["name"] for t in solution.unmet) or None
 
+    # The M13 pairing (the 2026-12-10 design call): the refining skills'
+    # next steps beside the yield readout — every family's Processing
+    # skill plus the two shared reprocessing skills, each at the chosen
+    # refiner's live sheet and synced queue.
+    training_rows = await refining_training_rows(
+        db,
+        character_id=chosen_id,
+        levels=levels,
+        family_skill_ids=sorted(sid for sid in grouped if sid is not None),
+        rig=rig,
+        implant=view.implant,
+        security=security,
+        structure_type=structure_type,
+    )
+
     # The bill's rare-class tag (the 2026-12-10 chip): a row bought
     # from the class's groups reads its muted tag, so excluding the
     # class has a visible cost.
@@ -1636,6 +1654,7 @@ async def ore_panel_view(
         "needs": needs,
         "note": None,
         "families": families,
+        "training": training_rows,
         "bill": bill,
         "unmet_names": unmet_names,
         # The buy export's composition inputs: the full solve leaves no
