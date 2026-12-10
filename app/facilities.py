@@ -175,6 +175,9 @@ class RegistrationRow:
     tax_rate: float | None
     is_default: bool
     supercapital_assembly: bool
+    # The reprocessing rig (structure-level, refinery hulls — #188's
+    # Ore panel reads it off the registry pick).
+    refinery_rig: str | None
 
 
 @dataclass
@@ -218,6 +221,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
+            refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows
     ]
@@ -251,6 +255,7 @@ async def activity_registrations(
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
+            refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows
     ]
@@ -286,15 +291,16 @@ async def default_facilities(db: AsyncSession) -> dict[str, RegistrationRow | No
 class RefineryRow:
     """One registry structure able to host reprocessing (#188's Ore
     panel pick, denormalized): the yield-relevant facts — structure
-    type (hull bonus) and security class (rig scaling) — without a
-    registry activity (the MVP decision recorded on #188: the panel
-    derives its context from the Structure row; a reprocessing
-    registration is a later track)."""
+    type (hull bonus), security class (rig scaling), and the curated
+    reprocessing rig (owner direction 2026-12-09: a registered
+    refinery knows its own rig; the panel's manual Rig selector is
+    gone, the registry row is the fact)."""
 
     id: int
     name: str
     structure_type: str
     security_class: str | None
+    refinery_rig: str | None
 
 
 async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
@@ -308,6 +314,7 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
                 Structure.name,
                 Structure.structure_type,
                 Structure.security_class,
+                Structure.refinery_rig,
             )
             .where(
                 Structure.structure_type.in_(("station", "athanor", "tatara"))
@@ -321,8 +328,9 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
             name=name,
             structure_type=structure_type,
             security_class=security_class,
+            refinery_rig=refinery_rig,
         )
-        for id, name, structure_type, security_class in rows
+        for id, name, structure_type, security_class, refinery_rig in rows
     ]
 
 

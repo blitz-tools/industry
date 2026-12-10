@@ -1127,27 +1127,30 @@ ORE_DEFAULT_REFINERY = ("station", 0)
 class OreView:
     """The Ore panel's URL state (a view state, never pinned at
     export): the refining participant (default: the first pinned), the
-    registry refinery pick (default: the NPC-station context), the rig
-    and implant chips, the mix strategy, and the ore families EXCLUDED
-    from the mix (default: every family participates)."""
+    registry refinery pick (default: the NPC-station context — the rig
+    rides the pick, a curated registry fact since the 2026-12-09
+    direction retired the manual Rig selector), the implant chip, the
+    mix strategy, and the ore families EXCLUDED from the mix (default:
+    every family participates)."""
 
     participant_id: int | None = None
     refinery_id: int | None = None
-    rig: str = "none"
     implant: str = "none"
     strategy: str = STRATEGY_MIN_COST
     excluded_families: frozenset[int] = frozenset()
 
 
 def parse_ore_view(params) -> OreView:
-    """orep/oref/orer/orei/ores/orexf query semantics (the
+    """orep/oref/orei/ores/orexf query semantics (the
     parse_cost_basis rule: absence means the default, and an unknown or
     stale value falls back to it, never errors): orep the refining
     character (#260: any character on the synced roster, not just the
     plan's pinned participants — refined against the roster in the
-    builder, `oref`'s rule), oref a registry refinery structure, orer
-    the rig tier, orei the implant, ores the mix strategy, and orexf
-    the comma-separated ore-family skill ids excluded from the mix."""
+    builder, `oref`'s rule), oref a registry refinery structure (whose
+    curated rig rides the pick — `orer` retired 2026-12-09 and its
+    stale links simply read as the pick's rig), orei the implant, ores
+    the mix strategy, and orexf the comma-separated ore-family skill
+    ids excluded from the mix."""
     def pick(name: str, valid, default: str) -> str:
         raw = str(params.get(name, "") or "").strip()
         return raw if raw in valid else default
@@ -1168,7 +1171,6 @@ def parse_ore_view(params) -> OreView:
     return OreView(
         participant_id=participant_id,
         refinery_id=refinery_id,
-        rig=pick("orer", ORE_RIG_LABELS, "none"),
         implant=pick("orei", ORE_IMPLANT_LABELS, "none"),
         strategy=pick("ores", ORE_STRATEGY_LABELS, STRATEGY_MIN_COST),
         excluded_families=excluded,
@@ -1186,8 +1188,6 @@ def ore_view_pairs(
         pairs.append(("orep", str(view.participant_id)))
     if view.refinery_id is not None:
         pairs.append(("oref", str(view.refinery_id)))
-    if view.rig != "none":
-        pairs.append(("orer", view.rig))
     if view.implant != "none":
         pairs.append(("orei", view.implant))
     if view.strategy != STRATEGY_MIN_COST:
@@ -1296,7 +1296,7 @@ async def ore_panel_view(
             "context": {
                 "participant": name_by_char.get(chosen_id),
                 "participant_in_plan": chosen_id in in_plan_ids,
-                "rig": ORE_RIG_LABELS[view.rig],
+                "rig": ORE_RIG_LABELS["none"],
                 "implant": ORE_IMPLANT_LABELS[view.implant],
                 "strategy": ORE_STRATEGY_LABELS[view.strategy],
                 "refinery": None,
@@ -1341,19 +1341,28 @@ async def ore_panel_view(
     )
     if refinery is None:
         structure_type, security = ORE_DEFAULT_REFINERY
+        rig = "none"  # the station context: NPC stations host no rigs
     else:
         structure_type = refinery.structure_type
         security = refinery.security_class or "high"
+        # The rig rides the pick — the registry row's curated fact
+        # (2026-12-09 direction: a registered refinery knows its own
+        # rig; the manual selector retired). Un-curated reads none.
+        rig = refinery.refinery_rig or "none"
 
     # Families: the catalog grouped by its skill ids (the dogma-790
     # mapping), named, leveled, and rated at the participant's live
-    # level — the chips the owner's grouping requirement centers.
+    # level — the family table the owner's grouping requirement
+    # centers (informational rows, the include checkbox the table's
+    # native selection idiom — the sources list's self-applying
+    # pattern).
     grouped: dict[int | None, list] = {}
     for ore in ores:
         grouped.setdefault(ore.skill_id, []).append(ore)
     family_names = await type_names(db, sorted(sid for sid in grouped if sid))
     families = []
     allowed_ores = []
+    family_member_ids: dict[int, set[int]] = {}
     for skill_id in sorted(grouped, key=lambda sid: (sid is None, sid)):
         members = grouped[skill_id]
         label_key = skill_id if skill_id is not None else -1
@@ -1362,7 +1371,7 @@ async def ore_panel_view(
             reprocessing=levels.get(SKILL_REPROCESSING, 0),
             efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
             ore_skill=level,
-            rig=view.rig,
+            rig=rig,
             implant=view.implant,
             security=security,
             structure_type=structure_type,
@@ -1371,7 +1380,6 @@ async def ore_panel_view(
         variant = OreView(
             participant_id=chosen_id,
             refinery_id=refinery.id if refinery else None,
-            rig=view.rig,
             implant=view.implant,
             strategy=view.strategy,
             excluded_families=(
@@ -1399,6 +1407,7 @@ async def ore_panel_view(
                 ),
             }
         )
+        family_member_ids[label_key] = {ore.type_id for ore in members}
         if included:
             allowed_ores.extend(members)
 
@@ -1406,7 +1415,7 @@ async def ore_panel_view(
         allowed_ores,
         reprocessing=levels.get(SKILL_REPROCESSING, 0),
         efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
-        rig=view.rig,
+        rig=rig,
         implant=view.implant,
         security=security,
         structure_type=structure_type,
@@ -1433,6 +1442,17 @@ async def ore_panel_view(
                 "book_units": book_volumes.get(row.type_id),
             }
         )
+    # The family table's "in the bill" column: which families the
+    # solved mix actually buys from — the aligned-to-skills decision
+    # reads fact, not inference.
+    for family in families:
+        rows_from = [
+            row
+            for row in solution.rows
+            if row.type_id in family_member_ids.get(family["skill_id"], set())
+        ]
+        family["bill_rows"] = len(rows_from)
+        family["bill_units"] = sum(row.units for row in rows_from)
     needs = []
     for type_id in sorted(gaps):
         mineral = needs_rows[type_id]["name"]
@@ -1458,7 +1478,7 @@ async def ore_panel_view(
         "context": {
             "participant": name_by_char.get(chosen_id),
             "participant_in_plan": chosen_id in in_plan_ids,
-            "rig": ORE_RIG_LABELS[view.rig],
+            "rig": ORE_RIG_LABELS[rig],
             "implant": ORE_IMPLANT_LABELS[view.implant],
             "strategy": ORE_STRATEGY_LABELS[view.strategy],
             "refinery": (
@@ -1491,7 +1511,14 @@ async def ore_panel_view(
                 "label": (
                     f"{row.name} — "
                     + STRUCTURE_TYPES.get(row.structure_type, row.structure_type)
-                    + f' ({row.security_class or "?"}sec)'
+                    + f' ({row.security_class or "?"}sec'
+                    + (
+                        f", {ORE_RIG_LABELS[row.refinery_rig].split(' (')[0]}"
+                        if row.refinery_rig in ORE_RIG_LABELS
+                        and row.refinery_rig != "none"
+                        else ""
+                    )
+                    + ")"
                 ),
             }
             for row in refineries

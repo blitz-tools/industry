@@ -268,11 +268,13 @@ window.initPlanPage = () => {
 
   // Export dialogs (↗ the acquisition list, ⚒ the ore bill): each
   // shopping list in an on-page dialog — a large fixed-width text box
-  // to copy from, not a file download (the link stays the no-script
-  // fallback and downloads the .txt). Both lists ride the page render
-  // (the same rows the tables show), so a dialog opens instantly and
-  // never disagrees with its table (#188's ore export joined the
-  // multibuy handler — one block, two configs).
+  // to copy from. The ↗ link stays the no-script fallback (it
+  // downloads the .txt); the ⚒ ore button NEVER generates a file —
+  // the overlay's copy/paste contents is the whole export (owner
+  // direction 2026-12-09). Both lists ride the page render (the same
+  // rows the tables show), so a dialog opens instantly and never
+  // disagrees with its table (#188's ore export joined the multibuy
+  // handler — one block, two configs).
   const EXPORT_DIALOGS = [
     ["export-plan", "multibuy-dialog", "multibuy-text", "multibuy-copy", "multibuy-close"],
     ["export-ore", "ore-multibuy-dialog", "ore-multibuy-text", "ore-multibuy-copy", "ore-multibuy-close"],
@@ -390,6 +392,20 @@ window.initPlanPage = () => {
       panel.hidden = false;
     }
   }
+  // The Ore panel's family table (the 2026-12-09 review call:
+  // informational rows, not chips): the Refine checkbox applies
+  // itself — the toggle URL the render serialized rides data-href,
+  // one change one swap, re-running here when the rebuilt table lands.
+  // OUTSIDE the sources-selector block: that block runs only where
+  // #material-source-select exists (the planner pages), but the Ore
+  // tab lives on the plan DETAIL page — the first wiring sat inside
+  // the branch and the checkboxes were inert there (the owner's
+  // review catch, 2026-12-09).
+  document.querySelectorAll("input.fam-option").forEach((box) => {
+    box.addEventListener("change", () => {
+      swapMain(box.dataset.href, true, true);
+    });
+  });
 };
 
 // --- Unsaved-plan guard (M6) ---------------------------------------------------

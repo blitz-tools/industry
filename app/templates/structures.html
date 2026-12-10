@@ -52,6 +52,7 @@
           <td class="type-name"><b>{{ row.structure_name }}</b>
             <span class="muted">· {{ structure_types[row.structure_type] }}</span>
             {% if row.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
+            {% if row.structure_type in ('athanor', 'tatara') and row.refinery_rig and row.refinery_rig != 'none' %}<span class="badge capability">{{ (rig_tiers[row.refinery_rig] if row.refinery_rig in rig_tiers else row.refinery_rig) | lower }} reprocessing rig</span>{% endif %}
             <div class="row-activity-links">
               {%- for other in structure_activities[row.structure_id] if other != row.activity %}
               <a class="chip-button mini" href="/structures?structure={{ row.structure_id }}&amp;activity={{ other }}#structure-form"
@@ -204,6 +205,17 @@
             {% endfor %}
           </select>
           <span class="field-hint">reactions use reaction rigs; invention uses the Invention Accelerator</span>
+        </div>
+
+        <div class="field" id="refinery-rig-field"
+             {{ 'hidden' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) not in ('athanor', 'tatara') }}>
+          <label class="field-label" for="rig-refinery">Reprocessing rig</label>
+          <select class="form-select" id="rig-refinery" name="refinery_rig">
+            {% for tier_key, tier_label in rig_tiers.items() %}
+            <option value="{{ tier_key }}" {{ 'selected' if (form_values.refinery_rig if form_values else (form_structure.refinery_rig if form_structure and form_structure.refinery_rig else 'none')) == tier_key }}>{{ tier_label }}</option>
+            {% endfor %}
+          </select>
+          <span class="field-hint">the refinery's reprocessing rig — the Ore panel's pick rates at this tier (refinery hulls only; the panel's manual Rig selector is gone, this row is the fact)</span>
         </div>
 
         <div class="field">

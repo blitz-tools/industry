@@ -517,7 +517,7 @@ async def _plan_detail_response(
     # compressed-ore bill — family-grouped at the refining
     # participant's live family-skill levels, priced at the plan's buy
     # hub. A pure view over the export snapshot: the URL state (orep/
-    # oref/orer/orei/ores/orexf) never pins at export, the family
+    # oref/orei/ores/orexf) never pins at export, the family
     # chips' hrefs preserve the cost basis so the panel a viewer acted
     # from is the panel they land on, and the panel renders only when
     # a mineral gap exists (the tab's conditional rule). None for the
@@ -1353,36 +1353,6 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     phase = selected[0].phase
     return RedirectResponse(
         f"/plans/{plan.id}{view_qs}#phase-row-{phase}", status_code=303
-    )
-
-
-@router.get("/plans/{plan_id}/ore/multibuy")
-async def plan_ore_multibuy(request: Request, db: DbDep, plan_id: int):
-    """The Ore panel's export twin of the multibuy route: the solved
-    compressed-ore bill as its paste body — `Item Name<TAB>Quantity`,
-    one line per purchased ore, ready for the in-game multibuy window.
-    The view state re-parses from the same ore params the panel's
-    chips serialized, so the download always agrees with the panel a
-    viewer acted from (the land-where-you-acted rule); a plan with no
-    mineral gap, or a panel the mirror/market cannot serve, downloads
-    an empty body — honest, never guessed."""
-    if not is_authenticated(request):
-        return RedirectResponse("/", status_code=302)
-    read = await plan_read(db, plan_id)
-    if read is None:
-        return RedirectResponse("/plans", status_code=302)
-    plan, _nodes, materials = read
-    view = parse_ore_view(request.query_params)
-    panel = await ore_panel_view(db, plan, materials, view, [("tab", "ore")])
-    body = (panel.get("multibuy_text") if panel else None) or ""
-    return Response(
-        body,
-        media_type="text/plain",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="plan-{plan.id}-ore-multibuy.txt"'
-            )
-        },
     )
 
 

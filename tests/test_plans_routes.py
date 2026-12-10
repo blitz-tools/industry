@@ -2101,12 +2101,14 @@ async def _seed_ore_world(db):
 @respx.mock
 async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     """The Ore panel renders against a real ore catalogue and book:
-    family-grouped chips carrying the refiner's live levels and each
-    family's rated yield, the needs table, the min_cost bill (the
-    cheaper-per-Tritanium Veldspar, with its hub book beside the ask —
-    plentiful before efficient reads as data), and the ⚒ export in the
-    multibuy shape — dialog on the page, text/plain download behind
-    the link, both agreeing with the render."""
+    the family TABLE carrying the refiner's live levels and each
+    family's rated yield (informational rows, the Refine checkbox the
+    toggles — the 2026-12-09 review call retired the chip row), the
+    needs table, the min_cost bill (the cheaper-per-Tritanium Veldspar,
+    with its hub book beside the ask — plentiful before efficient reads
+    as data), and the ⚒ export as the OVERLAY ALONE (owner direction
+    2026-12-09: a button, a dialog textarea, never a file — no route
+    behind it), agreeing with the render."""
     await _login(client)
     await _seed_ore_world(chain_db)
     plan_id = await _export(client)
@@ -2127,28 +2129,42 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert 'id="export-ore"' in html
     assert 'id="ore-multibuy-dialog"' in html
     assert "NPC station (50% base)" in html
-    assert "Simple Ore Processing ·4" in html
-    assert "Complex Ore Processing ·0" in html
+    # The family table: informational rows with levels and rated
+    # yields, the Refine checkbox as the include idiom — and no chip
+    # row, no manual Rig selector (registry fact since the same
+    # review round).
+    assert "Simple Ore Processing" in html
+    assert "Complex Ore Processing" in html
     assert "62.10%" in html
+    assert 'class="fam-option" data-id="60377" data-href="/plans/' in html
+    assert 'class="fam-option" data-id="60380"' in html
+    assert '<td class="num">4</td>' in html
+    assert '<th class="num">Effective yield</th>' in html
+    assert 'data-activity="orer"' not in html
     # The Tritanium need resolves through the Veldspar bill.
     assert body in html
     assert "10.00" in html  # the Veldspar ask
     assert "1,000,000" in html  # the hub book's depth
     assert f"{units * 10.0:,.2f}" in html  # the line cost
-    # The export route serves the same body as the page render.
-    response = await client.get(f"/plans/{plan_id}/ore/multibuy")
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/plain")
-    assert "attachment" in response.headers["content-disposition"]
-    assert response.text == body
+    # The export is the OVERLAY ALONE (owner direction 2026-12-09):
+    # the ⚒ is a button, never a link, the dialog's textarea carries
+    # the bill, and there is no download route at all — 404, not a
+    # text/plain file.
+    assert '<button type="button" class="icon-button export" id="export-ore"' in html
+    assert f'href="/plans/{plan_id}/ore/multibuy"' not in html
+    assert body in html  # the dialog's textarea, same as the bill
+    assert (await client.get(f"/plans/{plan_id}/ore/multibuy")).status_code == 404
 
 
 @respx.mock
 async def test_ore_panel_refinery_context_rerates(client, chain_db):  # noqa: F811
-    """A registry refinery pick plus a rig chip re-rate the bill through
-    the structure context: the Athanor (lowsec) at T2 reads
+    """A registry refinery pick re-rates the bill through the structure
+    context — rig INCLUDED as a registry fact (the 2026-12-09 review
+    round: registered refineries know their own rig; the manual Rig
+    selector is gone): the Athanor (lowsec, curated T2 rig) reads
     (0.5+0.03) × 1.06 × 1.02 × 1.15 × 1.08 = 71.17% — the rig-gated
-    security factor and hull bonus both in the chain."""
+    security factor and hull bonus both in the chain, no rig param
+    anywhere."""
     await _login(client)
     await _seed_ore_world(chain_db)
     athanor = Structure(
@@ -2157,6 +2173,7 @@ async def test_ore_panel_refinery_context_rerates(client, chain_db):  # noqa: F8
         system_id=30002510,
         system_name="Amamake",
         security_class="low",
+        refinery_rig="t2",
     )
     chain_db.add(athanor)
     await chain_db.flush()
@@ -2164,21 +2181,25 @@ async def test_ore_panel_refinery_context_rerates(client, chain_db):  # noqa: F8
     html = (
         await client.get(
             f"/plans/{plan_id}",
-            params={"tab": "ore", "oref": athanor.id, "orer": "t2"},
+            params={"tab": "ore", "oref": athanor.id},
         )
     ).text
     assert "Amamake - Test Athanor" in html
-    assert "T2 rig (base +3%)" in html
+    # The pick's label and the meta line carry the rig as fact.
+    assert "(lowsec, T2 rig)" in html
+    assert "t2 rig (base +3%)" in html
     assert "71.17%" in html
+    # No manual Rig selector anywhere in the panel.
+    assert 'data-activity="orer"' not in html
 
 
 @respx.mock
-async def test_ore_panel_family_chip_excludes(client, chain_db):  # noqa: F811
+async def test_ore_panel_family_checkbox_excludes(client, chain_db):  # noqa: F811
     """Excluding the Simple family reshapes the bill, not empties it:
     the still-allowed (untrained, dear) Complex family takes over the
-    Tritanium need — the family chips steer the mix toward what the
-    roster actually trains, and a still-included family's toggle href
-    carries only its own exclusion."""
+    Tritanium need — the family table's Refine checkboxes steer the
+    mix toward what the roster actually trains, and a still-included
+    family's toggle URL carries only its own exclusion."""
     await _login(client)
     await _seed_ore_world(chain_db)
     plan_id = await _export(client)
@@ -2193,27 +2214,24 @@ async def test_ore_panel_family_chip_excludes(client, chain_db):  # noqa: F811
             f"/plans/{plan_id}", params={"tab": "ore", "orexf": "60377"}
         )
     ).text
-    # The excluded chip reads unselected; its toggle href carries no
-    # exclusion (toggling back clears the param); the still-included
-    # family's toggle href carries its own id.
-    assert "Compressed Spodumain" in html
+    # The excluded row reads unchecked with its exclusion tagged; the
+    # excluded Simple checkbox's restore target carries no exclusion
+    # (toggling back clears the param), the still-included Complex
+    # checkbox's toggle adds its own id beside the active one (urlencode
+    # splits the list: 60377%2C60380).
+    assert "— excluded" in html
     assert f"Compressed Spodumain\t{units}\n" in html
-    # The still-included Complex chip's toggle adds its own exclusion
-    # beside the active one (urlencode splits the list: 60377%2C60380);
-    # the excluded Simple chip's restore href carries no exclusion.
     assert "orexf=60377%2C60380" in html
-    assert 'href="/plans/1?tab=ore"' in html
-    # The export follows the same view state.
-    response = await client.get(
-        f"/plans/{plan_id}/ore/multibuy", params={"orexf": "60377"}
-    )
-    assert response.text == f"Compressed Spodumain\t{units}\n"
+    assert 'data-href="/plans/1?tab=ore"' in html
+    # The export overlay follows the same view state (the dialog's
+    # textarea is the bill at this context — the html assert above).
 
 
 @respx.mock
 async def test_ore_panel_unknown_params_degrade_to_defaults(client, chain_db):  # noqa: F811
     """Unknown or stale ore params read as the defaults — the
-    parse_cost_basis rule: garbage rig tiers, out-of-roster
+    parse_cost_basis rule: a stale `orer` (the retired rig param —
+    registry rigs since the 2026-12-09 round), out-of-roster
     participants, unknown strategies, and non-numeric exclusions never
     error, they re-render the default context."""
     await _login(client)
@@ -2230,7 +2248,7 @@ async def test_ore_panel_unknown_params_degrade_to_defaults(client, chain_db):  
         },
     )
     assert response.status_code == 200
-    assert "Rig: No rig" in response.text
+    assert "NPC station (50% base)" in response.text
     assert "Cheapest mix" in response.text
     assert "62.10%" in response.text
 
@@ -2249,9 +2267,7 @@ async def test_ore_panel_hides_when_no_mineral_gap(client, chain_db):  # noqa: F
     html = (await client.get(f"/plans/{plan_id}")).text
     assert 'id="plan-tab-ore"' not in html
     assert 'id="export-ore"' not in html
-    response = await client.get(f"/plans/{plan_id}/ore/multibuy")
-    assert response.status_code == 200
-    assert response.text == ""
+    # And no route behind it — a hidden panel generates nothing.
 
 
 @respx.mock
@@ -2306,11 +2322,8 @@ async def test_out_of_plan_refiner_refines_without_scheduling(client, chain_db):
     assert "Outsider (refining only)" in html
     assert "63.25%" in html
     assert f"Compressed Veldspar\t{units}\n" in html
-    # The export follows the same view state.
-    response = await client.get(
-        f"/plans/{plan_id}/ore/multibuy", params={"orep": OUT_OF_CORP}
-    )
-    assert response.text == f"Compressed Veldspar\t{units}\n"
+    # The export overlay follows the same view state — the dialog's
+    # textarea (the html assert above) is the bill at this refiner.
     # Scheduling stays with the pinned participants — the roster pin
     # never gains the outsider.
     pinned = (

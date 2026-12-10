@@ -53,6 +53,7 @@ def _registration(
         tax_rate=0.005,
         is_default=True,
         supercapital_assembly=False,
+        refinery_rig=None,
     )
 
 

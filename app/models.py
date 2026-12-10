@@ -426,6 +426,12 @@ class Structure(Base, TimestampMixin):
     supercapital_assembly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    # The curated reprocessing rig (facility.rig tiers: none/t1/t2) —
+    # the #188 Ore panel's rig context comes from the picked registry
+    # structure (owner direction 2026-12-09: a registered refinery
+    # knows its own rig; the panel's manual Rig selector is gone).
+    # Refinery hulls only; None elsewhere (NPC stations have none).
+    refinery_rig: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # The asset-sync sighting this row imported from, when it did.
     location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 

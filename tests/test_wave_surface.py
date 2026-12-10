@@ -25,7 +25,10 @@ from app.models import AssetName, BuildPlan, BuildPlanAssignment, BuildPlanNode
 from app.plans import parse_window_hours
 from app.scheduler import (
     InstallEntry,
+    PhaseSpan,
     SchedJob,
+    Wave,
+    WaveSchedule,
     schedule_chain,
     schedule_plan,
     schedule_waves,
@@ -1220,3 +1223,59 @@ def test_install_lists_remain_per_character_and_ordered():
         schedule.install_lists[MAIN][0].end_hours,
         schedule.install_lists[MAIN][0].install_hours + 4.0,
     )
+
+
+async def test_bar_denominates_on_the_build_timeline_not_the_copy_tail(chain_db):  # noqa: F811
+    """A T2 chain's copy ladder runs one copy per window past every
+    build phase, and the schedule-wide end_hours spans that tail (the
+    owner's plan-5 catch, 2026-12-09: the bar read the schedule end as
+    its denominator and the copy tail left the track more than half
+    blank). The bar is the serial build timeline by the scheduler's
+    own contract — copies never join a phase span — so the denominator
+    is the last phase span's end, and the segments fill the track
+    exactly however far the copy waves run."""
+    build_job = InstallEntry(
+        character_id=MAIN,
+        type_id=10,
+        phase=1,
+        activity_id=1,
+        runs=1,
+        hours=6.0,
+        name="Hull",
+        wave=1,
+        install_hours=0.0,
+        end_hours=6.0,
+    )
+    schedule = WaveSchedule(
+        window_hours=4.0,
+        phases=(
+            PhaseSpan(
+                phase=1, start_hours=0.0, end_hours=6.0, jobs=1, waves=(1,), share=1.0
+            ),
+        ),
+        waves=(
+            Wave(index=1, phase=1, install_hours=0.0, end_hours=6.0, jobs=(build_job,)),
+            # The copy ladder's trailing waves: one per window, each a
+            # copy (phase sentinel 1000000000 per the merge contract),
+            # running far past every build span.
+            *(
+                Wave(
+                    index=i,
+                    phase=1000000000,
+                    install_hours=8.0 + 4.0 * (i - 2),
+                    end_hours=10.0 + 4.0 * (i - 2),
+                    jobs=(build_job,),
+                    is_copy=True,
+                )
+                for i in range(2, 8)
+            ),
+        ),
+        install_lists={MAIN: (build_job,)},
+        unscheduled=(),
+        end_hours=30.0,  # the copy tail's end — far past the build
+    )
+    view = await _view(chain_db, schedule)
+    segments = view["bar"]["segments"]
+    assert len(segments) == 1
+    assert segments[0]["width"] == pytest.approx(100.0)
+    assert view["bar"]["now"]["left"] == pytest.approx(0.0)

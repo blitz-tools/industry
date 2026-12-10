@@ -290,6 +290,15 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
     te_rig = form.get("te_rig", "none")
     if me_rig not in RIG_TIERS or te_rig not in RIG_TIERS:
         errors.append("Pick a rig tier.")
+    # The reprocessing rig is a refinery-hull fact (2026-12-09, #188's
+    # Ore panel): the curated tier the registry refinery's pick rates
+    # at — none/t1/t2 for Athanors and Tatara; NPC stations and ECs
+    # carry nothing (stations cannot host rigs; ECs do not refine).
+    refinery_rig = form.get("refinery_rig", "none")
+    if refinery_rig not in RIG_TIERS:
+        errors.append("Pick a reprocessing rig tier.")
+    elif structure_type not in ("athanor", "tatara"):
+        refinery_rig = "none"
     tax_rate: float | None
     try:
         tax_rate = _tax_fraction(form.get("tax_rate", ""))
@@ -379,6 +388,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     "activity": activity,
                     "me_rig": me_rig,
                     "te_rig": te_rig,
+                    "refinery_rig": refinery_rig,
                     "tax_rate": form.get("tax_rate", ""),
                     "system_id": system_id,
                     "supercapital_assembly": supercap,
@@ -414,6 +424,9 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         structure.system_name = None
         structure.security_class = security_class
     structure.supercapital_assembly = supercap
+    structure.refinery_rig = (
+        refinery_rig if structure_type in ("athanor", "tatara") else None
+    )
 
     # Registration create-or-update for (structure, activity).
     registration = (
