@@ -52,6 +52,7 @@ from .industry import (
     MINERAL_IDS,
     BlueprintRow,
     MaterialSource,
+    OreType,
     active_skill_levels,
     activity_skills,
     compressed_ore_catalog,
@@ -108,6 +109,7 @@ from .planner import (
     select_blueprint,
 )
 from .refinery import (
+    RARE_ORE_GROUPS,
     SKILL_REPROCESSING,
     SKILL_REPROCESSING_EFFICIENCY,
     STRATEGY_MIN_COST,
@@ -1149,7 +1151,9 @@ class OreView:
     registry fact since the 2026-12-09 direction retired the manual
     Rig selector), the implant chip, the mix strategy, the ore
     families EXCLUDED from the mix (default: every family
-    participates), and the BUY EXPORT's mineral composition (raw by
+    participates), the rare low-market-volume class's inclusion
+    (default: allowed — the 2026-12-10 direction, curated after
+    Triff.tools), and the BUY EXPORT's mineral composition (raw by
     default; `ore` composes the export at this tab's own context)."""
 
     participant_id: int | None = None
@@ -1157,11 +1161,12 @@ class OreView:
     implant: str = "none"
     strategy: str = STRATEGY_MIN_COST
     excluded_families: frozenset[int] = frozenset()
+    include_rare: bool = True
     ore_minerals: str = ORE_MINERALS_RAW
 
 
 def parse_ore_view(params) -> OreView:
-    """orep/oref/orei/ores/orexf query semantics (the
+    """orep/oref/orei/ores/orexf/orem/orex query semantics (the
     parse_cost_basis rule: absence means the default, and an unknown or
     stale value falls back to it, never errors): orep the refining
     character (#260: any character on the synced roster, not just the
@@ -1171,9 +1176,12 @@ def parse_ore_view(params) -> OreView:
     curated rig rides the pick — `orer` retired 2026-12-09 and its
     stale links simply read as the pick's rig), orei the implant, ores
     the mix strategy, orexf the comma-separated ore-family skill ids
-    excluded from the mix, and orem the BUY EXPORT's mineral
-    composition (raw minerals, default, or the Ore tab's compressed-ore
-    bill replacing them — the 2026-12-10 owner direction)."""
+    excluded from the mix, orem the BUY EXPORT's mineral composition
+    (raw minerals, default, or the Ore tab's compressed-ore bill
+    replacing them — the 2026-12-10 owner direction), and orex the
+    rare low-market-volume class's exclusion (`0` drops Spodumain,
+    Bezdnacine, Rakovene, Talassonite from the mix and the basis;
+    anything else or absence keeps them)."""
     def pick(name: str, valid, default: str) -> str:
         raw = str(params.get(name, "") or "").strip()
         return raw if raw in valid else default
@@ -1197,6 +1205,7 @@ def parse_ore_view(params) -> OreView:
         implant=pick("orei", ORE_IMPLANT_LABELS, "none"),
         strategy=pick("ores", ORE_STRATEGY_LABELS, STRATEGY_MIN_COST),
         excluded_families=excluded,
+        include_rare=str(params.get("orex", "") or "").strip() != "0",
         ore_minerals=pick("orem", ORE_MINERALS_LABELS, ORE_MINERALS_RAW),
     )
 
@@ -1220,6 +1229,8 @@ def ore_view_pairs(
     if view.excluded_families:
         joined = ",".join(str(skill_id) for skill_id in sorted(view.excluded_families))
         pairs.append(("orexf", joined))
+    if not view.include_rare:
+        pairs.append(("orex", "0"))
     if view.ore_minerals != ORE_MINERALS_RAW:
         pairs.append(("orem", view.ore_minerals))
     return pairs
@@ -1228,6 +1239,20 @@ def ore_view_pairs(
 def _ore_href(plan_id: int, base_pairs, pairs) -> str:
     params = list(base_pairs) + list(pairs)
     return f"/plans/{plan_id}?{urlencode(params)}"
+
+
+def _rare_allowed(ores: Sequence[OreType], view: OreView) -> list[OreType]:
+    """The family-eligible ores less the rare low-market-volume class
+    when the chip excludes it (the 2026-12-10 owner direction; the
+    groups and the class's market-liquidity rationale are the curated
+    Triff.tools set — app.refinery.RARE_ORE_GROUPS). One filter for
+    both ore surfaces: the panel's bill AND the fifth basis's ore side
+    compose from the same allowed list (one page URL, one truth)."""
+    if view.include_rare:
+        return list(ores)
+    return [
+        ore for ore in ores if ore.group_name not in RARE_ORE_GROUPS
+    ]
 
 
 async def _ore_refine_context(
@@ -1313,10 +1338,10 @@ async def ore_basis_candidates(
     """The fifth basis's ore side AT THE PLAN'S OWN ORE CONTEXT (the
     per-plan refiner context refinement, 2026-12-10): candidates built
     at exactly the refiner / registry refinery / implant / family-
-    exclusion state the Ore tab carries — one page URL, one context,
-    the land-where-you-acted rule across panels. Empty when the
-    mirror can't serve (the basis degrades to the plain walk, never a
-    guess)."""
+    exclusion / rare-class state the Ore tab carries — one page URL,
+    one context, the land-where-you-acted rule across panels. Empty
+    when the mirror can't serve (the basis degrades to the plain walk,
+    never a guess)."""
     context = await _ore_refine_context(db, plan, view)
     ores = await compressed_ore_catalog(db)
     if not ores:
@@ -1327,12 +1352,15 @@ async def ore_basis_candidates(
         [ore.type_id for ore in ores],
         location_id=buy_hub.location_id,
     )
-    allowed = [
-        ore
-        for ore in ores
-        if (ore.skill_id if ore.skill_id is not None else -1)
-        not in view.excluded_families
-    ]
+    allowed = _rare_allowed(
+        [
+            ore
+            for ore in ores
+            if (ore.skill_id if ore.skill_id is not None else -1)
+            not in view.excluded_families
+        ],
+        view,
+    )
     return build_candidates(
         allowed,
         reprocessing=context["levels"].get(SKILL_REPROCESSING, 0),
@@ -1358,11 +1386,13 @@ async def ore_panel_view(
     skill levels, priced at the plan's buy hub with each ore's book
     volume (plentiful before efficient — a thin book reads beside its
     ask), plus the ore multibuy body and the family chips' hrefs. The
-    refiner pool is the FULL synced roster, participants first (#260:
-    an out-of-corp alt refines without ever entering the plan's
-    scheduling). None when the plan has no mineral gap (the tab hides —
-    the conditional-panels rule); the needs-only degrade dictionary
-    when the mirror or the market cannot serve a bill (the degrade
+    rare low-market-volume class chips in or out (the 2026-12-10
+    direction; bill rows carry the class tag). The refiner pool is
+    the FULL synced roster, participants first (#260: an out-of-corp
+    alt refines without ever entering the plan's scheduling). None
+    when the plan has no mineral gap (the tab hides — the
+    conditional-panels rule); the needs-only degrade dictionary when
+    the mirror or the market cannot serve a bill (the degrade
     convention: facts go missing, the panel stays honest)."""
     gaps: dict[int, int] = {}
     for row in materials:
@@ -1435,6 +1465,7 @@ async def ore_panel_view(
                 "implant": ORE_IMPLANT_LABELS[view.implant],
                 "strategy": ORE_STRATEGY_LABELS[view.strategy],
                 "ore_minerals": ORE_MINERALS_LABELS[view.ore_minerals],
+                "rare": "Allowing" if view.include_rare else "Excluding",
                 "refinery": None,
                 "hub": None,
             },
@@ -1511,6 +1542,7 @@ async def ore_panel_view(
                 if included
                 else view.excluded_families - {label_key}
             ),
+            include_rare=view.include_rare,
             ore_minerals=view.ore_minerals,
         )
         families.append(
@@ -1537,7 +1569,7 @@ async def ore_panel_view(
             allowed_ores.extend(members)
 
     candidates = build_candidates(
-        allowed_ores,
+        _rare_allowed(allowed_ores, view),
         reprocessing=levels.get(SKILL_REPROCESSING, 0),
         efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
         rig=rig,
@@ -1550,6 +1582,14 @@ async def ore_panel_view(
     solution = solve_ore_mix(gaps, candidates, view.strategy)
     unmet_names = ",".join(needs_rows[t]["name"] for t in solution.unmet) or None
 
+    # The bill's rare-class tag (the 2026-12-10 chip): a row bought
+    # from the class's groups reads its muted tag, so excluding the
+    # class has a visible cost.
+    rare_type_ids = {
+        ore.type_id
+        for ore in ores
+        if ore.group_name in RARE_ORE_GROUPS
+    }
     bill = []
     for row in solution.rows:
         line_cost = row.unit_cost * row.units if row.unit_cost is not None else None
@@ -1565,6 +1605,7 @@ async def ore_panel_view(
                 "line_cost": line_cost,
                 "line_volume": line_volume,
                 "book_units": book_volumes.get(row.type_id),
+                "rare": row.type_id in rare_type_ids,
             }
         )
     # The family table's "in the bill" column: which families the
@@ -1612,6 +1653,7 @@ async def ore_panel_view(
             "implant": ORE_IMPLANT_LABELS[view.implant],
             "strategy": ORE_STRATEGY_LABELS[view.strategy],
             "ore_minerals": ORE_MINERALS_LABELS[view.ore_minerals],
+            "rare": "Allowing" if view.include_rare else "Excluding",
             "refinery": (
                 f"{refinery.name} — "
                 + STRUCTURE_TYPES.get(

@@ -101,6 +101,20 @@ STRATEGIES = (STRATEGY_MIN_COST, STRATEGY_MIN_HAUL)
 # One batch = 100 units — the SDE's portionSize basis.
 BATCH_UNITS = 100
 
+# The low-market-volume "rare" ore class (the 2026-12-10 owner
+# direction: curation follows the owner's prior art — Triff.tools'
+# compressed-ore planner, its "Ignore low-market-volume
+# (Spod/Bezd/Rako/Talas)" exclude set; GPL-3.0-or-later, credit of
+# record in THIRD_PARTY_NOTICES.md). GROUP-keyed, so every grade of
+# the four carries the class. The class is market liquidity, not
+# astrophysics: Spodumain is a classic nullsec ore and the other
+# three ARE the whole Abyssal family — the moon tiers stay plain
+# families (their processing skills are the tiers) per the owner's
+# note that moon "Rare" is less rare than the name implies.
+RARE_ORE_GROUPS: frozenset[str] = frozenset(
+    {"Spodumain", "Bezdnacine", "Rakovene", "Talassonite"}
+)
+
 # The greedy loop's iteration guard (pure defense: each pass satisfies
 # exactly one mineral, so a valid solve needs at most one per target).
 SOLVE_ITERATION_LIMIT = 10_000

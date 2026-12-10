@@ -2656,3 +2656,124 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     assert body == (
         f"Test Fuel Block\t{fuel.qty}\nTritanium\t{amended_gap}\n"
     )
+
+
+@respx.mock
+async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
+    """The rare low-market-volume class (the 2026-12-10 owner direction,
+    curated after Triff.tools' compressed-ore planner): the fixture's
+    Spodumain is a class member, so excluding the Simple family hands
+    the Tritanium need to a RARE row — the bill reads the class tag
+    (excluding has a visible cost), `orex=0` drops the class from the
+    mix AND the fifth basis's ore side (one page URL, one truth), and
+    the honest floors hold: a mineral nothing else yields stays
+    unmet/short in the panel and raw in the composed buy export. A
+    stale orex value degrades to allowing — the parse rule."""
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    # The walked Tritanium ask prices at 6.50, so the curated-context
+    # Spodumain side (6.08 — 68.535% at the Athanor/rx804 context →
+    # 2000 × 100 over 32,896 per batch) is the WINNER while the class
+    # is allowed — the flip the orex comparison needs: excluding the
+    # class drops the ore side and the 6.50 walk honestly wins.
+    chain_db.add(
+        MarketOrder(
+            order_id=900003,
+            region_id=ORE_REGION,
+            type_id=TRITANIUM,
+            location_id=60003760,
+            is_buy_order=False,
+            price=6.5,
+            volume_remain=10_000_000,
+            volume_total=10_000_000,
+            min_volume=1,
+            range="region",
+            issued=datetime(2026, 1, 1),
+            duration=90,
+        )
+    )
+    athanor = Structure(
+        name="Amamake - Test Athanor",
+        structure_type="athanor",
+        system_id=30002510,
+        system_name="Amamake",
+        security_class="low",
+        refinery_rig="t2",
+    )
+    chain_db.add(athanor)
+    await chain_db.flush()
+    plan_id = await _export(client)
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    gap = trit.required_qty - trit.available_qty
+    contexted = {"oref": athanor.id, "orei": "rx804"}
+
+    # Allowing (the default): the rare row wins the excluded-Simple
+    # need and reads its class tag beside the name.
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "ore", "orexf": "60377"}
+        )
+    ).text
+    assert "rare — low market volume" in html
+    assert 'data-activity="orex" data-default-id="1"' in html
+    assert "Rare ores (low market volume): Allowing" in html
+    assert "orex=0" not in html
+    # The basis agrees while the class is allowed: at the curated
+    # context the Spodumain side (6.08) beats the 6.50 walk.
+    basis = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={
+                "tab": "market", "basis": "ore", "orexf": "60377",
+                **contexted,
+            },
+        )
+    ).text
+    assert "(6.08 Ƶ each)" in basis
+    assert "(6.50 Ƶ each)" not in basis
+
+    # Excluding the class: the same view has no candidate left — the
+    # need reads unmet (never silently dropped), the chip carries the
+    # exclusion, and the fifth basis loses its ore side (the 6.50 walk
+    # honestly wins — _rare_allowed composes both surfaces).
+    html = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={"tab": "ore", "orexf": "60377", "orex": "0"},
+        )
+    ).text
+    assert "Rare ores (low market volume): Excluding" in html
+    assert "orex=0" in html  # the family chips' hrefs ride the state
+    assert "No allowed ore yields Tritanium" in html
+    assert "Compressed Spodumain" not in html
+    basis = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={
+                "tab": "market", "basis": "ore", "orexf": "60377",
+                "orex": "0", **contexted,
+            },
+        )
+    ).text
+    assert "(6.50 Ƶ each)" in basis
+    assert "(6.08 Ƶ each)" not in basis
+
+    # The composed buy export keeps the floor: with the class excluded
+    # and nothing else yielding Tritanium, the mineral stays RAW.
+    body = (
+        await client.get(
+            f"/plans/{plan_id}/multibuy",
+            params={"orem": "ore", "orexf": "60377", "orex": "0"},
+        )
+    ).text
+    assert body == f"Tritanium\t{gap}\n"
+
+    # A stale value degrades to allowing — the parse rule.
+    html = (
+        await client.get(
+            f"/plans/{plan_id}",
+            params={"tab": "ore", "orexf": "60377", "orex": "bogus"},
+        )
+    ).text
+    assert "Rare ores (low market volume): Allowing" in html
+    assert "rare — low market volume" in html
