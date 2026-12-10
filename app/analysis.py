@@ -79,6 +79,7 @@ from .refinery import (
     build_candidates,
     default_refiner,
     mineral_unit_costs,
+    rare_excluded,
 )
 
 
@@ -423,9 +424,12 @@ async def ore_path_unit_costs(
     the roster's MOST-TRAINED REPROCESSOR's live skills at the
     NPC-station default (no rig, security, or hull claims: a
     deliberately conservative yield, so the ore side wins only when
-    it truly wins). Empty when the mirror carries no catalog or the
-    hub lists no ore — the basis degrades to the plain walk, never a
-    guessed number."""
+    it truly wins). The rare low-market-volume class stays OUT here
+    too — the default curation every ore surface shares (the
+    2026-12-10 follow-up: this path carries no view, so there is no
+    orex opt-in, and hard-to-get ore never reads as a priced path).
+    Empty when the mirror carries no catalog or the hub lists no ore
+    — the basis degrades to the plain walk, never a guessed number."""
     if prepared is not None:
         return {
             mineral: float(cost)
@@ -453,6 +457,7 @@ async def ore_path_unit_costs(
     ores = await compressed_ore_catalog(db)
     if not ores:
         return {}
+    ores = rare_excluded(ores)
     asks = await hub_ask_prices(
         db,
         buy_hub.region_id,

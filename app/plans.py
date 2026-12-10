@@ -119,6 +119,7 @@ from .refinery import (
     build_candidates,
     default_refiner,
     ore_multibuy_body,
+    rare_excluded,
     refine_rate,
     solve_ore_mix,
 )
@@ -1161,18 +1162,19 @@ class OreView:
     direction retired the manual Rig selector), the implant chip, the
     mix strategy, the ore families EXCLUDED from the mix (default:
     every family participates), the rare low-market-volume class's
-    inclusion (default: allowed — the 2026-12-10 direction, curated
-    after Triff.tools), and the BUY EXPORT's mineral composition (raw
-    by default; `ore` composes the export at this tab's own
-    context)."""
+    inclusion (default: EXCLUDED — the 2026-12-10 follow-up to the
+    class's own direction, Triff.tools' own default; `orex=1` allows
+    the class back in), and the BUY EXPORT's mineral composition
+    (the compressed-ore bill by default — the same follow-up;
+    `orem=raw` restores the plain mineral list)."""
 
     participant_id: int | None = None
     refinery_id: int | None = None
     implant: str = "none"
     strategy: str = STRATEGY_MIN_COST
     excluded_families: frozenset[int] = frozenset()
-    include_rare: bool = True
-    ore_minerals: str = ORE_MINERALS_RAW
+    include_rare: bool = False
+    ore_minerals: str = ORE_MINERALS_ORE
 
 
 def parse_ore_view(params) -> OreView:
@@ -1189,12 +1191,13 @@ def parse_ore_view(params) -> OreView:
     FACILITY (the Structures page's refining flag) with the station
     when none is flagged; orei the implant, ores the mix strategy,
     orexf the comma-separated ore-family skill ids excluded from the
-    mix, orem the BUY EXPORT's mineral composition (raw minerals,
-    default, or the Ore tab's compressed-ore bill replacing them —
-    the 2026-12-10 owner direction), and orex the rare
-    low-market-volume class's exclusion (`0` drops Spodumain,
-    Bezdnacine, Rakovene, Talassonite from the mix and the basis;
-    anything else or absence keeps them)."""
+    mix, orem the BUY EXPORT's mineral composition (the Ore tab's
+    compressed-ore bill replacing the minerals, DEFAULT — the
+    2026-12-10 follow-up — or raw minerals restoring the plain
+    list), and orex the rare low-market-volume class's INCLUSION
+    (`1` allows Spodumain, Bezdnacine, Rakovene, Talassonite into
+    the mix and the basis; the default excludes them — thin books,
+    harder fills — and anything else or absence keeps them out)."""
     def pick(name: str, valid, default: str) -> str:
         raw = str(params.get(name, "") or "").strip()
         return raw if raw in valid else default
@@ -1219,8 +1222,8 @@ def parse_ore_view(params) -> OreView:
         implant=pick("orei", ORE_IMPLANT_LABELS, "none"),
         strategy=pick("ores", ORE_STRATEGY_LABELS, STRATEGY_MIN_COST),
         excluded_families=excluded,
-        include_rare=str(params.get("orex", "") or "").strip() != "0",
-        ore_minerals=pick("orem", ORE_MINERALS_LABELS, ORE_MINERALS_RAW),
+        include_rare=str(params.get("orex", "") or "").strip() == "1",
+        ore_minerals=pick("orem", ORE_MINERALS_LABELS, ORE_MINERALS_ORE),
     )
 
 
@@ -1250,9 +1253,9 @@ def ore_view_pairs(
     if view.excluded_families:
         joined = ",".join(str(skill_id) for skill_id in sorted(view.excluded_families))
         pairs.append(("orexf", joined))
-    if not view.include_rare:
-        pairs.append(("orex", "0"))
-    if view.ore_minerals != ORE_MINERALS_RAW:
+    if view.include_rare:
+        pairs.append(("orex", "1"))
+    if view.ore_minerals != ORE_MINERALS_ORE:
         pairs.append(("orem", view.ore_minerals))
     return pairs
 
@@ -1271,9 +1274,7 @@ def _rare_allowed(ores: Sequence[OreType], view: OreView) -> list[OreType]:
     compose from the same allowed list (one page URL, one truth)."""
     if view.include_rare:
         return list(ores)
-    return [
-        ore for ore in ores if ore.group_name not in RARE_ORE_GROUPS
-    ]
+    return rare_excluded(ores)
 
 
 async def _ore_refine_context(
@@ -1420,7 +1421,8 @@ async def ore_panel_view(
     compressed-ore bill, grouped by ore family with the refiner's live
     skill levels, priced at the plan's buy hub with each ore's book
     volume (plentiful before efficient — a thin book reads beside its
-    ask), the refining skills' next training steps (the M13 pairing,
+    ask and now demotes in the solver's pick, the tracked depth
+    floor), the refining skills' next training steps (the M13 pairing,
     training.refining_training_rows), the ore multibuy body, and the
     family chips' hrefs. The rare low-market-volume class chips in or
     out (the 2026-12-10 direction; bill rows carry the class tag). The
@@ -1625,6 +1627,7 @@ async def ore_panel_view(
         structure_type=structure_type,
         skill_levels=levels,
         unit_costs=asks,
+        book_volumes=book_volumes,
     )
     solution = solve_ore_mix(gaps, candidates, view.strategy)
     unmet_names = ",".join(needs_rows[t]["name"] for t in solution.unmet) or None
