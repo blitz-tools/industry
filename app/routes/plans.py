@@ -1356,36 +1356,6 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     )
 
 
-@router.get("/plans/{plan_id}/ore/multibuy")
-async def plan_ore_multibuy(request: Request, db: DbDep, plan_id: int):
-    """The Ore panel's export twin of the multibuy route: the solved
-    compressed-ore bill as its paste body — `Item Name<TAB>Quantity`,
-    one line per purchased ore, ready for the in-game multibuy window.
-    The view state re-parses from the same ore params the panel's
-    chips serialized, so the download always agrees with the panel a
-    viewer acted from (the land-where-you-acted rule); a plan with no
-    mineral gap, or a panel the mirror/market cannot serve, downloads
-    an empty body — honest, never guessed."""
-    if not is_authenticated(request):
-        return RedirectResponse("/", status_code=302)
-    read = await plan_read(db, plan_id)
-    if read is None:
-        return RedirectResponse("/plans", status_code=302)
-    plan, _nodes, materials = read
-    view = parse_ore_view(request.query_params)
-    panel = await ore_panel_view(db, plan, materials, view, [("tab", "ore")])
-    body = (panel.get("multibuy_text") if panel else None) or ""
-    return Response(
-        body,
-        media_type="text/plain",
-        headers={
-            "Content-Disposition": (
-                f'attachment; filename="plan-{plan.id}-ore-multibuy.txt"'
-            )
-        },
-    )
-
-
 @router.get("/plans/{plan_id}/multibuy")
 async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
     """The multibuy export: the acquisition table as a shopping list —

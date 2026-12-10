@@ -43,7 +43,7 @@
     <a class="icon-button branch" href="/plans/{{ plan.id }}/branch" title="Branch plan — the same planning setup back on the planner entry; adjust anything (target, count, participants, facilities, sources) and save as a new sibling plan. This plan is untouched — a branch diverges, it never replaces its origin." aria-label="Branch plan">⎇</a>
     <a class="icon-button replan" href="/plans/{{ plan.id }}/rerun" title="Re-plan — back to the planner entry, where the target is adjustable. Targets are a planning-phase input: the calculated chain is never edited in place, because spreading a build across multiple jobs offsets material inputs against a single-run plan (the waves and alignment model, M9). Rendering from a re-plan supersedes this plan." aria-label="Re-plan">⟳</a>
     <a class="icon-button export" id="export-plan" href="/plans/{{ plan.id }}/multibuy" title="Export plan — the multibuy shopping list in a copyable text box: item name and quantity, one line per short acquisition row (raw gaps plus purchase lines), for the in-game multibuy window." aria-label="Export plan">↗</a>
-    {% if ore_panel %}<a class="icon-button export" id="export-ore" href="/plans/{{ plan.id }}/ore/multibuy" title="Export ore bill — the compressed-ore shopping list in a copyable text box: one line per purchased ore at the Ore panel's current context, for the in-game multibuy window." aria-label="Export ore bill">⚒</a>{% endif %}
+    {% if ore_panel %}<button type="button" class="icon-button export" id="export-ore" title="Export ore bill — the compressed-ore shopping list in a copyable text box: one line per purchased ore at the Ore panel's current context, for the in-game multibuy window. Overlay only — never a file download (owner direction 2026-12-09)." aria-label="Export ore bill">⚒</button>{% endif %}
     <a class="icon-button" href="/capability/report/{{ plan.target_type_id }}" title="Capability report — this target's BPO obtainment ladder (days-saved per blueprint at this plan's count) and gap report, against the current pool." aria-label="Capability report">◱</a>
   </div>
 </div>
@@ -64,8 +64,9 @@
 
 {% if ore_panel %}
 <!-- The Ore panel's export dialog (the multibuy dialog's shape): the
-     solved compressed-ore bill at the panel's current context — the
-     link stays the no-script fallback and downloads the .txt -->
+     solved compressed-ore bill at the panel's current context. The
+     WHOLE export — the overlay's copy/paste contents is everything;
+     no file, no download route (owner direction 2026-12-09). -->
 <dialog id="ore-multibuy-dialog" aria-labelledby="ore-multibuy-title">
   <h3 id="ore-multibuy-title">Ore multibuy list</h3>
   <p class="field-hint">{% if ore_multibuy_text %}One line per purchased ore (item name, quantity) — copy and paste into the in-game multibuy window, then refine the buy into this plan's mineral gaps.{% else %}No ore to buy — the bill is empty at the Ore panel's current context.{% endif %}</p>

@@ -217,8 +217,15 @@ def _bar_view(
     chain end), hatched dead segments in the gaps (a phase ending
     mid-window waits for the next grid point), the containing segment
     filled to now, and the now-line at now's share of the whole
-    timeline — the same point as the fill edge, by construction."""
-    end = schedule.end_hours
+    timeline — the same point as the fill edge, by construction.
+
+    The denominator is the BUILD timeline — the last phase span's end,
+    never schedule.end_hours: that value spans the copy waves' tail
+    too (copies never join a phase span; the bar is the serial build
+    timeline by the scheduler's own contract), and a T2 chain's copy
+    ladder — one copy per window past every build — left the bar more
+    than half blank (plan 5, the owner's 2026-12-10 catch)."""
+    end = max((span.end_hours for span in schedule.phases), default=0.0)
     if end <= 0 or not schedule.phases:
         return None
     now = min(max(now_hours, 0.0), end)

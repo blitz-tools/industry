@@ -2106,9 +2106,9 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     toggles — the 2026-12-09 review call retired the chip row), the
     needs table, the min_cost bill (the cheaper-per-Tritanium Veldspar,
     with its hub book beside the ask — plentiful before efficient reads
-    as data), and the ⚒ export in the multibuy shape — dialog on the
-    page, text/plain download behind the link, both agreeing with the
-    render."""
+    as data), and the ⚒ export as the OVERLAY ALONE (owner direction
+    2026-12-09: a button, a dialog textarea, never a file — no route
+    behind it), agreeing with the render."""
     await _login(client)
     await _seed_ore_world(chain_db)
     plan_id = await _export(client)
@@ -2146,12 +2146,14 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert "10.00" in html  # the Veldspar ask
     assert "1,000,000" in html  # the hub book's depth
     assert f"{units * 10.0:,.2f}" in html  # the line cost
-    # The export route serves the same body as the page render.
-    response = await client.get(f"/plans/{plan_id}/ore/multibuy")
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("text/plain")
-    assert "attachment" in response.headers["content-disposition"]
-    assert response.text == body
+    # The export is the OVERLAY ALONE (owner direction 2026-12-09):
+    # the ⚒ is a button, never a link, the dialog's textarea carries
+    # the bill, and there is no download route at all — 404, not a
+    # text/plain file.
+    assert '<button type="button" class="icon-button export" id="export-ore"' in html
+    assert f'href="/plans/{plan_id}/ore/multibuy"' not in html
+    assert body in html  # the dialog's textarea, same as the bill
+    assert (await client.get(f"/plans/{plan_id}/ore/multibuy")).status_code == 404
 
 
 @respx.mock
@@ -2221,11 +2223,8 @@ async def test_ore_panel_family_checkbox_excludes(client, chain_db):  # noqa: F8
     assert f"Compressed Spodumain\t{units}\n" in html
     assert "orexf=60377%2C60380" in html
     assert 'data-href="/plans/1?tab=ore"' in html
-    # The export follows the same view state.
-    response = await client.get(
-        f"/plans/{plan_id}/ore/multibuy", params={"orexf": "60377"}
-    )
-    assert response.text == f"Compressed Spodumain\t{units}\n"
+    # The export overlay follows the same view state (the dialog's
+    # textarea is the bill at this context — the html assert above).
 
 
 @respx.mock
@@ -2268,9 +2267,7 @@ async def test_ore_panel_hides_when_no_mineral_gap(client, chain_db):  # noqa: F
     html = (await client.get(f"/plans/{plan_id}")).text
     assert 'id="plan-tab-ore"' not in html
     assert 'id="export-ore"' not in html
-    response = await client.get(f"/plans/{plan_id}/ore/multibuy")
-    assert response.status_code == 200
-    assert response.text == ""
+    # And no route behind it — a hidden panel generates nothing.
 
 
 @respx.mock
@@ -2325,11 +2322,8 @@ async def test_out_of_plan_refiner_refines_without_scheduling(client, chain_db):
     assert "Outsider (refining only)" in html
     assert "63.25%" in html
     assert f"Compressed Veldspar\t{units}\n" in html
-    # The export follows the same view state.
-    response = await client.get(
-        f"/plans/{plan_id}/ore/multibuy", params={"orep": OUT_OF_CORP}
-    )
-    assert response.text == f"Compressed Veldspar\t{units}\n"
+    # The export overlay follows the same view state — the dialog's
+    # textarea (the html assert above) is the bill at this refiner.
     # Scheduling stays with the pinned participants — the roster pin
     # never gains the outsider.
     pinned = (
