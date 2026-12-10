@@ -186,3 +186,29 @@ async def test_admin_observability_family_live(app, client, db_session):
     # (the count cell is the synced table's live read).
     assert "fuzzwork lpstore" in response.text
     assert '<td class="num">2</td>' in response.text
+
+
+@respx.mock
+async def test_world_tick_tails_the_wal_checkpoint(app, db_session, monkeypatch):
+    """#226's hygiene net rides the tick tail: the checkpoint runs once
+    per pass, after every tick session has closed — the guaranteed
+    reset window the 2026-12-10 hunt added (the old single-session pass
+    held a read mark across the families' ESI minutes and the log
+    never reset)."""
+    calls = []
+
+    async def record(factory):
+        calls.append(factory)
+
+    monkeypatch.setattr("app.esi.world.checkpoint_wal", record)
+    _dataset_routes()
+    respx.get(SYSTEMS_URL).respond(json=[])
+    respx.get(PRICES_URL).respond(json=[])
+    respx.get(CONTRACTS_URL, params={"page": 1}).respond(
+        json=[], headers={"X-Pages": "1"}
+    )
+    respx.get(ORDERS_URL, params={"page": 1}).respond(
+        json=[], headers={"X-Pages": "1"}
+    )
+    await world_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
+    assert calls == [app.state.session_factory]

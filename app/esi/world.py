@@ -87,7 +87,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings, maintenance_mode
-from ..db import utc_now
+from ..db import checkpoint_wal, utc_now
 from ..markets import MARKETS_SCOPE, enabled_regions, enabled_structures
 from ..models import (
     Character,
@@ -877,6 +877,8 @@ _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = 
     (KIND_LP_OFFERS, sync_lp_offers),
 )
 
+_TICK_SYNC = dict(_TICK_FAMILIES)
+
 
 async def world_sync_tick(
     session_factory: async_sessionmaker[AsyncSession],
@@ -885,40 +887,58 @@ async def world_sync_tick(
     *,
     force: bool = False,
 ) -> None:
-    """One public-sync pass with its own session. Never raises: the loop
-    must survive ESI outages. Deliberately NOT part of sync_tick (the
-    character-sync pass) — that tick early-returns on an empty roster,
-    and public data must sync regardless. Families whose cadence hasn't
-    elapsed are skipped, except under `force` (the admin Sync-now
-    button — ETags make an early revalidation cheap). Skips entirely in
+    """One public-sync pass. Never raises: the loop must survive ESI
+    outages. Deliberately NOT part of sync_tick (the character-sync
+    pass) — that tick early-returns on an empty roster, and public
+    data must sync regardless. Families whose cadence hasn't elapsed
+    are skipped, except under `force` (the admin Sync-now button —
+    ETags make an early revalidation cheap). Skips entirely in
     read-only maintenance mode (the marker file) — the database is
     being held for administrative work; pages keep rendering from the
-    synced tables — and while the schema gate is pending (issue #192)."""
+    synced tables — and while the schema gate is pending (issue #192).
+
+    #226's transaction hygiene (2026-12-10): the dues read in their
+    own session — CLOSED before any ESI await — and each family syncs
+    on a fresh one. The old single-session pass opened a read
+    transaction at the first due-check and held its WAL read mark
+    across every family's paginated ESI minutes, pinning the log so
+    resets never ran (the 100MB WAL that stretched the orders replace
+    past the busy timeout and 500'd exports). Family-scoped sessions
+    bound each pin to one fetch; the tick-tail checkpoint resets the
+    log every tick by construction, all tick sessions closed."""
     if maintenance_mode() or await schema_pending(session_factory):
         return
     try:
         async with session_factory() as db:
-            esi = ESIClient(http, settings, db)
-            async with _sync_lock:
-                outcomes = []
-                for kind, sync in _TICK_FAMILIES:
-                    if not force and not await _family_due(db, kind):
-                        continue
-                    outcomes.append(await sync(db, esi))
-                # The band's one character-scoped source rides the same
-                # tick under its own per-structure owners (the parked
-                # retry cadence inside honors force the same way).
+            due = [
+                kind
+                for kind, _sync in _TICK_FAMILIES
+                if force or await _family_due(db, kind)
+            ]
+        async with _sync_lock:
+            outcomes = []
+            for kind in due:
+                async with session_factory() as db:
+                    esi = ESIClient(http, settings, db)
+                    outcomes.append(await _TICK_SYNC[kind](db, esi))
+            # The band's one character-scoped source in its own session
+            # too, under its own per-structure owners (the parked retry
+            # cadence inside honors force the same way).
+            async with session_factory() as db:
+                esi = ESIClient(http, settings, db)
                 outcomes.extend(await sync_structure_markets(db, esi, force=force))
-            for outcome in outcomes:
-                if outcome.status == "error":
-                    logger.warning(
-                        "public sync failed (%s): %s",
-                        outcome.name,
-                        outcome.detail,
-                    )
-            # Retention pruning rides this tick (it runs unconditionally,
-            # unlike the roster-gated character tick).
+        for outcome in outcomes:
+            if outcome.status == "error":
+                logger.warning(
+                    "public sync failed (%s): %s",
+                    outcome.name,
+                    outcome.detail,
+                )
+        # Retention pruning rides this tick (it runs unconditionally,
+        # unlike the roster-gated character tick) — its own session.
+        async with session_factory() as db:
             await prune_telemetry(db)
+        await checkpoint_wal(session_factory)
     except Exception:
         logger.exception("world sync tick failed")
 

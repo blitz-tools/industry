@@ -26,7 +26,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings, maintenance_mode
-from ..db import utc_now
+from ..db import checkpoint_wal, utc_now
 from ..models import (
     Asset,
     AssetName,
@@ -1713,7 +1713,10 @@ async def sync_tick(
     http: Any,
     settings: Settings,
 ) -> None:
-    """One background sync pass with its own session. Never raises: the
+    """One background sync pass with its own session (the pass's read
+    transaction still rides the per-kind ESI fetches — bounded pins,
+    the #226 hunt's residual — so the tick tail runs the
+    wal_checkpoint net alongside the world tick's). Never raises: the
     loop must survive ESI outages. Skips entirely in read-only
     maintenance mode (the marker file) — the database is being held
     for administrative work; pages keep rendering from the synced
@@ -1746,6 +1749,10 @@ async def sync_tick(
                     )
     except Exception:
         logger.exception("asset sync tick failed")
+    # The tick-tail WAL net (#226): the pass is the other heavyweight
+    # writer, and its session closes here — the checkpoint runs with
+    # every tick connection released.
+    await checkpoint_wal(session_factory)
 
 
 async def asset_sync_loop(

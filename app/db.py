@@ -2,11 +2,12 @@
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import DateTime, event, func, select
+from sqlalchemy import DateTime, event, func, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -15,6 +16,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+logger = logging.getLogger(__name__)
 
 # Naive UTC everywhere: timezone-aware datetimes are unreliable on SQLite.
 # All expiry math goes through utc_now() so nothing else constructs datetimes.
@@ -77,6 +80,40 @@ def make_engine(database_url: str, **engine_kwargs) -> AsyncEngine:
 
 def make_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
+
+
+async def checkpoint_wal(
+    session_factory: async_sessionmaker[AsyncSession],
+    *,
+    attempts: int = 3,
+) -> None:
+    """Reset the WAL file (#226's transaction-hygiene net): a
+    TRUNCATE checkpoint run on the syncs' own schedule, all tick
+    sessions closed around it. Failing to reset means a connection
+    still holds an old read mark (the pin the 2026-12-09 hunt found:
+    a read transaction held across ESI awaits keeps autocheckpoint
+    from ever resetting the log, and a months-grown WAL stretched the
+    orders replace past the busy timeout and 500'd exports) — retried
+    a few times for the transient page-render marks, logged when the
+    pin persistently holds. Never raises: the tick must survive its
+    own hygiene."""
+    for attempt in range(attempts):
+        try:
+            async with session_factory() as db:
+                busy, _log, _checkpointed = (
+                    await db.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+                ).fetchone()
+        except SQLAlchemyError:
+            logger.warning("wal checkpoint failed on attempt %d", attempt + 1)
+            return
+        if not busy:
+            return  # the log is reset
+        await asyncio.sleep(2)
+    logger.warning(
+        "wal checkpoint could not reset the log after %d attempts — "
+        "a connection holds an old read mark",
+        attempts,
+    )
 
 
 # The retry flavor WAL + busy_timeout cannot cover: a read-then-write
