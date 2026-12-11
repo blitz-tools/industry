@@ -237,10 +237,12 @@ async def test_supercapital_requires_ec_and_system(app, client):
 
 async def test_fw_membership_derives_from_the_synced_war_list(app, client, db_session):
     """FW status is a synced fact, never a curated flag (the 2026-12-10
-    job-cost pin): the registry badges a structure whose system sits in
-    the /v2/fw/systems/ snapshot (app.esi.world's family) and there is
-    no form field — the badge follows the war front on the next sync.
-    A structure outside the list carries no badge."""
+    job-cost pin): a structure whose system sits in the /v2/fw/systems/
+    snapshot (app.esi.world's family) reads the short brown `fw` chip
+    BESIDE its security class — a system fact, with the −30% job-cost
+    detail on the tooltip — and there is no form field; the chip
+    follows the war front on the next sync. A structure outside the
+    list carries no chip."""
     db_session.add(
         FwSystem(
             system_id=30004482,
@@ -262,10 +264,11 @@ async def test_fw_membership_derives_from_the_synced_war_list(app, client, db_se
     assert response.status_code == 303, response.text
 
     html = (await client.get("/structures")).text
-    assert "faction warfare · −30% job cost" in html
+    assert 'class="badge fw"' in html
+    assert "gross cost −30%" in html  # the tooltip carries the detail
     assert 'name="fw_space"' not in html  # no curation field anywhere
 
-    # A structure whose system the war list does not carry: no badge.
+    # A structure whose system the war list does not carry: no chip.
     other = await seed_structure(
         db_session,
         name="Jita - Market Umbrella",
@@ -280,7 +283,7 @@ async def test_fw_membership_derives_from_the_synced_war_list(app, client, db_se
     )
     await db_session.commit()
     html = (await client.get("/structures")).text
-    assert html.count("faction warfare · −30% job cost") == 1
+    assert html.count('class="badge fw"') == 1
 
 
 async def test_reactions_only_in_refineries(app, client):

@@ -2319,6 +2319,13 @@ button.primary:hover,
 .badge.nullsec { border-color: var(--pink); color: var(--pink); }
 .badge.capability { border-color: var(--purple); color: var(--purple); }
 .badge.missing { border-color: var(--muted); color: var(--muted); }
+/* The Faction Warfare system chip (the 2026-12-10 owner follow-up): a
+   SYSTEM fact, read beside the security class with a short "fw" label
+   — brown, the chart palette's validated rust (charts.SERIES_HUES'
+   seventh slot, the FW family's own series hue, so war membership
+   reads the same brown everywhere); the −30% job-cost detail rides
+   the chip's tooltip, never the label. */
+.badge.fw { border-color: #b3582a; color: #b3582a; }
 
 /* The delivery-alignment mismatch flag (issue #216 slice 3):
    informational, not an error — a correlated job's output landed
@@ -2646,21 +2653,45 @@ button.primary:hover,
   margin-top: 0.25rem;
 }
 
-/* The registry's own activity chips read CYAN (the interactive
-   vocabulary) instead of the muted base — with the purple capability
-   chips beside them they were the least visible thing on the row, the
-   owner's call — and the hover FILLS rather than tints, keeping the
-   hover state distinct. Scoped to the registry rows: Markets' own
-   mini buttons keep the shared muted shape. */
+/* The registry's chip vocabulary (the 2026-12-10 owner follow-ups, same
+   day the cyan experiment landed): the capability chips and the
+   activity links read GREY on the page's darker ground — a lot of
+   per-item color in one dense area made the readout confusing. The
+   fill (var(--bg), darker than the panel) gives each chip its
+   contrast from the panel background while the greys keep the row
+   quiet; state colors stay reserved (the default, security, and fw
+   badges keep their hues, so the quiet row makes them pop). Hover
+   stays inside the grey protocol: brighter border and text, the
+   darker fill unchanged. The ACTIVITY TAGS came back to color (the
+   same day's close): the old per-activity hues in their MUTED
+   panel-stepped versions — the charts.SERIES_HUES family, validated
+   against this same surface — one unique hue per activity. Scoped to
+   the registry card: the plan pages' own activity tags keep the raw
+   brand tokens, and Markets' mini buttons keep the shared muted
+   shape. */
+.registry .badge.capability,
 .row-activity-links .chip-button {
-  border-color: var(--cyan);
-  color: var(--cyan);
+  color: var(--muted);
+  border-color: var(--faint);
+  background: var(--bg);
 }
 
+/* The activity tags: darker fill, muted per-activity hue. */
+.registry .activity-tag {
+  border-color: var(--faint);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.registry .activity-tag.mfg { color: #55821c; border-color: #55821c; }
+.registry .activity-tag.copy { color: #1f99b0; border-color: #1f99b0; }
+.registry .activity-tag.inv { color: #8268ca; border-color: #8268ca; }
+.registry .activity-tag.rxn { color: #a8942a; border-color: #a8942a; }
+
 .row-activity-links .chip-button:hover {
-  border-color: var(--cyan);
-  background: var(--cyan);
-  color: var(--bg);
+  color: var(--text);
+  border-color: var(--muted);
+  background: var(--bg);
 }
 
 .chip-button.mini {

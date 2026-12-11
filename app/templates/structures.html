@@ -22,8 +22,10 @@
 </div>
 {% endif %}
 
-<!-- Registry -->
-<div class="card">
+<!-- Registry (.registry scopes the quiet grey chip vocabulary — the
+     per-item color read confusing in this dense area, the 2026-12-10
+     owner direction) -->
+<div class="card registry">
   <div class="card-body">
     <h2>Registered structures</h2>
     <p class="card-sub">Grouped by activity — the planner's facility question is
@@ -53,10 +55,12 @@
             <span class="muted">· {{ structure_types[row.structure_type] }}</span>
             {# The informational capability chips ride the bottom row, LEFT
                (the 2026-12-10 owner direction), so the activity chips grow
-               naturally to the right of them. #}
+               naturally to the right of them. The FW fact is a SYSTEM
+               fact (the same-day follow-up): it reads as a short brown
+               chip beside the security class, not a capability chip
+               here — the −30% detail rides its tooltip. #}
             <div class="row-activity-links">
               {%- if row.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
-              {%- if row.fw_space %}<span class="badge capability">faction warfare · −30% job cost</span>{% endif %}
               {%- if row.structure_type in ('athanor', 'tatara') and row.refinery_rig and row.refinery_rig != 'none' %}<span class="badge capability">{{ (rig_tiers[row.refinery_rig] if row.refinery_rig in rig_tiers else row.refinery_rig) | lower }} reprocessing rig</span>{% endif %}
               {%- for other in structure_activities[row.structure_id] if other != row.activity %}
               <a class="chip-button mini" href="/structures?structure={{ row.structure_id }}&amp;activity={{ other }}#structure-form"
@@ -68,6 +72,7 @@
           </td>
           <td>{% if row.system_name %}{{ row.system_name }}
             <span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ {'high': 'high', 'low': 'low', 'null': 'null'}[row.security_class] }}</span>
+            {% if row.fw_space %}<span class="badge fw" title="Faction Warfare system — industry jobs' gross cost −30% while the system sits in the war (the synced /v2/fw/systems/ list)">fw</span>{% endif %}
             {% elif row.security_class %}<span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ row.security_class }} · no system</span>
             {% else %}<span class="muted">—</span>{% endif %}</td>
           <td class="muted">{% if row.me_rig == 'none' and row.te_rig == 'none' %}none{% else %}{{ 'ME ' + row.me_rig.upper() if row.me_rig != 'none' }}{{ ' · ' if row.me_rig != 'none' and row.te_rig != 'none' }}{{ 'TE ' + row.te_rig.upper() if row.te_rig != 'none' }}{% endif %}</td>
