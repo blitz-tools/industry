@@ -117,7 +117,7 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     assert set(by_id) == {MAIN, 5678}
     assert by_id[MAIN]["name"] == "Test Pilot"
     assert by_id[MAIN]["holds_target_gate"] is True
-    assert by_id[5678]["missing_target_skills"] == ["Advanced Industry"]
+    assert by_id[5678]["missing_target_skills"] == ["Advanced Industry 3"]
 
     # Facilities pinned per activity (registry defaults included); the
     # copy readout rides beside them.
