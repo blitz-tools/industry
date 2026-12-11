@@ -47,6 +47,22 @@ Groundwork that already exists and applies broadly:
   row/card-level actions (`.icon-button` in `app/static/style.css` —
   preferred over boxed text buttons for repeated item-level actions;
   page-level actions keep the boxed style).
+- **Issue sizing (t-shirt labels, 2026-12-11)**: every open issue
+  carries a `size: S/M/L/XL` label — S fits a spare moment (~20
+  minutes), M a short session (~an hour), L a single session (up to
+  3 slices, 1–4 hours total), XL a booked multi-session window (a
+  planning component, multiple deliverables, slices or sub-issues
+  with context-clear break points). If the time anchors don't read
+  immediately, the slice-count mapping is the same signal: S is no
+  slices, M one, L two or three, XL four-plus or explicitly
+  multi-session. Conventions: the label sizes the work REMAINING at
+  sizing time (a mostly-landed issue sizes its rest, not its
+  history); design-first issues size the recorded shape and re-size
+  at pickup once the design call settles; an XL parent keeps XL while
+  its slices carry their own sizes; and size is orthogonal to queue
+  order — the owner's sorting stays the priority signal, the size
+  says what fits the next spare window versus what needs a booked
+  session.
 
 ---
 
