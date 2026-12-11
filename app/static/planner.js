@@ -693,6 +693,44 @@ if (!window.initPlannerPageWired) {
     // address bar lands on the real URL.
     const path = new URL(link.href).pathname;
     if (/^\/plans\/\d+\/[a-z]+$/.test(path)) return;
+    // Plan-detail tab links: every panel is server-rendered on the
+    // SAME page (the hidden attribute owns visibility), so switching
+    // is a pure client-side toggle — no refetch of the whole detail
+    // route (the 2026-12-11 slowness find: each switch re-ran dozens
+    // of queries and rebuilt <main>), and the in-tab view state (ore
+    // context, cost basis, the invention-inputs selection) stays
+    // exactly as left (the same day's reset find — the pre-rendered
+    // tab hrefs never carried the live view params, so every fetch
+    // landed at defaults). replaceState keeps the CURRENT query,
+    // changing only the tab param: the URL stays shareable, reload
+    // lands on the tab, and back/forward never steps through tab
+    // flips. The href stays the no-script fallback; modified clicks
+    // keep their native behavior above.
+    if (link.classList.contains("plan-tab")) {
+      event.preventDefault();
+      const panel = document.getElementById(link.dataset.panel || "");
+      const nextTab = new URL(link.href).searchParams.get("tab");
+      if (panel) {
+        document.querySelectorAll(".plan-tab-panel").forEach((node) => {
+          node.hidden = true;
+        });
+        panel.hidden = false;
+        document.querySelectorAll(".plan-tab").forEach((node) => {
+          node.classList.toggle("selected", node === link);
+        });
+        const next = new URLSearchParams(window.location.search);
+        if (nextTab) {
+          next.set("tab", nextTab);
+        } else {
+          next.delete("tab");  // the first tab serializes to nothing
+        }
+        const query = next.toString();
+        history.replaceState(
+          null, "", window.location.pathname + (query ? "?" + query : "")
+        );
+      }
+      return;
+    }
     event.preventDefault();
     // Leaving an unsaved calculation prompts first (Stay keeps this
     // page — the default was already prevented).

@@ -44,6 +44,7 @@
     <a class="icon-button replan" href="/plans/{{ plan.id }}/rerun" title="Re-plan — back to the planner entry, where the target is adjustable. Targets are a planning-phase input: the calculated chain is never edited in place, because spreading a build across multiple jobs offsets material inputs against a single-run plan (the waves and alignment model, M9). Rendering from a re-plan supersedes this plan." aria-label="Re-plan">⟳</a>
     <a class="icon-button export" id="export-plan" href="/plans/{{ plan.id }}/multibuy{{ multibuy_qs }}" title="{% if multibuy_replaces %}Export plan — the multibuy shopping list with the Ore tab's compressed-ore bill replacing its minerals (minerals no allowed ore yields stay raw), for the in-game multibuy window.{% else %}Export plan — the multibuy shopping list in a copyable text box: item name and quantity, one line per short acquisition row (raw gaps plus purchase lines), for the in-game multibuy window.{% endif %}" aria-label="Export plan">↗</a>
     {% if ore_panel and not multibuy_replaces %}<button type="button" class="icon-button export" id="export-ore" title="Export ore bill — the compressed-ore shopping list in a copyable text box: one line per purchased ore at the Ore panel's current context, for the in-game multibuy window. Overlay only — never a file download (owner direction 2026-12-09)." aria-label="Export ore bill">⚒</button>{% endif %}
+    {% if invention_inputs and not include_invention_inputs %}<button type="button" class="icon-button export" id="export-invention" title="Export invention inputs — the input shopping list in a copyable text box: one line per datacore (and T3 relic) net of measured stock, for the in-game multibuy window. Overlay only — never a file download (the ore ⚒ rule)." aria-label="Export invention inputs">⚗</button>{% endif %}
     <a class="icon-button" href="/capability/report/{{ plan.target_type_id }}" title="Capability report — this target's BPO obtainment ladder (days-saved per blueprint at this plan's count) and gap report, against the current pool." aria-label="Capability report">◱</a>
   </div>
 </div>
@@ -191,7 +192,7 @@
      param is the state, and every panel stays in the DOM (the
      collapsible-sections rule: hidden, never absent). -->
 <nav class="plan-tabs" aria-label="Plan panels">
-  {% for t in tabs %}<a class="plan-tab{{ ' selected' if t.selected }}" href="{{ t.href }}" data-keep-scroll title="{{ t.title }}">{{ t.label }}</a> {% endfor %}
+  {% for t in tabs %}<a class="plan-tab{{ ' selected' if t.selected }}" href="{{ t.href }}" data-panel="{{ t.panel }}" title="{{ t.title }}">{{ t.label }}</a> {% endfor %}
 </nav>
 
 <section class="plan-tab-panel" id="plan-tab-chain"{% if active_tab != 'chain' %} hidden{% endif %}>
@@ -587,8 +588,8 @@
    at the bought attempt counts, net of stock measured at the plan's
    material sources. The recorded carve-out stays the default
    (invention inputs are their own acquisition decision); selected,
-   the bill joins the plan export (↗) and the standalone ⚗ hides
-   (the ore ⚒'s rules exactly). #}
+   the bill joins the plan export (↗) and the standalone ⚗ in the
+   header hides (the ore ⚒'s rules exactly). #}
 <div class="drop-select facility-drop" data-activity="inve" data-default-id="0" style="margin-bottom: 0.75rem;">
   <button type="button" class="chip-button drop-chip">Invention inputs in the buy export: {{ 'included' if include_invention_inputs else 'not included' }} ▾</button>
   <div class="drop-panel" hidden>
@@ -596,9 +597,6 @@
     <button type="button" class="drop-option" data-id="1" title="The invention overlay's input bill joins the buy export at its expected counts net of measured stock — the ↗ list becomes the one basket; the standalone ⚗ hides (its lines are already in the plan export).">Included</button>
   </div>
 </div>
-{% if not include_invention_inputs %}
-<button type="button" class="icon-button export" id="export-invention" title="Export invention inputs — the input shopping list in a copyable text box: one line per datacore (and T3 relic) net of measured stock, for the in-game multibuy window. Overlay only — never a file download (the ore ⚒ rule)." aria-label="Export invention inputs">⚗</button>
-{% endif %}
 <table class="asset-table" style="margin-bottom: 0.75rem;">
   <thead>
     <tr>

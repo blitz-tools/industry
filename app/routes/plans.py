@@ -283,10 +283,27 @@ def _detail_tabs(
         )
     keys = {entry["key"] for entry in entries}
     active = tab if tab is not None and tab in keys else entries[0]["key"]
+    # The panel section each tab shows — the template's own ids (the
+    # installs panel predates the plan-tab-* convention). The
+    # client-side switcher toggles these directly, so the href stays
+    # the no-script fallback and never re-fetches what the page
+    # already rendered.
+    tab_panels = {
+        DETAIL_TAB_DEFAULT: "plan-tab-chain",
+        "installs": "wave-installs",
+        "materials": "plan-tab-materials",
+        "ore": "plan-tab-ore",
+        "invention": "plan-tab-invention",
+        "blueprints": "plan-tab-blueprints",
+        "participants": "plan-tab-participants",
+        "market": "plan-tab-market",
+        "lp": "plan-tab-lp",
+    }
     for entry in entries:
         entry["href"] = _detail_tab_href(
             base_href, entry["key"], show_all, basis
         )
+        entry["panel"] = tab_panels[entry["key"]]
         entry["selected"] = entry["key"] == active
     return entries, active
 
