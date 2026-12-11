@@ -266,7 +266,9 @@ async def test_chain_plan_default_pool_is_corp_members(planner_db):
     # required skill the fixture carries.
     assert by_name["Corp Mate"].multipliers["manufacturing"] == pytest.approx(0.80)
     assert not by_name["Corp Mate"].holds_target_gate
-    assert by_name["Corp Mate"].missing_target_skills == ["Advanced Industry"]
+    # Name plus required level — the panel reads "missing: Advanced
+    # Industry 3".
+    assert by_name["Corp Mate"].missing_target_skills == ["Advanced Industry 3"]
 
 
 async def test_chain_plan_explicit_participants(planner_db):

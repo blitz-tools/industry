@@ -885,7 +885,9 @@ async def test_chain_plan_participants_and_copy_time(chain_db):
     mate = by_name["Corp Mate"]
     assert mate.nodes_gated == 2  # the Typhoon gate excludes them
     assert not mate.holds_target_gate
-    assert mate.missing_target_skills == ["Advanced Industry"]
+    # Name plus required level — the panel reads "missing: Advanced
+    # Industry 3".
+    assert mate.missing_target_skills == ["Advanced Industry 3"]
 
     # Copy time: 4 h/run at a station with the best copying multiplier,
     # through the live-pinned mpl factor (Typhoon mpl 10 clamps to the

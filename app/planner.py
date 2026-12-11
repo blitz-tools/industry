@@ -974,6 +974,8 @@ class ChainParticipantTime:
     nodes_gated: int
     gated_total_seconds: int
     holds_target_gate: bool
+    # Skill names with the required level ("Advanced Industry 3") —
+    # the setup panel's missing readout names what to train toward.
     missing_target_skills: list[str] = field(default_factory=list)
 
 
@@ -1556,8 +1558,11 @@ async def chain_plan(
         target_required = skills_by_bp.get(
             (target_header.blueprint_type_id, target_header.activity_id), []
         )
+        # Name plus the required level, the panel's own reading
+        # ("missing: Advanced Medium Ship Construction 4") — the level
+        # is the target gate's, not the character's held one.
         missing = [
-            skill.name
+            f"{skill.name} {skill.level}"
             for skill in target_required
             if char_levels.get(skill.skill_id, 0) < skill.level
         ]
