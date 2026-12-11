@@ -13,6 +13,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..assignment import mode_label
 from ..db import utc_now
@@ -20,7 +21,12 @@ from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.universe import UniverseResolver
 from ..facilities import default_refinery
-from ..industry import owned_blueprints_for_types
+from ..industry import (
+    material_source_stock,
+    owned_blueprints_for_types,
+    select_material_sources,
+    type_names,
+)
 from ..invention import DECRYPTORS
 from ..invention_loop import (
     cancel_pending_rearm,
@@ -62,6 +68,7 @@ from ..plans import (
     container_label,
     contract_backfill,
     gating_text,
+    invention_inputs_body,
     invention_structure_name,
     lp_acquisition,
     lp_offer_types,
@@ -71,6 +78,7 @@ from ..plans import (
     ore_panel_view,
     ore_view_pairs,
     parse_assignment_state,
+    parse_invention_export,
     parse_material_sources,
     parse_ore_view,
     parse_owned_containers,
@@ -275,10 +283,27 @@ def _detail_tabs(
         )
     keys = {entry["key"] for entry in entries}
     active = tab if tab is not None and tab in keys else entries[0]["key"]
+    # The panel section each tab shows — the template's own ids (the
+    # installs panel predates the plan-tab-* convention). The
+    # client-side switcher toggles these directly, so the href stays
+    # the no-script fallback and never re-fetches what the page
+    # already rendered.
+    tab_panels = {
+        DETAIL_TAB_DEFAULT: "plan-tab-chain",
+        "installs": "wave-installs",
+        "materials": "plan-tab-materials",
+        "ore": "plan-tab-ore",
+        "invention": "plan-tab-invention",
+        "blueprints": "plan-tab-blueprints",
+        "participants": "plan-tab-participants",
+        "market": "plan-tab-market",
+        "lp": "plan-tab-lp",
+    }
     for entry in entries:
         entry["href"] = _detail_tab_href(
             base_href, entry["key"], show_all, basis
         )
+        entry["panel"] = tab_panels[entry["key"]]
         entry["selected"] = entry["key"] == active
     return entries, active
 
@@ -307,6 +332,65 @@ async def plans_page(request: Request, db: DbDep):
             "status_badge": status_badge,
         },
     )
+
+
+async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]:
+    """The invention overlay's input bill as acquisition rows (the
+    owner's 2026-12-11 datacore-export ask): one row per input type —
+    datacores for T2, datacores plus the relic for T3 — with the
+    expected total summed across the plan's pinned overlays at their
+    bought attempt counts, stock measured live at the plan's pinned
+    material sources (the same source universe the coverage meters
+    read; a plan with no source selection measures nothing), and the
+    net gap every export composes from. Reads the persisted overlays,
+    never the loop state, so a draft the tick has not yet armed
+    carries its bill identically. Empty when the plan invents
+    nothing."""
+    if not plan.invention_json:
+        return []
+    expected: dict[int, int] = {}
+    for overlay in json.loads(plan.invention_json).values():
+        for type_id, quantity in overlay.get("expected_materials") or ():
+            expected[type_id] = expected.get(type_id, 0) + quantity
+    if not expected:
+        return []
+    type_ids = sorted(expected)
+    names = await type_names(db, type_ids)
+    participants = [
+        row["character_id"]
+        for row in json.loads(plan.participants_json or "[]")
+        if isinstance(row, dict) and isinstance(row.get("character_id"), int)
+    ]
+    refs = json.loads(plan.sources_json) if plan.sources_json else None
+    counted = (
+        select_material_sources(
+            await material_source_stock(
+                db,
+                type_ids,
+                corporation_id=plan.corporation_id,
+                participant_ids=participants,
+            ),
+            refs,
+        )
+        if refs is not None
+        else []
+    )
+    on_hand: dict[int, int] = {type_id: 0 for type_id in type_ids}
+    for source in counted:
+        for type_id, quantity in source.quantities.items():
+            on_hand[type_id] += quantity
+    rows = [
+        {
+            "type_id": type_id,
+            "name": names.get(type_id, f"#{type_id}"),
+            "expected": expected[type_id],
+            "available": on_hand.get(type_id, 0),
+            "gap": max(expected[type_id] - on_hand.get(type_id, 0), 0),
+        }
+        for type_id in type_ids
+    ]
+    rows.sort(key=lambda row: (row["name"], row["type_id"]))
+    return rows
 
 
 async def _plan_detail_response(
@@ -550,6 +634,17 @@ async def _plan_detail_response(
         ore_view,
         default_refinery=(_flagged.id if _flagged else ORE_STATION),
     )
+    # The invention inputs' export composition (the 2026-12-11
+    # Ore-setup ask): the Invention tab's `inve` selection joins the
+    # overlay's input bill in the buy export, the recorded carve-out
+    # the unselected default; the param rides the href beside the ore
+    # view so the no-script fallback agrees with the dialog.
+    invention_inputs = await _invention_input_rows(db, plan)
+    include_inputs = bool(invention_inputs) and parse_invention_export(
+        request.query_params
+    )
+    if include_inputs:
+        _multibuy_pairs.append(("inve", "1"))
     multibuy_qs = (
         "?" + urlencode(_multibuy_pairs) if _multibuy_pairs else ""
     )
@@ -811,9 +906,24 @@ async def _plan_detail_response(
             "untagged": untagged,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
-            "multibuy_text": plan_multibuy_body(materials, ore_panel),
+            "multibuy_text": plan_multibuy_body(
+                materials,
+                ore_panel,
+                input_lines=(
+                    [
+                        (row["name"], row["gap"])
+                        for row in invention_inputs
+                        if row["gap"]
+                    ]
+                    if include_inputs
+                    else ()
+                ),
+            ),
             "multibuy_replaces": multibuy_replaces,
             "multibuy_qs": multibuy_qs,
+            "invention_inputs": invention_inputs,
+            "include_invention_inputs": include_inputs,
+            "inv_multibuy_text": invention_inputs_body(invention_inputs),
             "ore_panel": ore_panel,
             "ore_multibuy_text": (
                 ore_panel.get("multibuy_text") if ore_panel else None
@@ -1394,9 +1504,12 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
     window. At the ore-minerals replacement mode (`orem=ore`, the
     2026-12-10 owner direction) the same composition the ↗ dialog
     carries: the minerals the Ore bill covers drop, its ore rows join,
-    the unmet minerals stay raw. The mode and its context ride the
-    export link's href (ore_view_pairs), so the no-script fallback
-    agrees with the dialog; a bare visit reads today's raw list."""
+    the unmet minerals stay raw. With `inve=1` (the 2026-12-11
+    Ore-setup ask) the invention overlay's inputs join net of measured
+    stock — the Invention tab's selection riding the same href. The
+    mode and its context ride the export link's href (ore_view_pairs),
+    so the no-script fallback agrees with the dialog; a bare visit
+    reads today's raw list."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     read = await plan_read(db, plan_id)
@@ -1409,8 +1522,23 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
         ore_panel = await ore_panel_view(
             db, plan, materials, ore_view, [("tab", "ore")]
         )
+    invention_inputs = await _invention_input_rows(db, plan)
     return Response(
-        plan_multibuy_body(materials, ore_panel),
+        plan_multibuy_body(
+            materials,
+            ore_panel,
+            input_lines=(
+                [
+                    (row["name"], row["gap"])
+                    for row in invention_inputs
+                    if row["gap"]
+                ]
+                if invention_inputs and parse_invention_export(
+                    request.query_params
+                )
+                else ()
+            ),
+        ),
         media_type="text/plain",
         headers={
             "Content-Disposition": (f'attachment; filename="plan-{plan.id}-multibuy.txt"')

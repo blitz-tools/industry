@@ -21,7 +21,7 @@
 <span class="slot-meta">p {{ '%.2f' | format(batch.probability_base) }}{% if batch.probability_multiplier %} × {{ '%.1f' | format(batch.probability_multiplier) }}{% endif %} → {{ '%.2f' | format(batch.probability) }}{% if batch.confidence_pct is not none %} · P(≥{{ batch.successes_target }}) {{ batch.confidence_pct }}%{% endif %}</span>
 {% if batch.cause %}<span class="slot-meta">{{ batch.cause }}</span>{% endif %}
 {% if batch.setup %}
-<div class="slot-setup" title="How to configure the install (the plan-display setup sheet) — the run-in structure (invention has no facility pin of its own: the copying pin reads first, manufacturing the fallback), the decryptor's yield line, the source BPC's pool, and the input/output expectation (the plan's claimed home container).">
+<div class="slot-setup" title="How to configure the install (the plan-display setup sheet) — the run-in structure (the invention facility pin reads first, the copying pin its null-row fallback, #236), the decryptor's yield line, the source BPC's pool, and the input/output expectation (the invention claim's home container, the claim kind #236 added).">
   <span class="setup-field"><span class="setup-label">structure</span>{{ batch.setup.structure or '—' }}</span>
   <span class="setup-field"><span class="setup-label">decryptor</span>{{ batch.setup.decryptor_line or '—' }}</span>
   <span class="setup-field"><span class="setup-label">blueprint</span>{{ batch.setup.bp_path or '—' }}</span>
