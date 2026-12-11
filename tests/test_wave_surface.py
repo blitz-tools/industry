@@ -1297,3 +1297,30 @@ def test_copy_cap_note_text_and_absence():
     )
     note = copy_cap_note(3, 4)
     assert "split into 4 jobs" in note and "4 BPOs" in note
+
+
+async def test_wall_readout_denominates_on_the_build_timeline(chain_db):  # noqa: F811
+    """#266's Slice A: the wall-time tile (and every isk-per-wall-hour
+    it feeds) reads the BUILD timeline — the last phase span's end,
+    the bar's rule — never schedule.end_hours, which an ungated copy
+    release can trail past every phase (the advisory rides the
+    copy-plan table beside it, not the wall)."""
+    schedule = schedule_waves(
+        [
+            _job(MAIN, 10, 1, 1, 1.0, name="Hull"),
+            _job(
+                MAIN, 11, 10**9, 1, 50.0, activity_id=5,
+                name="Copy — Source Blueprint (invention)",
+                job_lock=1,
+            ),
+        ],
+        ceilings=CEILINGS_MAIN,
+        window_hours=6,
+    )
+    # The schedule itself spans the trailing copy release…
+    assert schedule.end_hours == pytest.approx(50.0)
+    # …but the wall readout stops at the build.
+    view = await _view(chain_db, schedule)
+    assert view["end_hours"] == pytest.approx(1.0)
+    assert view["end_label"] == "0.0 d"
+    assert view["dead_hours"] == pytest.approx(0.0)
