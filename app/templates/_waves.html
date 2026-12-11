@@ -145,7 +145,7 @@
       <td class="num">{{ row.bpc_count }} <span class="muted">({{ row.bpc_mix }})</span></td>
       <td class="num">{{ '{:,}'.format(row.copy_runs) }}</td>
       <td class="num">{{ '{:,}'.format(row.direct_runs) }}</td>
-      <td class="num" title="The copy queue's wall time at BPO parallelism">{{ row.lead_label }}{% if row.queue_label %}<span class="muted"> ({{ row.queue_label }} queue)</span>{% endif %}</td>
+      <td class="num" title="The copy queue's wall time at BPO parallelism">{% if row.cap_note %}<span class="badge warn" title="{{ row.cap_note }}">{{ row.cap_note }}</span><br>{% endif %}{{ row.lead_label }}{% if row.queue_label %}<span class="muted"> ({{ row.queue_label }} queue)</span>{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>

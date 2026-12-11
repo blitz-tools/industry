@@ -21,12 +21,21 @@ from app.copyplan import (
     HYBRID,
     INVENTION_DEADLINE_PHASE,
     CopyNodeInput,
+    CopyProvision,
+    InventionCopyDemand,
     invention_copy_demand,
     provision_copy,
 )
 from app.lifecycle import cumulative_runs
 from app.models import Blueprint, BuildPlan, BuildPlanAssignment, BuildPlanNode
-from app.scheduler import SchedJob, schedule_plan, schedule_waves
+from app.scheduler import (
+    COPY_JOB_MAX_HOURS,
+    SchedJob,
+    _copy_sched_jobs,
+    _invention_copy_jobs,
+    schedule_plan,
+    schedule_waves,
+)
 from tests.test_invention_loop import _overlay, _pin
 from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
@@ -308,6 +317,133 @@ def test_zero_budget_surfaces_once_others_finish():
     assert [entry.character_id for entry in schedule.waves[0].jobs] == [MAIN]
     assert len(schedule.unscheduled) == 1
     assert schedule.unscheduled[0].character_id == NO_BUDGET
+
+
+# --- The batched copy jobs (the corrected mechanic, 2026-12-11) -------------------
+
+
+def _copy_node_fixture(bpos=1, per_run=2.0):
+    return CopyNodeInput(
+        type_id=100,
+        phase=2,
+        name="Widget",
+        runs=9,
+        max_production_limit=None,
+        bpos=bpos,
+        dead_zone_hours=50.0,
+        dealt=((MAIN, (1, 1, 1, 1, 1, 1, 1, 1, 1)),),
+        copy_per_run={MAIN: per_run},
+        build_per_run={MAIN: 1.0},
+    )
+
+
+def _provision_fixture(bpcs):
+    return CopyProvision(
+        type_id=100,
+        phase=2,
+        name="Widget",
+        verdict=COPY,
+        copy_runs=sum(runs for _, runs in bpcs),
+        direct_runs=0,
+        bpcs=tuple(bpcs),
+        direct=(),
+        copy_hours=sum(runs * 2.0 for _, runs in bpcs),
+        copy_seconds_total=int(sum(runs * 2.0 for _, runs in bpcs) * 3600),
+        dead_zone_hours=50.0,
+    )
+
+
+def test_copy_jobs_batch_one_per_class():
+    """One node's same-size BPCs become ONE batched copy job (the
+    corrected mechanic — job runs × runs per copy): nine 1-run BPCs
+    read as a single 9-job-run install, not nine jobs."""
+    node = _copy_node_fixture(bpos=1)
+    provision = _provision_fixture([(MAIN, 1)] * 9)
+    jobs, provision = _copy_sched_jobs(node, provision)
+    assert provision.job_cap_splits == 0 and provision.bpos_for_cap == 0
+    assert len(jobs) == 1
+    assert jobs[0].runs == 9  # total job runs
+    assert jobs[0].hours == pytest.approx(18.0)  # nine per-run hours
+    assert jobs[0].job_lock == 1 and jobs[0].lock_scope == "copy"
+
+
+def test_copy_jobs_split_across_bpos_and_sizes():
+    """Two BPOs halve a class into two batched jobs (each locks one
+    print), and each runs-per-copy size is its own class — a hybrid
+    node's 8×13 + 12 + 5 shape reads as three jobs total."""
+    node = _copy_node_fixture(bpos=2)
+    provision = _provision_fixture(
+        [(MAIN, 13)] * 8 + [(MAIN, 12), (MAIN, 5)]
+    )
+    jobs, provision = _copy_sched_jobs(node, provision)
+    assert provision.job_cap_splits == 0 and provision.bpos_for_cap == 0
+    assert sorted(job.runs for job in jobs) == [5, 12, 52, 52]
+    assert all(job.hours <= 8 * 26.0 for job in jobs)
+
+
+def test_copy_jobs_split_at_the_job_ceiling():
+    """A batch exceeding the ~30-day copy-job ceiling splits — the
+    split divides the BPC count, so each job's volume stays legal."""
+    node = _copy_node_fixture(bpos=1, per_run=100.0)
+    provision = _provision_fixture([(MAIN, 1)] * 9)
+    jobs, provision = _copy_sched_jobs(node, provision)
+    # 900 job-hours on one BPO: one ceiling split, and two BPOs would
+    # carry the class under the cap — the more-BPOs call-out's slots.
+    assert provision.job_cap_splits == 1 and provision.bpos_for_cap == 2
+    assert len(jobs) == 2  # 900 job-hours over the 720h ceiling
+    assert sum(job.hours for job in jobs) == pytest.approx(900.0)
+    assert all(job.hours <= COPY_JOB_MAX_HOURS for job in jobs)
+
+
+def _invention_demand_fixture(bpcs):
+    return InventionCopyDemand(
+        source_type_id=500,
+        source_name="Source Blueprint",
+        blueprint_type_id=600,
+        blueprint_name="Widget II",
+        attempts=len(bpcs),
+        pool_runs=0,
+        copy_runs=len(bpcs),
+        bpcs=tuple(bpcs),
+    )
+
+
+def test_invention_copy_jobs_batch_per_class():
+    """The invention source BPCs batch the same way: twenty-two 1-run
+    BPCs are one 22-job-run copy, riding one copier round-robin."""
+    demand = _invention_demand_fixture((1,) * 22)
+    jobs, filled = _invention_copy_jobs(
+        [demand],
+        facts={500: (10800, None)},  # 3h per run
+        bpos={500: 1},
+        copy_structure="station",
+        levels={},
+        ceilings={MAIN: {"research": 1}},
+        names={},
+    )
+    assert len(jobs) == 1
+    assert jobs[0].runs == 22
+    assert jobs[0].hours == pytest.approx(66.0)
+    assert jobs[0].job_lock == 1
+    assert filled[0].copy_seconds_total == pytest.approx(66.0 * 3600)
+
+
+def test_invention_copy_jobs_split_at_the_job_ceiling():
+    """A source program over the job ceiling splits across copiers,
+    each job under the cap."""
+    demand = _invention_demand_fixture((1,) * 40)
+    jobs, _filled = _invention_copy_jobs(
+        [demand],
+        facts={500: (108_000, None)},  # 30h per run → 1200h on one BPO
+        bpos={500: 1},
+        copy_structure="station",
+        levels={},
+        ceilings={MAIN: {"research": 1}},
+        names={},
+    )
+    assert len(jobs) == 2  # ceil(1200 / 720)
+    assert sum(job.hours for job in jobs) == pytest.approx(1200.0)
+    assert all(job.hours <= COPY_JOB_MAX_HOURS for job in jobs)
 
 
 def test_copy_runs_never_count_as_build_runs():

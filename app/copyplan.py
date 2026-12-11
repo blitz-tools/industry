@@ -24,9 +24,17 @@ The BPC split rides the assignment engine's suggestion — the recorded
 integration hook ("manufacturing stays slot-bound even when few
 blueprints are held — the copy layer provisions BPCs against the
 suggestion"): each dealt job becomes one BPC of its run size (the
-engine's run cap already bounds sizes by maxProductionLimit), the
-copy job riding the same character as its consuming build job (their
-research slot and their copying skill). The hybrid boundary cuts
+engine's run cap already bounds sizes by maxProductionLimit). The
+copy JOBS batch (the corrected mechanic, owner-verified live
+2026-12-11): a copy job takes job runs × runs per copy and produces
+job_runs ÷ runs_per_copy SEPARATE BPCs, so one node's same-size BPCs
+are one batched job per BPO (and per the ~30-day job ceiling) — the
+old model's one-copy-job-per-BPC treated the wave count as the BPC
+count and strung the one-copy-per-window ladder of #266's original
+report. Batched jobs deliver every BPC at completion; consumer gates
+wait for the whole queue either way (the phase reads copy_end, the
+max), so placement, walls, and parallelism are unchanged — only the
+job and wave counts collapse. The hybrid boundary cuts
 mid-job: the boundary BPC carries the remaining copy runs, the jobs
 past it build DIRECT from the BPO under the blueprint job-lock (one
 direct job per BPO at a time — the lock the hybrid rule's per-hour
@@ -49,6 +57,13 @@ from dataclasses import dataclass
 COPY = "copy"
 HYBRID = "hybrid"
 DIRECT = "direct"
+
+# The in-game copy-job ceiling: one industry job runs at most ~30
+# days, so a batched copy larger than this splits across jobs (the
+# scheduler's builders enforce it; the provisions carry the split
+# count and the BPO count that would fit every job under the cap —
+# the more-BPOs call-out's slots).
+COPY_JOB_MAX_HOURS = 720.0
 
 
 @dataclass(frozen=True)
@@ -90,6 +105,12 @@ class CopyProvision:
     copy_hours: float  # the copy queue's wall time at BPO parallelism
     copy_seconds_total: int
     dead_zone_hours: float
+    # The 30-day job ceiling's account (the scheduler's builders fill
+    # these): extra jobs the cap forced, and the minimum BPO count at
+    # which every class fits under the cap (0 = nothing split — the
+    # more-BPOs call-out reads here).
+    job_cap_splits: int = 0
+    bpos_for_cap: int = 0
 
 
 def _weighted_per_run(
@@ -200,6 +221,11 @@ class InventionCopyDemand:
     copy_runs: int
     bpcs: tuple[int, ...]  # runs per BPC, largest first
     copy_seconds_total: int = 0  # filled by the orchestrator (needs t_c)
+    # The 30-day job ceiling's account, as CopyProvision carries it —
+    # filled by the scheduler's invention builder on the `filled`
+    # demands the surfaces read.
+    job_cap_splits: int = 0
+    bpos_for_cap: int = 0
 
 
 def _even_split(runs: int, jobs: int) -> list[int]:
