@@ -131,9 +131,10 @@ context.
   Error-handling sweep: long-lived ORM objects across mid-fetch rollbacks
   (the PR #218 hazard class)
 - [#236](https://github.com/blitz.tools/industry/issues/236) —
-  Dedicated invention facility pin (filed from the plan-display design
-  session; the setup sheets fall back copying-pin → manufacturing-pin
-  until it lands)
+  Dedicated invention facility pin (**fixed in PR #289, 2026-12-11** —
+  the pickup finding: the pin was end-to-end since M3/M6, the gap was
+  the consumers — the setup sheet reads the invention pin first, and
+  invention claims its own staging-home kind, `inv`)
 - [#244](https://github.com/blitz-tools/industry/issues/244) —
   Per-facility staging homes and facility-aware material locations
   (one exclusive home per facility; the Raw materials tab names where
