@@ -359,7 +359,16 @@ async def wave_surface_view(
     if not schedule.waves and not schedule.unscheduled and not unassigned:
         return None
 
-    end = schedule.end_hours
+    # The wall readout denominates on the BUILD timeline — the last
+    # phase span's end, the bar's rule, never schedule.end_hours —
+    # #266's Slice A: that value spans a trailing copy release too
+    # (ungated advisories land off-grid past every phase), which once
+    # stretched the wall tile and every isk-per-wall-hour division it
+    # fed. The copy program reads on the copy-plan table beside it.
+    end = max(
+        (span.end_hours for span in schedule.phases),
+        default=schedule.end_hours,
+    )
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
     bar = _bar_view(schedule, now_hours, phase_names)
 
