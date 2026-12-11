@@ -19,6 +19,7 @@ from app.models import (
     Structure,
     StructureRegistration,
 )
+from app.plans import invention_structure_name
 from tests.conftest import token_response
 from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
@@ -351,6 +352,37 @@ async def test_export_serializes_facility_overrides(client, chain_db):  # noqa: 
     assert plan.source_query == (
         f"?target=644&qty=10&manufacturing={registration_id}"
     )
+
+
+def test_invention_structure_reads_the_invention_pin_first():
+    """#236's resolution chain, pinned at the unit: the invention
+    facility pin is the setup sheet's structure — it has ridden
+    facilities_json since export began; the copying pin is the
+    null-row fallback, manufacturing the last resort (the pre-#233
+    stopgap read copying first, so an invention-pinned plan rendered
+    the wrong structure)."""
+    mfg = {"structure_name": "Amamake - Test Azbel"}
+    cop = {"structure_name": "Amamake - Test Raitaru"}
+    inv = {"structure_name": "Amamake - Test Sotiyo"}
+    assert (
+        invention_structure_name(
+            {"manufacturing": mfg, "copying": cop, "invention": inv}, cop
+        )
+        == "Amamake - Test Sotiyo"
+    )
+    assert (
+        invention_structure_name(
+            {"manufacturing": mfg, "copying": cop, "invention": None}, cop
+        )
+        == "Amamake - Test Raitaru"
+    )
+    assert (
+        invention_structure_name(
+            {"manufacturing": mfg, "copying": None, "invention": None}, None
+        )
+        == "Amamake - Test Azbel"
+    )
+    assert invention_structure_name({}, None) is None
 
 
 @respx.mock

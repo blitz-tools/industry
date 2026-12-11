@@ -835,11 +835,13 @@ async def invention_loop_view(
     jobs' live statuses — honest, never guessed.
 
     The setup-sheet facts (the plan-display design session):
-    `structure_name` is where invention jobs run (no facility pin of
-    its own — the caller resolves copying → manufacturing until a
-    dedicated pin lands), `home_path` the claimed home container's
-    full path (input/output expectation), and `bp_paths` the live
-    location paths keyed by blueprint type (the source BPC's pool)."""
+    `structure_name` is where invention jobs run (the invention
+    facility pin, #236 — the caller resolves its own pin first, the
+    copying pin as a null-row fallback), `home_path` the invention
+    claim's home container full path (input/output expectation — #236:
+    invention's own claim kind, none shown when unclaimed), and
+    `bp_paths` the live location paths keyed by blueprint type (the
+    source BPC's pool)."""
 
     loops = await read_loops(db, plan)
     if not loops:

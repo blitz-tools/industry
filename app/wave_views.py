@@ -345,9 +345,11 @@ async def wave_surface_view(
     unassigned nodes, which never wave, live here). `home_paths`
     (issue #244) keys each slot pool's claimed container's full path
     (manufacturing, reaction) — every tile's setup sheet reads its own
-    pool's home for the input/output expectation, the research pool
-    (copying and invention) riding manufacturing's home until the
-    dedicated invention pin (issue #236) lands with its own.
+    pool's home for the input/output expectation. The research pool's
+    tiles are copy jobs, which keep riding manufacturing's home
+    (copying has no claim ask); invention runs as loop batches, its
+    own claim (issue #236) rendering on the batch cards, never on
+    waves.
     `source_labels` (the where-from QOL, 2026-12-08) names the counted
     material sources on the section's meta line — where the jobs'
     inputs stage from, beside where the output lands.
@@ -457,9 +459,10 @@ async def wave_surface_view(
 
         def _tile_home(pool: str) -> str | None:
             """The tile's home path (issue #244): its slot pool's
-            claimed container, with the research pool (copying and
-            invention) riding manufacturing's home until issue #236's
-            dedicated invention pin lands with its own claim key."""
+            claimed container. The research pool's tiles are copy
+            jobs, which ride manufacturing's home (no copying claim
+            ask; invention's own claim, #236, renders on its loop
+            batch cards, not on waves)."""
             if pool in ("manufacturing", "reaction"):
                 return (home_paths or {}).get(pool)
             return (home_paths or {}).get("manufacturing")

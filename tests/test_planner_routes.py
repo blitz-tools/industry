@@ -679,20 +679,30 @@ async def test_exclusive_radio_and_chip_surfaces(client, chain_db):  # noqa: F81
         '<input type="radio" name="home-manufacturing" value="" '
         'class="home-radio" checked>' not in claimed.text
     )
+    # Releasing one kind keeps the other two claims' refs — invention
+    # joined the claim kinds (#236), so each release href carries two
+    # per-kind refs (sorted: invention first).
     mfg_chip = (
         '<a class="badge home" data-keep-scroll '
         'href="/planner?target=644&amp;qty=10&amp;'
+        'home=invention%3Acontainer%3A9200&amp;'
         'home=reactions%3Acontainer%3A9200"'
     )
     rxn_chip = (
         '<a class="badge home" data-keep-scroll '
         'href="/planner?target=644&amp;qty=10&amp;'
+        'home=invention%3Acontainer%3A9200&amp;'
         'home=manufacturing%3Acontainer%3A9200"'
     )
     assert mfg_chip in claimed.text
     assert rxn_chip in claimed.text
     assert ">Exclusive mfg</a>" in claimed.text
     assert ">Exclusive rxn</a>" in claimed.text
+    # The invention chip renders for its claim even though the
+    # fixture pins no invention facility — the release control is per
+    # claimed kind, never per pinned one (a hidden chip would strand
+    # the claim).
+    assert ">Exclusive inv</a>" in claimed.text
     assert "home=container%3A9200" in claimed.text  # Calculate's href
 
     # The calculated page carries the same radio set and chips, and
