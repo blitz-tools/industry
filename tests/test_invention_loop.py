@@ -748,10 +748,10 @@ async def test_buy_and_descope_are_decisions_of_record(db_session):
 @pytest.mark.usefixtures("planner_db")
 async def test_loop_view_carries_the_setup_sheet(db_session):
     """The plan-display setup sheet on the batch cards: the run-in
-    structure (the caller's copying→manufacturing resolution —
-    invention has no facility pin of its own), the decryptor's yield
-    line, the source BPC's pool path, and the claimed home container's
-    input/output expectation."""
+    structure (whatever the caller resolves — the detail route's
+    chain reads its own invention pin first, #236), the decryptor's
+    yield line, the source BPC's pool path, and the claimed home
+    container's input/output expectation."""
     from app.invention import DECRYPTORS
 
     overlay = plan_invention(

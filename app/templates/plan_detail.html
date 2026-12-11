@@ -57,7 +57,7 @@
      minerals or ore, never both. #}
 <dialog id="multibuy-dialog" aria-labelledby="multibuy-title">
   <h3 id="multibuy-title">Multibuy shopping list</h3>
-  <p class="field-hint">{% if multibuy_text %}{% if multibuy_replaces %}Short acquisitions with the Ore tab's compressed-ore bill replacing its minerals — minerals no allowed ore yields stay raw. Copy and paste into the in-game multibuy window.{% else %}One line per short acquisition row (item name, quantity) — copy and paste into the in-game multibuy window.{% endif %}{% else %}Nothing short — the plan's sources cover every acquisition line.{% endif %}</p>
+  <p class="field-hint">{% if multibuy_text %}{% if multibuy_replaces %}Short acquisitions with the Ore tab's compressed-ore bill replacing its minerals — minerals no allowed ore yields stay raw.{% else %}One line per short acquisition row (item name, quantity).{% endif %}{% if include_invention_inputs %} The invention inputs (datacores; T3 relics) join at their expected counts net of measured stock.{% endif %} Copy and paste into the in-game multibuy window.{% else %}Nothing short — the plan's sources cover every acquisition line.{% endif %}</p>
   {% if home_views %}<p class="field-hint">Stage the purchase per facility: {% for hv in home_views %}<b>{{ hv.container }}</b> ({{ hv.kind_label }} — {{ hv.structure }}){{ ' · ' if not loop.last }}{% endfor %} — each facility's materials measure in its claimed container.</p>{% endif %}
   <textarea id="multibuy-text" class="multibuy-text" readonly spellcheck="false">{{ multibuy_text }}</textarea>
   <div class="form-actions">
@@ -80,6 +80,24 @@
   <div class="form-actions">
     <button type="button" id="ore-multibuy-copy" class="primary">Copy</button>
     <button type="button" id="ore-multibuy-close">Close</button>
+  </div>
+</dialog>
+{% endif %}
+
+{% if invention_inputs and not include_invention_inputs %}
+<!-- The Invention tab's export dialog (the ore dialog's shape): the
+     overlay's input bill net of measured stock. The WHOLE export —
+     the overlay's copy/paste contents is everything; no file, no
+     download route (the ore ⚒ rule, owner direction 2026-12-09);
+     `inve=1` hides it (the ↗ already carries the inputs — pasting
+     both would double the buy). -->
+<dialog id="inv-multibuy-dialog" aria-labelledby="inv-multibuy-title">
+  <h3 id="inv-multibuy-title">Invention inputs list</h3>
+  <p class="field-hint">{% if inv_multibuy_text %}One line per invention input (datacores; T3 relics) net of measured stock — copy and paste into the in-game multibuy window, then deliver to the invention input expectation (the batch card's stages-into line).{% else %}Nothing short — the plan's sources cover every invention input at its expected count.{% endif %}</p>
+  <textarea id="inv-multibuy-text" class="multibuy-text" readonly spellcheck="false">{{ inv_multibuy_text }}</textarea>
+  <div class="form-actions">
+    <button type="button" id="inv-multibuy-copy" class="primary">Copy</button>
+    <button type="button" id="inv-multibuy-close">Close</button>
   </div>
 </dialog>
 {% endif %}
@@ -563,6 +581,47 @@
 
 {% if invention %}
 <section class="plan-tab-panel" id="plan-tab-invention"{% if active_tab != 'invention' %} hidden{% endif %}>
+{% if invention_inputs %}
+{# The buy export's invention-inputs composition (the 2026-12-11
+   Ore-setup ask): the overlay's input bill — datacores; T3 relics —
+   at the bought attempt counts, net of stock measured at the plan's
+   material sources. The recorded carve-out stays the default
+   (invention inputs are their own acquisition decision); selected,
+   the bill joins the plan export (↗) and the standalone ⚗ hides
+   (the ore ⚒'s rules exactly). #}
+<div class="drop-select facility-drop" data-activity="inve" data-default-id="0" style="margin-bottom: 0.75rem;">
+  <button type="button" class="chip-button drop-chip">Invention inputs in the buy export: {{ 'included' if include_invention_inputs else 'not included' }} ▾</button>
+  <div class="drop-panel" hidden>
+    <button type="button" class="drop-option" data-id="0" title="The default — the recorded carve-out: invention inputs are their own acquisition decision, never mixed into the raw-materials list unchosen. The standalone ⚗ carries their list instead.">Not included (default)</button>
+    <button type="button" class="drop-option" data-id="1" title="The invention overlay's input bill joins the buy export at its expected counts net of measured stock — the ↗ list becomes the one basket; the standalone ⚗ hides (its lines are already in the plan export).">Included</button>
+  </div>
+</div>
+{% if not include_invention_inputs %}
+<button type="button" class="icon-button export" id="export-invention" title="Export invention inputs — the input shopping list in a copyable text box: one line per datacore (and T3 relic) net of measured stock, for the in-game multibuy window. Overlay only — never a file download (the ore ⚒ rule)." aria-label="Export invention inputs">⚗</button>
+{% endif %}
+<table class="asset-table" style="margin-bottom: 0.75rem;">
+  <thead>
+    <tr>
+      <th>Invention input</th>
+      <th class="num">Expected</th>
+      <th class="num">Measured stock</th>
+      <th class="num">To acquire</th>
+      <th>Export</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in invention_inputs %}
+    <tr>
+      <td>{{ row.name }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.expected) }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.available) }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.gap) }}</td>
+      <td class="muted">{% if row.gap %}{{ '↗ plan export' if include_invention_inputs else '⚗ invention inputs list' }}{% else %}covered at the selected sources{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 {{ invention_macros.panel(invention, active_tab) }}
 </section>
 {% endif %}

@@ -2318,9 +2318,32 @@ def multibuy_body(materials: list[BuildPlanMaterial]) -> str:
     )
 
 
+def parse_invention_export(params) -> bool:
+    """`inve` semantics (the datacore-export selection, the owner's
+    2026-12-11 Ore-setup ask): `1` includes the invention overlay's
+    input bill (datacores; T3 relics) in the buy export; absence or
+    any other value keeps the recorded carve-out — invention inputs
+    are their own acquisition decision, never mixed into the raw-
+    materials list unchosen. The Invention tab's selection rides the
+    page URL (the orem rule), and the export link's href carries it
+    so the no-script fallback agrees with the dialog."""
+    return str(params.get("inve", "") or "").strip() == "1"
+
+
+def invention_inputs_body(rows) -> str:
+    """The standalone invention-inputs export's paste body — the ⚗
+    overlay's copy/paste contents, one `Item Name<TAB>Quantity` line
+    per input net of measured stock, gaps only. The ore-export rule:
+    the overlay IS the export, never a file download."""
+    return "".join(
+        f"{row['name']}\t{row['gap']}\n" for row in rows if row["gap"]
+    )
+
+
 def plan_multibuy_lines(
     materials: list[BuildPlanMaterial],
     ore_panel: Mapping | None,
+    input_lines: Sequence[tuple[str, int]] = (),
 ) -> list[tuple[str, int]]:
     """The buy export's rows at the page's ore-minerals mode (the
     2026-12-10 owner direction — minerals or compressed ore listed,
@@ -2329,31 +2352,41 @@ def plan_multibuy_lines(
     bill's ore rows in their place, composed at the page's own ore
     context. The UNMET minerals stay raw (the honest floor: no allowed
     ore yields them at this context — a family exclusion or a thin
-    catalog never leaves a need silently unbought)."""
+    catalog never leaves a need silently unbought). `input_lines` —
+    the invention overlay's inputs (datacores; T3 relics) as (name,
+    net-of-stock) pairs — join only when the page's `inve` selection
+    includes them (the 2026-12-11 Ore-setup ask; the carve-out's
+    default composes nothing)."""
     if not (ore_panel and ore_panel.get("export_replaces")):
-        return multibuy_lines(materials)
-    unmet = set(ore_panel.get("unmet_type_ids") or ())
-    lines = [
-        (row.name, row.required_qty - row.available_qty)
-        for row in materials
-        if row.required_qty > row.available_qty
-        and not (row.type_id in MINERAL_IDS and row.type_id not in unmet)
-    ]
-    lines.extend(
-        (row["name"], row["units"]) for row in ore_panel.get("bill", [])
-    )
+        lines = multibuy_lines(materials)
+    else:
+        unmet = set(ore_panel.get("unmet_type_ids") or ())
+        lines = [
+            (row.name, row.required_qty - row.available_qty)
+            for row in materials
+            if row.required_qty > row.available_qty
+            and not (row.type_id in MINERAL_IDS and row.type_id not in unmet)
+        ]
+        lines.extend(
+            (row["name"], row["units"]) for row in ore_panel.get("bill", [])
+        )
+    lines.extend(input_lines)
     return sorted(lines)
 
 
 def plan_multibuy_body(
-    materials: list[BuildPlanMaterial], ore_panel: Mapping | None = None
+    materials: list[BuildPlanMaterial],
+    ore_panel: Mapping | None = None,
+    input_lines: Sequence[tuple[str, int]] = (),
 ) -> str:
     """The buy export as its paste body — plan_multibuy_lines joined:
     the dialog the ↗ shows and the /multibuy download the no-script
     path serves carry the same composition."""
     return "".join(
         f"{name}\t{quantity}\n"
-        for name, quantity in plan_multibuy_lines(materials, ore_panel)
+        for name, quantity in plan_multibuy_lines(
+            materials, ore_panel, input_lines
+        )
     )
 
 

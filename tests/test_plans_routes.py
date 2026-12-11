@@ -7,6 +7,7 @@ fresh-gate lock), the multibuy export, and the on-demand refresh (the
 soak workflow's one click)."""
 
 import json
+from dataclasses import asdict
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -16,6 +17,8 @@ from sqlalchemy import delete, select, text
 
 from app.analysis import ore_path_unit_costs
 from app.esi.assets import OWNER_CHARACTER
+from app.industry import ChainMaterial
+from app.invention import InventionFacts, plan_invention
 from app.markets import HubRow
 from app.models import (
     Asset,
@@ -34,6 +37,7 @@ from app.models import (
     UniverseType,
 )
 from tests.conftest import make_access_token, token_response
+from tests.test_invention import TRIMARK_RECIPE, TRIMARK_T1_BP, TRIMARK_T2_BP
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
     CARBIDE,
     CPG,
@@ -3090,3 +3094,182 @@ async def test_ore_panel_defaults_to_the_registry_refinery(client, chain_db):  #
     assert "NPC station (50% base)" in html
     assert "62.10%" in html
     assert f'href="/plans/{plan_id}/multibuy?oref=0"' in html
+
+
+@respx.mock
+async def test_invention_inputs_export_surfaces(client, chain_db):  # noqa: F811
+    """The invention-inputs export (the owner's 2026-12-11 Ore-setup
+    ask): the overlay's datacore bill carries on the Invention tab as
+    acquisition rows — expected at the bought attempts, measured at
+    the plan's material sources, the net gap to acquire. The default
+    (the recorded carve-out) serves it through the standalone ⚗
+    overlay alone; `inve=1` joins it into the ↗ list and the
+    no-script download — one selection, one composition, the export
+    href carrying the param so the fallback agrees with the dialog."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    # The Trimark overlay's pinned arithmetic at a facts-carrying
+    # recipe: 3 successes at 80% buys 12 attempts, each consuming 3 of
+    # both datacores — 36 of each, measured against office stock.
+    overlay = plan_invention(
+        TRIMARK_RECIPE,
+        runs_needed=3,
+        confidence=0.80,
+        facts=InventionFacts(
+            materials=(
+                ChainMaterial(type_id=20416, quantity_per_run=3),
+                ChainMaterial(type_id=20171, quantity_per_run=3),
+            ),
+            skills=(),
+            duration_seconds=23400,
+        ),
+    )
+    assert overlay.attempts == 12
+    assert overlay.expected_materials == ((20416, 36), (20171, 36))
+    chain_db.add_all(
+        [
+            UniverseType(
+                type_id=20416,
+                name="Datacore - Nanite Engineering",
+                group_id=711,
+            ),
+            UniverseType(
+                type_id=20171,
+                name="Datacore - Hydromagnetic Physics",
+                group_id=711,
+            ),
+            # Loose office stock: 10 of one datacore held, none of the
+            # other — the net-of-stock line reads 26 and 36.
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9400,
+                type_id=20416,
+                quantity=10,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+        ]
+    )
+    plan = BuildPlan(
+        name="Invention inputs fixture",
+        target_type_id=TRIMARK_T2_BP,
+        target_name="Large Trimark Armor Pump II",
+        units=3,
+        status="draft",
+        corporation_id=98000001,
+        participants_json=json.dumps(
+            [
+                {
+                    "character_id": MAIN,
+                    "name": "Test Pilot",
+                    "multipliers": {"manufacturing": 1.0, "reactions": 1.0},
+                    "nodes_gated": 0,
+                    "gated_total_seconds": 0,
+                    "holds_target_gate": True,
+                    "missing_target_skills": [],
+                }
+            ]
+        ),
+        facilities_json=json.dumps({}),
+        source_query="",
+        sources_json=json.dumps(["office:8000"]),
+        cycles_json="[]",
+        invention_json=json.dumps({str(overlay.blueprint_type_id): asdict(overlay)}),
+    )
+    chain_db.add(plan)
+    await chain_db.flush()
+    # The snapshot's target node — the economics walk reads a chain
+    # with a target, so the synthetic plan carries the minimal one
+    # (the Trimark T2 blueprint itself, no demands).
+    chain_db.add(
+        BuildPlanNode(
+            plan_id=plan.id,
+            phase=0,
+            type_id=TRIMARK_T2_BP,
+            name="Large Trimark Armor Pump II",
+            group_name=None,
+            qty=3,
+            runs=3,
+            jobs=1,
+            activity_id=1,
+            blueprint_type_id=TRIMARK_T1_BP,
+            blueprint_name="Large Trimark Armor Pump I Blueprint",
+            products_per_run=1,
+            max_production_limit=None,
+            is_target=True,
+            me=0,
+            te=0,
+            has_original=False,
+            bpc_pool_runs=None,
+            blueprint_owner_name=None,
+            blueprint_location_name=None,
+            job_seconds=0,
+            total_seconds=0,
+            install_json=json.dumps(
+                {
+                    "total": None,
+                    "base_value": None,
+                    "system_index": None,
+                    "priced_types": 0,
+                    "missing_types": 0,
+                }
+            ),
+            holds_gate=True,
+            skills_json="[]",
+            materials_json="[]",
+            sourcing="build",
+        )
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    # Default — the recorded carve-out: the tab carries the selector
+    # (not included), the acquisition rows, the ⚗ overlay dialog, and
+    # the buy export stays without the inputs.
+    detail = (await client.get(f"/plans/{plan.id}")).text
+    assert "Invention inputs in the buy export: not included" in detail
+    assert 'id="export-invention"' in detail
+    assert 'id="inv-multibuy-dialog"' in detail
+    assert "Datacore - Nanite Engineering" in detail
+    assert "36" in detail and "26" in detail
+    assert "covered at the selected sources" not in detail
+    # The default's buy export stays without the inputs — the
+    # composition pin lives on the download route (the no-script
+    # composition is the dialog's twin), and the export href carries
+    # no selection param.
+    assert "multibuy?inve=1" not in detail
+    # The standalone overlay's body: gaps only, name-sorted.
+    assert (
+        "Datacore - Hydromagnetic Physics\t36\n"
+        "Datacore - Nanite Engineering\t26\n"
+    ) in detail
+
+    # Selected — one basket: the rows join the ↗ dialog and the
+    # no-script download, the ⚗ hides (its lines are already in the
+    # plan export), and the href carries the param.
+    included = (await client.get(f"/plans/{plan.id}", params={"inve": "1"})).text
+    assert "Invention inputs in the buy export: included" in included
+    assert 'id="export-invention"' not in included
+    assert 'id="inv-multibuy-dialog"' not in included
+    assert (
+        "Datacore - Hydromagnetic Physics\t36\n"
+        "Datacore - Nanite Engineering\t26\n"
+    ) in included
+    assert "The invention inputs (datacores; T3 relics) join" in included
+    assert f'href="/plans/{plan.id}/multibuy?inve=1"' in included
+    download = (
+        await client.get(f"/plans/{plan.id}/multibuy")
+    ).text
+    assert "Datacore" not in download
+    download_included = (
+        await client.get(f"/plans/{plan.id}/multibuy", params={"inve": "1"})
+    ).text
+    assert (
+        "Datacore - Hydromagnetic Physics\t36\n"
+        "Datacore - Nanite Engineering\t26\n"
+    ) in download_included
