@@ -10,6 +10,8 @@ E[Javelin] treats sibling rolls as independent — both superseded by
 the pinned 2/4 base and by-product-on-the-failure-space semantics
 noted per test."""
 
+import math
+
 import pytest
 import pytest_asyncio
 from sqlalchemy import text
@@ -227,6 +229,119 @@ def test_attempts_for_confidence_rejects_certainty_target():
         attempts_for_confidence(1, 0.22, 1.0)
     with pytest.raises(ValueError):
         attempts_for_confidence(1, 0.22, 0.0)
+
+
+# --- #282: the mass-scale tail (exact at every scale) ----------------------------
+
+
+def _comb_tail(successes, probability, attempts):
+    """The pre-#282 comb-sum — the boundary-agreement reference, valid
+    wherever its own intermediates stay in float range (p^k and
+    q^(n−k) not underflowing before their comb multiplies back): true
+    on the agreement grid, false on the far-tail golden below."""
+    return sum(
+        math.comb(attempts, landed)
+        * probability**landed
+        * (1.0 - probability) ** (attempts - landed)
+        for landed in range(successes, attempts + 1)
+    )
+
+
+def test_probability_at_least_paths_agree_at_the_dispatch_boundary():
+    """#282's dispatch pin: the comb-sum path serves attempts up to
+    EXACT_ATTEMPTS_MAX and the log-space walk everything above, and
+    both compute the same tail — agreement pinned at 1e-9 relative on
+    a grid straddling the threshold (998 and 1000 dispatch comb; 1001
+    and 1029 dispatch log-space, 1029 being the comb path's last
+    usable size before math.comb(1030, 515) outruns float
+    conversion)."""
+    for successes, probability in (
+        (1, 0.34),
+        (10, 0.34),
+        (250, 0.5),
+        (340, 0.34),  # the midrange: a half-mass tail at the boundary
+        (700, 0.70),
+    ):
+        for attempts in (998, 1000, 1001, 1029):
+            assert probability_at_least(
+                successes, probability, attempts
+            ) == pytest.approx(_comb_tail(successes, probability, attempts), rel=1e-9)
+
+
+def test_probability_at_least_far_tail_survives_the_walk():
+    """A far upper tail the comb path cannot represent (0.26**700
+    underflows to 0.0 before its comb multiplies it back into range),
+    pinned against 60-digit Decimal summation of the exact combs
+    (2026-12-11): the mode anchor keeps the term in range, and the
+    RELATIVE truncation floor keeps the tail's mass — an absolute
+    floor threw away 15% of this very tail before the boundary test
+    caught it."""
+    assert probability_at_least(700, 0.26, 1001) == pytest.approx(
+        2.8027047229156372e-185, rel=1e-12
+    )
+
+
+def test_probability_at_least_mass_scale_edges():
+    """The log-space walk's edge guards at mass scale: certainty is
+    certain however many attempts; zero need is certain at any scale;
+    an all-must-land tail underflows honestly toward zero (the
+    pre-#282 path raised OverflowError walking here — the export 500
+    of record); and a per-attempt probability small enough that the
+    distribution's mode is 1 still sums from the mode, never from an
+    underflowed first term (P(≥1) is the complement closed form,
+    expm1-composed because a naive 1−q**n amplifies its own rounding
+    by the exponent)."""
+    assert probability_at_least(2, 1.0, 1500) == 1.0
+    assert probability_at_least(0, 0.34, 5000) == 1.0
+    assert 0.0 <= probability_at_least(2000, 0.34, 2000) < 1e-200
+    expected = -math.expm1(1_000_000 * math.log1p(-1e-6))
+    assert probability_at_least(1, 1e-6, 1_000_000) == pytest.approx(
+        expected, rel=1e-9
+    )
+
+
+def test_attempts_for_confidence_mass_ammo_scale():
+    """#282's repro as the golden: the ×20,000 Rage-class ammo program
+    needs 2,000 successes at 34% (10 runs per success), and an 80%
+    confidence plan buys 5,972 attempts — derived by 60-digit Decimal
+    summation of the exact combs (5,971 fails at 0.7986), a scale the
+    old comb-sum path could not reach (it overflowed at attempts 2219
+    and the export 500'd). The bracket is the contract itself: the
+    bought count meets the target, one less does not."""
+    attempts = attempts_for_confidence(2000, 0.34, 0.80)
+    assert attempts == 5972
+    assert probability_at_least(2000, 0.34, attempts) >= 0.80
+    assert probability_at_least(2000, 0.34, attempts - 1) < 0.80
+
+
+def test_plan_invention_mass_ammo_scale_exports_without_overflow():
+    """The export path of record (#282's 500, from the live ×20,000
+    validation attempt): the full Rage-class overlay computes
+    end-to-end at mass scale — attempts bought to the target, achieved
+    confidence reported, the Javelin by-product expectation on the
+    failure space, surplus banked per the residue rule."""
+    plan = plan_invention(RAGE_RECIPE, runs_needed=20000, confidence=0.80)
+    assert plan.successes_needed == 2000
+    assert plan.attempts == 5972
+    assert plan.achieved >= 0.80
+    assert plan.expected_attempts == pytest.approx(2000 / 0.34)
+    assert plan.expected_siblings == (
+        (JAVELIN_BP, pytest.approx(5972 * 0.66 * 0.34 * 10)),
+    )
+    assert plan.expected_surplus_runs == pytest.approx(5972 * 0.34 * 10 - 20000)
+
+
+def test_attempts_for_confidence_ten_times_the_golden_still_brackets():
+    """The degradation pin at ten times the repro scale (a 200,000-unit
+    ammo program): no exception, and the least-count contract holds —
+    degrade, never crash. The doubling-then-bisect search keeps this a
+    couple dozen tail evaluations; the pre-#282 linear walk would have
+    needed tens of thousands, each an exact-comb anchor at this
+    size."""
+    attempts = attempts_for_confidence(20000, 0.34, 0.80)
+    assert probability_at_least(20000, 0.34, attempts) >= 0.80
+    assert probability_at_least(20000, 0.34, attempts - 1) < 0.80
+    assert 58000 < attempts < 61000  # the golden's shape, scaled
 
 
 def test_expected_sibling_successes_rides_the_failure_space():

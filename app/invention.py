@@ -23,6 +23,12 @@ Pins (decisions of record — MILESTONES.md M8, settled at pickup
   is usable, sellable output — never a silent miss.
 - Skill levels are assumed NOT to modify invention probability
   (post-Crius; an open data-table entry in MILESTONES.md).
+- The confidence tail is exact at every attempt scale (#282, settled
+  at pickup 2026-12-11): the comb-sum serves small counts, a
+  mode-anchored log-space walk serves the mass regime where combs
+  outrun float conversion, and the attempts search brackets then
+  bisects — same math at every scale, and mass T2 ammo exports
+  degrade, never crash (the parse-rule discipline for plan surfaces).
 
 The T3 grade-set ME/TE is the remaining open data-table entry; until
 it pins, relic reverse engineering reads probability and runs per
@@ -129,15 +135,52 @@ def successes_for_runs(runs_needed: int, runs_per_success: int) -> int:
     return math.ceil(runs_needed / runs_per_success)
 
 
+# The comb-sum path's float ceiling: math.comb(1030, 515) is the first
+# central binomial coefficient that cannot convert to float, so a comb
+# summed as floats is only safe below this — the ×20,000 ammo repro
+# (#282) overflowed at attempts 2219 on its way to the 5,972 an 80%
+# plan buys. The threshold sits under the ceiling with headroom; the
+# boundary test pins both paths agreeing at it.
+EXACT_ATTEMPTS_MAX = 1000
+
+# Where a walked term stops mattering: once below this fraction of the
+# accumulated tail — or inside float's subnormal dead zone — the
+# remaining terms cannot move the answer, so the walk truncates and
+# the computed tail stays accurate past 1e-9 relative at ANY scale the
+# planner reaches, far tails included (an absolute floor would throw
+# away most of a representable 1e-185 tail — caught at the #282
+# boundary test).
+TAIL_TERM_RATIO = 1e-16
+TAIL_TERM_DEAD = 1e-308
+
+
 def probability_at_least(successes: int, probability: float, attempts: int) -> float:
     """P(at least `successes` successes in `attempts` independent
     attempts) — the binomial tail the confidence presentation reads.
     Zero successes is certain; more successes than attempts is
-    impossible."""
+    impossible. Exact at every scale (#282, settled at pickup
+    2026-12-11): the comb-sum path serves attempts up to
+    EXACT_ATTEMPTS_MAX, and above it the log-space walk computes the
+    same tail with arithmetic that cannot overflow — the mode-anchored
+    terms never convert a comb to float."""
     if successes <= 0:
         return 1.0
     if attempts < successes:
         return 0.0
+    if attempts <= EXACT_ATTEMPTS_MAX:
+        return _binomial_tail_comb(successes, probability, attempts)
+    return _binomial_tail_logspace(successes, probability, attempts)
+
+
+def _binomial_tail_comb(successes: int, probability: float, attempts: int) -> float:
+    """The exact tail for the small-count regime: `math.comb` terms
+    summed as floats — the path the M8 goldens pin (hundreds of
+    attempts at most). One blind spot, honest and pre-existing: a
+    far-tail term can underflow to zero before its comb multiplies it
+    back into range (0.26**700 → 0.0 while the full term is a
+    representable 1e-185) — pathological only for a caller displaying
+    an arbitrary small-n far tail, never for the confidence search,
+    and the log-space walk serving the mass regime is exact there."""
     tail = 0.0
     for landed in range(successes, attempts + 1):
         tail += (
@@ -148,23 +191,83 @@ def probability_at_least(successes: int, probability: float, attempts: int) -> f
     return tail
 
 
+def _binomial_tail_logspace(successes: int, probability: float, attempts: int) -> float:
+    """The same tail for the mass regime, arithmetic-stable (#282):
+    anchored at the distribution's mode — the range's largest term,
+    always float-representable, its log taken from the exact integer
+    comb — then walked outward in both directions by the term ratio,
+    truncating once terms fall below TAIL_TERM_RATIO of the accumulated
+    tail. Never converts a comb to float (the overflow of record), and
+    never starts from an underflowed far-tail term (a term in the
+    extreme tail can round to zero before its comb multiplies it back
+    into range, while the mode stays representable)."""
+    if probability >= 1.0:
+        return 1.0
+    if probability <= 0.0:
+        return 0.0
+    odds = probability / (1.0 - probability)
+    mode = min(attempts, max(successes, math.floor((attempts + 1) * probability)))
+    mode_term = math.exp(
+        math.log(math.comb(attempts, mode))
+        + mode * math.log(probability)
+        # log1p(−p), not log(1−p): the log form's absolute rounding
+        # scales with the (n−mode) multiplications here and blows up
+        # as p approaches either edge; the log1p form stays tight
+        # (the tiny-p edge case's 1e-9 relies on it).
+        + (attempts - mode) * math.log1p(-probability)
+    )
+    tail = mode_term
+    # Downward from the mode: PMF(k−1) = PMF(k) × k ÷ (n−k+1) ÷ odds.
+    term = mode_term
+    for k in range(mode, successes, -1):
+        term = term * (k / (attempts - k + 1)) / odds
+        if term < tail * TAIL_TERM_RATIO or term < TAIL_TERM_DEAD:
+            break
+        tail += term
+    # Upward from the mode: PMF(k+1) = PMF(k) × (n−k) ÷ (k+1) × odds.
+    term = mode_term
+    for k in range(mode, attempts):
+        term = term * ((attempts - k) / (k + 1)) * odds
+        if term < tail * TAIL_TERM_RATIO or term < TAIL_TERM_DEAD:
+            break
+        tail += term
+    return min(1.0, tail)
+
+
 def attempts_for_confidence(successes: int, probability: float, confidence: float) -> int:
     """The smallest attempt count whose P(≥ successes) reaches the
     confidence target — the "attempts to buy" decision. Planning to
     the expected value under-supplies about half the time (the
     Trimark chain's 55% at E[attempts]); the plan buys to a target,
     never the mean. A target of exactly 1 is rejected: certainty
-    costs infinite attempts at any probability below 1."""
+    costs infinite attempts at any probability below 1. The search
+    brackets by doubling, then bisects — the tail is monotone in
+    attempts, so the least count meeting the target is found in O(log)
+    tail evaluations (#282's mass scale buys thousands of attempts
+    from a thousands-successes need; the linear walk the small-count
+    regime could afford would evaluate the tail thousands of times
+    per blueprint here, each evaluation an exact-comb anchor)."""
     if not 0.0 < probability <= 1.0:
         raise ValueError(f"probability must be in (0, 1], got {probability}")
     if not 0.0 < confidence < 1.0:
         raise ValueError(f"confidence must be in (0, 1), got {confidence}")
     if successes <= 0:
         return 0
-    attempts = max(successes, 1)
-    while probability_at_least(successes, probability, attempts) < confidence:
-        attempts += 1
-    return attempts
+    least = max(successes, 1)
+    if probability_at_least(successes, probability, least) >= confidence:
+        return least
+    low = least
+    high = least * 2
+    while probability_at_least(successes, probability, high) < confidence:
+        low = high
+        high *= 2
+    while high - low > 1:
+        mid = (low + high) // 2
+        if probability_at_least(successes, probability, mid) >= confidence:
+            high = mid
+        else:
+            low = mid
+    return high
 
 
 def expected_attempts(successes: int, probability: float) -> float:
