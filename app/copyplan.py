@@ -24,9 +24,17 @@ The BPC split rides the assignment engine's suggestion — the recorded
 integration hook ("manufacturing stays slot-bound even when few
 blueprints are held — the copy layer provisions BPCs against the
 suggestion"): each dealt job becomes one BPC of its run size (the
-engine's run cap already bounds sizes by maxProductionLimit), the
-copy job riding the same character as its consuming build job (their
-research slot and their copying skill). The hybrid boundary cuts
+engine's run cap already bounds sizes by maxProductionLimit). The
+copy JOBS batch (the corrected mechanic, owner-verified live
+2026-12-11): a copy job takes job runs × runs per copy and produces
+job_runs ÷ runs_per_copy SEPARATE BPCs, so one node's same-size BPCs
+are one batched job per BPO (and per the ~30-day job ceiling) — the
+old model's one-copy-job-per-BPC treated the wave count as the BPC
+count and strung the one-copy-per-window ladder of #266's original
+report. Batched jobs deliver every BPC at completion; consumer gates
+wait for the whole queue either way (the phase reads copy_end, the
+max), so placement, walls, and parallelism are unchanged — only the
+job and wave counts collapse. The hybrid boundary cuts
 mid-job: the boundary BPC carries the remaining copy runs, the jobs
 past it build DIRECT from the BPO under the blueprint job-lock (one
 direct job per BPO at a time — the lock the hybrid rule's per-hour
