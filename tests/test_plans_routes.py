@@ -1056,20 +1056,26 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
     # The legacy single-ref claim snapshots as the plan-wide map
-    # (issue #244): the id under every claim kind.
+    # (issue #244): the id under every claim kind — invention's own
+    # claim kind joined the set (#236), claimed here even though the
+    # fixture registers no invention facility (an unpinned kind's
+    # claim is inert, the #244 rule).
     assert json.loads(plan.owned_containers_json) == {
         "manufacturing": 9200,
         "reactions": 9200,
+        "invention": 9200,
     }
     assert "home=container%3A9200" in plan.source_query  # Re-run carries it
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
-    # The plan-wide claim renders one badge per pinned, claimed kind.
+    # The plan-wide claim renders one badge per pinned, claimed kind —
+    # invention claims but pins no facility here, so no inv badge.
     assert "Home mfg: __typhoon build" in detail.text
     assert "Home rxn: __typhoon build" in detail.text
+    assert "Home inv" not in detail.text
     # The multibuy dialog's staging note names each facility kind's
     # claimed container (issue #244: the plan-wide legacy claim homes
-    # both kinds, and both pins render — the fixture's Azbel and
+    # the pinned kinds, and both pins render — the fixture's Azbel and
     # Tatara defaults).
     assert (
         "Stage the purchase per facility: <b>__typhoon build</b>"
@@ -1297,6 +1303,103 @@ async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
     # The surviving entry alone serializes.
     assert "home=reactions%3Acontainer%3A9202" in second_plan.source_query
     assert "home=manufacturing%3Acontainer%3A9200" not in second_plan.source_query
+
+
+@respx.mock
+async def test_invention_claims_its_own_home_kind(client, chain_db):  # noqa: F811
+    """Issue #236: invention is its own home-claim kind. A
+    `home=invention:container:<id>` ref snapshots as its own per-kind
+    claim, the plan pins the invention facility (a Sotiyo registered
+    for invention), and the detail renders the inv badge — the setup
+    surfaces read the invention claim instead of riding
+    manufacturing's home. Copying keeps riding manufacturing's (no
+    copying claim ask exists)."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9300,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9300,
+                name="__inv home",
+            ),
+        ]
+    )
+    # The invention facility: a Sotiyo default registration, so the
+    # plan's invention pin is real (#236's resolution chain reads it).
+    sotiyo = Structure(
+        name="Amamake - Test Sotiyo",
+        structure_type="sotiyo",
+        system_id=30002510,
+        system_name="Amamake",
+        security_class="low",
+    )
+    chain_db.add(sotiyo)
+    await chain_db.flush()
+    chain_db.add(
+        StructureRegistration(
+            structure_id=sotiyo.id,
+            activity="invention",
+            me_rig="none",
+            te_rig="t1",
+            is_default=True,
+        )
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    response = await client.post(
+        "/plans",
+        content=(
+            "target=644&qty=10"
+            "&home=invention%3Acontainer%3A9300"
+            "&name=Typhoon inv claim"
+        ),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan = (
+        await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
+    ).scalar_one()
+    # The invention claim snapshots alone (its own kind, #236) and the
+    # invention facility pin lands in facilities_json with it.
+    assert json.loads(plan.owned_containers_json) == {"invention": 9300}
+    facilities = json.loads(plan.facilities_json)
+    assert facilities["invention"]["structure_name"] == "Amamake - Test Sotiyo"
+    assert "home=invention%3Acontainer%3A9300" in plan.source_query
+
+    # The detail renders the inv badge and the staging line names the
+    # invention claim's container at the Sotiyo.
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert "Home inv: __inv home" in detail.text
+    assert (
+        "Stage the purchase per facility: <b>__inv home</b>"
+        " (inv — Amamake - Test Sotiyo)" in detail.text
+    )
+
+    # The claimed container greys out for the next planning session.
+    planner = await client.get("/planner", params={"target": 644, "qty": 10})
+    assert planner.status_code == 200
+    assert 'value="container:9300" disabled' in planner.text
 
 
 @respx.mock

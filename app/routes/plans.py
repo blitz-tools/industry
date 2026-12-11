@@ -62,6 +62,7 @@ from ..plans import (
     container_label,
     contract_backfill,
     gating_text,
+    invention_structure_name,
     lp_acquisition,
     lp_offer_types,
     material_groups,
@@ -636,19 +637,18 @@ async def _plan_detail_response(
     # The invention retry loop's readout (the variant's slice 2): the
     # Invention tab's facts and decision row, plus the batch cards the
     # Wave installs tab carries. DB-pure — the tick owns every write.
-    # The setup sheets' shared facts: the run-in structure (invention
-    # has no facility pin of its own — the copying pin reads first,
-    # manufacturing the fallback, until a dedicated pin lands) and the
-    # claimed home container's full path.
-    invention_structure = (
-        (copy_facility or {}).get("structure_name")
-        or (facilities.get("manufacturing") or {}).get("structure_name")
-    )
+    # The setup sheets' shared facts: the run-in structure (the
+    # invention facility pin's own resolution chain, #236 —
+    # invention first, the copying pin the null-row fallback) and the
+    # claimed home containers' full paths.
+    invention_structure = invention_structure_name(facilities, copy_facility)
     # Each claimed kind's home walked to its full path (one resolver
     # batch): a kind with no claim reads no path, and the association
     # stays the item id — when an asset row can't walk (moved, or the
     # sync lags), the synced name still renders rather than a bare
-    # #id. Invention/copying ride manufacturing's home until #236.
+    # #id. Invention reads its own claim's path (#236 — an unclaimed
+    # kind honestly shows no path); copying keeps riding
+    # manufacturing's home (no copying claim ask exists).
     home_kind_paths: dict[str, str | None] = {}
     if homes:
         walked = await location_paths(
@@ -677,7 +677,7 @@ async def _plan_detail_response(
         plan=plan,
         inventions=schedule.inventions,
         structure_name=invention_structure,
-        home_path=home_kind_paths.get("manufacturing"),
+        home_path=home_kind_paths.get("invention"),
         bp_paths=bp_paths,
     )
     # The installs tab's invention group renders only when something

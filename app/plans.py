@@ -236,15 +236,17 @@ def parse_material_sources(params) -> list[str] | None:
     return [value for value in params.getlist("src") if value.strip()]
 
 
-# The staging-home claim kinds (issue #244): the facility kinds whose
-# pins stage materials. Copying/invention ride manufacturing's home
-# until the dedicated invention pin (issue #236) lands with its own key.
-HOME_KINDS = ("manufacturing", "reactions")
+# The staging-home claim kinds (issues #244/#236): the facility kinds
+# whose pins stage materials. Invention claims its own container (the
+# dedicated pin, #236); copying rides manufacturing's home — the
+# research pool's wave tiles are copy jobs, and copying has no claim
+# ask of its own.
+HOME_KINDS = ("manufacturing", "reactions", "invention")
 
 # The compact UI tag per claim kind (the selector's radio labels and
 # the Exclusive chips); the full name and the pinned structure ride
 # the tooltips.
-HOME_KIND_LABELS = {"manufacturing": "mfg", "reactions": "rxn"}
+HOME_KIND_LABELS = {"manufacturing": "mfg", "reactions": "rxn", "invention": "inv"}
 
 
 def home_params(owned_containers: dict[str, int]) -> list[tuple[str, str]]:
@@ -301,6 +303,22 @@ def plan_homes(plan: BuildPlan) -> dict[str, int]:
         return {}
     homes = json.loads(plan.owned_containers_json)
     return {kind: homes[kind] for kind in HOME_KINDS if kind in homes}
+
+
+def invention_structure_name(
+    facilities: Mapping[str, Mapping | None],
+    copy_facility: Mapping | None,
+) -> str | None:
+    """The invention setup sheet's run-in structure (#236): the
+    invention facility pin first — it has ridden facilities_json since
+    export began; the copying pin is the fallback for a plan whose
+    invention row is null, manufacturing the last resort (the
+    pre-#233 stopgap's only answer)."""
+    return (
+        (facilities.get("invention") or {}).get("structure_name")
+        or (copy_facility or {}).get("structure_name")
+        or (facilities.get("manufacturing") or {}).get("structure_name")
+    )
 
 
 def unique_home_id(homes: Mapping[str, int]) -> int | None:
