@@ -152,7 +152,11 @@ context.
   Gantt)
 - [#282](https://github.com/blitz-tools/industry/issues/282) —
   Mass T2 ammo planning overflows the invention confidence math
-  (open — found 2026-12-11; the fix shape is on the issue)
+  (**fixed in PR #286, 2026-12-11** — the owner's pickup call kept the
+  tail exact at every scale: comb-sum below attempts 1000, a
+  mode-anchored log-space walk above, and the attempts search
+  brackets then bisects; the 5,972 mass golden derived by 60-digit
+  Decimal summation)
 - [#284](https://github.com/blitz-tools/industry/issues/284) —
   The pipelining design call: cross-phase slot fill, per-edge
   eligibility (open, design-first — #266's F3/F4 findings and data)
