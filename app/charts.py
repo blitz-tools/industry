@@ -35,6 +35,11 @@ from datetime import datetime
 # teal↔cyan). The brand's cyan/yellow/pink/green/purple plus a teal
 # sixth (no sixth brand hue exists) stepped into the dark-mode
 # lightness band — the raw tokens sit above the band and glow as marks.
+# The seventh slot (the fw-systems family, 2026-12-10) was APPENDED,
+# never inserted: the original six keep their colors and their
+# validated adjacencies (color follows the entity), and the rust hue
+# clears its only new neighbor — worst adjacent #b3582a↔#23967e
+# ΔE 10.4 (deutan), all checks passing the same script, 2026-12-10.
 SERIES_HUES = (
     "#1f99b0",
     "#a8942a",
@@ -42,6 +47,7 @@ SERIES_HUES = (
     "#55821c",
     "#8268ca",
     "#23967e",
+    "#b3582a",
 )
 # The --muted token: sparklines are trend, not identity (de-emphasis).
 DE_EMPHASIS = "#7e8e91"

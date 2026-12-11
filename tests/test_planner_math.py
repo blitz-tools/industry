@@ -53,6 +53,7 @@ def _registration(
         tax_rate=0.005,
         is_default=True,
         supercapital_assembly=False,
+        fw_space=False,
         refinery_rig=None,
     )
 
@@ -316,13 +317,37 @@ def test_copy_time_reproduces_the_live_history():
         ), f"live observation a5={a5} runs={runs} mpl={mpl}"
 
 
-# --- Install cost --------------------------------------------------------------
+# --- Install cost (the EIV composition, pinned 2026-12-10) ----------------------
+
+
+def test_install_cost_the_algos_hand_check():
+    """The pin of record (the owner's live in-game panel, an Algos job
+    at Amamake - Police Weapons Facility, 2026-12-10): EIV 1,696,391,
+    index 9.32%, FW −30%, Sotiyo role −5%, tax 0.75%, SCC 4% → gross
+    105,127, taxes 80,579, total 185,706. Taxes read EIV directly —
+    80,579 = 1,696,391 × 4.75% exactly — never the bonused gross. The
+    ±1 tolerances are the panel's own display rounding (the index
+    reads 9.32% at 2dp; the composition itself is exact)."""
+    cost = install_cost(
+        {34: 1_696_391},
+        {34: 1.0},
+        system_index=0.09319,
+        structure_type="sotiyo",
+        tax_rate=0.0075,
+        fw_space=True,
+    )
+    assert cost.base_value == pytest.approx(1_696_391)
+    assert cost.gross == pytest.approx(105_127, abs=1.0)
+    assert cost.taxes == pytest.approx(80_579, abs=1.0)
+    assert cost.total == pytest.approx(185_706, abs=1.0)
 
 
 def test_install_cost_full_chain():
-    # Base value bills the UN-adjusted quantities: 8M tritanium × 10
-    # runs × 2.7 Ƶ + 55 CPG × 10 × 100 Ƶ = 216,055,000; × index 0.0046
-    # × Azbel cost 0.96 × (1 + 0.5% tax) = 958,869.3744.
+    # The EIV bills the UN-adjusted quantities: 8M tritanium × 10 runs
+    # × 2.7 Ƶ + 55 CPG × 10 × 100 Ƶ = 216,055,000. Gross = EIV × index
+    # 0.0046 × Azbel cost 0.96 = 954,098.88 (no FW flag at this
+    # structure); taxes = EIV × (0.5% + 4% SCC) = 9,722,475 — the SCC
+    # dwarfs a quiet system's index cost, exactly the in-game shape.
     cost = install_cost(
         {34: 80_000_000, 20410: 550},
         {34: 2.7, 20410: 100.0},
@@ -331,7 +356,9 @@ def test_install_cost_full_chain():
         tax_rate=0.005,
     )
     assert cost.base_value == pytest.approx(216_055_000)
-    assert cost.total == pytest.approx(958_869.3744)
+    assert cost.gross == pytest.approx(954_098.88)
+    assert cost.taxes == pytest.approx(9_722_475.0)
+    assert cost.total == pytest.approx(10_676_573.88)
     assert cost.priced_types == 2 and cost.missing_types == 0
 
 
@@ -355,7 +382,8 @@ def test_install_cost_degrades_on_missing_inputs():
     )
     assert cost.total is None and cost.system_index is None
 
-    # An NPC-set tax (None) multiplies as 1.0.
+    # An NPC-set tax (None) reads 0 — and the SCC keeps applying there:
+    # gross = 200 × 0.01 = 2, taxes = 200 × 4% = 8, total 10.
     cost = install_cost(
         {34: 100},
         {34: 2.0},
@@ -363,7 +391,9 @@ def test_install_cost_degrades_on_missing_inputs():
         structure_type="station",
         tax_rate=None,
     )
-    assert cost.total == pytest.approx(2.0)
+    assert cost.gross == pytest.approx(2.0)
+    assert cost.taxes == pytest.approx(8.0)
+    assert cost.total == pytest.approx(10.0)
 
     # A recipe with no materials bills zero, not missing data (the chain
     # walk can hit empty material lists on SDE quirks).

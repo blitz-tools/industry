@@ -141,8 +141,8 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     # Snapshot tiles: the golden install cost — compact in the tile
     # (K/M/B/T units, never wraps the evenly sized tiles), exact in the
     # tooltip.
-    assert "960.47 K Ƶ" in response.text
-    assert 'title="960,471.87 Ƶ"' in response.text
+    assert "10.69 M Ƶ" in response.text
+    assert 'title="10,693,830.34 Ƶ"' in response.text
     # The draft-only sections: required blueprints and time.
     assert "Required blueprints" in response.text
     assert ">Runs short<" in response.text

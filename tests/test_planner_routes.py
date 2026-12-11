@@ -171,9 +171,10 @@ async def test_plan_page_renders_calculation(client, planner_db):  # noqa: F811
     assert "Build Plan — Typhoon ×10" in response.text
     assert "Draft" in response.text
     # The golden values from the plan suite: adjusted materials, the
-    # install cost, and the per-participant time table.
+    # install cost (the EIV composition — gross + the EIV-read
+    # taxes), and the per-participant time table.
     assert "68,571,360" in response.text
-    assert "958,869.37" in response.text
+    assert "10,676,573.88" in response.text
     assert "48,568" in response.text or "13.5 h" in response.text
     assert "Test Pilot" in response.text
 
