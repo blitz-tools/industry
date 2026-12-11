@@ -128,9 +128,34 @@ context.
   fix (#248), the Raw materials routing, and the per-facility
   where-from surfaces. Visual/verbosity refinements follow under
   their own issue**)
-- [#248](https://github.com/blitz-tools/industry/issues/248) —
+- [#248](https://github.com/blitz.tools/industry/issues/248) —
   Material sources selector nests containers under the wrong division
   row (the slice-2 review find; **fixed in PR #249, 2026-12-09**)
+- [#266](https://github.com/blitz-tools/industry/issues/266) —
+  Trailing copy waves: the wave-anatomy investigation's issue of
+  record (**closed complete 2026-12-11** — the corrected copy
+  mechanic resolved it: a copy job is job runs × runs per copy
+  producing multiple BPCs; the arc landed through PRs
+  #278/#279/#280/#281 plus Slice A in **#283**; the full findings,
+  Gantt renders, and window sweeps live in its comments; its
+  remainders re-homed to #284 and #282)
+- [#270](https://github.com/blitz-tools/industry/issues/270) —
+  The rare low-market-volume ore class
+  (**landed 2026-12-10, PR #273**: the class composes into the mix
+  and the basis, excluded by default since the same-day follow-up)
+- [#276](https://github.com/blitz-tools/industry/issues/276) —
+  Set Hydra Reprocessing's real tax rates (open — needs the owner's
+  in-game numbers; the dev registry's remaining rows are corrected)
+- [#277](https://github.com/blitz-tools/industry/issues/277) —
+  EFT fit import → the multi-plan campaign builder (open,
+  design-first; pairs with #198's plan-of-plans page carrying the
+  Gantt)
+- [#282](https://github.com/blitz-tools/industry/issues/282) —
+  Mass T2 ammo planning overflows the invention confidence math
+  (open — found 2026-12-11; the fix shape is on the issue)
+- [#284](https://github.com/blitz-tools/industry/issues/284) —
+  The pipelining design call: cross-phase slot fill, per-edge
+  eligibility (open, design-first — #266's F3/F4 findings and data)
 
 ---
 
