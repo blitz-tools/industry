@@ -241,9 +241,13 @@ def _place_copy_track(
     before their consuming phases instead of extending the serial
     walk. One copy job per BPO at a time (the job-lock, scope
     "copy"); earliest-consuming-phase first; per-character FIFO like
-    the build track. Returns (placed, unschedulable) — a character
-    with no research budget surfaces their copies, never drops
-    them."""
+    the build track. Blocked heads WAIT OUT their release (the
+    2026-12-10 truncation fix, #266) — the track advances past an
+    empty pass to the first lock/slot release and keeps placing, in
+    both gridded and continuous placement. Returns (placed,
+    unschedulable) — only a head nothing can ever release (a zero
+    research budget is the recorded case) surfaces as unschedulable,
+    never dropped."""
 
     ordered = sorted(
         copy_jobs, key=lambda job: (job.phase, job.type_id, -job.runs)
@@ -290,18 +294,31 @@ def _place_copy_track(
                 placed.append(entry)
             if not queue:
                 del queues[character_id]
-        if not installed:
-            break
+        # The truncation fix (2026-12-10, #266): a pass that installed
+        # nothing means every queued head is lock- or budget-blocked —
+        # and blocked is not DONE. Every such block has a running job
+        # behind it (a node lock or an occupied research slot), and
+        # that job's end is the release point: an empty pass ADVANCES
+        # toward the release instead of exiting. The old `break` here
+        # stranded the whole remaining queue at the first fully
+        # blocked window (the Fenrir's 63-copy pile on characters
+        # holding free research slots). Neither branch can livelock:
+        # gridded ticks advance monotonically past the last release,
+        # and an empty pass with nothing still running anywhere is
+        # honestly stuck (the zero-research-budget case) — those
+        # heads surface on `unscheduled`, never drop.
+        later = [
+            entry.end_hours
+            for entry in placed
+            if entry.end_hours > tick + _EPSILON
+        ]
         if window_hours > 0:
+            if not installed and not later:
+                break  # nothing can release a block: surface the queues
             tick += window_hours
         else:
-            later = [
-                entry.end_hours
-                for entry in placed
-                if entry.end_hours > tick + _EPSILON
-            ]
             if not later:
-                break
+                break  # continuous: no completion point to advance to
             tick = min(later)
     unscheduled = [job for queue in queues.values() for job in queue]
     return placed, unscheduled

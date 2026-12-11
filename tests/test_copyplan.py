@@ -125,6 +125,9 @@ def test_more_bpos_widen_the_dead_zone_capacity():
 
 # --- The scheduler's copy track -----------------------------------------------------
 
+# A second character for ceiling-absence cases (no key in `ceilings`).
+NO_BUDGET = 2261
+
 
 def _copy_job(phase=3, runs=1, hours=3.0, character=MAIN, lock=1):
     return SchedJob(
@@ -237,6 +240,73 @@ def test_copy_jobs_without_research_budget_surface():
             lock_scope="copy",
         ),
     )
+
+
+def test_copy_track_waits_out_locks_past_the_window():
+    """The truncation regression (2026-12-10, #266): copies longer
+    than the window serialize on one BPO — the old placement EXITED
+    at the first fully-blocked pass, stranding the whole remaining
+    queue (the Fenrir's 63-copy pile); the fixed track waits out
+    each release and places them all at successive boundaries."""
+    schedule = schedule_waves(
+        [
+            _copy_job(runs=1, hours=10.0, lock=1),
+            _copy_job(runs=1, hours=10.0, lock=1),
+            _copy_job(runs=1, hours=10.0, lock=1),
+        ],
+        ceilings={MAIN: {"research": 3}},
+        window_hours=6,
+    )
+    installs = [
+        entry
+        for wave in schedule.waves
+        for entry in wave.jobs
+        if entry.activity_id == 5
+    ]
+    # 0; blocked at 6 (the first copy runs to 10); free at the 12h
+    # boundary; the third waits the second out to 24.
+    assert [entry.install_hours for entry in installs] == [0.0, 12.0, 24.0]
+    assert schedule.unscheduled == ()
+
+
+def test_copy_track_waits_out_locks_continuous():
+    """The same wait-out release in continuous placement: the second
+    and third copies install the moment the BPO frees, with no
+    boundary to snap to."""
+    schedule = schedule_waves(
+        [
+            _copy_job(runs=1, hours=10.0, lock=1),
+            _copy_job(runs=1, hours=10.0, lock=1),
+            _copy_job(runs=1, hours=10.0, lock=1),
+        ],
+        ceilings={MAIN: {"research": 3}},
+        window_hours=0,
+    )
+    installs = [
+        entry
+        for wave in schedule.waves
+        for entry in wave.jobs
+        if entry.activity_id == 5
+    ]
+    assert [entry.install_hours for entry in installs] == [0.0, 10.0, 20.0]
+    assert schedule.unscheduled == ()
+
+
+def test_zero_budget_surfaces_once_others_finish():
+    """A zero-budget character's queue does not hang the wait-out: it
+    rides out the budgeted characters' releases, then — with nothing
+    running to release anything — surfaces intact."""
+    schedule = schedule_waves(
+        [
+            _copy_job(runs=1, hours=6.0, lock=1, character=MAIN),
+            _copy_job(runs=1, hours=6.0, lock=1, character=NO_BUDGET),
+        ],
+        ceilings={MAIN: {"research": 1}},
+        window_hours=6,
+    )
+    assert [entry.character_id for entry in schedule.waves[0].jobs] == [MAIN]
+    assert len(schedule.unscheduled) == 1
+    assert schedule.unscheduled[0].character_id == NO_BUDGET
 
 
 def test_copy_runs_never_count_as_build_runs():
