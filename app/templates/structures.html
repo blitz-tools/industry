@@ -51,10 +51,13 @@
         <tr>
           <td class="type-name"><b>{{ row.structure_name }}</b>
             <span class="muted">· {{ structure_types[row.structure_type] }}</span>
-            {% if row.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
-            {% if row.fw_space %}<span class="badge capability">faction warfare · −30% job cost</span>{% endif %}
-            {% if row.structure_type in ('athanor', 'tatara') and row.refinery_rig and row.refinery_rig != 'none' %}<span class="badge capability">{{ (rig_tiers[row.refinery_rig] if row.refinery_rig in rig_tiers else row.refinery_rig) | lower }} reprocessing rig</span>{% endif %}
+            {# The informational capability chips ride the bottom row, LEFT
+               (the 2026-12-10 owner direction), so the activity chips grow
+               naturally to the right of them. #}
             <div class="row-activity-links">
+              {%- if row.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
+              {%- if row.fw_space %}<span class="badge capability">faction warfare · −30% job cost</span>{% endif %}
+              {%- if row.structure_type in ('athanor', 'tatara') and row.refinery_rig and row.refinery_rig != 'none' %}<span class="badge capability">{{ (rig_tiers[row.refinery_rig] if row.refinery_rig in rig_tiers else row.refinery_rig) | lower }} reprocessing rig</span>{% endif %}
               {%- for other in structure_activities[row.structure_id] if other != row.activity %}
               <a class="chip-button mini" href="/structures?structure={{ row.structure_id }}&amp;activity={{ other }}#structure-form"
                  title="Edit the {{ other }} registration">{{ activity_labels[other] | lower }}</a>

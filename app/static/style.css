@@ -2633,13 +2633,34 @@ button.primary:hover,
   color: var(--pink);
 }
 
-/* Registry rows: a structure's other registrations + the add-activity
-   control, as small chips under the structure name. */
+/* Registry rows (the 2026-12-10 owner direction): the informational
+   capability chips ride this bottom row LEFT, in alignment with the
+   activity chips, so the activity chips grow naturally to their
+   right. Center-aligned so the taller badges and the mini chips read
+   on one line. */
 .row-activity-links {
   display: flex;
+  align-items: center;
   gap: 0.3rem;
   flex-wrap: wrap;
   margin-top: 0.25rem;
+}
+
+/* The registry's own activity chips read CYAN (the interactive
+   vocabulary) instead of the muted base — with the purple capability
+   chips beside them they were the least visible thing on the row, the
+   owner's call — and the hover FILLS rather than tints, keeping the
+   hover state distinct. Scoped to the registry rows: Markets' own
+   mini buttons keep the shared muted shape. */
+.row-activity-links .chip-button {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.row-activity-links .chip-button:hover {
+  border-color: var(--cyan);
+  background: var(--cyan);
+  color: var(--bg);
 }
 
 .chip-button.mini {
