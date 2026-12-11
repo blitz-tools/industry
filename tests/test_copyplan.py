@@ -359,7 +359,8 @@ def test_copy_jobs_batch_one_per_class():
     read as a single 9-job-run install, not nine jobs."""
     node = _copy_node_fixture(bpos=1)
     provision = _provision_fixture([(MAIN, 1)] * 9)
-    jobs = _copy_sched_jobs(node, provision)
+    jobs, provision = _copy_sched_jobs(node, provision)
+    assert provision.job_cap_splits == 0 and provision.bpos_for_cap == 0
     assert len(jobs) == 1
     assert jobs[0].runs == 9  # total job runs
     assert jobs[0].hours == pytest.approx(18.0)  # nine per-run hours
@@ -374,7 +375,8 @@ def test_copy_jobs_split_across_bpos_and_sizes():
     provision = _provision_fixture(
         [(MAIN, 13)] * 8 + [(MAIN, 12), (MAIN, 5)]
     )
-    jobs = _copy_sched_jobs(node, provision)
+    jobs, provision = _copy_sched_jobs(node, provision)
+    assert provision.job_cap_splits == 0 and provision.bpos_for_cap == 0
     assert sorted(job.runs for job in jobs) == [5, 12, 52, 52]
     assert all(job.hours <= 8 * 26.0 for job in jobs)
 
@@ -384,7 +386,10 @@ def test_copy_jobs_split_at_the_job_ceiling():
     split divides the BPC count, so each job's volume stays legal."""
     node = _copy_node_fixture(bpos=1, per_run=100.0)
     provision = _provision_fixture([(MAIN, 1)] * 9)
-    jobs = _copy_sched_jobs(node, provision)
+    jobs, provision = _copy_sched_jobs(node, provision)
+    # 900 job-hours on one BPO: one ceiling split, and two BPOs would
+    # carry the class under the cap — the more-BPOs call-out's slots.
+    assert provision.job_cap_splits == 1 and provision.bpos_for_cap == 2
     assert len(jobs) == 2  # 900 job-hours over the 720h ceiling
     assert sum(job.hours for job in jobs) == pytest.approx(900.0)
     assert all(job.hours <= COPY_JOB_MAX_HOURS for job in jobs)

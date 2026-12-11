@@ -58,6 +58,13 @@ COPY = "copy"
 HYBRID = "hybrid"
 DIRECT = "direct"
 
+# The in-game copy-job ceiling: one industry job runs at most ~30
+# days, so a batched copy larger than this splits across jobs (the
+# scheduler's builders enforce it; the provisions carry the split
+# count and the BPO count that would fit every job under the cap —
+# the more-BPOs call-out's slots).
+COPY_JOB_MAX_HOURS = 720.0
+
 
 @dataclass(frozen=True)
 class CopyNodeInput:
@@ -98,6 +105,12 @@ class CopyProvision:
     copy_hours: float  # the copy queue's wall time at BPO parallelism
     copy_seconds_total: int
     dead_zone_hours: float
+    # The 30-day job ceiling's account (the scheduler's builders fill
+    # these): extra jobs the cap forced, and the minimum BPO count at
+    # which every class fits under the cap (0 = nothing split — the
+    # more-BPOs call-out reads here).
+    job_cap_splits: int = 0
+    bpos_for_cap: int = 0
 
 
 def _weighted_per_run(
@@ -208,6 +221,11 @@ class InventionCopyDemand:
     copy_runs: int
     bpcs: tuple[int, ...]  # runs per BPC, largest first
     copy_seconds_total: int = 0  # filled by the orchestrator (needs t_c)
+    # The 30-day job ceiling's account, as CopyProvision carries it —
+    # filled by the scheduler's invention builder on the `filled`
+    # demands the surfaces read.
+    job_cap_splits: int = 0
+    bpos_for_cap: int = 0
 
 
 def _even_split(runs: int, jobs: int) -> list[int]:

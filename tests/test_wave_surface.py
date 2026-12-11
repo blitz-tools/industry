@@ -1279,3 +1279,21 @@ async def test_bar_denominates_on_the_build_timeline_not_the_copy_tail(chain_db)
     assert len(segments) == 1
     assert segments[0]["width"] == pytest.approx(100.0)
     assert view["bar"]["now"]["left"] == pytest.approx(0.0)
+
+
+def test_copy_cap_note_text_and_absence():
+    """The more-BPOs call-out (2026-12-11, the owner's direction): a
+    copy program the ~30-day job ceiling split reads its extra-job
+    count and the fitting BPO count; a program that fits carries no
+    note at all."""
+    from app.wave_views import copy_cap_note
+
+    assert copy_cap_note(0, 0) is None
+    assert copy_cap_note(0, 2) is None  # fits under the cap, BPOs or not
+    note = copy_cap_note(1, 2)
+    assert note == (
+        "oversized for one 30-day job: split into 2 jobs — "
+        "2 BPOs would carry it in one queue each"
+    )
+    note = copy_cap_note(3, 4)
+    assert "split into 4 jobs" in note and "4 BPOs" in note

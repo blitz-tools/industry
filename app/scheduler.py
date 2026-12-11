@@ -560,11 +560,9 @@ def schedule_waves(
 # --- The copy layer's job builders and the two-pass helper (9d) ------------------
 
 
-# The in-game copy-job ceiling: one industry job runs at most ~30
-# days, so a batched copy larger than this splits across jobs —
-# the same class of cap the manufacturing path enforces at
-# maxProductionLimit.
-COPY_JOB_MAX_HOURS = 720.0
+# The in-game copy-job ceiling lives in copyplan (the copy-planning
+# home); re-exported for the builders' tests.
+from .copyplan import COPY_JOB_MAX_HOURS  # noqa: E402
 
 
 def _split_members(members: list, parts: int) -> list[list]:
@@ -585,7 +583,7 @@ def _split_members(members: list, parts: int) -> list[list]:
 def _batched_copy_jobs(
     members: list[tuple[int, int, float]],
     job_fields,
-) -> list[SchedJob]:
+) -> tuple[list[SchedJob], int, int]:
     """One node's same-size BPCs as BATCHED copy jobs — the corrected
     mechanic (owner-verified live, 2026-12-11): a copy job takes two
     inputs, job runs × runs per copy, and produces job_runs ÷
@@ -595,11 +593,20 @@ def _batched_copy_jobs(
     (character, runs, hours) per BPC in provision order; the class
     partitions across at most its BPOs (each job locks one BPO) and
     again at the ~30-day job ceiling, each chunk riding its lead
-    member's character."""
+    member's character. Returns (jobs, cap_split_count,
+    bpos_for_cap): the extra jobs the ceiling forced, and the
+    minimum BPO count at which the whole class fits under the cap —
+    the provision's more-BPOs call-out."""
     jobs: list[SchedJob] = []
+    splits = 0
+    class_hours = sum(member_hours for _, _, member_hours in members)
+    bpos_for_cap = 0
+    if class_hours > COPY_JOB_MAX_HOURS:
+        bpos_for_cap = math.ceil(class_hours / COPY_JOB_MAX_HOURS)
     for chunk in _split_members(members, job_fields[0]):
         hours = sum(member_hours for _, _, member_hours in chunk)
         cap_splits = max(1, math.ceil(hours / COPY_JOB_MAX_HOURS))
+        splits += cap_splits - 1
         for sub in _split_members(chunk, cap_splits):
             runs_per_copy = sub[0][1]
             jobs.append(
@@ -615,19 +622,21 @@ def _batched_copy_jobs(
                     lock_scope="copy",
                 )
             )
-    return jobs
+    return jobs, splits, bpos_for_cap
 
 
-def _copy_sched_jobs(node, provision) -> list[SchedJob]:
-    """The copy jobs a provision implies: the BPC set BATCHED into one
-    job per runs-per-copy class, per BPO, and per the ~30-day job
-    ceiling (the corrected mechanic — the old shape was one copy job
-    per BPC, one wave each; a batched job produces all its BPCs at
+def _copy_sched_jobs(node, provision) -> tuple[list[SchedJob], object]:
+    """The copy jobs a provision implies, and the provision carrying
+    the job-cap account: the BPC set BATCHED into one job per
+    runs-per-copy class, per BPO, and per the ~30-day job ceiling
+    (the corrected mechanic — the old shape was one copy job per
+    BPC, one wave each; a batched job produces all its BPCs at
     completion, and the consumer gates already wait for the whole
     queue, so nothing downstream changes). The BPC SHAPE stays one
     per dealt build job (the consuming parallelism); only the copy
     jobs collapse. Activity 5 on the research pool, locking the BPOs
-    in the shared "copy" scope."""
+    in the shared "copy" scope. Returns (jobs, provision) — the
+    provision replaced with job_cap_splits / bpos_for_cap filled."""
     name = f"Copy — {node.name or f'#{node.type_id}'}"
     lock = node.bpos if node.bpos > 0 else None
     fields = (
@@ -643,9 +652,18 @@ def _copy_sched_jobs(node, provision) -> list[SchedJob]:
             (character, runs, runs * node.copy_per_run.get(character, 0.0))
         )
     jobs: list[SchedJob] = []
+    splits = 0
+    bpos_for_cap = 0
     for _runs, members in classes.items():
-        jobs.extend(_batched_copy_jobs(members, fields))
-    return jobs
+        class_jobs, class_splits, class_bpos = _batched_copy_jobs(members, fields)
+        jobs.extend(class_jobs)
+        splits += class_splits
+        bpos_for_cap = max(bpos_for_cap, class_bpos)
+    if splits or bpos_for_cap:
+        provision = replace(
+            provision, job_cap_splits=splits, bpos_for_cap=bpos_for_cap
+        )
+    return jobs, provision
 
 
 def _bpc_sched_jobs(node, provision) -> list[SchedJob]:
@@ -748,8 +766,9 @@ def _provisioned_jobs(
             build_per_run=node.build_per_run,
         )
         provision = provision_copy(input)
+        copy_jobs, provision = _copy_sched_jobs(node, provision)
         provisions.append(provision)
-        jobs.extend(_copy_sched_jobs(node, provision))
+        jobs.extend(copy_jobs)
         jobs.extend(_bpc_sched_jobs(node, provision))
         jobs.extend(_direct_sched_jobs(node, provision))
     return provisions, jobs
@@ -878,6 +897,7 @@ def _invention_copy_jobs(
     if not copiers:
         return [], list(demands)
     jobs: list[SchedJob] = []
+    cap_account: dict = {}
     for index, demand in enumerate(demands):
         if demand.copy_runs <= 0 or not demand.bpcs:
             continue
@@ -890,7 +910,10 @@ def _invention_copy_jobs(
         for runs in demand.bpcs:
             classes.setdefault(runs, []).append(runs)
         emitted = 0
+        demand_splits = 0
+        demand_bpos_for_cap = 0
         for runs, members in sorted(classes.items()):
+            class_hours = 0.0
             for sub in _split_members(members, max(1, lock or 1)):
                 # One copier per batched job, round-robin at the job
                 # level over the class's jobs.
@@ -908,11 +931,14 @@ def _invention_copy_jobs(
                     )
                     / 3600.0
                 )
+                class_hours += chunk_hours
                 # The ~30-day job ceiling: bigger batches split, each
                 # split riding the same copier and BPO queue.
-                for final_sub in _split_members(
-                    sub, max(1, math.ceil(chunk_hours / COPY_JOB_MAX_HOURS))
-                ):
+                cap_parts = max(
+                    1, math.ceil(chunk_hours / COPY_JOB_MAX_HOURS)
+                )
+                demand_splits += cap_parts - 1
+                for final_sub in _split_members(sub, cap_parts):
                     emitted += 1
                     total_runs = runs * len(final_sub)
                     hours = (
@@ -938,8 +964,16 @@ def _invention_copy_jobs(
                             lock_scope="copy",
                         )
                     )
+            if class_hours > COPY_JOB_MAX_HOURS:
+                demand_bpos_for_cap = max(
+                    demand_bpos_for_cap,
+                    math.ceil(class_hours / COPY_JOB_MAX_HOURS),
+                )
+        cap_account[demand.source_type_id] = (demand_splits, demand_bpos_for_cap)
     # The filled demands (the lead-time readout): each demand's total
-    # copy seconds from the jobs it produced.
+    # copy seconds from the jobs it produced, with the job-cap
+    # account (the more-BPOs call-out reads the same fields the
+    # provisions carry).
     totals: dict[int, int] = {}
     for demand in demands:
         totals[demand.source_type_id] = 0
@@ -947,10 +981,17 @@ def _invention_copy_jobs(
         totals[job.type_id] = totals.get(job.type_id, 0) + int(
             job.hours * 3600
         )
-    filled = [
-        replace(demand, copy_seconds_total=totals.get(demand.source_type_id, 0))
-        for demand in demands
-    ]
+    filled = []
+    for demand in demands:
+        splits, bpos_for_cap = cap_account.get(demand.source_type_id, (0, 0))
+        filled.append(
+            replace(
+                demand,
+                copy_seconds_total=totals.get(demand.source_type_id, 0),
+                job_cap_splits=splits,
+                bpos_for_cap=bpos_for_cap,
+            )
+        )
     return jobs, filled
 
 

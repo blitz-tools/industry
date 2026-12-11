@@ -59,6 +59,20 @@ def window_label(hours: float) -> str:
     return "continuous" if hours <= 0 else f"{hours:g} h windows"
 
 
+def copy_cap_note(splits: int, bpos_for_cap: int) -> str | None:
+    """The more-BPOs call-out (the 2026-12-11 owner direction): a copy
+    program the ~30-day job ceiling split reads its extra-job count
+    and the BPO count that would fit every job under the cap — static
+    scaffolding with the two computed slots, nothing that arrives
+    under the cap."""
+    if not splits:
+        return None
+    return (
+        f"oversized for one 30-day job: split into {splits + 1} jobs — "
+        f"{bpos_for_cap} BPOs would carry it in one queue each"
+    )
+
+
 def window_chip_title(hours: int) -> str:
     """One window chip's hover: what the choice means for installs."""
     if hours <= 0:
@@ -562,8 +576,10 @@ async def wave_surface_view(
         )
 
     # The copy plan (9d): per provisioned node the verdict, the BPC
-    # split, and the lead time — the extended copy readout the settle
-    # decision added beside the wave job requests — plus the
+    # split, the lead time — the extended copy readout the settle
+    # decision added beside the wave job requests — the 30-day job
+    # cap call-out where the ceiling split a program (2026-12-11,
+    # the owner's more-BPOs direction), plus the
     # invention-destination rows (9d slice 2: the earmarks — the
     # source-BPC pool netting against each overlay's attempt budget,
     # the shared queue's per-destination split).
@@ -578,6 +594,9 @@ async def wave_surface_view(
             "bpc_mix": size_mix([runs for _character, runs in provision.bpcs]),
             "lead_label": format_duration(provision.copy_seconds_total),
             "queue_label": format_duration(int(provision.copy_hours * 3600)),
+            "cap_note": copy_cap_note(
+                provision.job_cap_splits, provision.bpos_for_cap
+            ),
         }
         for provision in getattr(schedule, "copies", ())
     ]
@@ -595,6 +614,9 @@ async def wave_surface_view(
             "bpc_mix": size_mix(demand.bpcs),
             "lead_label": format_duration(demand.copy_seconds_total),
             "queue_label": None,
+            "cap_note": copy_cap_note(
+                demand.job_cap_splits, demand.bpos_for_cap
+            ),
         }
         for demand in getattr(schedule, "inventions", ())
         if demand.copy_runs > 0
@@ -612,6 +634,9 @@ async def wave_surface_view(
             "bpc_count": len(demand.bpcs),
             "bpc_mix": size_mix(demand.bpcs),
             "lead_label": format_duration(demand.copy_seconds_total),
+            "cap_note": copy_cap_note(
+                demand.job_cap_splits, demand.bpos_for_cap
+            ),
         }
         for demand in getattr(schedule, "inventions", ())
     }
