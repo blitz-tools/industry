@@ -31,6 +31,13 @@ live inputs):
   Completions free slots at their exact end times, not at boundaries.
 - A wave is one grid point's install batch, numbered chronologically
   across the whole chain (the wave pager's W1..Wn).
+- The COPY track is the recorded exception to the grid (2026-12-10,
+  #266's Slice B): copies install at lock/slot-RELEASE instants,
+  off-grid, each landing its own is_copy wave or joining a build wave
+  that shares the instant — research work is not delivery-coupled, so
+  builds alone carry the window discipline. The truncation fix the
+  same day closed the other #266 edge: the track waits out its
+  releases instead of stranding the queue at a blocked pass.
 
 Inputs are the assignment layer's output plus time facts; eligibility
 is upstream (9b's skills + roster-flag filter — the never-silently-
@@ -233,7 +240,6 @@ def _node_busy(
 def _place_copy_track(
     copy_jobs: Sequence[SchedJob],
     ceilings: Mapping[int, Mapping[str, int]],
-    window_hours: float,
 ) -> tuple[list[InstallEntry], list[SchedJob]]:
     """The concurrent copy track (9d): copy jobs run beside the build
     phases from hour 0 — research slots never contend with
@@ -241,13 +247,17 @@ def _place_copy_track(
     before their consuming phases instead of extending the serial
     walk. One copy job per BPO at a time (the job-lock, scope
     "copy"); earliest-consuming-phase first; per-character FIFO like
-    the build track. Blocked heads WAIT OUT their release (the
-    2026-12-10 truncation fix, #266) — the track advances past an
-    empty pass to the first lock/slot release and keeps placing, in
-    both gridded and continuous placement. Returns (placed,
-    unschedulable) — only a head nothing can ever release (a zero
-    research budget is the recorded case) surfaces as unschedulable,
-    never dropped."""
+    the build track. Placement is RELEASE-GRANULAR at every window
+    value (Slice B, 2026-12-10, #266): a copy installs the moment its
+    node's lock or its character's research slot frees, wherever that
+    lands between login boundaries — copies are not delivery-coupled
+    the way build installs are (the serial model of record: builds
+    land at the boundaries), and the windowed pacing once strung a
+    one-copy-per-window ladder past every build (plan 5's 86h wall
+    over a 37h build, the #266 original). Blocked heads WAIT OUT
+    their release (the same day's truncation fix); only a head
+    nothing can ever release (a zero research budget is the recorded
+    case) surfaces as unschedulable, never dropped."""
 
     ordered = sorted(
         copy_jobs, key=lambda job: (job.phase, job.type_id, -job.runs)
@@ -294,32 +304,24 @@ def _place_copy_track(
                 placed.append(entry)
             if not queue:
                 del queues[character_id]
-        # The truncation fix (2026-12-10, #266): a pass that installed
-        # nothing means every queued head is lock- or budget-blocked —
-        # and blocked is not DONE. Every such block has a running job
-        # behind it (a node lock or an occupied research slot), and
-        # that job's end is the release point: an empty pass ADVANCES
-        # toward the release instead of exiting. The old `break` here
-        # stranded the whole remaining queue at the first fully
-        # blocked window (the Fenrir's 63-copy pile on characters
-        # holding free research slots). Neither branch can livelock:
-        # gridded ticks advance monotonically past the last release,
-        # and an empty pass with nothing still running anywhere is
-        # honestly stuck (the zero-research-budget case) — those
-        # heads surface on `unscheduled`, never drop.
+        # Release-granular placement (Slice B, 2026-12-10, #266 —
+        # built on the same day's truncation fix): every block has a
+        # running job behind it (a node lock or an occupied research
+        # slot) and that job's end is the release point, so the track
+        # always advances to the earliest release, window or no
+        # window — tick moves to min(running ends) each pass. An
+        # empty pass with nothing still running anywhere is honestly
+        # stuck (zero research budget is the recorded case): those
+        # heads surface on `unscheduled`, never drop. Neither branch
+        # can livelock — the tick strictly advances to a release.
         later = [
             entry.end_hours
             for entry in placed
             if entry.end_hours > tick + _EPSILON
         ]
-        if window_hours > 0:
-            if not installed and not later:
-                break  # nothing can release a block: surface the queues
-            tick += window_hours
-        else:
-            if not later:
-                break  # continuous: no completion point to advance to
-            tick = min(later)
+        if not later:
+            break  # nothing can release a block: surface the queues
+        tick = min(later)
     unscheduled = [job for queue in queues.values() for job in queue]
     return placed, unscheduled
 
@@ -350,9 +352,7 @@ def schedule_waves(
     unscheduled: list[SchedJob] = []
     copy_end: dict[int, float] = {}
     if copy_jobs:
-        copy_entries, copy_leftover = _place_copy_track(
-            copy_jobs, ceilings, window_hours
-        )
+        copy_entries, copy_leftover = _place_copy_track(copy_jobs, ceilings)
         unscheduled.extend(copy_leftover)
         for entry in copy_entries:
             copy_end[entry.phase] = max(

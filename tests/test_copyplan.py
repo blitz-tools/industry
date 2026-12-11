@@ -243,11 +243,13 @@ def test_copy_jobs_without_research_budget_surface():
 
 
 def test_copy_track_waits_out_locks_past_the_window():
-    """The truncation regression (2026-12-10, #266): copies longer
-    than the window serialize on one BPO — the old placement EXITED
-    at the first fully-blocked pass, stranding the whole remaining
-    queue (the Fenrir's 63-copy pile); the fixed track waits out
-    each release and places them all at successive boundaries."""
+    """The truncation regression (2026-12-10, #266), pinned at the
+    pair's END-STATE: copies longer than the window serialize on one
+    BPO, and the track waits out each RELEASE at lock-freeing
+    granularity regardless of the build's grid (Slice B, same day) —
+    the old placement exited at the first fully-blocked pass and
+    stranded the whole remaining queue (the Fenrir's 63-copy pile).
+    Passing a window grid here proves the track ignores it."""
     schedule = schedule_waves(
         [
             _copy_job(runs=1, hours=10.0, lock=1),
@@ -263,16 +265,15 @@ def test_copy_track_waits_out_locks_past_the_window():
         for entry in wave.jobs
         if entry.activity_id == 5
     ]
-    # 0; blocked at 6 (the first copy runs to 10); free at the 12h
-    # boundary; the third waits the second out to 24.
-    assert [entry.install_hours for entry in installs] == [0.0, 12.0, 24.0]
+    # The BPO frees at 10 and again at 20 — no boundary snapping.
+    assert [entry.install_hours for entry in installs] == [0.0, 10.0, 20.0]
     assert schedule.unscheduled == ()
 
 
 def test_copy_track_waits_out_locks_continuous():
-    """The same wait-out release in continuous placement: the second
-    and third copies install the moment the BPO frees, with no
-    boundary to snap to."""
+    """The same release-granular placement with no window at all —
+    identical to the gridded run above: the grid never touches the
+    research track."""
     schedule = schedule_waves(
         [
             _copy_job(runs=1, hours=10.0, lock=1),
