@@ -279,6 +279,11 @@ async def sync_character_data(request: Request, db: DbDep, esi: EsiDep):
         return RedirectResponse("/", status_code=303)
 
     characters = await _load_characters(db)
+    # The sync's fetches can roll back the shared session mid-pass (a
+    # locked telemetry/ETag write expires every ORM instance — #226's
+    # hazard class); snapshot the ids the redirect derives from, warm
+    # at load, instead of reading the rows again after the pass.
+    char_ids = {c.character_id for c in characters}
     settings = request.app.state.settings
     resolver = UniverseResolver(db, esi, settings=settings)
     await sync_all_characters(db, esi, characters, resolver=resolver)
@@ -287,14 +292,11 @@ async def sync_character_data(request: Request, db: DbDep, esi: EsiDep):
     back = trusted_target(form.get("back"), SYNC_BACK_TARGETS, "/blueprints")
     # Carry the page's own state back: the character filter and the jobs
     # history toggle (a sync that silently reverts the view reads as data
-    # loss). The filter re-derives from the tracked characters so only a
-    # known id is threaded through — same trusted-constant rule as back.
+    # loss). The filter re-derives from the tracked ids so only a known
+    # one is threaded through — same trusted-constant rule as back.
     params = []
     raw_char = (form.get("char") or "").strip()
-    char = next(
-        (c.character_id for c in characters if str(c.character_id) == raw_char),
-        None,
-    )
+    char = next((cid for cid in char_ids if str(cid) == raw_char), None)
     if char is not None:
         params.append(("char", str(char)))
     if form.get("all") == "1":

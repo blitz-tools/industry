@@ -1173,6 +1173,13 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
             if outcomes is None
             else "ok" if outcomes[0].status == "synced" else outcomes[0].status
         )
+        # The sync's fetches can roll back the shared session mid-pass
+        # (a locked telemetry/ETag write expires every ORM instance —
+        # #226's hazard class), and refresh_plan reads this row right
+        # after; re-load it warm (the sweep's re-load recipe) so the
+        # plan's refresh and the redirect never lazy-load an expired
+        # instance outside greenlet context.
+        await db.refresh(plan)
         await refresh_plan(db, plan)
         await db.commit()
     basis = parse_cost_basis(form)
