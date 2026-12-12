@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from sqlalchemy.exc import MissingGreenlet, StatementError
 from starlette.middleware.sessions import SessionMiddleware
 
 from .config import Settings, get_settings, maintenance_mode
@@ -39,6 +40,20 @@ from .templates import app_version, dev_site_version, templates
 _package_dir = Path(__file__).parent
 
 logger = logging.getLogger(__name__)
+
+
+def _wraps_greenlet(exc: BaseException) -> bool:
+    """True when the exception's cause chain carries the class the #226
+    guard exists for (the ORM loader wraps it in a StatementError, so
+    the bare class rarely surfaces alone)."""
+    seen: set[int] = set()
+    cursor: BaseException | None = exc
+    while cursor is not None and id(cursor) not in seen:
+        if isinstance(cursor, MissingGreenlet):
+            return True
+        seen.add(id(cursor))
+        cursor = cursor.__cause__
+    return False
 
 # While this marker exists, the dev version endpoint tells browsers to hold
 # their reloads — mid-development reloads are disruptive to anyone watching.
@@ -166,6 +181,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=503,
             )
         return await call_next(request)
+
+    # #226's self-diagnosing guard: an expired-instance attribute read
+    # after a mid-flow rollback degrades to a plain 500 with the
+    # offending attribute NAMED in the log — the next instance of the
+    # hazard class diagnoses itself instead of 500ing anonymously. The
+    # sweep's snapshots cover the known holders (the sync flows'
+    # facts, the sync-triggering routes' ids and rows); this is the
+    # class BACKSTOP the issue asked for, not a fixer — the failing
+    # read fails honestly either way. Registered twice: the ORM
+    # straight-attribute path raises sqlalchemy's MissingGreenlet
+    # wrapped in a StatementError (the loader's statement machinery),
+    # and Starlette's handler lookup walks the exception's own MRO —
+    # never its __cause__ — so both classes route here; a
+    # StatementError with some other cause re-raises (the generic
+    # 500's path, without the sweep's log line).
+    @app.exception_handler(MissingGreenlet)
+    @app.exception_handler(StatementError)
+    async def missing_greenlet_guard(request: Request, exc: Exception):
+        if isinstance(exc, StatementError) and not _wraps_greenlet(exc):
+            raise exc
+        logger.error(
+            "expired-ORM read on %s %s (a mid-flow rollback expired the"
+            " instance — the fix is a snapshot or re-load at the caller,"
+            " #226's sweep): %s",
+            request.method,
+            request.url.path,
+            exc,
+        )
+        return PlainTextResponse("Internal Server Error", status_code=500)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> JSONResponse:

@@ -503,6 +503,13 @@ class ESIClient:
     ) -> str:
         """Return a valid access token, refreshing (and persisting the
         rotated refresh token) when expired or when forced."""
+        # The name reads ONCE, at method entry, while the caller's row
+        # is warm — the lock wait and the SSO await can both outlive a
+        # concurrent lock-rollback that expires it, and the error
+        # message's read must not be the one that lazy-loads outside
+        # greenlet context (#226). The token reads below remain the
+        # guard's to diagnose — they are the refresh's own inputs.
+        name = character.name
         if not force and self._is_fresh(character):
             return character.access_token
         async with _lock_for(character.character_id):
@@ -515,7 +522,7 @@ class ESIClient:
             except SSOTokenError as exc:
                 if exc.status_code == 400:
                     raise ReauthorizationRequired(
-                        f"refresh token rejected for {character.name}"
+                        f"refresh token rejected for {name}"
                     ) from exc
                 raise
             character.access_token = tokens.access_token

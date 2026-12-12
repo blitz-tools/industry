@@ -185,6 +185,35 @@ def has_corp_assets_scope(character: Character) -> bool:
     return CORP_ASSETS_SCOPE in character.scopes.split()
 
 
+@dataclass(frozen=True)
+class CharacterSync:
+    """One character's sync-time facts, detached from the ORM instance
+    (#226's sweep, the CacheEntry pattern): the shared session rolls
+    back mid-fetch on SQLite's 'database is locked' (the rate-limit
+    telemetry and ETag store of every page are rollback candidates),
+    and a rollback expires every loaded instance regardless of
+    expire_on_commit — a later attribute read then lazy-loads outside
+    greenlet context (the live 2026-12-08 500 class). All facts the
+    sync flows read are taken once, while the row is warm; the ORM
+    instance itself survives only as the ESI calls' token holder (the
+    client's refresh path — its own reads are the guard's to
+    diagnose)."""
+
+    character_id: int
+    name: str
+    corporation_id: int | None
+    scopes: str
+
+    @classmethod
+    def from_character(cls, character: Character) -> "CharacterSync":
+        return cls(
+            character_id=character.character_id,
+            name=character.name,
+            corporation_id=character.corporation_id,
+            scopes=character.scopes,
+        )
+
+
 async def sync_all_characters(
     db: AsyncSession,
     esi: ESIClient,
@@ -193,12 +222,16 @@ async def sync_all_characters(
     resolver: UniverseResolver,
 ) -> list[SyncOutcome]:
     """Sync every character's data kinds; one failure never aborts the
-    rest."""
+    rest. Every character's facts snapshot BEFORE the first fetch —
+    the pass reads no ORM attribute mid-flow (#226)."""
     async with _sync_lock:
+        snapshots = [CharacterSync.from_character(c) for c in characters]
         return [
             outcome
-            for character in characters
-            for outcome in await _sync_one_character(db, esi, resolver, character)
+            for character, cs in zip(characters, snapshots, strict=True)
+            for outcome in await _sync_one_character(
+                db, esi, resolver, character, cs
+            )
         ]
 
 
@@ -207,13 +240,14 @@ async def _sync_one_character(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> list[SyncOutcome]:
     """Sync one character's kinds: assets (with universe resolution),
     blueprints, skills, and industry jobs, each with its own scope gate
     and outcome. A dead refresh token short-circuits the remaining kinds —
     they would all fail the same way, and each failure re-attempts the
     refresh."""
-    first = await _sync_character_assets(db, esi, resolver, character)
+    first = await _sync_character_assets(db, esi, resolver, character, cs)
     outcomes = [first]
     dead_token = first.status == "reauth"
     for kind, fetch in (
@@ -230,13 +264,13 @@ async def _sync_one_character(
                 db,
                 kind,
                 OWNER_CHARACTER,
-                character.character_id,
+                cs.character_id,
                 "reauth",
                 duration_ms=elapsed_ms(monotonic_start()),
             )
-            outcomes.append(SyncOutcome(character.character_id, character.name, "reauth"))
+            outcomes.append(SyncOutcome(cs.character_id, cs.name, "reauth"))
             continue
-        outcome = await fetch(db, esi, resolver, character)
+        outcome = await fetch(db, esi, resolver, character, cs)
         outcomes.append(outcome)
         dead_token = outcome.status == "reauth"
     return outcomes
@@ -247,20 +281,22 @@ async def _sync_character_assets(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     # Calling the endpoint without the scope is a guaranteed 403, and 403s
-    # burn ESI's error-limit budget.
-    if not has_assets_scope(character):
+    # burn ESI's error-limit budget. The gate reads the snapshot (#226):
+    # every below-read must survive a mid-fetch lock-rollback.
+    if not has_assets_scope(cs):
         await _record_sync(
             db,
             OWNER_CHARACTER,
-            character.character_id,
+            cs.character_id,
             "no-scope",
             f"Grant lacks {ASSETS_SCOPE}",
             kind=KIND_CHAR_ASSETS,
             duration_ms=elapsed_ms(monotonic_start()),
         )
-        return SyncOutcome(character.character_id, character.name, "no-scope")
+        return SyncOutcome(cs.character_id, cs.name, "no-scope")
 
     start = monotonic_start()
     try:
@@ -269,31 +305,31 @@ async def _sync_character_assets(
         await _record_sync(
             db,
             OWNER_CHARACTER,
-            character.character_id,
+            cs.character_id,
             "reauth",
             kind=KIND_CHAR_ASSETS,
             duration_ms=elapsed_ms(start),
         )
-        return SyncOutcome(character.character_id, character.name, "reauth")
+        return SyncOutcome(cs.character_id, cs.name, "reauth")
     except ESIError as exc:
         await _record_sync(
             db,
             OWNER_CHARACTER,
-            character.character_id,
+            cs.character_id,
             "error",
             str(exc),
             kind=KIND_CHAR_ASSETS,
             duration_ms=elapsed_ms(start),
         )
         return SyncOutcome(
-            character.character_id, character.name, "error", detail=str(exc)
+            cs.character_id, cs.name, "error", detail=str(exc)
         )
 
-    assets = _build_assets(OWNER_CHARACTER, character.character_id, rows)
+    assets = _build_assets(OWNER_CHARACTER, cs.character_id, rows)
     # Snapshot replace: strictly after all page fetches (see module docstring).
     await db.execute(
         delete(Asset).where(
-            Asset.owner_type == OWNER_CHARACTER, Asset.owner_id == character.character_id
+            Asset.owner_type == OWNER_CHARACTER, Asset.owner_id == cs.character_id
         )
     )
     if assets:
@@ -301,7 +337,7 @@ async def _sync_character_assets(
     await _record_sync(
         db,
         OWNER_CHARACTER,
-        character.character_id,
+        cs.character_id,
         "ok",
         kind=KIND_CHAR_ASSETS,
         duration_ms=elapsed_ms(start),
@@ -317,11 +353,11 @@ async def _sync_character_assets(
         esi,
         character,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
+        owner_id=cs.character_id,
     )
 
     return SyncOutcome(
-        character.character_id, character.name, "synced", item_count=len(rows)
+        cs.character_id, cs.name, "synced", item_count=len(rows)
     )
 
 
@@ -329,7 +365,7 @@ async def _sync_data_kind(
     db: AsyncSession,
     *,
     kind: str,
-    holder: Character,
+    holder: "Character | CharacterSync",
     owner_type: str,
     owner_id: int,
     owner_name: str,
@@ -339,7 +375,9 @@ async def _sync_data_kind(
     """The scaffolding every data-kind sync shares: scope gate (a scopeless
     call is a guaranteed 403 and burns ESI's error-limit budget), outcome
     recording, and the SyncOutcome. `holder` is the character whose grant
-    is checked — the synced character, or the main standing in for the
+    is checked — the SNAPSHOT, never the ORM row (#226: the gate reads
+    mid-flow, after prior fetches' lock-rollback potential) — the synced
+    character's, or the main standing in for the
     corporation. `replace` performs the page fetches and the snapshot
     replace and returns the item count; keeping the replace inside it
     preserves the module's ordering rule (the snapshot replace is the
@@ -484,6 +522,7 @@ async def _sync_character_blueprints(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     """Character blueprint snapshot, same shape as the corporation kind."""
     fetched: list[dict[str, Any]] = []
@@ -493,11 +532,11 @@ async def _sync_character_blueprints(
             character, "/characters/{character_id}/blueprints/"
         )
         fetched.extend(rows)
-        values = _blueprint_values(OWNER_CHARACTER, character.character_id, rows)
+        values = _blueprint_values(OWNER_CHARACTER, cs.character_id, rows)
         await db.execute(
             delete(Blueprint).where(
                 Blueprint.owner_type == OWNER_CHARACTER,
-                Blueprint.owner_id == character.character_id,
+                Blueprint.owner_id == cs.character_id,
             )
         )
         if values:
@@ -507,10 +546,10 @@ async def _sync_character_blueprints(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CHAR_BLUEPRINTS,
-        holder=character,
+        holder=cs,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
-        owner_name=character.name,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
         scope=CHAR_BLUEPRINTS_SCOPE,
         replace=replace,
     )
@@ -525,7 +564,7 @@ async def _sync_character_blueprints(
             db,
             resolver,
             owner_type=OWNER_CHARACTER,
-            owner_id=character.character_id,
+            owner_id=cs.character_id,
             rows=fetched,
         )
     return outcome
@@ -536,6 +575,7 @@ async def _sync_character_skills(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     """Character skills snapshot: the whole sheet in one response (not
     paginated)."""
@@ -547,7 +587,7 @@ async def _sync_character_skills(
         values = [
             {
                 "owner_type": OWNER_CHARACTER,
-                "owner_id": character.character_id,
+                "owner_id": cs.character_id,
                 "skill_id": skill["skill_id"],
                 "trained_skill_level": skill.get("trained_skill_level", 0),
                 "active_skill_level": skill.get("active_skill_level", 0),
@@ -558,7 +598,7 @@ async def _sync_character_skills(
         await db.execute(
             delete(Skill).where(
                 Skill.owner_type == OWNER_CHARACTER,
-                Skill.owner_id == character.character_id,
+                Skill.owner_id == cs.character_id,
             )
         )
         if values:
@@ -568,10 +608,10 @@ async def _sync_character_skills(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CHAR_SKILLS,
-        holder=character,
+        holder=cs,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
-        owner_name=character.name,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
         scope=SKILLS_SCOPE,
         replace=replace,
     )
@@ -586,6 +626,7 @@ async def _sync_character_skill_queue(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     """Character skill-queue snapshot: the queued level steps in
     position order, one unpaginated GET (not paginated). M13's training
@@ -600,7 +641,7 @@ async def _sync_character_skill_queue(
         entries.extend(rows if isinstance(rows, list) else [])
         values = [
             {
-                "character_id": character.character_id,
+                "character_id": cs.character_id,
                 "skill_id": row["skill_id"],
                 "finished_level": row.get("finished_level", 0),
                 # ESI's position is authoritative; the index is the
@@ -616,7 +657,7 @@ async def _sync_character_skill_queue(
         ]
         await db.execute(
             delete(SkillQueue).where(
-                SkillQueue.character_id == character.character_id
+                SkillQueue.character_id == cs.character_id
             )
         )
         if values:
@@ -626,10 +667,10 @@ async def _sync_character_skill_queue(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CHAR_SKILL_QUEUE,
-        holder=character,
+        holder=cs,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
-        owner_name=character.name,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
         scope=SKILLQUEUE_SCOPE,
         replace=replace,
     )
@@ -645,6 +686,7 @@ async def _sync_character_loyalty(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     """Character loyalty-point balances: one row per corporation the
     character holds points with (not paginated), replaced wholesale.
@@ -660,7 +702,7 @@ async def _sync_character_loyalty(
         balances.extend(rows if isinstance(rows, list) else [])
         values = [
             {
-                "character_id": character.character_id,
+                "character_id": cs.character_id,
                 "corporation_id": row["corporation_id"],
                 "points": row.get("points", 0),
             }
@@ -668,7 +710,7 @@ async def _sync_character_loyalty(
         ]
         await db.execute(
             delete(CharacterLoyalty).where(
-                CharacterLoyalty.character_id == character.character_id
+                CharacterLoyalty.character_id == cs.character_id
             )
         )
         if values:
@@ -678,10 +720,10 @@ async def _sync_character_loyalty(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CHAR_LOYALTY,
-        holder=character,
+        holder=cs,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
-        owner_name=character.name,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
         scope=LOYALTY_SCOPE,
         replace=replace,
     )
@@ -698,6 +740,7 @@ async def _sync_character_location(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     """Character current solar system — a scalar on the character row,
     not a snapshot table: M9's remote-install range check reads it
@@ -713,10 +756,10 @@ async def _sync_character_location(
     return await _sync_data_kind(
         db,
         kind=KIND_CHAR_LOCATION,
-        holder=character,
+        holder=cs,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
-        owner_name=character.name,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
         scope=LOCATION_SCOPE,
         replace=replace,
     )
@@ -727,6 +770,7 @@ async def _sync_character_jobs(
     esi: ESIClient,
     resolver: UniverseResolver,
     character: Character,
+    cs: CharacterSync,
 ) -> SyncOutcome:
     """Character industry job snapshot, completed jobs included — the
     planner correlates history, not just live slots (same view as the
@@ -738,11 +782,11 @@ async def _sync_character_jobs(
             "/characters/{character_id}/industry/jobs/",
             params={"include_completed": "true"},
         )
-        values = _job_values(OWNER_CHARACTER, character.character_id, rows)
+        values = _job_values(OWNER_CHARACTER, cs.character_id, rows)
         await db.execute(
             delete(IndustryJob).where(
                 IndustryJob.owner_type == OWNER_CHARACTER,
-                IndustryJob.owner_id == character.character_id,
+                IndustryJob.owner_id == cs.character_id,
             )
         )
         if values:
@@ -752,10 +796,10 @@ async def _sync_character_jobs(
     return await _sync_data_kind(
         db,
         kind=KIND_CHAR_JOBS,
-        holder=character,
+        holder=cs,
         owner_type=OWNER_CHARACTER,
-        owner_id=character.character_id,
-        owner_name=character.name,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
         scope=CHAR_JOBS_SCOPE,
         replace=replace,
     )
@@ -1080,12 +1124,18 @@ async def _sync_corporation_locked(
     if main is None:
         return None
 
-    corp_id = main.corporation_id
+    # The main's sync-time snapshot (#226's sweep): the corp kinds'
+    # role-gates and division enrichment read main's facts mid-flow,
+    # after prior fetches' lock-rollback potential; the ORM row stays
+    # with the client's token machinery and the membership write-back.
+    main_cs = CharacterSync.from_character(main)
+
+    corp_id = main_cs.corporation_id
     if corp_id is None:
         # Roster renders and the corp overview persist membership; resolve
         # here too so the background tick converges without a page visit.
         try:
-            corp_id = (await esi.get_public(f"/characters/{main.character_id}/")).get(
+            corp_id = (await esi.get_public(f"/characters/{main_cs.character_id}/")).get(
                 "corporation_id"
             )
         except ESIError:
@@ -1131,15 +1181,19 @@ async def _sync_corporation_locked(
 
     runners = {
         KIND_CORP_ASSETS: lambda: _sync_corp_assets(
-            db, esi, resolver, main, corp_id, label
+            db, esi, resolver, main, main_cs, corp_id, label
         ),
         KIND_CORP_BLUEPRINTS: lambda: _sync_corp_blueprints(
-            db, esi, resolver, main, corp_id, label
+            db, esi, resolver, main, main_cs, corp_id, label
         ),
-        KIND_CORP_JOBS: lambda: _sync_corp_jobs(db, esi, main, corp_id, label),
-        KIND_CORP_WALLETS: lambda: _sync_corp_wallets(db, esi, main, corp_id, label),
+        KIND_CORP_JOBS: lambda: _sync_corp_jobs(
+            db, esi, main, main_cs, corp_id, label
+        ),
+        KIND_CORP_WALLETS: lambda: _sync_corp_wallets(
+            db, esi, main, main_cs, corp_id, label
+        ),
         KIND_CORP_WALLET_JOURNAL: lambda: _sync_corp_wallet_journal(
-            db, esi, main, corp_id, label
+            db, esi, main, main_cs, corp_id, label
         ),
     }
     return [await runners[kind]() for kind in selected]
@@ -1150,11 +1204,12 @@ async def _sync_corp_assets(
     esi: ESIClient,
     resolver: UniverseResolver,
     main: Character,
+    main_cs: CharacterSync,
     corp_id: int,
     label: str,
 ) -> SyncOutcome:
     """Corporation asset snapshot (role gate already passed)."""
-    if not has_corp_assets_scope(main):
+    if not has_corp_assets_scope(main_cs):
         detail = f"Main grant lacks {CORP_ASSETS_SCOPE}"
         await _record_sync(
             db,
@@ -1225,7 +1280,7 @@ async def _sync_corp_assets(
     # Hangar division names ride the corp snapshot too (issue #225): the
     # assets' location_flags name divisions, and the names should land
     # with the rows that need them — same best-effort contract.
-    await _refresh_division_names(db, esi, main, corp_id)
+    await _refresh_division_names(db, esi, main, main_cs, corp_id)
 
     return SyncOutcome(corp_id, label, "synced", item_count=len(rows))
 
@@ -1235,6 +1290,7 @@ async def _sync_corp_blueprints(
     esi: ESIClient,
     resolver: UniverseResolver,
     main: Character,
+    main_cs: CharacterSync,
     corp_id: int,
     label: str,
 ) -> SyncOutcome:
@@ -1258,7 +1314,7 @@ async def _sync_corp_blueprints(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CORP_BLUEPRINTS,
-        holder=main,
+        holder=main_cs,
         owner_type=OWNER_CORPORATION,
         owner_id=corp_id,
         owner_name=label,
@@ -1282,6 +1338,7 @@ async def _sync_corp_jobs(
     db: AsyncSession,
     esi: ESIClient,
     main: Character,
+    main_cs: CharacterSync,
     corp_id: int,
     label: str,
 ) -> SyncOutcome:
@@ -1309,7 +1366,7 @@ async def _sync_corp_jobs(
     return await _sync_data_kind(
         db,
         kind=KIND_CORP_JOBS,
-        holder=main,
+        holder=main_cs,
         owner_type=OWNER_CORPORATION,
         owner_id=corp_id,
         owner_name=label,
@@ -1370,6 +1427,7 @@ async def _sync_corp_wallets(
     db: AsyncSession,
     esi: ESIClient,
     main: Character,
+    main_cs: CharacterSync,
     corp_id: int,
     label: str,
 ) -> SyncOutcome:
@@ -1412,7 +1470,7 @@ async def _sync_corp_wallets(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CORP_WALLETS,
-        holder=main,
+        holder=main_cs,
         owner_type=OWNER_CORPORATION,
         owner_id=corp_id,
         owner_name=label,
@@ -1420,7 +1478,7 @@ async def _sync_corp_wallets(
         replace=replace,
     )
     if outcome.status == "synced":
-        await _refresh_division_names(db, esi, main, corp_id)
+        await _refresh_division_names(db, esi, main, main_cs, corp_id)
     return outcome
 
 
@@ -1428,6 +1486,7 @@ async def _refresh_division_names(
     db: AsyncSession,
     esi: ESIClient,
     main: Character,
+    main_cs: CharacterSync,
     corp_id: int,
 ) -> None:
     """Best-effort division-name enrichment, both halves of the
@@ -1437,7 +1496,7 @@ async def _refresh_division_names(
     (portal-registered 2026-12-06; older grants lack it). Silent no-op
     without the scope, silent failure on ESI errors — the balances,
     journal, and assets are complete without names."""
-    if CORP_DIVISIONS_SCOPE not in main.scopes.split():
+    if CORP_DIVISIONS_SCOPE not in main_cs.scopes.split():
         return
     try:
         payload = await esi.get(main, f"/corporations/{corp_id}/divisions/")
@@ -1491,6 +1550,7 @@ async def _sync_corp_wallet_journal(
     db: AsyncSession,
     esi: ESIClient,
     main: Character,
+    main_cs: CharacterSync,
     corp_id: int,
     label: str,
 ) -> SyncOutcome:
@@ -1588,7 +1648,7 @@ async def _sync_corp_wallet_journal(
     outcome = await _sync_data_kind(
         db,
         kind=KIND_CORP_WALLET_JOURNAL,
-        holder=main,
+        holder=main_cs,
         owner_type=OWNER_CORPORATION,
         owner_id=corp_id,
         owner_name=label,
