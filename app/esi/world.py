@@ -907,11 +907,14 @@ async def sync_lp_offers(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
 
 
 # The tick's family walk, in order: history reads the orders snapshot's
-# traded set, so it runs after orders.
+# traded set, so it runs after orders. The fw-systems family is OFF the
+# walk (issue #292, owner direction 2026-12-12): /v2/fw/systems/ is 404
+# upstream and every tick's connection to it failed — the sync function
+# and its tests stay, the observability row disappears, and re-enabling
+# is restoring this line once the successor route lands.
 _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = (
     (KIND_COST_INDICES, sync_cost_indices),
     (KIND_MARKET_PRICES, sync_market_prices),
-    (KIND_FW_SYSTEMS, sync_fw_systems),
     (KIND_PUBLIC_CONTRACTS, sync_public_contracts),
     (KIND_ORDERS, sync_market_orders),
     (KIND_HISTORY, sync_market_history),
