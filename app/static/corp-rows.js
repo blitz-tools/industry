@@ -2,7 +2,7 @@
 // after the picker markup (not at end of body) so remembered open/closed
 // states and pagination apply during parsing — before the browser's first
 // paint. Exposed as window.initCorpRows so an in-place content swap (see
-// app.js swapAssetsPage) can re-bind the same behaviors to fresh markup.
+// app.js swapMainContent) can re-bind the same behaviors to fresh markup.
 
 window.initCorpRows = () => {
   // Remember open/closed per corporation.

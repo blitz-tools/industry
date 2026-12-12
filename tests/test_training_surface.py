@@ -300,7 +300,7 @@ async def test_efficiency_ranking_measures_gate_holders(client, planner_db):  # 
     assert "Industry" in response.text
     assert "4 → 5" in response.text
     assert " d" in response.text
-    assert "No training step moves" not in response.text
+    assert "No training step improves" not in response.text
     # The corp-mate fails the 22242 gate — no gains table on their card
     # (the eligibility half owns them until the gate closes). The slice
     # anchors on the card header: the tab strip names every character
@@ -318,7 +318,7 @@ async def test_efficiency_ranking_empty_at_saturated_field(client, planner_db): 
     response = await client.get(f"/training?target={TYPHOON}")
 
     assert response.status_code == 200
-    assert "No training step moves this chain's time" in response.text
+    assert "No training step improves this chain's time" in response.text
 
 
 @respx.mock

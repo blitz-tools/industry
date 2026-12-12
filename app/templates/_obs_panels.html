@@ -9,10 +9,8 @@
   <div class="card-body">
     <h2>Sync families</h2>
     <p class="card-sub">Public world-state syncs — endpoints with no character
-    scopes or role gates, refreshed as full snapshots from the ETag-cached
-    public client. The heavier families (contracts, regional orders and
-    history, LP store offers, player-structure markets) join this view when
-    they land (M15).</p>
+    scopes or role gates, refreshed as full snapshots. More families appear
+    here as they are added.</p>
 
     <table class="asset-table">
       <thead>
@@ -125,11 +123,9 @@
 <div class="card">
   <div class="card-body">
     <h2>Rate-limit headroom</h2>
-    <p class="card-sub">Per-route-group window usage from the X-Ratelimit
-    headers the ESI limiter observes on every response. This is the number
-    the sync loop checks before expanding the hub set — the staged-rollout
-    gate for the remaining families. The limiter backs off automatically:
-    per-group pauses near the floor, global pause on the error budget, and
+    <p class="card-sub">Per-route-group window usage observed from ESI's
+    rate-limit headers. The limiter backs off automatically: per-group
+    pauses near the floor, global pause on the error budget, and
     Retry-After honored on 429s.</p>
 
     {% if headroom or error_limit_pct is not none %}
@@ -159,7 +155,7 @@
     {% endif %}
 
     <p class="meta-line" style="margin: 0.75rem 0 0;">
-      <span class="muted">window usage = the server's remaining tokens against the group limit · per-request token costs: 2 for 2XX, 1 for 3XX revalidations, 5 for 4XX · the standing requirement: <b>the app never rides its rate limits</b></span>
+      <span class="muted">window usage = the server's remaining tokens against the group limit · per-request token costs: 2 for 2XX, 1 for 3XX revalidations, 5 for 4XX · <b>rate limits are never intentionally saturated</b></span>
     </p>
   </div>
 </div>
@@ -264,9 +260,9 @@
 <div class="card">
   <div class="card-body">
     <h2>Structure markets</h2>
-    <p class="card-sub">The world-state band's one character-scoped source
-    (M15), recorded per structure hub — the scope-holding character is the
-    fetcher, and a structure nobody can access parks with a slow retry.</p>
+    <p class="card-sub">Per-structure market orders — fetched by the
+    character holding the structure's scope; a structure nobody can
+    access parks with a slow retry.</p>
 
     {% for group in structure_groups %}
     <details class="corp-row obs-owner" data-owner="{{ group.owner_ref }}" open>
@@ -311,11 +307,11 @@
 <div class="card">
   <div class="card-body">
     <h2>Database</h2>
+    {# Reclaimable space is the freelist (a large fraction of the file
+       = a VACUUM candidate); a persistent WAL file means write-ahead
+       logging with un-checkpointed frames. #}
     <p class="card-sub">SQLite health — storage usage and row counts, read
-    live at render. Reclaimable space is the freelist (a large fraction of
-    the file = a VACUUM candidate); a persistent WAL file means write-ahead
-    logging with un-checkpointed frames. Query response times are future
-    work (TODO.md's observability item).</p>
+    live at render. Reclaimable space is a VACUUM candidate.</p>
 
     <p class="meta-line" style="margin: 0.75rem 0 0;">
       <span class="muted">storage {{ database.storage }} · in use {{ database.used }} · reclaimable {{ database.reclaimable }} · WAL {{ database.wal }} · journal mode {{ database.journal_mode }} · total rows {{ '{:,}'.format(database.total_rows) }}</span>
@@ -340,4 +336,7 @@
   </div>
 </div>
 
-<p class="sync-source">sync_runs · rate_limit_observations · row counts live from the tables · ETag revalidation makes the hourly tick near-free once a snapshot exists</p>
+<!-- ETag revalidation makes the hourly tick near-free once a snapshot
+     exists; the rows read live from sync_runs and
+     rate_limit_observations. -->
+<p class="sync-source">row counts read live from the tables</p>

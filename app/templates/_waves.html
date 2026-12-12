@@ -64,7 +64,7 @@
     <button class="icon-button" type="button" aria-label="Next wave" title="No later wave" disabled>›</button>
     {% endif %}
   </div>
-  <span class="meta-line">{% if waves.pager.meta == 'current' %}current — installs now; paging right is view-only foresight until inputs arrive{% elif waves.pager.meta == 'past' %}past — what installed and when{% else %}future — view reached by paging right; not the plan's current wave{% endif %}</span>
+  <span class="meta-line">{% if waves.pager.meta == 'current' %}current — installs now{% elif waves.pager.meta == 'past' %}past — what installed and when{% else %}future — not the plan's current wave{% endif %}</span>
 </div>
 {# The wave model's semantics, out of the render (issue #252's
    verbosity call): the schedule decomposes LIVE ON RENDER from the
@@ -73,7 +73,7 @@
    immediately; a future wave's job whose inputs are ready is
    eligible for early start — the install IS the action, there is no
    button — and a job already running reads pre-started. #}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — {{ waves.pager.wave.phase_label }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %}</p>
+<p class="meta-line">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — {{ waves.pager.wave.phase_label }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %}</p>
 {% if waves.sources %}{{ source_chips.source_list("Inputs stage from:", waves.sources) }}{% endif %}
 
 {% for card in waves.cards %}
@@ -98,7 +98,7 @@
       {% if tile.status %}<span class="slot-meta">{{ tile.status }}</span>{% endif %}
       {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
       {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path) %}
-      <div class="slot-setup" title="How to configure the install (the plan-display setup sheet) — the blueprint's live location, and the input/output expectation (the tile's facility kind's claimed home container; delivery alignment, issues #216/#244 — a job that lands elsewhere reads as a delivery that didn't arrive).">
+      <div class="slot-setup" title="How to configure the install — the blueprint's live location and the input/output expectation (the facility's home container; a job that lands elsewhere reads as a delivery that didn't arrive).">
         <span class="setup-field"><span class="setup-label">blueprint</span>{{ tile.setup.bp_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">input</span>{{ tile.setup.in_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
@@ -123,7 +123,12 @@
 {% endif %}
 
 {% if waves.copy_rows %}
-<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — the copy-vs-direct rule per node with a held original (BPCs copy in the dead zone before their phase, the hybrid remainder builds direct under the BPO lock), and the invention sources' earmarked demand (the attempt budget netted against the owned source-BPC pool — the Copy → Invention destination, ungated on the copy track):</p>
+{# The copy-vs-direct rule per node with a held original: BPCs copy in
+   the dead zone before their phase, the hybrid remainder builds direct
+   under the BPO lock; the invention sources' earmarked demand is the
+   attempt budget netted against the owned source-BPC pool (the Copy →
+   Invention destination, ungated on the copy track). #}
+<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — nodes provisioned for copying and the invention sources' earmarked demand:</p>
 <table class="asset-table">
   <thead>
     <tr>
@@ -175,7 +180,7 @@
 {% endif %}
 
 {% if waves.unassigned %}
-<p class="meta-line" style="margin: {{ '0' if not waves.pager and not waves.unscheduled else '0.75rem' }} 0 0.25rem;"><span class="badge missing">{{ waves.unassigned | length }} node{{ 's' if waves.unassigned | length != 1 }} unassigned</span> — no eligible builder at export, so these never wave; acquisition or a Re-run covers them:</p>
+<p class="meta-line" style="margin: {{ '0' if not waves.pager and not waves.unscheduled else '0.75rem' }} 0 0.25rem;"><span class="badge missing">{{ waves.unassigned | length }} node{{ 's' if waves.unassigned | length != 1 }} unassigned</span> — no eligible builder; acquire blueprints or re-run the plan:</p>
 <table class="asset-table">
   <thead>
     <tr>

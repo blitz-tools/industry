@@ -202,7 +202,7 @@ window.initStructuresPage = () => {
     footer.className = "autocomplete-footer";
     footer.textContent =
       choices.length + " match" + (choices.length === 1 ? "" : "es") +
-      " · resolved systems only (ESI search is gone); others land when a sync sees them";
+      " · resolved systems only; others appear once a sync sees them";
     dropdown.append(footer);
     dropdown.hidden = choices.length === 0;
     activeIndex = active;

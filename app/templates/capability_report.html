@@ -10,10 +10,9 @@
 </div>
 
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
-  Per node: the missing thing, its detail, the remediation. The match re-ran live
-  for this view — the same gap list the skill planner responds to (train).
-  Acquisition detail is an availability drill-down, never a transaction:
-  the plan is where decisions land.
+  Per node: what's missing and how to fix it — the same gap list the
+  skill planner responds to (train). Acquisition detail shows
+  availability only; decisions land in the plan.
 </p>
 
 <section class="card">
@@ -83,7 +82,7 @@
                 <li>{{ store.name }} · {{ store.offer.label }} — {{ '{:,}'.format(store.offer.lp_cost) }} LP + {{ '{:,}'.format(store.offer.isk_cost) }} Ƶ{% if store.offer.items %} + {{ store.offer.items | map(attribute='2') | join(' + ') }} {{ store.offer.items[0][1] }}{% endif %} · balance {{ '{:,}'.format(store.balance) }} · short {{ '{:,}'.format(store.short) }} LP</li>
                 {% endfor %}
               </ul>
-              <p class="muted" style="font-size: 0.75rem; margin: 0.6rem 0 0;">Pure availability — the plan is where acquisition decisions land (the page header's Open in planner).</p>
+              <p class="muted" style="font-size: 0.75rem; margin: 0.6rem 0 0;">Availability only — decide in the plan.</p>
             </div>
           </td>
         </tr>
@@ -141,13 +140,13 @@
         <input type="hidden" name="pool" value="roster">
         {% endif %}
         <label class="pool-label" for="ladder-count">Target count</label>
-        <input class="form-select" id="ladder-count" type="number" name="count"
+        <input class="form-input" id="ladder-count" type="number" name="count"
                min="1" value="{{ count }}" style="width: 6rem;"
                aria-label="Target count for days-saved">
         <button type="submit" class="chip-button">Apply</button>
       </form>
     </div>
-    <p class="card-sub">"This BPO buys N days" — minimum useful BPOs from the chain resolver's phase math, days-saved per rung at the chosen count, cost-checked against the synced market (SDE base price where no book exists). Reactions never rung — formulas are originals throughout.</p>
+    <p class="card-sub">"This BPO buys N days" — days-saved per minimum-useful BPO at the chosen count, cost-checked against the synced market (SDE base price where no book exists).</p>
 
     <table class="asset-table">
       <thead>
@@ -196,7 +195,7 @@
     </table>
 
     <p class="meta-line" style="margin: 0.75rem 0 0;">
-      <span class="muted">Chain end {{ '%.1f' | format(ladder.chain_end_days) }} d at the pool's held originals · count {{ count }}{% if count_is_default %} — the default{% if count_from_plan %}: the target's last plan quantity{% else %}: no plan for this target, 10{% endif %}{% endif %} · days-saved is the value of one BPO past the held count (the second BPO for an unheld type) · the ceiling is the slot-saturation count</span>
+      <span class="muted">Chain end {{ '%.1f' | format(ladder.chain_end_days) }} d at the pool's held originals · count {{ count }}{% if count_is_default %} — the default{% if count_from_plan %}: the target's last plan quantity{% else %}: no plan for this target, 10{% endif %}{% endif %} · days-saved counts the first BPO past what's held · the ceiling is the slot-saturation count</span>
     </p>
   </div>
 </section>

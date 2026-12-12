@@ -5,7 +5,7 @@
   <h1>Webhooks</h1>
 </div>
 
-<p class="meta-line" style="margin: 0 0 1rem;">Outbound delivery of the plan notifications (wave deliveries landed, plan complete, invention re-arms and budget decisions). The body carries the event's payload slots as JSON, signed with <code>X-Signature</code> (hex HMAC-SHA256 of the raw body) when a secret is set — Discord and Slack webhook ingest both work. Delivery runs after each refresh tick; a failed delivery retries on the next tick, a delivered one never re-sends. Delivered is separate from the in-app read marker.</p>
+<p class="meta-line" style="margin: 0 0 1rem;">Plan notifications (wave deliveries, plan complete, invention re-arms and decisions) delivered as signed JSON webhooks — Discord and Slack ingest both work. A failed delivery retries on the next tick; a delivered one never re-sends. Delivered is separate from the in-app read marker.</p>
 
 {% if invalid_url %}
 <div class="notify">
@@ -102,7 +102,7 @@
 
 <!-- Delete confirmation (the structures delete-dialog pattern): the
      clicked row's endpoint id fills the form; a native POST follows. -->
-<dialog id="webhook-delete-dialog" aria-labelledby="webhook-delete-title">
+<dialog id="webhook-delete-dialog" class="app-dialog" aria-labelledby="webhook-delete-title">
   <h3 id="webhook-delete-title">Delete webhook endpoint</h3>
   <p>Delete <b id="webhook-delete-url"></b> and its delivery log?</p>
   <p class="field-hint">Terminal — the sweep stops targeting it and the log goes with it. Re-adding the URL starts a fresh log.</p>

@@ -411,6 +411,33 @@ async def test_corp_jobs_page_active_vs_history(client, db_session):
 
 
 @respx.mock
+async def test_corp_jobs_page_sortable_columns(client, db_session):
+    """The corporation jobs table sorts server-side like its character
+    twin (the 2026-12-12 sweep): natural first directions, the active
+    column flips itself, the pager carries the sort, and an unknown
+    column key drops silently back to the default order."""
+    await _login_with_main(client, db_session)
+    await _seed_data_world(db_session)
+    _mock_roles(["Director"])
+
+    response = await client.get("/corp/jobs?all=1")
+    assert response.status_code == 200
+    assert response.text.index("Typhoon") < response.text.index("Panther")
+    assert "sort=runs&amp;dir=desc" in response.text
+    # The single-owner view carries no Character column to sort.
+    assert "sort=character" not in response.text
+
+    response = await client.get("/corp/jobs?all=1&sort=runs&dir=asc")
+    assert response.status_code == 200
+    assert response.text.index("Panther") < response.text.index("Typhoon")
+    assert 'aria-sort="ascending"' in response.text
+
+    response = await client.get("/corp/jobs?all=1&sort=nope")
+    assert response.status_code == 200
+    assert response.text.index("Typhoon") < response.text.index("Panther")
+
+
+@respx.mock
 async def test_corp_sync_button_shared_route(client, db_session):
     await _login_with_main(client, db_session)
     _mock_roles(["Director"])

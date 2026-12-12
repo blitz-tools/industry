@@ -71,10 +71,11 @@ window.initPlannerPage = () => {
     });
     const footer = document.createElement("div");
     footer.className = "autocomplete-footer";
+    // Icons come from the SDE mirror; blueprint ownership from the
+    // live blueprints table.
     footer.textContent =
       choices.length + " match" + (choices.length === 1 ? "" : "es") +
-      (capped ? " shown — refine the query for the rest" : "") +
-      " · icons from the SDE mirror; blueprint ownership from the live blueprints table";
+      (capped ? " shown — refine the query for the rest" : "");
     dropdown.append(footer);
     dropdown.hidden = choices.length === 0;
     activeIndex = active;
@@ -395,18 +396,35 @@ window.initPlanPage = () => {
   }
   // The Ore panel's family table (the 2026-12-09 review call:
   // informational rows, not chips): the Refine checkbox applies
-  // itself — the toggle URL the render serialized rides data-href,
-  // one change one swap, re-running here when the rebuilt table lands.
-  // OUTSIDE the sources-selector block: that block runs only where
+  // itself — the excluded-family set (`orexf`) rebuilds from every
+  // checkbox's live state, so rapid toggles coalesce into one
+  // re-solve (the sources selector's 300ms trailing debounce) instead
+  // of one full detail-page refetch per click. OUTSIDE the
+  // sources-selector block: that block runs only where
   // #material-source-select exists (the planner pages), but the Ore
   // tab lives on the plan DETAIL page — the first wiring sat inside
   // the branch and the checkboxes were inert there (the owner's
   // review catch, 2026-12-09).
-  document.querySelectorAll("input.fam-option").forEach((box) => {
-    box.addEventListener("change", () => {
-      swapMain(box.dataset.href, true, true);
+  if (document.querySelector("input.fam-option")) {
+    let famTimer = null;
+    const applyFamilies = () => {
+      const next = new URLSearchParams(window.location.search);
+      next.delete("orexf");
+      const excluded = [...document.querySelectorAll("input.fam-option")]
+        .filter((box) => !box.checked)
+        .map((box) => box.dataset.id)
+        .filter((id) => id !== "None");  // the unmapped family has no id
+      if (excluded.length) next.set("orexf", excluded.join(","));
+      const query = next.toString();
+      swapMain(window.location.pathname + (query ? "?" + query : ""), true, true);
+    };
+    document.querySelectorAll("input.fam-option").forEach((box) => {
+      box.addEventListener("change", () => {
+        window.clearTimeout(famTimer);
+        famTimer = window.setTimeout(applyFamilies, 300);
+      });
     });
-  });
+  }
 };
 
 // --- Unsaved-plan guard (M6) ---------------------------------------------------
@@ -680,7 +698,7 @@ if (!window.initPlannerPageWired) {
   // carrying data-keep-scroll keep the viewport where it was.
   document.addEventListener("click", (event) => {
     const link = event.target.closest(
-      "main a[href^='/planner'], main a[href^='/plans']"
+      "main a[href^='/planner'], main a[href^='/plans'], main a[data-panel]"
     );
     if (!link) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -705,8 +723,11 @@ if (!window.initPlannerPageWired) {
     // changing only the tab param: the URL stays shareable, reload
     // lands on the tab, and back/forward never steps through tab
     // flips. The href stays the no-script fallback; modified clicks
-    // keep their native behavior above.
-    if (link.classList.contains("plan-tab")) {
+    // keep their native behavior above. In-copy cross-reference links
+    // (the invention cards' "Invention tab" links) carry data-panel
+    // and join the same toggle — before, they full-navigated to a
+    // bare ?tab= URL and dropped every other live query param.
+    if (link.dataset.panel) {
       event.preventDefault();
       const panel = document.getElementById(link.dataset.panel || "");
       const nextTab = new URL(link.href).searchParams.get("tab");

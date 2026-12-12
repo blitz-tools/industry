@@ -69,11 +69,10 @@
 </div>
 
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
-  What this pool is positioned to build. The match joins synced skills
-  and owned blueprints against the buildable catalog
-  ({{ snapshot.product_count if snapshot else 0 }} products), lazily per
-  target — never pre-expanded. Margins price <b>one run of each target's
-  blueprint</b> at {{ market_chosen_label or 'no market' }} on the
+  What this pool is positioned to build, matched against the catalog
+  ({{ snapshot.product_count if snapshot else 0 }} products). Margins
+  price <b>one run of each target's blueprint</b> at
+  {{ market_chosen_label or 'no market' }} on the
   {{ cost_basis_label }} basis — the same number the planner's Market
   panel shows at that count.
 </p>
@@ -135,7 +134,7 @@
           <td class="num">
             {% if row.margin is not none %}
             {% if row.margin_stub %}
-            <span class="margin-stub" title="sell-side only — the mirror publishes no real build bill for this blueprint (special-edition and event hulls); not realistically buildable">{{ '%+.1f'|format(row.margin) }}%</span>
+            <span class="margin-stub" title="sell-side only — no build bill for this blueprint (special-edition and event hulls); not realistically buildable">{{ '%+.1f'|format(row.margin) }}%</span>
             {% else %}
             <span>{{ '%+.1f'|format(row.margin) }}%</span>{% if row.margin_output and row.margin_output > 1 %} <span class="muted" title="one run of the target's blueprint produces {{ row.margin_output }}">· {{ row.margin_output }}/run</span>{% endif %}
             {% endif %}
@@ -181,7 +180,7 @@
       {% endfor %}
       ranked within buildability groups by
       {{ 'estimated margin (per run)' if sort == 'margin' else 'fewest gaps' }} ·
-      dotted margins are sell-side only — the mirror publishes no real build bill for those blueprints (special-edition and event hulls), so they rank below every real margin · snapshot computed {{ format_age(snapshot.created_at) if snapshot else 'never' }}</span>
+      dotted margins are sell-side only (no build bill: special-edition and event hulls) and rank below every real margin · snapshot computed {{ format_age(snapshot.created_at) if snapshot else 'never' }}</span>
     </p>
   </div>
 </section>
@@ -189,7 +188,7 @@
 <section class="card">
   <div class="card-body">
     <h2>LP portfolio — input</h2>
-    <p class="card-sub">Faction commodities unlock through LP stores; the portfolio reads as its own gap type — wrong-currency wealth is a real state, not an error. Balances are this pool's, live from the loyalty sync; the wanted count reads the snapshot's LP-gated types.</p>
+    <p class="card-sub">Faction commodities unlock through LP stores. Balances are this pool's, live from the loyalty sync; the wanted count reads the snapshot's LP-gated types.</p>
 
     {% if lp_rows %}
     <table class="asset-table">

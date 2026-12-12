@@ -68,3 +68,79 @@ window.initRosterAssignment = () => {
 };
 
 window.initRosterAssignment();
+
+// The roster's per-card full-POST actions: Set-as-main and Forget used
+// to reload the whole roster (live per-card ESI metadata, seconds once
+// the ETag fresh-window has expired — the same cost the assignment
+// toggle avoided). Both now fetch and swap in place, and Forget — the
+// destructive one — confirms through the in-app dialog first (the
+// structures delete-dialog pattern: pending form remembered, Confirm
+// submits it, Cancel/Escape/backdrop just close; the only unconfirmed
+// destructive action on the roster retired 2026-12-12).
+window.initRosterCardActions = () => {
+  const swapRosterForm = (form) => {
+    if (form.dataset.submitting === "1") return;  // double-click lock
+    form.dataset.submitting = "1";
+    fetch(form.action, {
+      method: "POST",
+      body: new FormData(form),
+      headers: { "X-Requested-With": "fetch" },
+    })
+      .then((response) => response.text())
+      .then((html) => {
+        const doc = new DOMParser().parseFromString(html, "text/html");
+        document.querySelector("main").replaceChildren(
+          ...doc.querySelector("main").childNodes
+        );
+        window.initRosterCorps();
+        window.initRosterAssignment();
+        window.initRosterCardActions();
+      })
+      .catch(() => {
+        delete form.dataset.submitting;
+        form.submit();  // the full navigation is the fallback
+      });
+  };
+
+  document.querySelectorAll("form.main-form").forEach((form) => {
+    if (form.dataset.wired) return;
+    form.dataset.wired = "1";
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      swapRosterForm(form);
+    });
+  });
+
+  const dialog = document.getElementById("forget-dialog");
+  let pendingForget = null;
+  document.querySelectorAll("form.forget-form").forEach((form) => {
+    if (form.dataset.wired) return;
+    form.dataset.wired = "1";
+    form.addEventListener("submit", (event) => {
+      if (!dialog) return;  // no dialog in the markup: the native POST
+      if (pendingForget === form) return;  // the confirm's pass-through
+      event.preventDefault();
+      pendingForget = form;
+      document.getElementById("forget-dialog-name").textContent =
+        form.dataset.name || "";
+      dialog.onclose = () => { pendingForget = null; };  // Escape/backdrop
+      dialog.showModal();
+    });
+  });
+  if (dialog && !dialog.dataset.wired) {
+    dialog.dataset.wired = "1";
+    dialog.addEventListener("click", (event) => {
+      if (!dialog.open) return;
+      if (event.target.id === "forget-confirm") {
+        dialog.close();
+        const form = pendingForget;
+        pendingForget = null;
+        if (form) swapRosterForm(form);
+      } else if (event.target.id === "forget-cancel" || event.target === dialog) {
+        dialog.close();  // backdrop click; onclose clears the pending form
+      }
+    });
+  }
+};
+
+window.initRosterCardActions();

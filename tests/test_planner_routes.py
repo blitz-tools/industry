@@ -1297,7 +1297,7 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     # The market panel renders as its own tab (the 2026-12-05 tab
     # layout); the panel content is unchanged.
     assert f'href="/plans/{plan_id}?tab=market"' in detail.text
-    assert "the pinned market (<b>The Forge — Jita</b>)" in detail.text
+    assert "Build-vs-buy verdicts at <b>The Forge — Jita</b>" in detail.text
     assert "Estimated sell price" in detail.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
     assert "Apply buy verdicts" in detail.text
@@ -1979,7 +1979,7 @@ async def test_plan_page_split_market_selections(client, chain_db):  # noqa: F81
     assert "Buy at: Delve ▾" in split.text
     assert ">Same as sell-side</button>" in split.text
     assert 'data-activity="bmkt"' in split.text.split('data-activity="mkt"')[0]
-    assert "the buy-side market's (<b>Delve</b>) prices" in split.text
+    assert "buying at <b>Delve</b>" in split.text
     assert "· buys at Delve" in split.text
     # The sell tile still reads the Forge's ask (Delve has none).
     assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
@@ -2049,8 +2049,8 @@ async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
     # The pinned-market line names both hubs; the sell side stays at
     # the pinned sell hub.
     assert (
-        "the pinned market (<b>The Forge — Jita</b>,"
-        " buying at <b>Delve</b>)" in detail.text
+        "Build-vs-buy verdicts at <b>The Forge — Jita</b>,"
+        " buying at <b>Delve</b>" in detail.text
     )
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
     # The buy side prices at the pinned buy hub: Tritanium's unit is

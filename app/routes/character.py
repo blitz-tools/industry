@@ -33,9 +33,12 @@ from ..industry import (
     blueprints_page,
     character_skills,
     character_sync_notes,
+    header_sort_links,
     jobs_page,
+    jobs_sort_keys,
     normalize_blueprint_filters,
     parse_blueprint_params,
+    parse_sort_params,
     skill_summaries,
 )
 from ..models import Character
@@ -226,6 +229,8 @@ async def character_jobs_page(
     characters = await _load_characters(db)
     selected = _selected_character(request, characters)
     owner_ids = [selected.character_id] if selected else None
+    sort_keys = jobs_sort_keys(multi_owner=True)
+    sort, sort_desc = parse_sort_params(request.query_params, sort_keys)
     rows, total, used_page = await jobs_page(
         db,
         owner_type=OWNER_CHARACTER,
@@ -233,6 +238,8 @@ async def character_jobs_page(
         include_completed=all,
         page=page,
         page_size=request.app.state.settings.assets_page_size,
+        sort=sort,
+        desc=sort_desc,
     )
     notes, last = await character_sync_notes(
         db, KIND_CHAR_JOBS, characters, owner_ids
@@ -244,6 +251,17 @@ async def character_jobs_page(
     if selected:
         toggle_params.append(("char", str(selected.character_id)))
     toggle_url = "/jobs" + ("?" + urlencode(toggle_params) if toggle_params else "")
+    # The current view state (NOT the toggle): the history toggle's
+    # value, the character filter — the sort headers and pager links
+    # carry it, plus the active sort for the pager.
+    base_state = []
+    if all:
+        base_state.append(("all", "1"))
+    if selected:
+        base_state.append(("char", str(selected.character_id)))
+    sort_state = (
+        [("sort", sort), ("dir", "desc" if sort_desc else "asc")] if sort else []
+    )
     return templates.TemplateResponse(
         request,
         "character_jobs.html",
@@ -258,11 +276,16 @@ async def character_jobs_page(
             "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
             "show_all": all,
             "toggle_url": toggle_url,
+            "sort": sort,
+            "sort_desc": sort_desc,
+            "sort_links": header_sort_links(
+                "/jobs", sort_keys, sort, sort_desc, base_state
+            ),
             "pager": pager_entries(
                 used_page,
                 max(1, -(-total // request.app.state.settings.assets_page_size)),
                 "/jobs",
-                toggle_params,
+                [*base_state, *sort_state],
             ),
             "sync_notes": notes,
             "last_sync_text": humanize_sync_age(last),

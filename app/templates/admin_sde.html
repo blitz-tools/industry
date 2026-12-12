@@ -9,15 +9,29 @@
   </form>
 </div>
 
+{% if not in_progress %}
+<!-- Import confirmation (the structures delete-dialog pattern: an
+     in-app <dialog>, never the browser confirm() popup — this was the
+     app's last blocking dialog). The confirm submits the import form
+     natively; Cancel/Escape/backdrop just close. -->
+<dialog id="sde-import-dialog" class="app-dialog" aria-labelledby="sde-import-title">
+  <h3 id="sde-import-title">Import SDE data</h3>
+  <p>Download and fully re-import the SDE now (~141 MiB)?</p>
+  <div class="form-actions">
+    <button type="button" id="sde-import-cancel">Cancel</button>
+    <button type="submit" form="sde-import-form" class="primary" id="sde-import-confirm">Import</button>
+  </div>
+</dialog>
+{% endif %}
+
 <div class="admin-actions">
   {% if in_progress %}
   <form method="post" action="/admin/sde/stop">
     <button class="danger" type="submit">Stop current import</button>
   </form>
   {% else %}
-  <form method="post" action="/admin/sde/import"
-        onsubmit="return confirm('Download and fully re-import the SDE now (~141 MiB)?')">
-    <button type="submit">Import now</button>
+  <form method="post" action="/admin/sde/import" id="sde-import-form">
+    <button type="button" id="sde-import-open">Import now</button>
   </form>
   {% endif %}
   <form method="post" action="/admin/sde/pause">

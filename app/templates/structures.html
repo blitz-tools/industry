@@ -8,10 +8,10 @@
   </div>
 </div>
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
-  The facility registry the planner multiplies against — where industry
-  happens changes materials, time, and cost, so every calculation is
-  per-facility. One <b>default per activity</b>: the planner pre-selects it
-  and the build plan can override per job.
+  Where your industry runs — each facility changes materials, time, and
+  cost, so every calculation is per-facility. One <b>default per
+  activity</b>: the planner pre-selects it and the build plan can
+  override per job.
 </p>
 
 {% if form_errors %}
@@ -137,7 +137,7 @@
             </label>
             {% endfor %}
           </div>
-          <span class="field-hint">drives the structure-type list: engineering complexes for manufacturing / copying / invention, refineries for reactions and refining — the refining registration's Default flag is the Ore tab's default refinery (2026-12-10 owner direction){% if form_structure %} — ✓ marks this structure's registered activities: picking one edits it, another registers it{% endif %}</span>
+          <span class="field-hint">drives the structure-type list: engineering complexes for manufacturing / copying / invention, refineries for reactions and refining — the refining registration's Default flag is the Ore tab's default refinery{% if form_structure %} — ✓ marks this structure's registered activities: picking one edits it, another registers it{% endif %}</span>
         </div>
 
         <div class="field">
@@ -281,7 +281,7 @@
         {% endfor %}
       </tbody>
     </table>
-    <p class="sync-source">universe_locations · restricted rows park unresolvable ids rather than dropping them · market hubs (no industry lines) are not distinguishable in the data — they stay importable, but belong to the market manager (M15)</p>
+    <p class="sync-source">universe_locations · restricted rows park unresolvable ids rather than dropping them · market hubs (no industry lines) are not distinguishable in the data — they stay importable, but belong on the Markets page</p>
   </div>
 </div>
 
@@ -290,8 +290,8 @@
   <div class="card-body">
     <h2>What the planner multiplies</h2>
     <p class="card-sub">How a registration turns into the material, time, and
-      cost numbers on a build plan — the lookup layer M4 reads. One table,
-      so balance changes are data edits, not code.</p>
+      cost numbers on a build plan. One table, so balance changes are data
+      edits, not code.</p>
 
     <table class="asset-table">
       <thead>
@@ -307,12 +307,16 @@
         {% endfor %}
       </tbody>
     </table>
-    <p class="sync-source">values pinned 2026-11-23 from live ESI dogma (hulls, rigs) and fuzzwork's industry calculator (security scaling) — see app/facilities.py for provenance</p>
+    <!-- Pinned 2026-11-23 from live ESI dogma (hulls, rigs) and
+         fuzzwork's industry calculator (security scaling); provenance
+         and license credit in THIRD_PARTY_NOTICES.md and
+         app/facilities.py. -->
+    <p class="sync-source">values pinned 2026-11-23</p>
   </div>
 </div>
 
 <!-- Delete confirmation (an in-app dialog, not the browser popup) -->
-<dialog id="delete-dialog" aria-labelledby="delete-dialog-title">
+<dialog id="delete-dialog" class="app-dialog" aria-labelledby="delete-dialog-title">
   <h3 id="delete-dialog-title">Remove registration</h3>
   <p>Remove the <b data-role="activity"></b> registration for
     <b data-role="structure"></b>?</p>

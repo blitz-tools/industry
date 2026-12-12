@@ -9,7 +9,7 @@
 <div class="page-header">
   <h1><img class="type-icon" style="width:32px;height:32px;" src="{{ type_icon_url(target.type_id, 32) }}" alt=""> Build Plan — {{ target.name }} ×{{ '{:,}'.format(qty) }}</h1>
   <div class="actions">
-    <span class="badge plan-state" title="A plan activates when its first job installs (M6, when plans persist) and completes when every leaf node is delivered.">Draft</span>
+    <span class="badge plan-state" title="A plan activates when its first job installs and completes when every item is delivered.">Draft</span>
     <form method="post" action="/plans" class="export-form" id="export-form">
       {% for key, value in export_pairs %}
       <input type="hidden" name="{{ key }}" value="{{ value }}">
@@ -49,12 +49,16 @@
   </div>
 </div>
 
-<p class="meta-line" style="margin: 0 0 0.75rem;">Plan setup — {% for facility in setup_facilities %}{{ facility.label | lower }} at {{ facility.name }}{% if not loop.last %} · {% endif %}{% endfor %}{% if not setup_facilities %}station baselines{% endif %} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · materials from {% if material_sources is none %}the corp office hangars (default){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %} · sells at {{ market_chosen_label or 'no enabled market' }}{% if buy_market_label and buy_market_label != market_chosen_label %} · buys at {{ buy_market_label }}{% endif %} — <a href="{{ planner_href }}">adjust on the planner entry</a></p>
+<p class="meta-line">Plan setup — {% for facility in setup_facilities %}{{ facility.label | lower }} at {{ facility.name }}{% if not loop.last %} · {% endif %}{% endfor %}{% if not setup_facilities %}station baselines{% endif %} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · materials from {% if material_sources is none %}the corp office hangars (default){% else %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% endif %} · sells at {{ market_chosen_label or 'no enabled market' }}{% if buy_market_label and buy_market_label != market_chosen_label %} · buys at {{ buy_market_label }}{% endif %} — <a href="{{ planner_href }}">adjust on the planner entry</a></p>
 
 {{ wave_macros.bar(waves) }}
 
 {% call plan_section.section("Reverse chain", count=(phase_views | length | string) ~ " phases · " ~ (chain.node_count | string) ~ " nodes", open=true) %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">The full chain from raw terminators to the target, resolved at the selected facilities and blueprints — runs and quantities are computed per node (ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target), and each node's second line is the DEAL: who builds it (a chip toggles that character in or out of the node's split), the dealt jobs, and the distribution mode above. Purchase⇄Build marking and the active-plan states land with M6.</p>
+{# Runs and quantities are computed per node from the selected facilities'
+   blueprints — the readout is static scaffolding over those computed
+   values; the active-vs-draft lifecycle (and Purchase⇄Build marking on
+   the rendered plan) is intentionally out of scope on this page. #}
+<p class="meta-line">The full chain to the target at the selected facilities — ME {{ target.calc.me }} / TE {{ target.calc.te }} on the target. Each node's second line is the deal: who builds it (a chip toggles that character in or out), the dealt jobs, and the distribution mode above.</p>
 
 <div class="chain-flow">
   {% for view in phase_views %}
@@ -72,18 +76,21 @@
 </div>
 
 {% if chain.cycles %}
-<p class="meta-line" style="margin: 0 0 0.75rem;"><span class="badge missing">{{ chain.cycles | length }} SDE self-reference{{ 's' if chain.cycles | length != 1 }} cut</span> <span class="muted">{% for cut in chain.cycles %}{{ cut.material_name or cut.material_type_id }} demanded by {{ cut.consumer_name or cut.consumer_type_id }} at phase {{ cut.phase }}{% if not loop.last %} · {% endif %}{% endfor %} — the producer graph's structure-array cycles, treated as terminal and never built.</span></p>
+<p class="meta-line"><span class="badge missing">{{ chain.cycles | length }} SDE self-reference{{ 's' if chain.cycles | length != 1 }} cut</span> <span class="muted">{% for cut in chain.cycles %}{{ cut.material_name or cut.material_type_id }} demanded by {{ cut.consumer_name or cut.consumer_type_id }} at phase {{ cut.phase }}{% if not loop.last %} · {% endif %}{% endfor %} — self-referencing blueprint chains, treated as raw inputs and never built.</span></p>
 {% endif %}
 
 {% if t1_inputs %}
-<p class="meta-line" style="margin: 0 0 0.75rem;"><span class="badge bpc">T1 input</span> <span class="muted">Purple-tinted rows feed the T1 build that {% for consumer in t1_inputs.values() | unique %}{{ consumer }}{% if not loop.last %} / {% endif %}{% endfor %} consumes — everything untinted is the T2 output's own chain. A tinted row the T2 build also demands (shared minerals, for example) shrinks rather than vanishes if the T1 input is purchased instead.</span></p>
+{# A tinted row the T2 build also demands (shared minerals, for example)
+   shrinks rather than vanishing when the T1 input is purchased — the
+   chain resolver keeps the shared quantity in the bill. #}
+<p class="meta-line"><span class="badge bpc">T1 input</span> <span class="muted">Purple-tinted rows feed the T1 build that {% for consumer in t1_inputs.values() | unique %}{{ consumer }}{% if not loop.last %} / {% endif %}{% endfor %} consumes — everything untinted is the T2 output's own chain.</span></p>
 {% endif %}
 
 <div class="phase-tools">
   <span class="meta-line">Distribution</span>
   {# The profit-vs-throughput slider (M9 9e): three positions — the two ends are the engine's modes under their slider names, the balanced middle staged-disabled per the Est.-margin-chip precedent (farming at below-market rates is M14's capsuleer-bidding territory). #}
-  {% for chip in allocation.mode_links %}{% if chip.key == 'throughput' %}<span class="chip-button mode-chip" data-mode="balanced" aria-disabled="true" style="opacity: 0.5; cursor: not-allowed;" title="Farming — farm chain portions out to friends at below-market rates. Arrives with M14's capsuleer bidding; not yet present."><span class="badge missing" style="margin-right: 0.4rem;">M14</span>Balanced</span> {% endif %}<a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}" title="{{ 'Efficiency-weighted: concentrate work on the fastest builders (weight 1 ÷ skill time multiplier), everything in-corp.' if chip.key == 'efficiency' else 'Even-split round-robin across the pool, one dealing cursor through the chain — fill every available build slot.' }}">{{ chip.label }}</a> {% endfor %}
-  {% if waves and waves.pager %}<span class="wall-time-readout" title="The estimated wall time at the current deal — participants, distribution, and the login window all move it (the login-window chips sit in the wave bar above). Work {{ waves.work_label }} + dead {{ waves.dead_label }}.">wall time {{ waves.end_label }}</span>{% endif %}
+  {% for chip in allocation.mode_links %}{% if chip.key == 'throughput' %}<span class="chip-button mode-chip" data-mode="balanced" aria-disabled="true" style="opacity: 0.5; cursor: not-allowed;" title="Farming — farm chain portions out to friends at below-market rates. Not yet available.">Balanced</span> {% endif %}<a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}" title="{{ 'Efficiency-weighted — the fastest builders get the work.' if chip.key == 'efficiency' else 'Even split across the pool — fill every available build slot.' }}">{{ chip.label }}</a> {% endfor %}
+  {% if waves and waves.pager %}<span class="wall-time-readout" title="Estimated wall time at the current deal — participants, distribution, and the login window all move it (login-window chips: wave bar above).">wall time {{ waves.end_label }}</span>{% endif %}
   <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
 </div>
 
@@ -123,7 +130,7 @@
           {% endfor %}
           {% if deal.other_chips and deal.collapse_others %}
           <details class="deal-more">
-            <summary class="chip-button deal-more-toggle" title="{{ deal.other_chips | length }} participants not in this node's split — excluded or ineligible. Open to re-deal one in.">+{{ deal.other_chips | length }} more</summary>
+            <summary class="chip-button deal-more-toggle" title="{{ deal.other_chips | length }} participants not in this node's split — open to re-deal one in.">+{{ deal.other_chips | length }} more</summary>
             <div class="deal-chips">
               {% for chip in deal.other_chips %}
               {{ deal_chip(chip, node.type_id ~ '.' ~ view.phase.phase) }}
@@ -151,11 +158,15 @@
 
 {% if invention_views %}
 {% call plan_section.section("Invention plan", count=(invention_views | length | string) ~ " invented blueprint" ~ ("s" if invention_views | length != 1)) %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Blueprints this chain builds from with no owned original, acquired by invention: the run need minus the owned copy pool, the successes covering the shortfall, and attempts bought to the confidence target. The target never silently shrinks — under-delivery is an owner decision (extend, escalate decryptor, buy BPCs, descope) — and surplus BPC runs bank for future plans. Expected quantities stay out of the deterministic acquisition table below.</p>
+{# The need is the run requirement minus the owned copy pool; attempts
+   are bought to the confidence target and successes cover the
+   shortfall — expected quantities stay out of the deterministic
+   acquisition table by design. #}
+<p class="meta-line">Blueprints with no owned original, acquired by invention. The need never silently shrinks — under-delivery is an explicit decision (extend, escalate decryptor, buy BPCs, descope). Surplus BPC runs bank for future plans.</p>
 
 {% if decryptor_chips %}
 <div style="margin-bottom: 0.375rem;">
-  <span class="muted" style="font-size: 0.82rem;">Decryptor (T2 — one choice per plan, pins every projected BPC's ME/TE; hover for the applied numbers, green when owned stock covers the attempts):</span><br>
+  <span class="muted" style="font-size: 0.82rem;">Decryptor (one per plan — pins every projected BPC's ME/TE; hover for the applied numbers, green when owned stock covers the attempts):</span><br>
   {% for chip in decryptor_chips %}<a class="chip-button{{ ' selected' if chip.selected }}{{ ' stocked' if chip.stocked }}" data-keep-scroll title="{{ chip.title }}" href="{{ chip.href }}">{{ chip.label }}{% if chip.count %} · {{ '{:,}'.format(chip.count) }}{% endif %}</a> {% endfor %}
 </div>
 {% endif %}
@@ -199,7 +210,11 @@
 {% endif %}
 
 {% call plan_section.section("Participants", count=(plan.participants | length | string) ~ " participant" ~ ("s" if plan.participants | length != 1)) %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Per-participant eligibility and load: time multipliers by activity, the nodes their skills gate them onto, their dealt jobs and runs from the current split, and their solo serial time over those nodes — one character building alone, never the distributed timeline. The plan's wall time is the wave bar's chain end above; the deal itself lives on each node's second line in the chain.</p>
+{# Columns: time multipliers by activity, skill-gated nodes, dealt
+   jobs/runs from the current split, and the solo serial time over the
+   gated nodes (one character building alone — never the distributed
+   timeline; the wall time lives in the wave bar). #}
+<p class="meta-line">Per-participant eligibility and dealt load under the current split. The plan's wall time is the wave bar above; the deal itself lives on each node's second line in the chain.</p>
 
 <table class="asset-table">
   <thead>
@@ -236,12 +251,15 @@
 </table>
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">
-  Copy time for {{ target.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target.runs) }} runs at the {{ plan.copy_facility.structure_name if plan.copy_facility else 'station baseline' }}{% if not target.calc.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration in the SDE for this blueprint.{% endif %}
+  Copy time for {{ target.blueprint_name }}: {% if plan.copy_seconds_per_run %}{{ format_duration(plan.copy_seconds_per_run) }} per run · {{ format_duration(plan.copy_total_seconds) }} for {{ '{:,}'.format(target.runs) }} runs at the {{ plan.copy_facility.structure_name if plan.copy_facility else 'station baseline' }}{% if not target.calc.has_original %} — no original owned, so copying is unavailable for this type (the plan draws from owned BPCs){% endif %}.{% else %}no copy duration known for this blueprint.{% endif %}
 </p>
 {% endcall %}
 
 {% call plan_section.section("Raw materials — acquisition", count=(chain.raw_totals | length | string) ~ " types", open=true) %}
-<p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% else %}nothing — no sources selected, so the full requirement reads as the gap (issue #225's default){% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Defaults to gaps only so blockers stand out — stock is measured, not depleted, across phases.</p>
+{# No sources selected = the full requirement reads as the gap (issue
+   #225's default); gaps-only keeps blockers at the top. Stock is
+   measured, not depleted, across phases. #}
+<p class="meta-line" style="margin: 0 0.25rem 0.75rem;">Chain terminators summed across all phases, measured against {% if material_sources %}{{ material_sources | length }} selected source{{ 's' if material_sources | length != 1 }}{% else %}nothing — no sources selected, so the full requirement reads as the gap{% endif %}. Bars fill from asset syncs; green = covered, yellow = partial, pink = under half. Gaps only by default, so blockers stand out.</p>
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (chain.raw_totals | length | string) + ' types' }}</a>
@@ -291,7 +309,7 @@
 {% endcall %}
 
 {% call plan_section.section("Required blueprints", count=(blueprints.owned | string) ~ " / " ~ (blueprints.total | string) ~ " owned") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">{% if blueprints.owned == blueprints.total %}<span style="color: var(--green);">✓ {{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
+<p class="meta-line">{% if blueprints.owned == blueprints.total %}<span style="color: var(--green);">✓ {{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — nothing to acquire.{% else %}<span style="color: var(--pink);">{{ blueprints.owned }} / {{ blueprints.total }} blueprints owned</span> — missing blueprints default to acquiring BPCs off contract{% if backfill.consulted %} ({{ backfill.matched }} of {{ backfill.consulted }} with matches in the scanned hubs){% endif %}.{% endif %}</p>
 
 {% if blueprints.exceptions %}
 <table class="asset-table">
@@ -343,7 +361,11 @@
 
 {% if market_panel %}
 {% call plan_section.section("Market — build vs buy", count=((market_panel.groups | map(attribute='rows') | map('length') | sum) + (market_panel.raw_rows | length)) | string ~ " rows") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Per-commodity build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>, the estimated sell price, and the plan's profit readout — buy-side verdicts read {% if buy_market_label and buy_market_label != market_chosen_label %}the buy-side market's (<b>{{ buy_market_label }}</b>) prices at the cost basis ({{ cost_basis_label }}){% else %}the same market's prices at the cost basis ({{ cost_basis_label }}){% endif %}. The readout is build economics from zero: every input's full requirement priced at the basis — pool stock shows in the acquisition table but never credits this math (what we hold reconciles against the books only as M16's ledger). The target never appears as a verdict row, and a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations: on a rendered plan the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
+{# From-zero accounting: the readout prices every input's FULL
+   requirement at the cost basis — pool stock shows in the acquisition
+   table but never credits this math (what we hold reconciles against
+   the books only as the ledger milestone's job). #}
+<p class="meta-line">Build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>{% if buy_market_label and buy_market_label != market_chosen_label %}, buying at <b>{{ buy_market_label }}</b>{% endif %} — priced at the {{ cost_basis_label }} basis, plus the estimated sell price and the plan's profit readout. The target never appears as a verdict row; a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations — the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
 
 {% if market_hubs %}
 {% set markets_linked = not (buy_market_label and buy_market_label != market_chosen_label) %}
@@ -375,13 +397,13 @@
     <button type="button" class="drop-option" data-id="split" title="The midpoint of the hub's top buy order and floor sell order — what a placed buy order realistically fills at.">Bid/ask split — top bid and floor ask, midpoint</button>
     <button type="button" class="drop-option" data-id="custom" title="A percentage of the ask walk — corporation purchase programs buy below sell.">Custom — a percentage of the ask walk</button>
     <button type="button" class="drop-option" data-id="bid" title="A filed buy order: the top bid plus a margin — the rate that heads the queue, never above the floor ask (instant fill).">Buy order — outbid the top bid by a margin</button>
-    <button type="button" class="drop-option" data-id="ore" title="The fifth basis (#188): mineral inputs price at the cheaper of the market walk and the ore path — buying compressed ore and refining it. The ore side reads the buy hub's ore books at the main's live reprocessing skills (the station-context yield); everything else keeps its walk.">Ore — cheaper of market and refining</button>
+    <button type="button" class="drop-option" data-id="ore" title="Mineral inputs price at the cheaper of the market walk and buying compressed ore and refining it — read at the buy hub's ore books and the main's live reprocessing skills. Everything else keeps its walk.">Ore — cheaper of market and refining</button>
     <div style="display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 0.5rem;">
-      <input class="basis-pct" type="number" min="1" max="100" step="0.5" value="90" aria-label="Custom percentage of the ask walk" style="width: 5rem;">
+      <input class="form-input basis-pct" type="number" min="1" max="100" step="0.5" value="90" aria-label="Custom percentage of the ask walk" style="width: 5rem;">
       <button type="button" class="chip-button basis-apply" data-basis="custom" data-input=".basis-pct" title="Price the buy side at this percentage of the ask walk.">% of ask — Apply</button>
     </div>
     <div style="display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 0.5rem;">
-      <input class="basis-margin" type="number" min="0.5" max="100" step="0.5" value="5" aria-label="Margin over the top bid" style="width: 5rem;">
+      <input class="form-input basis-margin" type="number" min="0.5" max="100" step="0.5" value="5" aria-label="Margin over the top bid" style="width: 5rem;">
       <button type="button" class="chip-button basis-apply" data-basis="bid" data-input=".basis-margin" title="Price the buy side at the top bid plus this margin — the filed-order rate, capped at the floor ask.">+% over top bid — Apply</button>
     </div>
   </div>
@@ -407,7 +429,7 @@
 </div>
 
 {% if market_panel.target_flag %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Cheaper to buy than build — the finished {{ target.name }} at this market: a full-market build runs {{ '%+.0f'|format(market_panel.target_flag.savings) }}% over buying it ({{ format_isk(market_panel.target_flag.buy_cost) }} for this plan's count). A flag, never the readout's basis — the profit above builds from zero, pricing every input's full requirement at the cost basis.</p>
+<p class="meta-line">Cheaper to buy than build — the finished {{ target.name }} costs {{ format_isk(market_panel.target_flag.buy_cost) }} for this plan's count (a full-market build runs {{ '%+.0f'|format(market_panel.target_flag.savings) }}% over buying it). Informational — the profit readout still builds from zero.</p>
 {% endif %}
 
 <table class="asset-table">
@@ -436,14 +458,14 @@
     {% endfor %}
     {% endfor %}
     {% if market_panel.raw_rows %}
-    <tr class="group-row"><td colspan="5">Raw materials — the market is the floor (from zero: full need, stock never credits)</td></tr>
+    <tr class="group-row"><td colspan="5">Raw materials — the market is the floor</td></tr>
     {% for row in market_panel.raw_rows %}
     <tr>
       <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
       <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
-      <td><span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, never a build-vs-buy verdict (the owner's 2026-12-08 vocabulary call).">Market</span></td>
+      <td><span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span></td>
     </tr>
     {% endfor %}
     {% endif %}
@@ -456,7 +478,11 @@
 
 {% if lp_view %}
 {% call plan_section.section("LP acquisition — " ~ target.blueprint_name, count=(lp_view.needed | string) ~ " BPC" ~ ("s" if lp_view.needed != 1) ~ " needed") %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at the pinned 1 run per BPC. LP does not convert between corporations; corporation-held LP has no ESI route — a curated balance joins the pool where one exists (the "Corporation (curated)" line; entry and distribution live on <a href="/corp/lp">Corporation → Loyalty</a>). Lead time is unsynced gameplay in v1; the offer table reads the synced loyalty-store dataset (fuzzwork lpstore, weekly) — runs per BPC stay pinned at 1, the dataset lacks run counts.</p>
+{# LP does not convert between corporations; corp-held LP has no ESI
+   route yet (upstream esi-issues#1350) — the curated balance is the
+   stopgap, and lead time stays unsynced gameplay. Source credit: the
+   offer dataset is fuzzwork's lpstore export, synced weekly. #}
+<p class="meta-line">Pooled participants' loyalty balances against the pinned offers — {{ lp_view.needed }} BPC{{ 's' if lp_view.needed != 1 }} needed at 1 run per BPC. Corporation-held LP has no automatic sync — a curated balance joins the pool where one exists (entry and distribution live on <a href="/corp/lp">Corporation → Loyalty</a>). Runs per BPC stay pinned at 1: the synced offer dataset (fuzzwork lpstore, weekly) lacks run counts.</p>
 
 <table class="asset-table">
   <thead>
@@ -491,7 +517,7 @@
      natural end. -->
 <section class="card">
   <div class="card-body" style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-    <div class="meta-line">
+    <div class="meta-line" style="margin: 0;">
       {{ target.name }} ×{{ '{:,}'.format(qty) }} · {{ plan.participants | length }} participant{{ 's' if plan.participants | length != 1 }} · {{ chain.total_jobs }} job{{ 's' if chain.total_jobs != 1 }} across the chain — Render snapshots this chain as the plan of record
     </div>
     <button type="submit" class="button primary" form="export-form" title="Render plan (snapshots this chain as the plan of record)" aria-label="Render plan">Render</button>
@@ -499,15 +525,13 @@
 </section>
 
 <p class="meta-line" style="margin-top: 1.25rem;">
-  The copy plan (BPC counts and run sizes against the copy queue) is
-  9d's surface.
   <a href="{{ planner_href }}">← back to planner</a>
 </p>
 
 <!-- Unsaved-plan guard (an in-app dialog, not the browser popup): the
      calculated chain is URL state until Render plan snapshots it, so
      any departure from this page without rendering prompts first. -->
-<dialog id="unsaved-plan-dialog" aria-labelledby="unsaved-plan-title">
+<dialog id="unsaved-plan-dialog" class="app-dialog" aria-labelledby="unsaved-plan-title">
   <h3 id="unsaved-plan-title">Leave with an unsaved plan?</h3>
   <p>The calculated chain is not saved — Render plan (▤) snapshots it as the plan of record first.</p>
   <div class="form-actions">

@@ -864,7 +864,7 @@ async def test_admin_observability_page_renders(app, client, db_session):
     # The headroom meters share one equal-track grid.
     assert 'class="meter-grid"' in text
     assert 'style="min-width: 22rem' not in text
-    assert "never rides its rate limits" in text
+    assert "never intentionally saturated" in text
     assert "just now" in text  # format_age, never a raw datetime
     assert "resets" not in text  # the group family has no reset header
     # The Database section: storage facts and per-table row counts.

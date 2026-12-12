@@ -27,7 +27,7 @@ data this section syncs.</p>
     </div>
 
     {% elif access.status == 'no-scope' %}
-    <div class="notify" title="The roles scope was registered 2026-11-15; grants older than that predate it.">
+    <div class="notify" title="Older grants may predate the roles scope's registration.">
       <p class="error">{{ main.name }}'s grant is missing the roles scope
       (esi-characters.read_corporation_roles.v1).</p>
       <p class="info">Re-auth the main character to pick it up:</p>

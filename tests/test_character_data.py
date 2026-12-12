@@ -617,6 +617,48 @@ async def test_jobs_page_active_vs_history(client, db_session):
 
 
 @respx.mock
+async def test_jobs_page_sortable_columns(client, db_session):
+    """The jobs table's headers sort server-side (the blueprints pages'
+    whitelist rule, the 2026-12-12 sweep's sortable-header pass): every
+    column links, a fresh column starts at its natural direction (runs
+    biggest-first, start dates newest-first, names A→Z), the active
+    column's header flips itself, and the pager carries the sort so
+    paging never silently reverts the view. Unknown column keys drop
+    silently — the server stays authoritative over link construction."""
+    await _login(client)
+    await _seed_data_world(db_session)
+
+    # No sort param: the default newest-first order, and every header
+    # links its natural first direction.
+    response = await client.get("/jobs?all=1")
+    assert response.status_code == 200
+    assert response.text.index("Typhoon") < response.text.index("Panther")
+    assert "sort=runs&amp;dir=desc" in response.text
+    assert "sort=start&amp;dir=desc" in response.text
+    assert "sort=blueprint&amp;dir=asc" in response.text
+
+    # Runs ascending: the 4-run delivered job leads; the header offers
+    # the flip and carries aria-sort.
+    response = await client.get("/jobs?all=1&sort=runs&dir=asc")
+    assert response.status_code == 200
+    assert response.text.index("Panther") < response.text.index("Typhoon")
+    assert 'aria-sort="ascending"' in response.text
+    assert "sort=runs&amp;dir=desc" in response.text
+
+    # Started ascending: the two-day-old job leads; the pager keeps
+    # the sort riding every page link.
+    response = await client.get("/jobs?all=1&sort=start&dir=asc")
+    assert response.status_code == 200
+    assert response.text.index("Panther") < response.text.index("Typhoon")
+    assert "sort=start&amp;dir=asc" in response.text
+
+    # An unknown key drops silently — the default order.
+    response = await client.get("/jobs?all=1&sort=nope")
+    assert response.status_code == 200
+    assert response.text.index("Typhoon") < response.text.index("Panther")
+
+
+@respx.mock
 async def test_sync_button_shared_route(client, db_session):
     await _login(client, scopes=FULL_GRANT.split())
     _mock_character_endpoints()
