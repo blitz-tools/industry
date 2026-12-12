@@ -129,7 +129,12 @@ context.
   2026-12-08 with the plan-display revisit, PRs #228/#231**)
 - [#226](https://github.com/blitz-tools/industry/issues/226) —
   Error-handling sweep: long-lived ORM objects across mid-fetch rollbacks
-  (the PR #218 hazard class)
+  (**fixed in PR #291, 2026-12-11** — the PR #218 hazard class swept:
+  CharacterSync snapshots at every sync-flow read, the route holders'
+  warm ids/re-loads, and the self-diagnosing guard — which dual-registers
+  StatementError because the ORM loader wraps the greenlet error and
+  Starlette never walks `__cause__`; the client's residual token reads
+  are the guard's case until retry semantics are called)
 - [#236](https://github.com/blitz.tools/industry/issues/236) —
   Dedicated invention facility pin (**fixed in PR #289, 2026-12-11** —
   the pickup finding: the pin was end-to-end since M3/M6, the gap was
