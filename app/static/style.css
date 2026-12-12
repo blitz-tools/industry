@@ -2451,6 +2451,20 @@ button.primary:hover,
   display: none;
 }
 
+/* The registry form's Rigs slot (the 2026-12-12 layout stability
+   pass): the slot itself never hides — its sub-fields (material,
+   time, reprocessing) stack inside it and toggle per activity and
+   structure type. Same flex-hidden lesson as .field[hidden]. */
+.rig-subfield {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.rig-subfield[hidden] {
+  display: none;
+}
+
 .field-label {
   color: var(--muted);
   font-size: 0.75rem;

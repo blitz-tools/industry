@@ -13,7 +13,7 @@ from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated, make_esi_client
 from ..esi.client import ESIClient, ESIError, ReauthorizationRequired
 from ..esi.universe import corporation_name
-from ..models import Character
+from ..models import Character, UniverseCorporation
 from ..plans import roster_eligibility
 from ..templates import portrait_url, templates
 
@@ -189,6 +189,73 @@ async def dashboard(request: Request, db: DbDep, esi: EsiDep):
     )
 
 
+# One card's ESI metadata budget (seconds). The card's reads are
+# sequential (one session + one client per card — the DB work of the
+# ETag cache and rate-limit rows never crosses tasks), so a slow day
+# at ESI stretched the chain — wallet, public sheet, corporation,
+# alliance, location + system, skill queue + type — and the cold
+# roster render measured 23.6 s per card fan-out (2026-12-12; the
+# ETag-warm render was 46 ms, so the cost was pure round trips, never
+# rate limiting or DB). The budget degrades a card instead of stalling
+# the page: whatever the chain reached renders, and a timed-out card
+# carries its name, portrait, and eligibility with em-dashes at the
+# metadata — the boundary cuts the trivia (location, training) first,
+# because the chain builds the important reads early.
+_CARD_DEADLINE_SECONDS = 12.0
+
+
+async def _build_card_bounded(
+    request: Request,
+    character_id: int,
+    plan_view: dict | None,
+    active_plans: bool,
+) -> CharacterCard | None:
+    """_build_card raced against its deadline (the degrades-never-blocks
+    rule; the cards fan out across each other, so this bounds the whole
+    page at one deadline, not eight of them in series)."""
+    try:
+        return await asyncio.wait_for(
+            _build_card(request, character_id, plan_view, active_plans),
+            timeout=_CARD_DEADLINE_SECONDS,
+        )
+    except TimeoutError:
+        async with request.app.state.session_factory() as session:
+            character = await session.get(Character, character_id)
+            if character is None:
+                return None
+            # DB-only lookups — a timed-out card never makes ESI calls.
+            # The universe cache usually holds the corporation after its
+            # first successful render.
+            corporation_name_row = (
+                await session.execute(
+                    select(UniverseCorporation.name).where(
+                        UniverseCorporation.corporation_id
+                        == character.corporation_id
+                    )
+                )
+            ).scalar()
+            card = CharacterCard(
+                character=character,
+                portrait=portrait_url(character.character_id, 64),
+                wallet=None,
+                needs_reauth=False,
+                corporation_name=corporation_name_row,
+                alliance_name=None,
+                location_name=None,
+                training=None,
+                plan_view=plan_view,
+                active_plans=active_plans,
+            )
+            card.issues.append(
+                CardIssue(
+                    "ESI metadata timed out — location, training, and wallet"
+                    " refresh on the next load",
+                    severity="info",
+                )
+            )
+            return card
+
+
 @router.get("/characters")
 async def characters_page(request: Request, db: DbDep):
     """Character roster: grid of cards with wallet and character metadata.
@@ -208,7 +275,7 @@ async def characters_page(request: Request, db: DbDep):
         card
         for card in await asyncio.gather(
             *(
-                _build_card(
+                _build_card_bounded(
                     request,
                     character.character_id,
                     eligibility.get(character.character_id)

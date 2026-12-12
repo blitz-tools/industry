@@ -120,10 +120,26 @@
       {% endif %}</p>
 
     <form method="post" action="/structures" class="structure-form"
-          data-activity-labels='{{ activity_labels | tojson }}'>
+          data-activity-labels='{{ activity_labels | tojson }}'
+          data-rig-fields='{{ rig_fields | tojson }}'>
       {% if form_structure %}<input type="hidden" name="structure_id" value="{{ form_structure.id }}">{% endif %}
       {% if imported %}<input type="hidden" name="location_id" value="{{ imported.location_id }}">{% endif %}
 
+      <!-- The panel's slot map (the 2026-12-12 layout stability pass):
+           the grid NEVER reflows between activities — every grid slot is
+           permanent, and everything conditional lives INSIDE a slot
+           (the rig selects inside Rigs, the supercapital flag inside
+           Flags). Before, hiding the unused rig fields re-flowed every
+           field after them, so a chip click rearranged the whole panel:
+
+             R1: Activity | Structure name | Structure type | Tax rate
+             R2: Solar system | Rigs | Flags | System security
+
+           Rigs holds all three possible rig selects, material / time /
+           reprocessing, showing only the ones the selected activity and
+           structure type use (ACTIVITY_RIG_FIELDS — serialized into
+           data-rig-fields, never duplicated in JS) and a note when
+           none apply. -->
       <div class="form-grid">
         <div class="field">
           <span class="field-label">Activity</span>
@@ -160,13 +176,13 @@
           <span class="field-hint">filtered to what the selected activity can host</span>
         </div>
 
-        <div class="field field-me-rig">
-          <label class="field-label" for="rig-me">Material-efficiency rig</label>
-          <select class="form-select" id="rig-me" name="me_rig">
-            {% for tier_key, tier_label in rig_tiers.items() %}
-            <option value="{{ tier_key }}" {{ 'selected' if (form_values.me_rig if form_values else (form_registration.me_rig if form_registration else 'none')) == tier_key }}>{{ tier_label }}</option>
-            {% endfor %}
-          </select>
+        <div class="field">
+          <label class="field-label" for="tax">Tax rate (%)</label>
+          <input class="form-input" id="tax" type="number" name="tax_rate" inputmode="decimal"
+                 min="0" max="100" step="0.01"
+                 value="{{ form_values.tax_rate if form_values else ('{:.2f}'.format(form_registration.tax_rate * 100).rstrip('0').rstrip('.') if form_registration and form_registration.tax_rate is not none else '') }}"
+                 placeholder="NPC-set">
+          <span class="field-hint">multiplier on the install-cost base, alongside the system cost index; empty = NPC-set</span>
         </div>
 
         <div class="field">
@@ -183,48 +199,37 @@
           <span class="field-hint">systems the syncs have resolved; the security class derives from it at save (ESI)</span>
         </div>
 
-        <div class="field field-security">
-          <span class="field-label">System security</span>
-          <div class="chip-row" role="radiogroup" aria-label="System security" id="security-chips">
-            {% for class_key, class_label in [('high', 'high'), ('low', 'low'), ('null', 'null')] %}
-            <label class="chip-button security-chip {{ 'hisec' if class_key == 'high' else ('lowsec' if class_key == 'low' else 'nullsec') }}{{ ' selected' if (form_values.security_class if form_values else form_security_class or '') == class_key }}">
-              <input type="radio" name="security_class" value="{{ class_key }}"
-                     {{ 'checked' if (form_values.security_class if form_values else form_security_class or '') == class_key }}>
-              {{ class_label }}
-            </label>
-            {% endfor %}
-          </div>
-          <span class="field-hint">derives from the selected system (the chip lights on pick); hand-set only when no system is chosen</span>
-        </div>
-
         <div class="field">
-          <label class="field-label" for="tax">Tax rate (%)</label>
-          <input class="form-input" id="tax" type="number" name="tax_rate" inputmode="decimal"
-                 min="0" max="100" step="0.01"
-                 value="{{ form_values.tax_rate if form_values else ('{:.2f}'.format(form_registration.tax_rate * 100).rstrip('0').rstrip('.') if form_registration and form_registration.tax_rate is not none else '') }}"
-                 placeholder="NPC-set">
-          <span class="field-hint">multiplier on the install-cost base, alongside the system cost index; empty = NPC-set</span>
-        </div>
-
-        <div class="field field-te-rig">
-          <label class="field-label" for="rig-te">Time-efficiency rig</label>
-          <select class="form-select" id="rig-te" name="te_rig">
-            {% for tier_key, tier_label in rig_tiers.items() %}
-            <option value="{{ tier_key }}" {{ 'selected' if (form_values.te_rig if form_values else (form_registration.te_rig if form_registration else 'none')) == tier_key }}>{{ tier_label }}</option>
-            {% endfor %}
-          </select>
-          <span class="field-hint">reactions use reaction rigs; invention uses the Invention Accelerator</span>
-        </div>
-
-        <div class="field" id="refinery-rig-field"
-             {{ 'hidden' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) not in ('athanor', 'tatara') }}>
-          <label class="field-label" for="rig-refinery">Reprocessing rig</label>
-          <select class="form-select" id="rig-refinery" name="refinery_rig">
-            {% for tier_key, tier_label in rig_tiers.items() %}
-            <option value="{{ tier_key }}" {{ 'selected' if (form_values.refinery_rig if form_values else (form_structure.refinery_rig if form_structure and form_structure.refinery_rig else 'none')) == tier_key }}>{{ tier_label }}</option>
-            {% endfor %}
-          </select>
-          <span class="field-hint">the refinery's reprocessing rig — the Ore panel's pick rates at this tier (refinery hulls only; the panel's manual Rig selector is gone, this row is the fact)</span>
+          <span class="field-label">Rigs</span>
+          <div class="rig-subfield" id="rig-me-row">
+            <label class="field-hint" for="rig-me">Material efficiency</label>
+            <select class="form-select" id="rig-me" name="me_rig">
+              {% for tier_key, tier_label in rig_tiers.items() %}
+              <option value="{{ tier_key }}" {{ 'selected' if (form_values.me_rig if form_values else (form_registration.me_rig if form_registration else 'none')) == tier_key }}>{{ tier_label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="rig-subfield" id="rig-te-row">
+            <label class="field-hint" for="rig-te">Time efficiency</label>
+            <select class="form-select" id="rig-te" name="te_rig">
+              {% for tier_key, tier_label in rig_tiers.items() %}
+              <option value="{{ tier_key }}" {{ 'selected' if (form_values.te_rig if form_values else (form_registration.te_rig if form_registration else 'none')) == tier_key }}>{{ tier_label }}</option>
+              {% endfor %}
+            </select>
+            <span class="field-hint" id="rig-te-hint">reactions use reaction rigs; invention's is the Invention Accelerator</span>
+          </div>
+          <div class="rig-subfield" id="rig-refinery-row"
+               {{ 'hidden' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) not in ('athanor', 'tatara') }}>
+            <label class="field-hint" for="rig-refinery">Reprocessing</label>
+            <select class="form-select" id="rig-refinery" name="refinery_rig">
+              {% for tier_key, tier_label in rig_tiers.items() %}
+              <option value="{{ tier_key }}" {{ 'selected' if (form_values.refinery_rig if form_values else (form_structure.refinery_rig if form_structure and form_structure.refinery_rig else 'none')) == tier_key }}>{{ tier_label }}</option>
+              {% endfor %}
+            </select>
+            <span class="field-hint">the Ore panel's pick rates at this tier</span>
+          </div>
+          <span class="field-hint" id="rigs-none" hidden>No rig affects this activity.</span>
+          <span class="field-hint">only the rigs this activity and structure type use</span>
         </div>
 
         <div class="field">
@@ -242,6 +247,20 @@
           </div>
           <span class="field-hint">unchecking leaves the activity default-less; setting a default elsewhere demotes the previous one</span>
           <span class="field-hint">supercapital assembly: nullsec engineering complexes only (pin — CCP docs point at sov + the Supercapital Construction Facilities upgrade)</span>
+        </div>
+
+        <div class="field field-security">
+          <span class="field-label">System security</span>
+          <div class="chip-row" role="radiogroup" aria-label="System security" id="security-chips">
+            {% for class_key, class_label in [('high', 'high'), ('low', 'low'), ('null', 'null')] %}
+            <label class="chip-button security-chip {{ 'hisec' if class_key == 'high' else ('lowsec' if class_key == 'low' else 'nullsec') }}{{ ' selected' if (form_values.security_class if form_values else form_security_class or '') == class_key }}">
+              <input type="radio" name="security_class" value="{{ class_key }}"
+                     {{ 'checked' if (form_values.security_class if form_values else form_security_class or '') == class_key }}>
+              {{ class_label }}
+            </label>
+            {% endfor %}
+          </div>
+          <span class="field-hint">derives from the selected system (the chip lights on pick); hand-set only when no system is chosen</span>
         </div>
       </div>
 

@@ -13,15 +13,25 @@ window.initStructuresPage = () => {
 
   const typeSelect = form.querySelector("#struct-type");
   const activityTypes = JSON.parse(typeSelect.dataset.activityTypes || "{}");
-  const rigFields = {
-    me: form.querySelector(".field-me-rig"),
-    te: form.querySelector(".field-te-rig"),
+  // The rig slot's sub-fields (the 2026-12-12 layout stability pass):
+  // the grid slots never hide — the conditional rig selects live inside
+  // the Rigs slot. The activity-to-rigs map serializes straight from
+  // app.facilities.ACTIVITY_RIG_FIELDS (data-rig-fields) — the old
+  // hardcoded copy had already drifted (it missed refining's no-rig
+  // rule and fell back to showing ME/TE for it).
+  const rigRows = {
+    me: form.querySelector("#rig-me-row"),
+    te: form.querySelector("#rig-te-row"),
+    refinery: form.querySelector("#rig-refinery-row"),
   };
+  const rigsNone = form.querySelector("#rigs-none");
+  const activityRigs = JSON.parse(form.dataset.rigFields || "{}");
   const supercapField = form.querySelector("#scap-field");
   const defaultLabel = form.querySelector("#default-label");
   const activityLabels = JSON.parse(form.dataset.activityLabels || "{}");
 
   const ecTypes = new Set(["raitaru", "azbel", "sotiyo"]);
+  const refineryTypes = new Set(["athanor", "tatara"]);
 
   // --- Toggleable chip groups -----------------------------------------------
   // Chips are radios labeled as pills: keyboard-navigable, and a
@@ -103,25 +113,32 @@ window.initStructuresPage = () => {
     refreshTypeDerived();
   }
 
-  // The supercapital flag exists only on engineering complexes.
+  // The supercapital flag exists only on engineering complexes; the
+  // reprocessing rig only on refinery hulls. Both live inside permanent
+  // slots, so toggling them moves nothing else.
   function refreshTypeDerived() {
     if (supercapField) {
       supercapField.hidden = !ecTypes.has(typeSelect.value);
     }
+    refreshRigFields();
   }
 
   function refreshRigFields() {
     const activity = selectedActivity();
-    // Mirrors app.facilities.ACTIVITY_RIG_FIELDS: manufacturing and
-    // reactions use both rigs, invention only time, copying none.
-    const uses = {
-      manufacturing: ["me", "te"],
-      reactions: ["me", "te"],
-      invention: ["te"],
-      copying: [],
-    }[activity] || ["me", "te"];
-    for (const [field, element] of Object.entries(rigFields)) {
-      if (element) element.hidden = !uses.includes(field);
+    // ACTIVITY_RIG_FIELDS: manufacturing and reactions use both rigs,
+    // invention only time, copying and refining none.
+    const uses = new Set(activityRigs[activity] ?? ["me", "te"]);
+    rigRows.me.hidden = !uses.has("me");
+    rigRows.te.hidden = !uses.has("te");
+    // The reprocessing rig follows the structure TYPE (refinery
+    // hulls), independently of the activity — live, not just at the
+    // server's initial render (the pre-pass gap: a JS type change
+    // never revealed it until a server round-trip).
+    rigRows.refinery.hidden = !refineryTypes.has(typeSelect.value);
+    if (rigsNone) {
+      rigsNone.hidden = !(
+        rigRows.me.hidden && rigRows.te.hidden && rigRows.refinery.hidden
+      );
     }
     if (defaultLabel) {
       defaultLabel.textContent =

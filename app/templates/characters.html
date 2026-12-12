@@ -50,7 +50,7 @@
       </div>
       <div class="roster-side">
         {% if not card.needs_reauth %}
-        <p class="wallet">{{ "{:,.2f}".format(card.wallet) }} ISK</p>
+        <p class="wallet">{% if card.wallet is not none %}{{ "{:,.2f}".format(card.wallet) }} ISK{% else %}—{% endif %}</p>
         {% endif %}
         <div class="card-actions">
           <a class="icon-button" href="/auth/eve/login?next=/characters" title="Re-Auth" aria-label="Re-Auth">
