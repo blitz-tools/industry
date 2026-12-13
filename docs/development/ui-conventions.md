@@ -150,10 +150,19 @@ persists plans):
 
 ## Page purity and ESI
 
-Page renders never touch ESI. ESI calls are allowed **at save time**
-and in **action-triggered JSON endpoints** (the system type-ahead
-resolves each suggestion's security through the ETag-cached public
-client; the roster's per-card fetches are the older precedent). An
+Page renders never touch ESI — now literally: the roster and dashboard
+were the last live-fetching renders (by age, not design), retired
+2026-12-12 after their per-card chains stretched cold loads to 10-24 s
+and their held-open sessions starved the world tick's WAL checkpoints.
+The card facts (wallet, location, training, membership, alliance) read
+the sync's rows — the **char-wallet** kind owns the scalars,
+**char-location** resolves the system name into the universe cache,
+and the skill-queue snapshot feeds the training line; the
+**save-time seed** after authorization fetches them once so a brand-new
+character renders values instead of em-dashes ahead of the tick.
+ESI calls belong to **the sync pass**, **save time**, and
+**action-triggered JSON endpoints** (the system type-ahead resolves
+each suggestion's security through the ETag-cached public client). An
 unreachable ESI degrades — never blocks — the flow.
 
 ## Template gotchas (both shipped as bugs)

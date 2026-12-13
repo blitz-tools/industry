@@ -55,7 +55,7 @@ async def _get_character(db_session) -> Character:
 
 
 @respx.mock
-async def test_second_call_sends_if_none_match(client, db_session):
+async def test_second_call_sends_if_none_match(app, client, db_session):
     await _login(client)
     wallet = respx.get(WALLET_URL).mock(
         side_effect=[
@@ -67,29 +67,35 @@ async def test_second_call_sends_if_none_match(client, db_session):
             httpx.Response(304, headers={"ETag": '"wallet-v1"'}),
         ]
     )
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+    path = "/characters/{character_id}/wallet/"
 
-    first = await client.get("/dashboard")
-    second = await client.get("/dashboard")
-    assert "4,321.50" in first.text
-    assert "4,321.50" in second.text
+    # (2026-12-12) the wallet GET is driven through the client directly —
+    # the dashboard render no longer fetches it (the char-wallet sync).
+    assert await esi.get(character, path) == 4321.5
+    assert await esi.get(character, path) == 4321.5
 
     assert wallet.call_count == 2
     assert wallet.calls.last.request.headers["If-None-Match"] == '"wallet-v1"'
 
 
 @respx.mock
-async def test_fresh_window_makes_no_request(client):
+async def test_fresh_window_makes_no_request(app, client, db_session):
     await _login(client)
     wallet = respx.get(WALLET_URL).respond(json=99.0, headers={"Expires": FUTURE_EXPIRES})
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+    path = "/characters/{character_id}/wallet/"
 
-    assert "99.00" in (await client.get("/dashboard")).text
-    assert "99.00" in (await client.get("/dashboard")).text
-    assert "99.00" in (await client.get("/dashboard")).text
+    assert await esi.get(character, path) == 99.0
+    assert await esi.get(character, path) == 99.0
+    assert await esi.get(character, path) == 99.0
     assert wallet.call_count == 1  # the fresh window served the rest
 
 
 @respx.mock
-async def test_304_refreshes_expiry_window(client):
+async def test_304_refreshes_expiry_window(app, client, db_session):
     await _login(client)
     wallet = respx.get(WALLET_URL).mock(
         side_effect=[
@@ -99,10 +105,13 @@ async def test_304_refreshes_expiry_window(client):
             httpx.Response(304, headers={"ETag": '"w"', "Expires": FUTURE_EXPIRES}),
         ]
     )
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+    path = "/characters/{character_id}/wallet/"
 
-    await client.get("/dashboard")  # 200: store body + ETag
-    await client.get("/dashboard")  # 304: revalidate, refresh expiry
-    await client.get("/dashboard")  # fresh window: no request
+    assert await esi.get(character, path) == 1.0  # 200: store body + ETag
+    assert await esi.get(character, path) == 1.0  # 304: revalidate, refresh
+    assert await esi.get(character, path) == 1.0  # fresh window: no request
     assert wallet.call_count == 2
 
 
@@ -245,7 +254,7 @@ async def test_unparseable_200_gives_up_after_max_attempts(app, db_session):
 
 
 @respx.mock
-async def test_error_limit_pause_before_next_request(client, fake_clock):
+async def test_error_limit_pause_before_next_request(app, client, db_session, fake_clock):
     await _login(client)
     respx.get(WALLET_URL).mock(
         side_effect=[
@@ -260,18 +269,21 @@ async def test_error_limit_pause_before_next_request(client, fake_clock):
             httpx.Response(200, json=2.0),
         ]
     )
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+    path = "/characters/{character_id}/wallet/"
 
-    await client.get("/dashboard")
+    assert await esi.get(character, path) == 1.0
     assert fake_clock.sleeps == []  # nothing paused before the first request
 
-    await client.get("/dashboard")
+    assert await esi.get(character, path) == 2.0
     # Remain <= floor paused us for Reset + skew.
     assert len(fake_clock.sleeps) == 1
     assert 30 <= fake_clock.sleeps[0] <= 32
 
 
 @respx.mock
-async def test_420_sets_global_pause_from_reset(client, fake_clock):
+async def test_420_sets_global_pause_from_reset(app, client, db_session, fake_clock):
     await _login(client)
     wallet = respx.get(WALLET_URL).mock(
         side_effect=[
@@ -279,16 +291,17 @@ async def test_420_sets_global_pause_from_reset(client, fake_clock):
             httpx.Response(200, json=3.0),
         ]
     )
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
 
-    response = await client.get("/dashboard")
-    assert "3.00" in response.text
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 3.0
     assert wallet.call_count == 2
     assert len(fake_clock.sleeps) == 1
     assert 20 <= fake_clock.sleeps[0] <= 22
 
 
 @respx.mock
-async def test_429_respects_retry_after(client, fake_clock):
+async def test_429_respects_retry_after(app, client, db_session, fake_clock):
     await _login(client)
     respx.get(WALLET_URL).mock(
         side_effect=[
@@ -296,18 +309,24 @@ async def test_429_respects_retry_after(client, fake_clock):
             httpx.Response(200, json=4.0),
         ]
     )
-    assert "4.00" in (await client.get("/dashboard")).text
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 4.0
     assert len(fake_clock.sleeps) == 1
     assert 5 <= fake_clock.sleeps[0] <= 7
 
 
 @respx.mock
-async def test_429_without_headers_uses_default_pause(client, fake_clock):
+async def test_429_without_headers_uses_default_pause(
+    app, client, db_session, fake_clock
+):
     await _login(client)
     respx.get(WALLET_URL).mock(
         side_effect=[httpx.Response(429), httpx.Response(200, json=4.0)]
     )
-    assert "4.00" in (await client.get("/dashboard")).text
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 4.0
     assert len(fake_clock.sleeps) == 1
     assert 4 <= fake_clock.sleeps[0] <= 8
 
@@ -359,7 +378,7 @@ async def test_client_error_never_retries(app, client, db_session, fake_clock):
 
 
 @respx.mock
-async def test_mid_flight_401_refreshes_token_and_retries(client, db_session):
+async def test_mid_flight_401_refreshes_token_and_retries(app, client, db_session):
     await _login(client)
     respx.post(SSO_TOKEN_URL).respond(
         json={"access_token": "A2", "refresh_token": "R2", "expires_in": 1199}
@@ -370,8 +389,10 @@ async def test_mid_flight_401_refreshes_token_and_retries(client, db_session):
             httpx.Response(200, json=6.0),
         ]
     )
+    esi = _make_client(app, db_session)
+    character = await _get_character(db_session)
 
-    assert "6.00" in (await client.get("/dashboard")).text
+    assert await esi.get(character, "/characters/{character_id}/wallet/") == 6.0
     assert wallet.call_count == 2
     assert wallet.calls.last.request.headers["Authorization"] == "Bearer A2"
 

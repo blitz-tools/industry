@@ -129,8 +129,9 @@ async def test_rearm_outcomes_read_the_snapshot_through_rollback(
     outcomes = await _sync_one_character(db_session, esi, resolver, loaded, cs)
     # The reauth short-circuit: every remaining kind records its
     # outcome from the snapshot — no attribute read touches the
-    # expired row.
-    assert [outcome.name for outcome in outcomes] == ["Test Pilot"] * 7
+    # expired row. (Eight outcomes since the char-wallet kind joined
+    # the pass, 2026-12-12.)
+    assert [outcome.name for outcome in outcomes] == ["Test Pilot"] * 8
     assert {outcome.status for outcome in outcomes} == {"reauth"}
 
 

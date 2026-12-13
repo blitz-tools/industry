@@ -290,6 +290,17 @@ async def test_dashboard_counts_accounts(client, db_session):
     )
     respx.get("https://esi.test/latest/characters/1234/wallet/").respond(json=100.0)
     respx.get("https://esi.test/latest/characters/5678/wallet/").respond(json=50.0)
+    # The save-time seed's wallet kind resolves each character's public
+    # sheet before the balance (see the sync's own tests).
+    respx.get("https://esi.test/latest/characters/1234/").respond(
+        json={"corporation_id": 98000001}
+    )
+    respx.get("https://esi.test/latest/characters/5678/").respond(
+        json={"corporation_id": 98000001}
+    )
+    respx.get("https://esi.test/latest/corporations/98000001/").respond(
+        json={"name": "Federal Freight"}
+    )
 
     for _ in range(2):
         state = await _start_login(client)
@@ -378,7 +389,7 @@ async def test_dev_auto_reload_gated_by_flag(app, client):
 
 
 @respx.mock
-async def test_roster_shows_paused_queue(client, db_session):
+async def test_roster_shows_paused_queue(client, app, db_session):
     """A queue holding skills that aren't training (an Omega-lapsed
     character: entries without finish dates) reads as Paused, not
     unknown; an empty queue still reads as an em-dash."""
@@ -395,7 +406,25 @@ async def test_roster_shows_paused_queue(client, db_session):
     response = await client.get("/characters")
     assert '<span class="meta-value">Paused</span>' in response.text
 
+    # An emptied queue changes the view only through the next sync —
+    # the render reads the snapshot, never ESI (the 2026-12-12
+    # retirement: the old re-render-refetches contract is gone).
     queue.respond(json=[])
+    from app.esi.assets import seed_roster_facts
+    from app.esi.client import ESIClient
+    from app.esi.universe import UniverseResolver
+    from tests.conftest import TEST_SETTINGS
+
+    async with app.state.session_factory() as session:
+        character = await session.get(Character, 1234)
+        esi = ESIClient(app.state.http, TEST_SETTINGS, session)
+        await seed_roster_facts(
+            session,
+            esi,
+            UniverseResolver(session, esi, settings=TEST_SETTINGS),
+            character,
+        )
+
     response = await client.get("/characters")
     assert '<span class="meta-value">—</span>' in response.text
     assert "Paused" not in response.text

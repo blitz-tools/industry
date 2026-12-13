@@ -122,6 +122,16 @@ def _mock_universe() -> None:
     )
     respx.get(CATEGORY_4_URL).respond(json={"name": "Material"})
     respx.get(CATEGORY_6_URL).respond(json={"name": "Ship"})
+    # The per-character pass ends with the wallet kind (2026-12-12):
+    # public sheet, its corporation, then the balance. WITH_ASSETS
+    # carries the wallet scope, so every full-pass test needs these.
+    respx.get("https://esi.test/latest/characters/1234/").respond(
+        json={"corporation_id": 98000001}
+    )
+    respx.get("https://esi.test/latest/corporations/98000001/").respond(
+        json={"name": "Federal Freight"}
+    )
+    respx.get("https://esi.test/latest/characters/1234/wallet/").respond(json=10.0)
 
 
 def _hangar_item(item_id: int, type_id: int, quantity: int = 1) -> dict:
@@ -270,6 +280,11 @@ async def test_reauth_recorded_snapshot_and_siblings_retained(app, db_session):
     )
     _mock_universe()
     bravo_route = _mock_assets(healthy.character_id, [[_hangar_item(9, 1230, 10)]])
+    # The healthy character's wallet kind (same pass, 2026-12-12).
+    respx.get("https://esi.test/latest/characters/5678/").respond(
+        json={"corporation_id": 98000001}
+    )
+    respx.get("https://esi.test/latest/characters/5678/wallet/").respond(json=5.0)
 
     outcomes = await sync_all_characters(
         db_session, esi, [expired, healthy], resolver=resolver

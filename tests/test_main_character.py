@@ -231,36 +231,6 @@ async def test_roster_shows_set_as_main_button(client):
 
 
 @respx.mock
-async def test_slow_esi_degrades_the_card_instead_of_stalling(
-    client, monkeypatch
-):
-    """A slow ESI must render a degraded card, never a stalled page (the
-    2026-12-12 incident: the cold roster render measured 23.6 s across
-    up to eight sequential round trips per card). The card keeps its
-    name, portrait, and actions; the metadata reads em-dash; and the
-    notification box says the values refresh on the next load."""
-    import asyncio
-
-    from app.esi.client import ESIClient
-
-    async def _slow_wallet(self, character):
-        await asyncio.sleep(0.3)
-
-    monkeypatch.setattr(ESIClient, "get_wallet_balance", _slow_wallet)
-    monkeypatch.setattr("app.routes.web._CARD_DEADLINE_SECONDS", 0.05)
-    await _login(client)
-    mock_roster_metadata()  # mocked-fast routes still lose to the wallet sleep
-
-    response = await client.get("/characters")
-    assert response.status_code == 200
-    assert "Test Pilot" in response.text  # the card renders
-    assert "ESI metadata timed out" in response.text  # the degradation note
-    assert 'class="notify' in response.text  # ...in its notification box
-    assert 'aria-label="Re-Auth"' in response.text  # actions still render
-    assert "Hull Upgrades V" not in response.text  # the slow read never landed
-
-
-@respx.mock
 async def test_corp_overview_no_main(client):
     await _login(client)
 

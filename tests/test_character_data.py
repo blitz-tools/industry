@@ -51,7 +51,8 @@ FULL_GRANT = (
     "esi-characters.read_loyalty.v1 "
     "esi-industry.read_character_jobs.v1 "
     "esi-location.read_location.v1 "
-    "esi-universe.read_structures.v1"
+    "esi-universe.read_structures.v1 "
+    "esi-wallet.read_character_wallet.v1"
 )
 
 STATION_NAME = "Jita IV - Moon 4 - Caldari Navy Assembly Plant"
@@ -239,11 +240,33 @@ def _mock_character_endpoints():
     # The location kind's scalar read (M9): Amamake, matching the
     # structure-located blueprint's system.
     respx.get(LOCATION_URL).respond(json={"solar_system_id": 30002537})
+    # ...and its universe-cache name resolve (the roster renders it from
+    # there, 2026-12-12) — the resolver's constellation → region hop.
+    respx.get("https://esi.test/latest/universe/systems/30002537/").respond(
+        json={"name": "Amamake", "constellation_id": 20000361}
+    )
+    respx.get("https://esi.test/latest/universe/constellations/20000361/").respond(
+        json={"region_id": 10000029}
+    )
+    respx.get("https://esi.test/latest/universe/regions/10000029/").respond(
+        json={"name": "Aridia"}
+    )
+    # The wallet kind (2026-12-12): public sheet first (membership +
+    # names — its corporation resolves through the loyalty mock's), then
+    # the balance.
+    respx.get(f"https://esi.test/latest/characters/{ALPHA}/").respond(
+        json={"corporation_id": LP_CORP}
+    )
+    respx.get(f"https://esi.test/latest/characters/{ALPHA}/wallet/").respond(
+        json=4321.5
+    )
     # The loyalty kind's best-effort name pass reads the corporations.
     respx.get(f"https://esi.test/latest/corporations/{LP_CORP}/").respond(
         json={"name": "Test Liberation Force"}
     )
-    respx.get(f"https://esi.test/latest/corporations/{LP_WRONG_CURRENCY_CORP}/").respond(
+    respx.get(
+        f"https://esi.test/latest/corporations/{LP_WRONG_CURRENCY_CORP}/"
+    ).respond(
         json={"name": "Paragon Syndicate"}
     )
     # The structure-located blueprint resolves through the scoped
@@ -287,7 +310,7 @@ async def test_sync_character_data(app, db_session):
 
     assert [outcome.status for outcome in outcomes] == [
         "synced", "synced", "synced", "synced", "synced", "synced",
-        "synced",
+        "synced", "synced",
     ]
     assert outcomes[1].item_count == 3
     assert outcomes[2].item_count == 2
@@ -295,6 +318,7 @@ async def test_sync_character_data(app, db_session):
     assert outcomes[4].item_count == 2
     assert outcomes[5].item_count == 2
     assert outcomes[6].item_count == 1
+    assert outcomes[7].item_count == 1  # the wallet kind
 
     # The location kind persists the scalar on the character row.
     character = await db_session.get(Character, ALPHA)
@@ -412,11 +436,11 @@ async def test_sync_character_missing_scope(app, db_session):
         db_session, esi, [character], resolver=resolver
     )
 
-    # Assets sync (empty); the six data kinds trip their own scope gates
+    # Assets sync (empty); the seven data kinds trip their own scope gates
     # without touching their endpoints.
     assert [outcome.status for outcome in outcomes] == [
         "synced", "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
-        "no-scope",
+        "no-scope", "no-scope",
     ]
     assert respx.get(BLUEPRINTS_URL).call_count == 0
     assert respx.get(SKILLS_URL).call_count == 0
@@ -424,6 +448,8 @@ async def test_sync_character_missing_scope(app, db_session):
     assert respx.get(LOYALTY_URL).call_count == 0
     assert respx.get(JOBS_URL).call_count == 0
     assert respx.get(LOCATION_URL).call_count == 0
+    wallet_url = f"https://esi.test/latest/characters/{ALPHA}/wallet/"
+    assert respx.get(wallet_url).call_count == 0
     sync = await db_session.get(DataSync, ("char-blueprints", "character", ALPHA))
     assert sync.status == "no-scope"
     assert "read_blueprints" in sync.detail
@@ -452,7 +478,7 @@ async def test_reauth_short_circuits_remaining_kinds(app, db_session):
 
     assert [outcome.status for outcome in outcomes] == [
         "reauth", "reauth", "reauth", "reauth", "reauth", "reauth",
-        "reauth",
+        "reauth", "reauth",
     ]
     # The assets fetch fails the refresh before any data endpoint is
     # touched; the short-circuit keeps the other kinds from re-attempting

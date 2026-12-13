@@ -71,6 +71,7 @@ SKILLQUEUE_SCOPE = "esi-skills.read_skillqueue.v1"
 CHAR_JOBS_SCOPE = "esi-industry.read_character_jobs.v1"
 LOYALTY_SCOPE = "esi-characters.read_loyalty.v1"
 LOCATION_SCOPE = "esi-location.read_location.v1"
+CHAR_WALLET_SCOPE = "esi-wallet.read_character_wallet.v1"
 
 # data_syncs kinds for the data this module syncs.
 KIND_CORP_BLUEPRINTS = "corp-blueprints"
@@ -83,6 +84,7 @@ KIND_CHAR_SKILL_QUEUE = "char-skill-queue"
 KIND_CHAR_JOBS = "char-jobs"
 KIND_CHAR_LOYALTY = "char-loyalty"
 KIND_CHAR_LOCATION = "char-location"
+KIND_CHAR_WALLET = "char-wallet"
 # The asset kinds record into asset_syncs (owner-keyed, no kind column),
 # so these exist only for the sync_runs history — the one dataset every
 # kind joins (M15's observability slice).
@@ -257,6 +259,7 @@ async def _sync_one_character(
         (KIND_CHAR_LOYALTY, _sync_character_loyalty),
         (KIND_CHAR_JOBS, _sync_character_jobs),
         (KIND_CHAR_LOCATION, _sync_character_location),
+        (KIND_CHAR_WALLET, _sync_character_wallet),
     ):
         if dead_token:
             # Near-zero duration is honest: the kind was skipped, not run.
@@ -751,6 +754,11 @@ async def _sync_character_location(
     async def replace() -> int:
         body = await esi.get(character, "/characters/{character_id}/location/")
         character.current_system_id = body.get("solar_system_id")
+        if character.current_system_id:
+            # The system's name persists into the universe cache — the
+            # roster renders it from there (the 2026-12-12 render-time
+            # ESI retirement; the render used to resolve it live).
+            await resolver.ensure_systems({character.current_system_id})
         return 1 if character.current_system_id else 0
 
     return await _sync_data_kind(
@@ -763,6 +771,87 @@ async def _sync_character_location(
         scope=LOCATION_SCOPE,
         replace=replace,
     )
+
+
+async def _sync_character_wallet(
+    db: AsyncSession,
+    esi: ESIClient,
+    resolver: UniverseResolver,
+    character: Character,
+    cs: CharacterSync,
+) -> SyncOutcome:
+    """The roster and dashboard's render facts, retired from the renders
+    (2026-12-12: both pages fetched wallet + infosheet + corporation +
+    alliance live per view — the app's last render-time ESI; a slow day
+    at ESI stretched the page and its open read-marks starved the tick's
+    WAL checkpoints). The wallet balance lands as a scalar on the
+    character row (the current_system_id precedent), the infosheet's
+    membership persists for the assets grouping, and its alliance name
+    rides along. Failure leaves the previous values (the kind's
+    snapshot semantics); the reauth status is the roster's
+    needs-reauthorization signal."""
+
+    async def replace() -> int:
+        # Corporation and alliance are PUBLIC data: resolve them FIRST,
+        # so they survive a dead token (the render contract the live
+        # era documented). The infosheet writes ride the status
+        # record's commit even when the wallet fetch below goes reauth.
+        info = await esi.get_public(f"/characters/{cs.character_id}/")
+        corporation_id = info.get("corporation_id")
+        if corporation_id and corporation_id != character.corporation_id:
+            character.corporation_id = corporation_id
+        await corporation_name(db, esi, corporation_id)  # the cache row
+        alliance_id = info.get("alliance_id")
+        if alliance_id:
+            try:
+                character.alliance_name = (
+                    await esi.get_public(f"/alliances/{alliance_id}/")
+                ).get("name")
+            except ESIError:
+                pass  # previous value stands (failure-leaves-previous)
+        else:
+            character.alliance_name = None
+        character.wallet_balance = float(
+            await esi.get(character, "/characters/{character_id}/wallet/")
+        )
+        return 1
+
+    return await _sync_data_kind(
+        db,
+        kind=KIND_CHAR_WALLET,
+        holder=cs,
+        owner_type=OWNER_CHARACTER,
+        owner_id=cs.character_id,
+        owner_name=cs.name,
+        scope=CHAR_WALLET_SCOPE,
+        replace=replace,
+    )
+
+
+async def seed_roster_facts(
+    db: AsyncSession,
+    esi: ESIClient,
+    resolver: UniverseResolver,
+    character: Character,
+) -> None:
+    """Save-time seed after authorization (the page-purity rule: ESI at
+    save time is allowed, at render time never): run the roster-visible
+    kinds — skill queue, location, wallet — once so the first roster
+    view renders values instead of em-dashes, ahead of the background
+    tick. Best-effort: any failure leaves previous values standing and
+    the tick fills in; a seed failure must never break the login
+    redirect. Re-authorization re-seeds too — re-auth is the roster's
+    own Re-Auth button."""
+    cs = CharacterSync.from_character(character)
+    for fetch in (
+        _sync_character_skill_queue,
+        _sync_character_location,
+        _sync_character_wallet,
+    ):
+        try:
+            await fetch(db, esi, resolver, character, cs)
+        except Exception:  # noqa: BLE001 — one kind's failure never
+            continue  # blocks the rest; the tick fills the gaps
 
 
 async def _sync_character_jobs(

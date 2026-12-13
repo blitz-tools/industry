@@ -28,11 +28,11 @@ window.initRosterCorps = () => {
 
 window.initRosterCorps();
 
-// M9's assignment toggle: the flag flip is a ~15ms write — the native
-// POST's redirect re-renders the whole roster (live per-card ESI
-// metadata, seconds once the ETag fresh-window has expired; measured
-// 2026-12-04), so the toggle goes through fetch and updates the card
-// in place. Any fetch failure falls back to the native navigation.
+// M9's assignment toggle: the flag flip is a ~15ms write, so the toggle
+// goes through fetch and updates the card in place — a JSON round trip
+// beats even the DB-pure re-render (the page's live-ESI era ended
+// 2026-12-12; the per-card metadata now reads the sync's rows). Any
+// fetch failure falls back to the native navigation.
 window.initRosterAssignment = () => {
   document.querySelectorAll("form[action$='/assignment']").forEach((form) => {
     if (form.dataset.wired) return;
@@ -70,13 +70,12 @@ window.initRosterAssignment = () => {
 window.initRosterAssignment();
 
 // The roster's per-card full-POST actions: Set-as-main and Forget used
-// to reload the whole roster (live per-card ESI metadata, seconds once
-// the ETag fresh-window has expired — the same cost the assignment
-// toggle avoided). Both now fetch and swap in place, and Forget — the
-// destructive one — confirms through the in-app dialog first (the
-// structures delete-dialog pattern: pending form remembered, Confirm
-// submits it, Cancel/Escape/backdrop just close; the only unconfirmed
-// destructive action on the roster retired 2026-12-12).
+// to reload the whole roster. Both now fetch and swap in place, and
+// Forget — the destructive one — confirms through the in-app dialog
+// first (the structures delete-dialog pattern: pending form remembered,
+// Confirm submits it, Cancel/Escape/backdrop just close; the only
+// unconfirmed destructive action on the roster — its confirmation
+// arrived 2026-12-12).
 window.initRosterCardActions = () => {
   const swapRosterForm = (form) => {
     if (form.dataset.submitting === "1") return;  // double-click lock
