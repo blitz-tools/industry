@@ -183,10 +183,10 @@ context.
   The pipelining design call: cross-phase slot fill, per-edge
   eligibility (open, design-first — #266's F3/F4 findings and data)
 - [#292](https://github.com/blitz-tools/industry/issues/292) —
-  The fw-systems family's `/v2/fw/systems/` is 404 upstream (open —
-  find the successor route and re-enable; off the tick walk since
-  2026-12-12 per the owner's direction, so the tick stops connecting
-  to the dead endpoint)
+  The fw-systems family's `/v2/fw/systems/` is 404 upstream
+  (**resolved 2026-12-13**: the 404s were a transient upstream window —
+  the route serves again on every version path with the payload the
+  parse already maps; the disable reverted whole)
 - [#294](https://github.com/blitz-tools/industry/issues/294) —
   The SDE pipeline moves to sde.evetech.net (open, size XL — CCP's
   SDE-over-HTTP API replaces the zip download; investigation done,

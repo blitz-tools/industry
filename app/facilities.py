@@ -137,7 +137,7 @@ HULL_BONUSES: dict[str, dict[str, float]] = {
 # × (1−FW) × hull cost role. The taxes (facility tax + the SCC
 # surcharge) read EIV directly and never see this bonus. Membership
 # is DERIVED, never curated: fw_system_ids reads the synced
-# /v2/fw/systems/ snapshot (app.esi.world's family), so a war-front
+# /fw/systems/ snapshot (app.esi.world's family), so a war-front
 # flip re-reads on the next sync.
 FACTION_WARFARE_COST_BONUS = 0.30
 
@@ -205,7 +205,7 @@ class RegistrationRow:
     tax_rate: float | None
     is_default: bool
     supercapital_assembly: bool
-    # Faction Warfare membership, DERIVED from the synced /v2/fw/systems/
+    # Faction Warfare membership, DERIVED from the synced /fw/systems/
     # snapshot (never a curated flag): the −30% gross job-cost bonus
     # (FACTION_WARFARE_COST_BONUS) applies to every activity the
     # structure registers while its system sits in the war.
@@ -229,7 +229,7 @@ class ImportCandidate:
 
 async def fw_system_ids(db: AsyncSession) -> set[int]:
     """The systems currently in Faction Warfare — the synced
-    /v2/fw/systems/ snapshot's key set (app.esi.world's family). The
+    /fw/systems/ snapshot's key set (app.esi.world's family). The
     −30% gross job-cost bonus (FACTION_WARFARE_COST_BONUS) keys on
     this, derived at read time: a war-front flip re-reads on the next
     sync, and a system the list drops simply loses the bonus."""

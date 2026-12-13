@@ -35,7 +35,7 @@ pattern — a CCP balance pass is a table edit, never a code change):
   hand-check's basis survives under the game's own name); gross = EIV
   × system cost index × (1−FW) × hull cost role (the −30% Faction
   Warfare bonus for structures in FW space — membership DERIVED from
-  the synced /v2/fw/systems/ snapshot, facilities.fw_system_ids, and
+  the synced /fw/systems/ snapshot, facilities.fw_system_ids, and
   facilities.FACTION_WARFARE_COST_BONUS; the
   role is the hull's cost multiplier, Sotiyo ×0.95); taxes = EIV ×
   (facility tax + the 4% SCC surcharge) — taxes read EIV DIRECTLY,

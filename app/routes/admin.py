@@ -251,7 +251,7 @@ _SYNC_FAMILIES = {
     # (color follows the entity; charts.SERIES_HUES' seventh slot).
     KIND_FW_SYSTEMS: {
         "label": "FW systems",
-        "source": "/v2/fw/systems/ · the war's membership list, snapshot-replace",
+        "source": "/fw/systems/ · the war's membership list, snapshot-replace",
     },
 }
 
