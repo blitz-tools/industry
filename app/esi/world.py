@@ -16,7 +16,8 @@ snapshots M4's install-cost math consumes:
   absent per type (live 2026-11-23: adjusted present on all 16,234 rows,
   average missing on ~2,000) — consumers degrade, never crash. Not
   paginated.
-- FW systems: /v2/fw/systems/ → fw_systems, the Faction Warfare
+- FW systems: /fw/systems/ (versionless under the base, #292's
+  re-versioned route) → fw_systems, the Faction Warfare
   membership list (the 2026-12-10 job-cost pin: planner.install_cost
   drops a structure's gross 30% while its system sits in the war —
   facilities.fw_system_ids, a derived read, never a curated flag).
@@ -324,12 +325,18 @@ async def sync_cost_indices(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
 
 
 async def sync_fw_systems(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
-    """Snapshot /v2/fw/systems/ into fw_systems: the Faction Warfare
+    """Snapshot the Faction Warfare systems into fw_systems: the
     membership list, replaced wholesale — absence IS the fact a system
-    left the war (the 2026-12-10 job-cost pin; module docstring)."""
+    left the war (the 2026-12-10 job-cost pin; module docstring).
+
+    #292's resolution (2026-12-13): the FW rework RE-VERSIONED the
+    route upstream. The old path (/latest + /v2/fw/systems/ — the
+    composite the client builds) 404s; the route serves versionless
+    under the base (the owner's diagnostic instinct: "does just
+    /fw/systems/ work?"). Same payload, same keys."""
 
     async def fetch() -> int:
-        systems = await esi.get_public("/v2/fw/systems/")
+        systems = await esi.get_public("/fw/systems/")
         values = [
             {
                 "system_id": row["solar_system_id"],
@@ -908,11 +915,13 @@ async def sync_lp_offers(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
 
 # The tick's family walk, in order: history reads the orders snapshot's
 # traded set, so it runs after orders. The fw-systems family is back on
-# the walk (2026-12-13): the /v2/fw/systems/ 404s of 2026-12-12 were a
-# transient upstream window — the route serves again, every version
-# path (latest/v1/v2/dev), with the payload keys the parse already
-# maps (probed repeatedly). The #292 disable is reverted whole; nothing
-# in the sync itself changed while it was off.
+# the walk (2026-12-13, closing #292): the FW rework RE-VERSIONED the
+# route upstream — the composite the client built (/latest + the old
+# /v2/fw/systems/) 404s, while the versionless route under the base
+# serves (the probes of 2026-12-13, once the composite was actually
+# tested, nailed it; the "every version path works" read was true on
+# the root and false for the app's URL). The family restores with the
+# one-line path change in sync_fw_systems.
 _TICK_FAMILIES: tuple[tuple[str, Callable[..., Awaitable[SyncOutcome]]], ...] = (
     (KIND_COST_INDICES, sync_cost_indices),
     (KIND_MARKET_PRICES, sync_market_prices),

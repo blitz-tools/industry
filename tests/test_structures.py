@@ -237,7 +237,7 @@ async def test_supercapital_requires_ec_and_system(app, client):
 
 async def test_fw_membership_derives_from_the_synced_war_list(app, client, db_session):
     """FW status is a synced fact, never a curated flag (the 2026-12-10
-    job-cost pin): a structure whose system sits in the /v2/fw/systems/
+    job-cost pin): a structure whose system sits in the /fw/systems/
     snapshot (app.esi.world's family) reads the short brown `fw` chip
     BESIDE its security class — a system fact, with the −30% job-cost
     detail on the tooltip — and there is no form field; the chip

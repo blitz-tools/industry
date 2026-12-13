@@ -72,7 +72,7 @@
           </td>
           <td>{% if row.system_name %}{{ row.system_name }}
             <span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ {'high': 'high', 'low': 'low', 'null': 'null'}[row.security_class] }}</span>
-            {% if row.fw_space %}<span class="badge fw" title="Faction Warfare system — industry jobs' gross cost −30% while the system sits in the war (the synced /v2/fw/systems/ list)">fw</span>{% endif %}
+            {% if row.fw_space %}<span class="badge fw" title="Faction Warfare system — industry jobs' gross cost −30% while the system sits in the war (the synced fw-systems list)">fw</span>{% endif %}
             {% elif row.security_class %}<span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ row.security_class }} · no system</span>
             {% else %}<span class="muted">—</span>{% endif %}</td>
           <td class="muted">{% if row.me_rig == 'none' and row.te_rig == 'none' %}none{% else %}{{ 'ME ' + row.me_rig.upper() if row.me_rig != 'none' }}{{ ' · ' if row.me_rig != 'none' and row.te_rig != 'none' }}{{ 'TE ' + row.te_rig.upper() if row.te_rig != 'none' }}{% endif %}</td>

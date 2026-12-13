@@ -28,7 +28,7 @@ from tests.conftest import TEST_SETTINGS, token_response
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 SYSTEMS_URL = "https://esi.test/latest/industry/systems/"
 PRICES_URL = "https://esi.test/latest/markets/prices/"
-FW_URL = "https://esi.test/latest/v2/fw/systems/"
+FW_URL = "https://esi.test/latest/fw/systems/"
 
 PAST_EXPIRES = "Thu, 01 Jan 2026 00:00:00 GMT"
 FUTURE_EXPIRES = "Wed, 01 Jan 2031 00:00:00 GMT"

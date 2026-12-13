@@ -550,7 +550,7 @@ class MarketPrice(Base, TimestampMixin):
 
 class FwSystem(Base, TimestampMixin):
     """One Faction Warfare system, verbatim from the public
-    /v2/fw/systems/ list (the 2026-12-10 job-cost pin: structures in
+    /fw/systems/ list (the 2026-12-10 job-cost pin: structures in
     an FW system drop every industry job's gross cost 30% — planner.
     install_cost reads membership through facilities.fw_system_ids,
     never a curated flag, so a war-front flip re-reads on the next
