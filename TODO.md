@@ -184,9 +184,10 @@ context.
   eligibility (open, design-first — #266's F3/F4 findings and data)
 - [#292](https://github.com/blitz-tools/industry/issues/292) —
   The fw-systems family's `/v2/fw/systems/` is 404 upstream
-  (**resolved 2026-12-13**: the 404s were a transient upstream window —
-  the route serves again on every version path with the payload the
-  parse already maps; the disable reverted whole)
+  (**CLOSED via PR #296, 2026-12-13**: the FW rework re-versioned the
+  route upstream — the app's composite /latest/v2/fw/systems/ 404s;
+  the family now requests the versionless /fw/systems/, verified
+  end-to-end live: 160 systems snapshotted)
 - [#294](https://github.com/blitz-tools/industry/issues/294) —
   The SDE pipeline moves to sde.evetech.net (open, size XL — CCP's
   SDE-over-HTTP API replaces the zip download; investigation done,
