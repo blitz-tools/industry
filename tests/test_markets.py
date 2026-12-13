@@ -123,6 +123,26 @@ async def test_seed_hubs_idempotent(app, client, db_session):
 
 
 @respx.mock
+async def test_seed_region_ids_canonical(app, client, db_session):
+    """#298's regression pin: the seed rows' hub labels must resolve to
+    the canonical region ids. The original literals pointed Heimatar/
+    Metropolis/Sinq Laison at Placid/Kador/Everyshore — valid regions,
+    so the ESI order syncs fetched the wrong books silently for weeks,
+    and no test derived from SEED_HUBS could notice (this one
+    hard-codes the EVE-canonical numerals rather than the tuple
+    constants, so a re-typo fails here)."""
+    await (await _login(client)).get("/markets")
+    by_name = {hub.name: hub.region_id for hub in await _hubs(db_session)}
+    assert by_name == {
+        "The Forge": 10000002,
+        "Domain": 10000043,
+        "Heimatar": 10000030,
+        "Metropolis": 10000042,
+        "Sinq Laison": 10000032,
+    }
+
+
+@respx.mock
 async def test_page_groups_and_markup(app, client, db_session):
     """The mockup's shape: group rows, the seed location cell, status
     badges, the footer counts — and no mockup-only chrome (.anno/.var)

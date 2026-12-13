@@ -61,9 +61,9 @@ MARKETS_SCOPE = "esi-markets.structure_markets.v1"
 SEED_HUBS: tuple[tuple[int, str, str, bool], ...] = (
     (10000002, "The Forge", "Jita", True),
     (10000043, "Domain", "Amarr", False),
-    (10000048, "Heimatar", "Rens", False),
-    (10000052, "Metropolis", "Hek", False),
-    (10000037, "Sinq Laison", "Dodixie", False),
+    (10000030, "Heimatar", "Rens", False),
+    (10000042, "Metropolis", "Hek", False),
+    (10000032, "Sinq Laison", "Dodixie", False),
 )
 
 # Seed rows' location-cell display: "Jita · region 10000002". Keyed by
