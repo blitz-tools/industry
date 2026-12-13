@@ -194,6 +194,19 @@ context.
   migration map and release/version-gating design on the issue. Same
   post retires most ESI /universe routes, which the app's resolver
   still falls back to — the mirror becomes the deliberate source)
+- [#298](https://github.com/blitz-tools/industry/issues/298) —
+  Three of the five seed hubs pointed at the wrong regions
+  (**fixed 2026-12-13, PR #300**: the Rens/Hek/Dodixie books were
+  actually Placid/Kador/Everyshore since M15's first commit; the
+  literals corrected with a canonical-id regression pin, the dev
+  DB's bad rows re-pointed and its misfiled books purged same-day,
+  and the first true local order books landed 21:15 UTC)
+- [#299](https://github.com/blitz-tools/industry/issues/299) —
+  The live pipeline walk-through (open, size L — the M16 owner
+  validation: a real plan in game through the wallet ledger, buys
+  in Hek and sells in Rens under a ~40m outlay cap; commodity
+  re-checked against the real local books the same day, Hammerhead
+  II the lead)
 
 ---
 
