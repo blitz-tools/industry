@@ -719,6 +719,45 @@ async def test_corp_wallets_page_filters(client, db_session):
 
 
 @respx.mock
+async def test_corp_wallets_page_sortable_columns(client, db_session):
+    """The journal's headers sort server-side (the blueprints pages'
+    whitelist rule, the 2026-12-12 sweep): amount and balance start
+    biggest-first, dates newest-first, division and ref type A→Z; the
+    active column's header flips itself; the pager carries the sort
+    beside the filters; an unknown key drops silently."""
+    await _login_with_main(client, db_session)
+    await _seed_wallet_world(db_session)
+    _mock_common()
+
+    # Default: newest first, entry id breaking ties.
+    response = await client.get("/corp/wallets")
+    assert response.status_code == 200
+    assert "sort=amount&amp;dir=desc" in response.text  # natural direction
+    # Amount ascending: the -57.6M fee leads, the +250M payment trails.
+    response = await client.get("/corp/wallets?sort=amount&dir=asc")
+    assert response.status_code == 200
+    assert response.text.index("Job fee") < response.text.index(
+        "Contract payment"
+    )
+    assert 'aria-sort="ascending"' in response.text
+    assert "sort=amount&amp;dir=desc" in response.text  # the flip
+    # Date ascending, the filter riding along: the oldest entries lead
+    # and the pager keeps both params.
+    response = await client.get("/corp/wallets?division=1&sort=date&dir=asc")
+    assert response.status_code == 200
+    assert response.text.index("Job fee") < response.text.index(
+        "transferred ISK"
+    )
+    assert "sort=date&amp;dir=asc" in response.text
+    # An unknown key drops silently — the default order.
+    response = await client.get("/corp/wallets?sort=nope")
+    assert response.status_code == 200
+    assert response.text.index("Contract payment") < response.text.index(
+        "Job fee"
+    )
+
+
+@respx.mock
 async def test_corp_wallets_page_gated(client, db_session):
     await _login(client)
 

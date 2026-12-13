@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_pagination.html" import pager as render_pager %}
 {% block title %}soliton — corporation wallets{% endblock %}
+{% block main_attrs %}data-swap-nav{% endblock %}
 {% block content %}
 <div class="page-header">
   <h1>Corporation Wallets</h1>
@@ -76,7 +77,7 @@
       <tr>
         <td>{{ card.label }}</td>
         <td><input type="checkbox" name="reconcile-{{ card.division }}" value="1"{% if card.reconcile %} checked{% endif %} aria-label="Reconcile {{ card.label }} against jobs and plans"></td>
-        <td><input type="date" name="baseline-{{ card.division }}" value="{{ card.baseline_date or '' }}" aria-label="Baseline cutoff for {{ card.label }}"></td>
+        <td><input class="form-input" type="date" name="baseline-{{ card.division }}" value="{{ card.baseline_date or '' }}" aria-label="Baseline cutoff for {{ card.label }}"></td>
       </tr>
       {% endfor %}
     </tbody>
@@ -120,16 +121,16 @@
 <table class="asset-table corp-data-table" id="journal">
   <thead>
     <tr>
-      <th>Date</th>
-      <th>Division</th>
-      <th>Ref type</th>
+      <th{% if sort == 'date' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'date' %} active{% endif %}" href="{{ sort_links.date }}" title="Sort by date">Date{% if sort == 'date' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'division' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'division' %} active{% endif %}" href="{{ sort_links.division }}" title="Sort by division">Division{% if sort == 'division' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'ref' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'ref' %} active{% endif %}" href="{{ sort_links.ref }}" title="Sort by reference type">Ref type{% if sort == 'ref' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
       <th>Description</th>
       <th>Counterparty</th>
       <th>Reason</th>
       <th>Job</th>
       <th>Tag</th>
-      <th class="num">Amount</th>
-      <th class="num">Balance</th>
+      <th class="num"{% if sort == 'amount' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'amount' %} active{% endif %}" href="{{ sort_links.amount }}" title="Sort by amount">Amount{% if sort == 'amount' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th class="num"{% if sort == 'balance' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'balance' %} active{% endif %}" href="{{ sort_links.balance }}" title="Sort by balance">Balance{% if sort == 'balance' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
     </tr>
   </thead>
   <tbody>
@@ -186,7 +187,7 @@
      filled from the row button's data — opening never navigates, so
      the scroll position holds; Tag/Dismiss submit natively and land
      on the journal anchor. -->
-<dialog id="tag-dialog" aria-labelledby="tag-dialog-title">
+<dialog id="tag-dialog" class="app-dialog" aria-labelledby="tag-dialog-title">
   <h3 id="tag-dialog-title">Tag entry to a plan</h3>
   <p class="field-hint" id="tag-dialog-facts"></p>
   <form method="post" action="/corp/wallets/tag" id="tag-dialog-form" class="tag-dialog-form">

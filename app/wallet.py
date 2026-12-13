@@ -34,7 +34,8 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import asc, func, select
+from sqlalchemy import desc as sql_desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.assets import OWNER_CORPORATION
@@ -171,13 +172,17 @@ async def wallet_journal_page(
     association: str | None = None,
     page: int = 1,
     page_size: int = 50,
+    sort: str | None = None,
+    desc: bool = False,
 ) -> tuple[list[JournalRow], int, int]:
     """One page of the corporation's journal, newest first, filtered by
     division, amount direction ("expense" = negative, "revenue" =
     positive), and job association ("job" = context_id joins a synced
     industry job, "unlinked" = it doesn't — the join is the
     association gate). Counterparty, division, and job-context labels
-    resolve per page (bounded id lookups, never per-row queries)."""
+    resolve per page (bounded id lookups, never per-row queries).
+    `sort` picks a whitelisted column with `desc` for the direction
+    (the blueprints-page precedent); nulls always sort last."""
     conditions = [
         WalletJournal.owner_type == OWNER_CORPORATION,
         WalletJournal.owner_id == corporation_id,
@@ -207,14 +212,31 @@ async def wallet_journal_page(
         )
     ).scalar()
     used_page = max(1, page)
+    # The sortable columns (the blueprints-page whitelist rule). Dates
+    # and amounts start newest/biggest first; division/ref type A→Z.
+    sort_columns = {
+        "date": WalletJournal.date,
+        "division": WalletJournal.division,
+        "ref": WalletJournal.ref_type,
+        "amount": WalletJournal.amount,
+        "balance": WalletJournal.balance,
+    }
+    order = [WalletJournal.date.desc(), WalletJournal.entry_id.desc()]
+    if sort in sort_columns:
+        column = sort_columns[sort]
+        direction = (
+            sql_desc(column) if desc else asc(column)
+        ).nulls_last()
+        # The entry id breaks ties; the default's date leg drops when
+        # date itself is the sorted column.
+        tiebreak = [WalletJournal.entry_id.desc()] if sort == "date" else order
+        order = [direction, *tiebreak]
     rows = (
         (
             await db.execute(
                 select(WalletJournal)
                 .where(*conditions)
-                .order_by(
-                    WalletJournal.date.desc(), WalletJournal.entry_id.desc()
-                )
+                .order_by(*order)
                 .offset((used_page - 1) * page_size)
                 .limit(page_size)
             )

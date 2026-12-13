@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_pagination.html" import pager as render_pager %}
 {% block title %}soliton — industry jobs{% endblock %}
+{% block main_attrs %}data-swap-nav{% endblock %}
 {% block content %}
 <div class="page-header">
   <h1>Industry Jobs</h1>
@@ -48,14 +49,14 @@
 <table class="asset-table corp-data-table">
   <thead>
     <tr>
-      <th>Activity</th>
-      <th>Blueprint</th>
-      <th>Character</th>
-      <th>Installer</th>
-      <th class="num">Runs</th>
-      <th>Status</th>
-      <th>Started</th>
-      <th>Ends</th>
+      <th{% if sort == 'activity' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'activity' %} active{% endif %}" href="{{ sort_links.activity }}" title="Sort by activity">Activity{% if sort == 'activity' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'blueprint' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'blueprint' %} active{% endif %}" href="{{ sort_links.blueprint }}" title="Sort by blueprint">Blueprint{% if sort == 'blueprint' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'character' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'character' %} active{% endif %}" href="{{ sort_links.character }}" title="Sort by character">Character{% if sort == 'character' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'installer' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'installer' %} active{% endif %}" href="{{ sort_links.installer }}" title="Sort by installer">Installer{% if sort == 'installer' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th class="num"{% if sort == 'runs' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'runs' %} active{% endif %}" href="{{ sort_links.runs }}" title="Sort by runs">Runs{% if sort == 'runs' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'status' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'status' %} active{% endif %}" href="{{ sort_links.status }}" title="Sort by status">Status{% if sort == 'status' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'start' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'start' %} active{% endif %}" href="{{ sort_links.start }}" title="Sort by start date">Started{% if sort == 'start' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'end' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'end' %} active{% endif %}" href="{{ sort_links.end }}" title="Sort by end date">Ends{% if sort == 'end' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
     </tr>
   </thead>
   <tbody>

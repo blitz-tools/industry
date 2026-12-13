@@ -56,6 +56,14 @@ class Character(Base, TimestampMixin):
         Boolean, nullable=False, default=True
     )
     current_system_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The roster and dashboard's wallet figure, synced by the char-wallet
+    # kind (2026-12-12: the roster/dashboard renders used to fetch it
+    # live per view — the last render-time ESI in the app, retired with
+    # this column). None = never synced (or needs re-auth).
+    wallet_balance: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # The infosheet's alliance name, resolved by the same char-wallet
+    # sync (public data, resolvable even mid-refresh).
+    alliance_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
 
 class EsiCache(Base, TimestampMixin):

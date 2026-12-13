@@ -155,7 +155,7 @@ window.initMarketsPage = () => {
       }
       return null;
     },
-    footerNote: "regions via ESI /universe, cached like other universe data",
+    footerNote: "regions from EVE's universe data",
   });
 
   // Player structures: the asset sync's sightings (the structures

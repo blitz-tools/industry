@@ -60,8 +60,11 @@ from ..industry import (
     blueprint_sort_links,
     corporation_blueprints,
     corporation_jobs,
+    header_sort_links,
+    jobs_sort_keys,
     normalize_blueprint_filters,
     parse_blueprint_params,
+    parse_sort_params,
 )
 from ..loyalty import (
     corp_loyalty_balances,
@@ -409,14 +412,22 @@ async def corp_jobs_page(
         return RedirectResponse("/corp", status_code=302)
     corporation_id = await _resolve_corporation_id(db, esi, main)
 
+    sort_keys = jobs_sort_keys(multi_owner=False)
+    sort, sort_desc = parse_sort_params(request.query_params, sort_keys)
     rows, total, used_page = await corporation_jobs(
         db,
         corporation_id or 0,
         include_completed=all,
         page=page,
         page_size=request.app.state.settings.assets_page_size,
+        sort=sort,
+        desc=sort_desc,
     )
     sync = await _data_sync(db, KIND_CORP_JOBS, corporation_id)
+    base_state = [("all", "1")] if all else []
+    sort_state = (
+        [("sort", sort), ("dir", "desc" if sort_desc else "asc")] if sort else []
+    )
     return templates.TemplateResponse(
         request,
         "corp_jobs.html",
@@ -428,11 +439,16 @@ async def corp_jobs_page(
             "page": used_page,
             "pages": max(1, -(-total // request.app.state.settings.assets_page_size)),
             "show_all": all,
+            "sort": sort,
+            "sort_desc": sort_desc,
+            "sort_links": header_sort_links(
+                "/corp/jobs", sort_keys, sort, sort_desc, base_state
+            ),
             "pager": pager_entries(
                 used_page,
                 max(1, -(-total // request.app.state.settings.assets_page_size)),
                 "/corp/jobs",
-                [("all", "1")] if all else [],
+                [*base_state, *sort_state],
             ),
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
@@ -525,6 +541,14 @@ async def corp_wallets_page(
     association = request.query_params.get("assoc")
     if association not in ("job", "unlinked"):
         association = None
+    journal_sort_keys = (
+        ("date", "desc"),
+        ("division", "asc"),
+        ("ref", "asc"),
+        ("amount", "desc"),
+        ("balance", "desc"),
+    )
+    sort, sort_desc = parse_sort_params(request.query_params, journal_sort_keys)
 
     # The tag dialog's plan picker (rendered once; the row buttons
     # fill the entry facts client-side).
@@ -541,6 +565,8 @@ async def corp_wallets_page(
         association=association,
         page=page,
         page_size=page_size,
+        sort=sort,
+        desc=sort_desc,
     )
     pages = max(1, -(-total // page_size))
     filter_pairs = [
@@ -552,6 +578,9 @@ async def corp_wallets_page(
         )
         if pair[1]
     ]
+    sort_state = (
+        [("sort", sort), ("dir", "desc" if sort_desc else "asc")] if sort else []
+    )
     sync = await _data_sync(db, KIND_CORP_WALLET_JOURNAL, corporation_id)
     back_url = "/corp/wallets" + (
         ("?" + urlencode(filter_pairs)) if filter_pairs else ""
@@ -567,10 +596,17 @@ async def corp_wallets_page(
             "total": total,
             "page": used_page,
             "pages": pages,
-            "pager": pager_entries(used_page, pages, "/corp/wallets", filter_pairs),
+            "pager": pager_entries(
+                used_page, pages, "/corp/wallets", [*filter_pairs, *sort_state]
+            ),
             "division": division,
             "direction": direction,
             "association": association,
+            "sort": sort,
+            "sort_desc": sort_desc,
+            "sort_links": header_sort_links(
+                "/corp/wallets", journal_sort_keys, sort, sort_desc, filter_pairs
+            ),
             "chart": chart,
             "plans": plans,
             "back_url": back_url,

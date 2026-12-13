@@ -91,7 +91,7 @@
     </footer>
   </aside>
 {% endif %}
-  <main class="{{ 'content' if authenticated else 'bare' }}{% block main_class %}{% endblock %}">
+  <main class="{{ 'content' if authenticated else 'bare' }}{% block main_class %}{% endblock %}"{% block main_attrs %}{% endblock %}>
     {% if maintenance_mode() %}
     <div class="maintenance-banner" role="status">
       <p>Database maintenance in progress — running read-only. Pages render from synced data; syncs and changes are paused until the maintenance marker is removed.</p>

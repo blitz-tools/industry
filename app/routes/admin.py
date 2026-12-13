@@ -20,6 +20,8 @@ sync-status page, so the route path stays /admin/sync.
 
 import asyncio
 import json
+import logging
+import sqlite3
 from datetime import timedelta
 
 from fastapi import APIRouter, Request
@@ -103,6 +105,8 @@ from ..templates import templates
 
 router = APIRouter()
 
+logger = logging.getLogger(__name__)
+
 
 def _db_path(request: Request):
     return resolve_db_path(request.app.state.settings.database_url)
@@ -133,8 +137,15 @@ async def admin_sde_page(request: Request):
 
     db_path = _db_path(request)
     # Normalizes a pre-check-era sde_meta so the fields read cleanly.
+    # A locked database degrades instead of crashing the page (the
+    # 2026-12-12 incident: a wedged write lock 500ed every load):
+    # sde_info tolerates the older shapes, so the page renders and the
+    # normalization simply happens on a later visit.
     if db_path.exists():
-        ensure_sde_meta(db_path)
+        try:
+            ensure_sde_meta(db_path)
+        except sqlite3.OperationalError:
+            logger.warning("sde_meta normalization deferred — database locked")
     meta, counts = sde_info(db_path)
     return templates.TemplateResponse(
         request,

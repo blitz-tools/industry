@@ -8,10 +8,9 @@
   </div>
 </div>
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
-  The synced market list and its world-state band — the planner's
-  sell-side market selector reads the enabled set, the same way the
-  facilities section reads the Structures registry. Division of record:
-  <b>industry facilities in the structure manager, markets here</b>.
+  The planner's buy and sell markets read the enabled set below.
+  Division of record: <b>industry facilities in the structure manager,
+  markets here</b>.
 </p>
 
 {% if form_errors %}
@@ -48,7 +47,7 @@
           <td>{% if hub.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
           <td style="text-align: right; white-space: nowrap;">
             <form method="post" action="/markets/{{ hub.id }}/toggle" class="inline-form">
-              <button class="chip-button mini" type="submit">{{ 'disable' if hub.enabled else 'enable' }}</button>
+              <button class="icon-button" type="submit" aria-label="{{ 'Disable' if hub.enabled else 'Enable' }} {{ hub.name }}" title="{{ 'Disable' if hub.enabled else 'Enable' }} this market">⏻</button>
             </form>
             {% if not hub.is_seed %}
             <a class="icon-button" href="/markets?hub={{ hub.id }}#market-form" aria-label="Edit" title="Edit">✎</a>
@@ -73,7 +72,7 @@
             {% elif hub.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
           <td style="text-align: right; white-space: nowrap;">
             <form method="post" action="/markets/{{ hub.id }}/toggle" class="inline-form">
-              <button class="chip-button mini" type="submit">{{ 'disable' if hub.enabled else 'enable' }}</button>
+              <button class="icon-button" type="submit" aria-label="{{ 'Disable' if hub.enabled else 'Enable' }} {{ hub.name }}" title="{{ 'Disable' if hub.enabled else 'Enable' }} this market">⏻</button>
             </form>
             <a class="icon-button" href="/markets?hub={{ hub.id }}#market-form" aria-label="Edit" title="Edit">✎</a>
             <form method="post" action="/markets/{{ hub.id }}/delete" class="inline-form delete-form"
@@ -139,7 +138,7 @@
           </div>
           <input type="hidden" name="region_id" id="region-id"
                  value="{{ form_values.region_id if form_values and form_values.region_id is not none else '' }}">
-          <span class="field-hint">regions via ESI /universe, cached like other universe data — hub orders, history, and public contracts sync when enabled</span>
+          <span class="field-hint">hub orders, history, and public contracts sync when enabled</span>
         </div>
 
         <div class="field" id="field-structure"{% if form_kind != 'structure' %} hidden{% endif %}>
@@ -151,7 +150,7 @@
           </div>
           <input type="hidden" name="location_id" id="structure-id"
                  value="{{ form_values.location_id if form_values and form_values.location_id is not none else '' }}">
-          <span class="field-hint">universe_locations sightings; a Keepstar market hub is a market here and never an industry facility</span>
+          <span class="field-hint">from synced structure sightings; a market hub (e.g., a Keepstar) is a market here, never an industry facility</span>
         </div>
 
         <div class="field">
@@ -172,7 +171,7 @@
 </div>
 
 <!-- Delete confirmation (an in-app dialog, not the browser popup) -->
-<dialog id="delete-dialog" aria-labelledby="delete-dialog-title">
+<dialog id="delete-dialog" class="app-dialog" aria-labelledby="delete-dialog-title">
   <h3 id="delete-dialog-title">Remove market</h3>
   <p>Remove <b data-role="hub"></b> from the market list?</p>
   <p class="field-hint">Seed hubs never delete — they toggle; this removes a custom market only.</p>

@@ -3,9 +3,11 @@
 // hit rects are full-height per-bucket bands, so the target is the
 // column's whole lane, never just the painted pixels). Tooltip DOM is
 // built with textContent — the labels and values are data. Keyboard
-// focus drives the same readout as hover.
+// focus drives the same readout as hover. Wrapped in
+// window.initWalletChart() per the page-script convention so the
+// journal swaps' generic re-bind re-runs it against fresh markup.
 
-(function () {
+window.initWalletChart = () => {
   "use strict";
 
   const chart = document.querySelector("[data-wallet-chart]");
@@ -87,4 +89,6 @@
     hit.addEventListener("blur", hide);
   });
   chart.querySelector("svg").addEventListener("pointerleave", hide);
-})();
+};
+
+window.initWalletChart();

@@ -4,8 +4,11 @@
 // Tag/Dismiss submit the form natively (a POST navigation landing on
 // the journal anchor); Cancel/Escape/backdrop just close. All DOM
 // writes use textContent/value — the facts and note are data.
+// Wrapped in window.initWalletTags() per the page-script convention:
+// the journal's filter/sort swaps replace the dialog markup, and the
+// generic re-bind in app.js's swapMainContent re-runs this.
 
-(function () {
+window.initWalletTags = () => {
   "use strict";
 
   const dialog = document.getElementById("tag-dialog");
@@ -32,4 +35,6 @@
       dialog.close();
     }
   });
-})();
+};
+
+window.initWalletTags();

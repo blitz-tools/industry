@@ -2,6 +2,7 @@
 {% from "_blueprint_filters.html" import facet_selects %}
 {% from "_pagination.html" import pager as render_pager %}
 {% block title %}soliton — corporation blueprints{% endblock %}
+{% block main_attrs %}data-swap-nav{% endblock %}
 {% block content %}
 <div class="page-header">
   <h1>Corporation Blueprints</h1>
@@ -38,12 +39,12 @@
   <thead>
     <tr>
       <th class="sr-only">Icon</th>
-      <th{% if sort == 'type' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'type' %} active{% endif %}" href="{{ sort_links.type }}" title="Sort by type name">Type{% if sort == 'type' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
-      <th class="num"{% if sort == 'me' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'me' %} active{% endif %}" href="{{ sort_links.me }}" title="Sort by material efficiency">ME{% if sort == 'me' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
-      <th class="num"{% if sort == 'te' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'te' %} active{% endif %}" href="{{ sort_links.te }}" title="Sort by time efficiency">TE{% if sort == 'te' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
-      <th class="num"{% if sort == 'runs' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'runs' %} active{% endif %}" href="{{ sort_links.runs }}" title="Sort by runs">Runs{% if sort == 'runs' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
-      <th{% if sort == 'location' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'location' %} active{% endif %}" href="{{ sort_links.location }}" title="Sort by location">Location{% if sort == 'location' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
-      <th{% if sort == 'flag' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'flag' %} active{% endif %}" href="{{ sort_links.flag }}" title="Sort by flag">Flag{% if sort == 'flag' %} {{ '▼' if sort_desc else '▲' }}{% endif %}</a></th>
+      <th{% if sort == 'type' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'type' %} active{% endif %}" href="{{ sort_links.type }}" title="Sort by type name">Type{% if sort == 'type' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th class="num"{% if sort == 'me' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'me' %} active{% endif %}" href="{{ sort_links.me }}" title="Sort by material efficiency">ME{% if sort == 'me' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th class="num"{% if sort == 'te' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'te' %} active{% endif %}" href="{{ sort_links.te }}" title="Sort by time efficiency">TE{% if sort == 'te' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th class="num"{% if sort == 'runs' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'runs' %} active{% endif %}" href="{{ sort_links.runs }}" title="Sort by runs">Runs{% if sort == 'runs' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'location' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'location' %} active{% endif %}" href="{{ sort_links.location }}" title="Sort by location">Location{% if sort == 'location' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th{% if sort == 'flag' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'flag' %} active{% endif %}" href="{{ sort_links.flag }}" title="Sort by flag">Flag{% if sort == 'flag' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
     </tr>
   </thead>
   <tbody>

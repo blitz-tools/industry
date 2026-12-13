@@ -50,7 +50,7 @@
       </div>
       <div class="roster-side">
         {% if not card.needs_reauth %}
-        <p class="wallet">{{ "{:,.2f}".format(card.wallet) }} ISK</p>
+        <p class="wallet">{% if card.wallet is not none %}{{ "{:,.2f}".format(card.wallet) }} ISK{% else %}—{% endif %}</p>
         {% endif %}
         <div class="card-actions">
           <a class="icon-button" href="/auth/eve/login?next=/characters" title="Re-Auth" aria-label="Re-Auth">
@@ -60,7 +60,7 @@
             </svg>
           </a>
           {% if not card.character.is_main %}
-          <form method="post" action="/characters/{{ card.character.character_id }}/main">
+          <form method="post" class="main-form" action="/characters/{{ card.character.character_id }}/main">
             <button class="icon-button" type="submit" title="Set as main" aria-label="Set as main">
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
@@ -83,8 +83,8 @@
               </svg>
             </button>
           </form>
-          <form method="post" action="/characters/{{ card.character.character_id }}/forget">
-            <button class="icon-button danger" type="submit" title="Forget" aria-label="Forget character">
+          <form method="post" class="forget-form" action="/characters/{{ card.character.character_id }}/forget" data-name="{{ card.character.name }}">
+            <button class="icon-button danger" type="submit" title="Forget — removes the character and its synced data" aria-label="Forget character">
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                 <path d="M2.5 4.5h11M6.5 4.5V2.8h3v1.7M4.2 4.5l.6 9h6.4l.6-9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
@@ -97,5 +97,20 @@
   </div>
 </details>
 {% endfor %}
+<!-- Forget confirmation (the structures delete-dialog pattern: an
+     in-app <dialog>, never the browser popup — this was the roster's
+     only unconfirmed destructive action). Confirm submits the pending
+     row's form through the in-place swap; Cancel/Escape/backdrop just
+     close. -->
+<dialog id="forget-dialog" class="app-dialog" aria-labelledby="forget-dialog-title">
+  <h3 id="forget-dialog-title">Forget character</h3>
+  <p>Forget <b id="forget-dialog-name"></b>?</p>
+  <p class="field-hint">Removes the character and its synced data from
+    soliton. Their corporation roles and ESI grants are untouched.</p>
+  <div class="form-actions">
+    <button type="button" id="forget-cancel">Cancel</button>
+    <button type="button" class="danger" id="forget-confirm">Forget</button>
+  </div>
+</dialog>
 <script src="/static/roster.js?v={{ static_version }}"></script>
 {% endblock %}

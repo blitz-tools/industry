@@ -168,9 +168,10 @@ async def test_slider_renders_three_positions(client, chain_db):  # noqa: F811
     tools strip — Profit / Balanced / Throughput in that order, the two
     ends as working links (the ends ARE the engine's modes under their
     slider names), the balanced middle staged-disabled per the
-    Est.-margin-chip precedent with an M14 badge and no href (farming
-    at below-market rates is capsuleer-bidding territory, never an
-    assignment shape)."""
+    Est.-margin-chip precedent with no href and a plain not-yet
+    title (farming at below-market rates is capsuleer-bidding
+    territory, never an assignment shape — the roadmap stub stays out
+    of the UI; the milestone tag lives in the template comment)."""
     await _login(client)
     response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert response.status_code == 200
@@ -181,8 +182,8 @@ async def test_slider_renders_three_positions(client, chain_db):  # noqa: F811
     balanced = text.index('data-mode="balanced"')
     throughput = text.index('data-mode="throughput"')
     assert profit < balanced < throughput
-    # The middle position is staged-disabled: no link, the M14 badge,
-    # the not-yet-present title.
+    # The middle position is staged-disabled: no link, no badge, the
+    # not-yet-available title.
     balanced_chip = re.search(
         r'<span class="chip-button mode-chip" data-mode="balanced"[^>]*>.*?</span>',
         text,
@@ -191,8 +192,8 @@ async def test_slider_renders_three_positions(client, chain_db):  # noqa: F811
     assert balanced_chip, "no Balanced chip rendered"
     assert "href=" not in balanced_chip.group(0)
     assert 'aria-disabled="true"' in balanced_chip.group(0)
-    assert "M14" in balanced_chip.group(0)
-    assert "not yet present" in balanced_chip.group(0)
+    assert "badge" not in balanced_chip.group(0)
+    assert "Not yet available" in balanced_chip.group(0)
 
 
 @respx.mock

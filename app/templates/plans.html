@@ -3,10 +3,9 @@
 {% block content %}
 <h1>Build Plans</h1>
 <p class="meta-line" style="margin-top: 0.5rem;">
-  Exported chain plans — the plan of record. Re-running the planner
-  forks a new plan; markings amend in place, structural changes fork.
-  Progress materializes from the asset and job syncs on the refresh
-  tick.
+  Exported plans — the plan of record. Re-running the planner forks a
+  new plan; markings amend in place. Progress updates from the asset
+  and job syncs.
 </p>
 
 <!-- Summary tiles -->
@@ -33,8 +32,8 @@
      without it, so the scripting layer lets them through). -->
 <div class="bulk-bar">
   <span class="bulk-hint">Select plans to activate, deactivate, abandon, or delete them</span>
-  <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts — the correlation-miss counterweight. Plans also activate on their own when their first job correlates.">Activate</button>
-  <button type="submit" name="action" value="deactivate" title="Deactivate the selected active plans — back to draft, the correlation false-positive escape hatch. They stay draft while their jobs still correlate.">Deactivate</button>
+  <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts. Plans also activate automatically when their first job is detected.">Activate</button>
+  <button type="submit" name="action" value="deactivate" title="Deactivate the selected active plans — back to draft.">Deactivate</button>
   <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft and active plans — terminal.">Abandon</button>
   <button type="submit" name="action" value="delete" data-confirm="delete" class="danger" title="Delete the selected abandoned plans — permanent.">Delete</button>
 </div>
@@ -85,7 +84,7 @@
 <!-- Bulk confirmations (the structures delete-dialog pattern: in-app
      dialogs, never browser popups; the confirms submit the bulk form
      natively — action POSTs never swap in place) -->
-<dialog id="bulk-abandon-dialog" aria-labelledby="bulk-abandon-title">
+<dialog id="bulk-abandon-dialog" class="app-dialog" aria-labelledby="bulk-abandon-title">
   <h3 id="bulk-abandon-title">Abandon plans</h3>
   <p>Abandon the selected plans?</p>
   <p class="field-hint">Terminal — the plans stop tracking and their jobs free up for other plans. Draft and active plans in the selection only.</p>
@@ -94,7 +93,7 @@
     <button type="submit" form="plans-bulk-form" name="action" value="abandon" class="danger">Abandon</button>
   </div>
 </dialog>
-<dialog id="bulk-delete-dialog" aria-labelledby="bulk-delete-title">
+<dialog id="bulk-delete-dialog" class="app-dialog" aria-labelledby="bulk-delete-title">
   <h3 id="bulk-delete-title">Delete plans</h3>
   <p>Delete the selected abandoned plans?</p>
   <p class="field-hint">Permanent — the plans and their snapshots are removed. Draft and active plans in the selection are untouched.</p>

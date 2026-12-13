@@ -338,8 +338,43 @@ def ensure_sde_meta(db_path: Path) -> None:
     """Normalize an existing sde_meta to the current shape (adds the
     check and pause columns, creates the row). The import creates the
     table fresh each run; this covers databases whose last import
-    predates the newer fields."""
-    con = sqlite3.connect(db_path, isolation_level=None)
+    predates the newer fields.
+
+    Reads first (2026-12-12: the SDE admin page 500ed whenever the
+    write lock was held — a once-per-view INSERT OR IGNORE made every
+    page load a writer): an already-current table is a pure read, and
+    only an actual normalization opens the write connection, with a
+    busy timeout long enough to ride out the scheduler's sync
+    transactions. Callers still treat a lock failure as a degradation
+    (the info read tolerates the older shapes), never a crash."""
+    META_COLUMNS = {
+        "id", "version", "source_url", "dump_sha256", "upstream_md5",
+        "imported_at", "last_checked_at", "check_status", "check_detail",
+        "paused",
+    }
+    if not db_path.exists():
+        has_row = False  # the write path below creates the database file
+    else:
+        probe = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            try:
+                columns = {
+                    row[1] for row in probe.execute(f"PRAGMA table_info({META_TABLE})")
+                }
+                has_row = (
+                    META_COLUMNS.issubset(columns)
+                    and probe.execute(
+                        f"SELECT 1 FROM {META_TABLE} WHERE id = 1"
+                    ).fetchone() is not None
+                )
+            except sqlite3.OperationalError:
+                has_row = False
+            if has_row:
+                return  # already current — nothing to write
+        finally:
+            probe.close()
+
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=15)
     try:
         try:
             columns = {row[1] for row in con.execute(f"PRAGMA table_info({META_TABLE})")}

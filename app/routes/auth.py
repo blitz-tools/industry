@@ -10,8 +10,8 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import utc_now
-from ..deps import DbDep, HttpDep
-from ..esi.assets import OWNER_CHARACTER
+from ..deps import DbDep, HttpDep, make_esi_client
+from ..esi.assets import OWNER_CHARACTER, seed_roster_facts
 from ..esi.etag import purge_character
 from ..esi.sso import (
     CharacterClaims,
@@ -20,6 +20,7 @@ from ..esi.sso import (
     TokenResponse,
     decode_access_token,
 )
+from ..esi.universe import UniverseResolver
 from ..models import Asset, AssetSync, Blueprint, Character, DataSync, IndustryJob, Skill
 from ..templates import templates
 
@@ -120,8 +121,21 @@ async def callback(
             status_code=502,
         )
 
-    await upsert_character(db, claims, tokens)
+    character = await upsert_character(db, claims, tokens)
     request.session["authenticated"] = True
+    # Save-time roster seed (the page-purity rule: ESI at save time is
+    # allowed, at render time never): the roster/dashboard read the
+    # char-wallet, char-location, and skill-queue syncs — without a
+    # seed here, a brand-new character renders em-dashes until the
+    # background tick reaches it. Best-effort by design; the tick
+    # fills whatever it misses.
+    try:
+        settings = request.app.state.settings
+        esi = make_esi_client(request, db)
+        resolver = UniverseResolver(db, esi, settings=settings)
+        await seed_roster_facts(db, esi, resolver, character)
+    except Exception:  # noqa: BLE001 — the login redirect always wins
+        pass
     return RedirectResponse(destination, status_code=302)
 
 

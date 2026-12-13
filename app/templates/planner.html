@@ -45,7 +45,7 @@
           <span class="badge bpc">Blueprint pool: {{ 'BPO' if target.calc.has_original else 'BPC ×' + (plan.target_owned | length | string) }}</span>
           {% else %}<span class="badge missing">Blueprint not owned</span>{% endif %}
         </div>
-        <div class="meta-line">Built from <img class="type-icon" src="{{ type_icon_url(target.blueprint_type_id, 32, 'bpc') }}" alt=""> {{ target.blueprint_name }} — {{ '{:,}'.format(target.runs) }} run{{ 's' if target.runs != 1 }} at {{ target.products_per_run }} per run · max {{ target.max_production_limit or '—' }} runs per job</div>
+        <div class="meta-line" style="margin: 0;">Built from <img class="type-icon" src="{{ type_icon_url(target.blueprint_type_id, 32, 'bpc') }}" alt=""> {{ target.blueprint_name }} — {{ '{:,}'.format(target.runs) }} run{{ 's' if target.runs != 1 }} at {{ target.products_per_run }} per run · max {{ target.max_production_limit or '—' }} runs per job</div>
       </div>
       <div style="margin-left: auto; display: flex; gap: 0.75rem; align-items: center;">
         <span class="meta-line">Target count</span>
@@ -84,7 +84,7 @@
             {% for node in chain.buildable_nodes | sort(attribute='name') %}
             <tr>
               <td><img class="type-icon" src="{{ type_icon_url(node.blueprint_type_id, 32, 'bpc') }}" alt="">{{ node.blueprint_name }}</td>
-              <td class="muted">{% if node.calc.has_original %}BPO owned — copying available{% elif node.calc.selected %}BPC-only: usable, nothing to copy from · pool {{ '{:,}'.format(node.calc.bpc_pool_runs) }} runs{% elif invention_overlays.get(node.blueprint_type_id) %}not owned — BPC via invention; the calculated plan projects the BPC's ME/TE (base 2/4 plus the decryptor choice){% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %} · {{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %} · no BPC contracts in the scanned hubs{% endif %}{% else %}not owned — the node calculates at ME 0 / TE 0 until acquired{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %} · {{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %} · no BPC contracts in the scanned hubs{% endif %}{% endif %}</td>
+              <td class="muted">{% if node.calc.has_original %}BPO owned — copying available{% elif node.calc.selected %}BPC-only: usable, nothing to copy from · pool {{ '{:,}'.format(node.calc.bpc_pool_runs) }} runs{% elif invention_overlays.get(node.blueprint_type_id) %}not owned — BPC via invention (projected ME/TE){% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %} · {{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %} · no BPC contracts in the scanned hubs{% endif %}{% else %}not owned — the node calculates at ME 0 / TE 0 until acquired{% set peek = backfill.peeks.get(node.blueprint_type_id) %}{% if peek and peek.bpc_contracts %} · {{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %} · no BPC contracts in the scanned hubs{% endif %}{% endif %}</td>
               <td>{% if node.calc.selected %}<span class="badge owned">Owned · {{ 'BPO' if node.calc.has_original else 'BPC' }}</span>{% elif invention_overlays.get(node.blueprint_type_id) %}<span class="badge bpc">Invented</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
             </tr>
             {% endfor %}
@@ -162,7 +162,7 @@
 
     <hr class="divider">
 
-    <h2 style="font-size: 0.95rem;">Owned copies of {{ target.blueprint_name }}</h2>
+    <h2>Owned copies of {{ target.blueprint_name }}</h2>
     <p class="card-sub">Every usable blueprint in the pool for this type — same blueprint can appear many times, each with its own location and ME/TE.</p>
 
     <table class="asset-table">
@@ -208,10 +208,13 @@
     <p class="card-sub">Who may build, where each activity runs, where the product sells, and which hangars count as stock — the inputs the calculation resolves against, set before Calculate.</p>
 
     <!-- Plan participants -->
-    <h2 style="font-size: 0.95rem;">Plan participants</h2>
-    <p class="card-sub">Who the plan may assign work to — set before Calculate, because eligibility depends on it: skill gates, wave allocation, and the stock meters all resolve against this pool. The corporation follows the main character (set on the Roster) and scopes the shared material pool plus the member set; corp members default to all included and take materials from the office hangars directly, while characters in other corporations need a distribution step (contract / station trade) before their jobs can install.</p>
+    <h2>Plan participants</h2>
+    <p class="card-sub">Who the plan may assign work to — eligibility, scheduling, and the stock meters all follow this pool. Corp members default to included; characters in other corporations need a contract or station trade to receive materials.</p>
 
-    <p class="meta-line" style="margin: 0 0 0.75rem;">Corporation: <b>{{ corp_name or corp_id or '—' }}</b> — from the main character {{ main.name if main else '—' }}{% if main %} (Director){% endif %}; it scopes the shared material pool (hangars, blueprints, assets) and defines the member set. To target a different corporation, change the main character on the Roster.</p>
+    {# The corporation follows the main character (set on the Roster):
+       it scopes the shared material pool (hangars, blueprints, assets)
+       and defines the member set. #}
+    <p class="meta-line">Corporation: <b>{{ corp_name or corp_id or '—' }}</b> — from the main character {{ main.name if main else '—' }}{% if main %} (Director){% endif %}. To target a different corporation, change the main character on the Roster.</p>
 
     <table class="asset-table" id="participants-table"
            data-corp-members="{{ corp_members | map(attribute='character_id') | join(',') }}">
@@ -252,8 +255,8 @@
     <hr class="divider">
 
     <!-- Plan facilities -->
-    <h2 style="font-size: 0.95rem;">Plan facilities</h2>
-    <p class="card-sub">Where each activity runs. Defaults come from the Structures registry (one per activity); overrides are plan-scoped — the registry stays untouched. Every calculation multiplies against these: material requirements (ME rig), job durations (TE rig + structure hull), and install cost (system cost index × facility tax).</p>
+    <h2>Plan facilities</h2>
+    <p class="card-sub">Where each activity runs. Defaults come from the Structures registry (one per activity); overrides are plan-scoped — the registry stays untouched. Material requirements, job durations, and install cost all multiply against these.</p>
 
     <div class="form-grid even">
       {% for activity in activities %}
@@ -282,8 +285,8 @@
     <hr class="divider">
 
     <!-- Markets: buy side (input, left) and sell side (output, right) -->
-    <h2 style="font-size: 0.95rem;">Markets</h2>
-    <p class="card-sub">Where materials are sourced (buy, left) and where the product would sell (sell, right) — the sell side sets the estimated sell price and profit readout, the buy side prices the build-vs-buy verdicts, raw-material floors, and invention inputs. One market serves both sides until they are split (buy minerals in Jita, build and sell elsewhere). The list is the market manager's enabled set, the same way the facilities above read the Structures registry; both choices ride the plan's links and are pinned at export.</p>
+    <h2>Markets</h2>
+    <p class="card-sub">Where materials are bought (buy, left) and where the product sells (sell, right). The sell side drives the profit readout; the buy side prices the build-vs-buy verdicts, raw-material floors, and invention inputs. One market serves both sides until they are split (buy minerals in Jita, build and sell elsewhere). Both choices are pinned at export.</p>
 
     {% if market_hubs %}
     {% set markets_linked = not (buy_market_chosen and market_chosen and buy_market_chosen.id != market_chosen.id) %}
@@ -315,8 +318,8 @@
     <hr class="divider">
 
     <!-- Material sources -->
-    <h2 style="font-size: 0.95rem;">Material sources</h2>
-    <p class="card-sub">Where the stock meters count from — every corp office hangar and container in them by default; a participant's personal hangar opts in per location (participants may be job-allocation positions, not material sources). Narrow to the local build system when planning; the acquisition table shows where stock sits either way, so what isn't in place is visible as a move.</p>
+    <h2>Material sources</h2>
+    <p class="card-sub">Where the stock meters count from — every corp office hangar and container in them by default; a participant's personal hangar opts in per location. Narrow to the local build system when planning; the acquisition table shows where stock sits either way, so what isn't in place is visible as a move.</p>
 
     {% if source_groups %}
     {% include "_source_select.html" %}
@@ -329,7 +332,7 @@
 <!-- Calculate bar -->
 <section class="card">
   <div class="card-body" style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-    <div class="meta-line">
+    <div class="meta-line" style="margin: 0;">
       {{ target.name }} ×{{ '{:,}'.format(qty) }} · {{ blueprints.total }} blueprint{{ 's' if blueprints.total != 1 }} · {{ chain.buildable_nodes | length }} intermediates · {{ chain.raw_totals | length }} raw types · chain resolved — Calculate runs the plan
     </div>
     <a class="button primary" id="calculate-link" href="{{ calculate_href }}">Calculate</a>

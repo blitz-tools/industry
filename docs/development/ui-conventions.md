@@ -68,7 +68,8 @@ Radio inputs labeled as `.chip-button` pills:
 
 ## In-place updates (no full refreshes)
 
-The assets-page pattern, generalized on structures:
+The assets-page pattern, generalized on structures and (the
+2026-12-12 sweep) the URL-state data pages:
 
 - Links and form posts fetch and **replace `<main>`'s children**,
   `pushState` the URL, and re-bind via `window.initXxxPage()` —
@@ -80,7 +81,9 @@ The assets-page pattern, generalized on structures:
 - Confirmations use a **native `<dialog>`** (`showModal`,
   `::backdrop`, Escape/backdrop close) — never the browser
   `confirm()` popup. The pending action is stored; Confirm submits it
-  through the swap path.
+  through the swap path. Every dialog carries **`.app-dialog`** (the
+  class owns the chrome; per-id selector lists drifted out of sync
+  and late dialogs shipped with the browser default look).
 - **Departure guards** (unsaved state) use the same native dialog for
   every interceptable departure — in-main link swaps, back/forward
   (a declined popstate restores the guarded URL with `pushState`),
@@ -96,6 +99,34 @@ The assets-page pattern, generalized on structures:
   and one `swapMain` calls every init after a swap — dispatch on
   element presence, never on the URL (pushState and swaps can disagree
   mid-flight).
+- **The URL-state data pages** (skills, jobs, blueprints, wallets)
+  opt in with **`data-swap-nav` on `<main>`** (via the `main_attrs`
+  block): their `data-autosubmit` filter selects, sort headers, and
+  pager links swap in place instead of reloading — the same
+  query-param state, no snap-to-top mid-workflow. `app.js` owns the
+  wiring (delegated listeners, so nothing re-binds per swap); the
+  generic re-bind after a swap calls every `window.init*` function.
+  Destructive or POST-only flows on other pages (the roster's
+  Set-as-main / Forget, the loyalty entry forms) fetch and swap
+  through their own page script the same way.
+- **Rapid toggle bursts coalesce**: a control whose every click
+  rebuilds the URL (the material-sources checkboxes, the ore families'
+  Refine toggles) queues one trailing ~300ms swap built from the
+  controls' live state — never one refetch per click.
+
+## Sortable table headers
+
+Server-side link sorts everywhere (the blueprints pages' original
+pattern, shared helpers `parse_sort_params` / `header_sort_links` in
+`app/industry.py`):
+
+- The route whitelists column keys, each with its **natural first
+  direction** — dates and counts newest/biggest first, names A→Z —
+  and the active column's header flips asc ⇄ desc. Unknown keys drop
+  silently (the server-stays-authoritative rule) and nulls sort last.
+- Headers render `<a class="sort-link">` with `aria-sort` on the
+  active column and the ▲/▼ wrapped in the shared `.sort-arrow` span;
+  the pager and the header links carry the same query state.
 
 ## URL-state pages (the planner pattern)
 
@@ -119,10 +150,19 @@ persists plans):
 
 ## Page purity and ESI
 
-Page renders never touch ESI. ESI calls are allowed **at save time**
-and in **action-triggered JSON endpoints** (the system type-ahead
-resolves each suggestion's security through the ETag-cached public
-client; the roster's per-card fetches are the older precedent). An
+Page renders never touch ESI — now literally: the roster and dashboard
+were the last live-fetching renders (by age, not design), retired
+2026-12-12 after their per-card chains stretched cold loads to 10-24 s
+and their held-open sessions starved the world tick's WAL checkpoints.
+The card facts (wallet, location, training, membership, alliance) read
+the sync's rows — the **char-wallet** kind owns the scalars,
+**char-location** resolves the system name into the universe cache,
+and the skill-queue snapshot feeds the training line; the
+**save-time seed** after authorization fetches them once so a brand-new
+character renders values instead of em-dashes ahead of the tick.
+ESI calls belong to **the sync pass**, **save time**, and
+**action-triggered JSON endpoints** (the system type-ahead resolves
+each suggestion's security through the ETag-cached public client). An
 unreachable ESI degrades — never blocks — the flow.
 
 ## Template gotchas (both shipped as bugs)

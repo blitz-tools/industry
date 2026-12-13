@@ -14,8 +14,8 @@
   Per-character training plans toward a target build — the gap between
   synced skills and the chain's requirements, read beside each synced
   skill queue. A queued step that reaches a requirement is training,
-  not a gap. The efficiency ranking measures each training step's
-  worth against the chain's time at the visited count.
+  not a gap. The efficiency ranking measures each step's time savings
+  on the chain.
 </p>
 
 <!-- Target + pool -->
@@ -130,13 +130,13 @@
         {% if selected_char is not none %}<input type="hidden" name="char" value="{{ selected_char }}">{% endif %}
         {% if pool_mode == 'custom' %}<input type="hidden" name="pool" value="custom"><input type="hidden" name="chars" value="{{ chars_param }}">{% elif pool_mode == 'roster' %}<input type="hidden" name="pool" value="roster">{% endif %}
         <label class="pool-label" for="gains-count">Target count</label>
-        <input class="form-select" id="gains-count" type="number" name="count"
+        <input class="form-input" id="gains-count" type="number" name="count"
                min="1" value="{{ units }}" style="width: 6rem;"
                aria-label="Target count for the efficiency ranking">
         <button type="submit" class="chip-button">Apply</button>
       </form>
     </div>
-    <p class="card-sub">Days cut from the chain's serial time ({{ '%.1f' | format(chain_seconds / 86400) }} d at count {{ units }}) by one training step — a step saves time where its character holds the node's skill gate and would head the field at the bumped level. Time-side only: the chain math carries no skill term on materials today.</p>
+    <p class="card-sub">Days cut from the chain's serial time ({{ '%.1f' | format(chain_seconds / 86400) }} d at count {{ units }}) by one training step. Time savings only — materials are unaffected.</p>
 
     <table class="asset-table">
       <thead>
@@ -161,7 +161,7 @@
         </tr>
         {% endfor %}
         {% if not gains %}
-        <tr><td colspan="6" class="muted">No training step moves this chain's time — every gate-holding character already sits at the field-leading multiplier, or at level 5.</td></tr>
+        <tr><td colspan="6" class="muted">No training step improves this chain's time.</td></tr>
         {% endif %}
       </tbody>
     </table>

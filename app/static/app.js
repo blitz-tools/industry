@@ -1,6 +1,6 @@
 // Page behaviors, each block self-guarded so any page can carry any subset.
 // Assets-page blocks are wrapped in window.initAssetsPage() so they can be
-// re-bound after an in-place content swap (see swapAssetsPage) — swapped
+// re-bound after an in-place content swap (see swapMainContent) — swapped
 // markup carries no executing scripts of its own.
 
 // --- Sidebar drawer (narrow screens) --------------------------------------
@@ -21,6 +21,19 @@
   document.querySelector(".backdrop").addEventListener("click", close);
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") close();
+  });
+})();
+
+// --- The SDE import confirmation (the structures delete-dialog pattern) ------
+(function () {
+  const open = document.getElementById("sde-import-open");
+  const dialog = document.getElementById("sde-import-dialog");
+  if (!open || !dialog) return;
+  open.addEventListener("click", () => dialog.showModal());
+  dialog.addEventListener("click", (event) => {
+    if (event.target.id === "sde-import-cancel" || event.target === dialog) {
+      dialog.close();
+    }
   });
 })();
 
@@ -61,11 +74,15 @@
   });
 })();
 
-// --- Assets page: in-place content swap ---------------------------------------
-// Filter changes fetch the new page and swap <main>'s content instead of a
-// full navigation — no white-flash redraw, and scroll position survives.
-// The URL is kept current via pushState so refresh/back still work.
-const swapAssetsPage = async (url, { push = true } = {}) => {
+// --- In-place content swaps (the assets-page pattern, generalized) --------------
+// Filter changes, sort headers, and pager links fetch the new page and
+// swap <main>'s content instead of a full navigation — no white-flash
+// redraw, and scroll position survives. The URL is kept current via
+// pushState so refresh/back still work. Pages opt in: the assets
+// browser keeps its #asset-filter sentinel, and the URL-state data
+// pages (skills, jobs, blueprints, wallets) mark their <main> with
+// data-swap-nav.
+const swapMainContent = async (url, { push = true } = {}) => {
   try {
     const response = await fetch(url, { headers: { "X-Requested-With": "fetch" } });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -77,40 +94,70 @@ const swapAssetsPage = async (url, { push = true } = {}) => {
     if (push) history.pushState({}, "", url);
     // Swapped markup carries script tags that do not execute — re-bind
     // its behaviors by hand, synchronously, before the next paint.
-    window.initCorpRows?.();
-    window.initAssetsPage?.();
+    // Every page script follows the window.initXxx() convention and
+    // self-guards on its own elements, so calling all of them rebinds
+    // whatever this page carries.
+    Object.keys(window).forEach((key) => {
+      if (/^init[A-Z]/.test(key) && typeof window[key] === "function") {
+        window[key]();
+      }
+    });
   } catch (error) {
     // Anything unexpected: fall back to a full navigation.
     window.location.assign(url);
   }
 };
 
+const swapPageEligible = () =>
+  !!document.querySelector("#asset-filter") ||
+  !!document.querySelector("main [data-swap-nav], main[data-swap-nav]");
+
 window.addEventListener("popstate", () => {
-  if (document.querySelector("#asset-filter")) {
-    swapAssetsPage(window.location.href, { push: false });
+  if (swapPageEligible()) {
+    swapMainContent(window.location.href, { push: false });
   }
 });
 
 // --- Filter forms that submit on change ---------------------------------------
 // Simple dropdown filters (character picker on the data pages): changing
 // the select navigates; <noscript> fallbacks carry an Apply button.
-document.querySelectorAll("form[data-autosubmit]").forEach((form) => {
-  form.addEventListener("change", () => form.submit());
+// Inside a swap-eligible page the "navigation" is the in-place swap —
+// a select change must not reload the page or drop the viewport to
+// the top. Delegated at the document level so it survives swaps
+// without re-binding.
+document.addEventListener("change", (event) => {
+  const form = event.target.closest("form[data-autosubmit]");
+  if (!form) return;
+  if (event.target.name === "cat" && form.querySelector('select[name="grp"]')) {
+    // Cascading selects inside an autosubmit form (the blueprints
+    // pages' type > sub-type pair): a "cat" change resets the
+    // dependent "grp" select BEFORE the form submits — the select
+    // only disables on the next render, so clearing or swapping the
+    // type would otherwise carry a stale sub-type into the URL.
+    // Registered first, so it runs before the submit below.
+    form.querySelector('select[name="grp"]').value = "";
+  }
+  if (!swapPageEligible() || !form.closest("[data-swap-nav]")) {
+    form.submit();
+    return;
+  }
+  const params = new URLSearchParams(new FormData(form));
+  const query = params.toString();
+  const action = form.getAttribute("action") || window.location.pathname;
+  swapMainContent(action + (query ? `?${query}` : ""));
 });
 
-// Cascading selects inside an autosubmit form (the blueprints pages'
-// type > sub-type pair): a "cat" change resets the dependent "grp"
-// select BEFORE the form's change handler submits — the select only
-// disables on the next render, so clearing or swapping the type would
-// otherwise carry a stale sub-type into the URL. Select-level
-// listeners run before the form's bubbled one.
-document.querySelectorAll("form[data-autosubmit]").forEach((form) => {
-  const cat = form.querySelector('select[name="cat"]');
-  const grp = form.querySelector('select[name="grp"]');
-  if (!cat || !grp) return;
-  cat.addEventListener("change", () => {
-    grp.value = "";
-  });
+// --- Sort headers and pager links inside a swap-nav page -----------------------
+// The data pages' column sorts and paged navigation fetch in place —
+// the same URL-state links as before, minus the full reload. The
+// assets browser's per-structure fragment sorts stay panel-local
+// (scoped out by the marker) and keep their own handler.
+document.addEventListener("click", (event) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target.closest("thead a.sort-link, .pagination a");
+  if (!link || !link.closest("[data-swap-nav]")) return;
+  event.preventDefault();
+  swapMainContent(link.href);
 });
 
 // --- Assets page behaviors (re-bound after every swap) ------------------------
@@ -200,7 +247,7 @@ window.initAssetsPage = () => {
       }
       const query = params.toString();
       const action = form.getAttribute("action") || "/assets";
-      swapAssetsPage(action + (query ? `?${query}` : ""));
+      swapMainContent(action + (query ? `?${query}` : ""));
     };
 
     form.addEventListener("change", apply);

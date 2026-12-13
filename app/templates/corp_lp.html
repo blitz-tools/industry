@@ -5,7 +5,10 @@
   <h1>Corporation Loyalty</h1>
 </div>
 
-<p class="meta-line" style="margin: 0 0 1rem;">Corporation-held loyalty points have no ESI route (<a href="https://github.com/esi/esi-issues/issues/1350" rel="noopener">esi-issues#1350</a>) — the balance below is a curated entry, verified in-game and set here. Withdrawing corp LP to a character is gameplay; the distribution form records it and decrements the balance. If the upstream issue resolves, the balance becomes a direct sync and the entry form retires.</p>
+{# If the upstream issue resolves, the balance becomes a direct sync
+   and this entry form retires (tracked for the curated-balance
+   retirement). #}
+<p class="meta-line" style="margin: 0 0 1rem;">Corporation-held loyalty points (LP) have no automatic sync yet (<a href="https://github.com/esi/esi-issues/issues/1350" rel="noopener">esi-issues#1350</a>) — the balance is entered here, verified in-game. Withdrawing corp LP to a character is gameplay; the distribution form records it and decrements the balance.</p>
 
 {% if overdraw %}
 <div class="notify">
@@ -13,7 +16,7 @@
 </div>
 {% endif %}
 
-<form method="post" action="/corp/lp/balance" class="lp-form">
+<form method="post" action="/corp/lp/balance" class="lp-form lp-post">
   <div class="form-actions">
     <select class="form-select" name="corporation_id" aria-label="Loyalty issuer" required>
       <option value="">— issuer —</option>
@@ -46,7 +49,7 @@
       <td class="num">{{ '{:,}'.format(row.balance) }}</td>
       <td>{{ row.note or '—' }}</td>
       <td>
-        <form method="post" action="/corp/lp/distribute" class="inline-distribute">
+        <form method="post" action="/corp/lp/distribute" class="inline-distribute lp-post">
           <input type="hidden" name="corporation_id" value="{{ row.corporation_id }}">
           <select class="form-select" name="character_id" aria-label="Distribute to character" required>
             <option value="">— character —</option>
@@ -56,7 +59,7 @@
           </select>
           <input class="form-input" type="number" name="points" placeholder="Points" aria-label="Points to distribute" required>
           <input class="form-input" type="text" name="note" placeholder="Note" aria-label="Distribution note">
-          <button type="submit">Distribute</button>
+          <button class="icon-button" type="submit" title="Distribute these points" aria-label="Distribute">→</button>
         </form>
       </td>
     </tr>
@@ -90,4 +93,7 @@
 </table>
 {% endif %}
 {% endif %}
+{% endblock %}
+{% block page_scripts %}
+<script src="/static/corp-lp.js?v={{ static_version }}"></script>
 {% endblock %}

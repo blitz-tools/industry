@@ -53,6 +53,62 @@ async def _login(client):
 
 
 @respx.mock
+def test_ensure_meta_is_read_only_when_current(tmp_path):
+    """The 2026-12-12 incident: ensure_sde_meta ran an INSERT OR IGNORE
+    on every admin-page view, so any held write lock (a wedged worker
+    connection) 500ed the page. A current sde_meta must make the call a
+    pure read — a held write transaction neither blocks it nor is
+    waited on."""
+    import time
+
+    from app.sde import ensure_sde_meta
+
+    db_path = tmp_path / "sde.db"
+    ensure_sde_meta(db_path)  # the write path creates the current shape
+
+    holder = sqlite3.connect(db_path)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.perf_counter()
+        ensure_sde_meta(db_path)
+        assert time.perf_counter() - started < 1.0  # no busy-timeout wait
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+@respx.mock
+async def test_admin_sde_page_renders_under_a_held_write_lock(
+    client, app, tmp_path
+):
+    """The admin page renders while another connection holds the
+    database's write lock: the readonly fast path needs no write, and
+    sde_info's schema tolerance covers anything the (deferred, if ever
+    needed) normalization would have fixed. This is the regression
+    shape of the 2026-12-12 crash — a page view is never a writer."""
+    from app.sde import load_dump
+
+    db_path = tmp_path / "target.db"
+    dump_path = tmp_path / "dump.sqlite"
+    _make_dump(dump_path)
+    load_dump(db_path, dump_path)
+    app.state.settings = app.state.settings.model_copy(
+        update={"database_url": f"sqlite+aiosqlite:///{db_path}"}
+    )
+    await _login(client)
+
+    holder = sqlite3.connect(db_path)
+    holder.execute("BEGIN IMMEDIATE")
+    try:
+        response = await client.get("/admin/sde")
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert response.status_code == 200
+    assert "SDE Data" in response.text
+
+
+@respx.mock
 def test_check_up_to_date(tmp_path):
     """A published MD5 matching the stored import reports up-to-date —
     no download, no re-import, but the check is recorded."""

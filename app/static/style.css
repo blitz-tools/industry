@@ -205,6 +205,23 @@ a:hover {
   font-weight: 650;
 }
 
+/* Section and panel titles share one size — .card h2's — and h3s one
+   step smaller. Before the 2026-12-12 sweep some pages styled these
+   inline, others fell back to the browser default (1.5em), so
+   same-role headings rendered at three sizes. Later, more specific
+   rules (the dialogs', the realized ledger's) still override. */
+.content h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.content h3 {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 650;
+}
+
 /* --- Unauthenticated pages -------------------------------------------- */
 
 .bare {
@@ -442,8 +459,7 @@ a:hover {
 /* --- The tagging surfaces (M16 slice 3) --------------------------------- */
 
 /* The tag dialog's form: the plan picker and prefilled note stacked
-   (the shared dialog chrome comes from the confirmation-dialog block
-   below — #tag-dialog joins its selector lists). */
+   (the shared dialog chrome is the .app-dialog block below). */
 .tag-dialog-form {
   display: flex;
   flex-direction: column;
@@ -975,7 +991,7 @@ a:hover {
   margin: 0;
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--faint);
-  border-radius: 4px;
+  border-radius: var(--radius);
   cursor: help;
 }
 
@@ -1176,6 +1192,28 @@ button:hover,
 .stepper button,
 .autocomplete-row {
   height: auto;
+}
+
+/* A link wearing the button look: the Cancel actions beside forms
+   (markets, structures) render as the boxed button their sibling
+   submits wear, not as a bare link. */
+a.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 2rem;
+  padding: 0 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
+a.button-link:hover {
+  border-color: var(--muted);
+  background: var(--hover);
+  text-decoration: none;
 }
 
 button.danger {
@@ -1488,12 +1526,12 @@ button.danger:hover {
    purple (the invention color) with a left accent, so the T2 output's
    own inputs read plain by contrast. */
 .node-row.t1-input {
-  background: rgba(174, 129, 255, 0.07);
+  background: color-mix(in srgb, var(--purple) 7%, transparent);
   box-shadow: inset 2px 0 0 var(--purple);
 }
 
 .asset-table tr.t1-input td {
-  background: rgba(174, 129, 255, 0.07);
+  background: color-mix(in srgb, var(--purple) 7%, transparent);
 }
 
 /* Fixed pill width sized to the widest label ("Deselect") so the
@@ -1520,7 +1558,7 @@ button.danger:hover {
 }
 
 /* Dropdown chips (M6): +15% over the standard state chip, white-on-black
-   fill, and boxy — a vertical wall with rounded corners rather than a
+   fill (the --bg token), and boxy — a vertical wall with rounded corners rather than a
    full-round pill — so they read as menu triggers, not toggles. Never
    change colour on hover: a dropdown opens a menu, it isn't itself a
    state. Shared by the Plan facilities selectors (single-select) and
@@ -1530,7 +1568,7 @@ button.danger:hover {
   line-height: 1.2;
   padding: 0.22rem 0.65rem;
   border-radius: var(--radius);
-  background: #000;
+  background: var(--bg);
   color: var(--text);
   /* Uniform width across every dropdown: fill the container's column
      (the facilities grid field, the acquisition controls row) but cap
@@ -1547,7 +1585,7 @@ button.danger:hover {
 .drop-chip:hover {
   border-color: var(--line);
   color: var(--text);
-  background: #000;
+  background: var(--bg);
 }
 
 /* The Material sources trigger carries a longer label than a facility
@@ -1936,7 +1974,13 @@ a.badge.home,
   box-shadow: 0 0 0 2px var(--pink);
 }
 
-.char-filter select {
+/* One select look for the toolbar filters, whichever toolbar they sit
+   in (the character picker's .char-filter, the corporation browser's
+   .corp-filter — the latter's selects rendered with the browser's
+   default chrome while their character-page twins were styled: the
+   2026-12-12 sweep's find). */
+.char-filter select,
+.corp-filter select {
   padding: 0.3rem 0.5rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -2280,6 +2324,11 @@ button.primary:hover,
 }
 
 .meta-line {
+  /* The de-facto rhythm was an inline margin on two dozen usages —
+     the 2026-12-12 sweep promoted it to the class default; variant
+     spacings keep overriding inline, and the no-margin spans/divs
+     pin themselves with margin: 0. */
+  margin: 0 0 0.75rem;
   color: var(--muted);
   font-size: 0.85rem;
 }
@@ -2399,6 +2448,20 @@ button.primary:hover,
    hide — the markets form's kind-gated fields and the structures
    form's activity-gated rig fields both toggle it. */
 .field[hidden] {
+  display: none;
+}
+
+/* The registry form's Rigs slot (the 2026-12-12 layout stability
+   pass): the slot itself never hides — its sub-fields (material,
+   time, reprocessing) stack inside it and toggle per activity and
+   structure type. Same flex-hidden lesson as .field[hidden]. */
+.rig-subfield {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.rig-subfield[hidden] {
   display: none;
 }
 
@@ -2704,17 +2767,15 @@ button.primary:hover,
   border-style: dashed;
 }
 
-/* Confirmation dialogs (native <dialog>, modal): the structures
-   delete confirmation and the planner's unsaved-plan guard share one
-   shape. The multibuy export dialog widens it for the shopping list;
-   the wallets tag dialog joins the base shape. */
-#delete-dialog,
-#unsaved-plan-dialog,
-#abandon-dialog,
-#multibuy-dialog,
-#bulk-abandon-dialog,
-#bulk-delete-dialog,
-#tag-dialog {
+/* Confirmation and overlay dialogs (native <dialog>, modal): every
+   dialog in the app carries .app-dialog and shares the structures
+   delete-confirmation's shape. The id lists this replaced kept
+   drifting out of sync — dialogs added later (the ore and invention
+   exports, the webhook delete, the SDE import, the roster forget)
+   rendered with the browser's default chrome until someone noticed;
+   one class is the one stop. .wide widens the shopping-list
+   overlays for the fixed-width textarea. */
+dialog.app-dialog {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
@@ -2724,37 +2785,20 @@ button.primary:hover,
   max-width: 32rem;
 }
 
-#multibuy-dialog {
+dialog.app-dialog.wide {
   max-width: 48rem;
 }
 
-#delete-dialog::backdrop,
-#unsaved-plan-dialog::backdrop,
-#abandon-dialog::backdrop,
-#multibuy-dialog::backdrop,
-#bulk-abandon-dialog::backdrop,
-#bulk-delete-dialog::backdrop,
-#tag-dialog::backdrop {
+dialog.app-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
 
-#delete-dialog h3,
-#unsaved-plan-dialog h3,
-#abandon-dialog h3,
-#multibuy-dialog h3,
-#bulk-abandon-dialog h3,
-#bulk-delete-dialog h3,
-#tag-dialog h3 {
+dialog.app-dialog h3 {
   margin: 0 0 0.75rem;
   font-size: 1.05rem;
 }
 
-#delete-dialog p,
-#unsaved-plan-dialog p,
-#abandon-dialog p,
-#multibuy-dialog p,
-#bulk-abandon-dialog p,
-#bulk-delete-dialog p {
+dialog.app-dialog p {
   margin: 0 0 0.5rem;
 }
 
@@ -3542,19 +3586,20 @@ main.is-loading::after {
 }
 
 .wave-seg.done {
-  background: rgba(102, 217, 239, 0.5);
+  background: color-mix(in srgb, var(--cyan) 50%, transparent);
 }
 
 .wave-seg.current,
 .wave-seg.ahead {
-  background: rgba(102, 217, 239, 0.12);
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
 }
 
 .wave-seg.dead {
   background: repeating-linear-gradient(
     45deg,
     transparent, transparent 3px,
-    rgba(126, 142, 145, 0.4) 3px, rgba(126, 142, 145, 0.4) 5px
+    color-mix(in srgb, var(--muted) 40%, transparent) 3px,
+    color-mix(in srgb, var(--muted) 40%, transparent) 5px
   );
 }
 
@@ -3565,7 +3610,7 @@ main.is-loading::after {
   top: 0;
   bottom: 0;
   left: 0;
-  background: rgba(102, 217, 239, 0.5);
+  background: color-mix(in srgb, var(--cyan) 50%, transparent);
 }
 
 /* Dashed now-line: pierces the track with a one-row overhang top and
@@ -3655,19 +3700,20 @@ main.is-loading::after {
 }
 
 .wave-legend .swatch.done {
-  background: rgba(102, 217, 239, 0.5);
+  background: color-mix(in srgb, var(--cyan) 50%, transparent);
 }
 
 .wave-legend .swatch.current,
 .wave-legend .swatch.ahead {
-  background: rgba(102, 217, 239, 0.12);
+  background: color-mix(in srgb, var(--cyan) 12%, transparent);
 }
 
 .wave-legend .swatch.dead {
   background: repeating-linear-gradient(
     45deg,
     transparent, transparent 3px,
-    rgba(126, 142, 145, 0.4) 3px, rgba(126, 142, 145, 0.4) 5px
+    color-mix(in srgb, var(--muted) 40%, transparent) 3px,
+    color-mix(in srgb, var(--muted) 40%, transparent) 5px
   );
 }
 

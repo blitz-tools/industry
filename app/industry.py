@@ -784,6 +784,74 @@ async def corporation_blueprints(
     )
 
 
+def parse_sort_params(
+    params,
+    keys: Sequence[tuple[str, str]],
+) -> tuple[str | None, bool]:
+    """The jobs and journal pages' sort URL state: a whitelisted column
+    key plus `dir` (the blueprint param grammar). Malformed or unknown
+    values drop silently — the server stays authoritative over link
+    construction (the planner-state rule)."""
+    sort = params.get("sort", "").strip()
+    return (
+        sort if sort in {key for key, _first in keys} else None,
+        params.get("dir", "").strip() == "desc",
+    )
+
+
+def header_sort_links(
+    base: str,
+    keys: Sequence[tuple[str, str]],
+    current_sort: str | None,
+    current_desc: bool,
+    state: Sequence[tuple[str, str]],
+) -> dict[str, str]:
+    """The sortable headers' hrefs for a key-whitelisted table: the
+    carried state (filters, the character selection, the history
+    toggle) plus the column's own sort/dir. A fresh column starts at
+    its natural direction — dates and counts newest/biggest first,
+    names A→Z — and clicking the sorted column flips the direction (the
+    blueprints-page rule)."""
+    links: dict[str, str] = {}
+    for key, first_dir in keys:
+        if current_sort == key:
+            direction = "asc" if current_desc else "desc"
+        else:
+            direction = first_dir
+        links[key] = f"{base}?{urlencode([*state, ('sort', key), ('dir', direction)])}"
+    return links
+
+
+# The jobs tables' sortable columns in header order, with each column's
+# natural first direction. "character" exists only on the multi-owner
+# (character) view.
+JOBS_SORT_KEYS: tuple[tuple[str, str], ...] = (
+    ("activity", "asc"),
+    ("blueprint", "asc"),
+    ("installer", "asc"),
+    ("runs", "desc"),
+    ("status", "asc"),
+    ("start", "desc"),
+    ("end", "desc"),
+)
+JOBS_SORT_KEYS_OWNER: tuple[tuple[str, str], ...] = (
+    ("activity", "asc"),
+    ("blueprint", "asc"),
+    ("character", "asc"),
+    ("installer", "asc"),
+    ("runs", "desc"),
+    ("status", "asc"),
+    ("start", "desc"),
+    ("end", "desc"),
+)
+
+
+def jobs_sort_keys(multi_owner: bool) -> tuple[tuple[str, str], ...]:
+    """The sortable-header key list for a jobs table: the multi-owner
+    (character) view carries the Character column."""
+    return JOBS_SORT_KEYS_OWNER if multi_owner else JOBS_SORT_KEYS
+
+
 async def jobs_page(
     db: AsyncSession,
     *,
@@ -792,11 +860,14 @@ async def jobs_page(
     include_completed: bool,
     page: int,
     page_size: int,
+    sort: str | None = None,
+    desc: bool = False,
 ) -> tuple[list[JobRow], int, int]:
     """One page of an owner set's industry jobs, newest first. Installers
     resolve through the tracked characters (the common case); anyone else
     reads as their raw character id. `owner_ids` None means every owner of
-    that type."""
+    that type. `sort` picks a whitelisted column with `desc` for the
+    direction (the blueprints-page precedent); nulls always sort last."""
     conditions = [IndustryJob.owner_type == owner_type]
     if owner_ids is not None:
         conditions.append(IndustryJob.owner_id.in_(owner_ids))
@@ -848,6 +919,32 @@ async def jobs_page(
         IndustryJob.start_date.desc().nulls_last(),
         IndustryJob.job_id,
     ]
+    # The sortable columns (the blueprints-page whitelist rule). Date
+    # and count columns start newest/biggest first; names A→Z. NULLs
+    # sort last in both directions — a running job's missing end date
+    # never breaks the started/ends reads.
+    sort_columns = {
+        "activity": IndustryJob.activity_id,
+        "blueprint": UniverseType.name,
+        "installer": installer.name,
+        "runs": IndustryJob.runs,
+        "status": IndustryJob.status,
+        "start": IndustryJob.start_date,
+        "end": IndustryJob.end_date,
+    }
+    if multi_owner:
+        sort_columns["character"] = owner_name
+    if sort in sort_columns:
+        column = sort_columns[sort]
+        direction = (
+            sql_desc(column) if desc else asc(column)
+        ).nulls_last()
+        # The default order breaks ties, minus the sorted column when
+        # it already leads it.
+        tiebreak = order[1:] if sort in ("start",) or (
+            multi_owner and sort == "character"
+        ) else order
+        order = [direction, *tiebreak]
     if multi_owner:
         query = query.join(owner_char, owner_char.character_id == IndustryJob.owner_id)
     rows_raw = (
@@ -898,6 +995,8 @@ async def corporation_jobs(
     include_completed: bool,
     page: int,
     page_size: int,
+    sort: str | None = None,
+    desc: bool = False,
 ) -> tuple[list[JobRow], int, int]:
     """One page of the corporation's industry jobs (single-owner view)."""
     return await jobs_page(
@@ -907,6 +1006,8 @@ async def corporation_jobs(
         include_completed=include_completed,
         page=page,
         page_size=page_size,
+        sort=sort,
+        desc=desc,
     )
 
 

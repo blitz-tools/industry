@@ -807,7 +807,8 @@ async def test_manual_sync_forces_and_preserves_filters(client, db_session):
         headers={"X-Pages": "1"},
     )
     # The char-location kind rides the per-character pass (M9); the
-    # default test grant carries the location scope.
+    # default test grant carries the location scope. Its universe-cache
+    # resolve reuses the systems/constellation/region routes above.
     respx.get("https://esi.test/latest/characters/1234/location/").respond(
         json={"solar_system_id": SYSTEM_JITA}
     )
@@ -816,6 +817,15 @@ async def test_manual_sync_forces_and_preserves_filters(client, db_session):
     respx.get("https://esi.test/latest/characters/1234/skillqueue/").respond(
         json=[]
     )
+    # The wallet kind rides the same pass (2026-12-12): public sheet
+    # first, then the balance.
+    respx.get("https://esi.test/latest/characters/1234/").respond(
+        json={"corporation_id": 98000001}
+    )
+    respx.get("https://esi.test/latest/corporations/98000001/").respond(
+        json={"name": "Federal Freight"}
+    )
+    respx.get("https://esi.test/latest/characters/1234/wallet/").respond(json=10.0)
 
     response = await client.post(
         "/assets/sync",
@@ -953,10 +963,12 @@ async def test_corp_stub_pages_and_nav_group(client, db_session):
     assert missing.status_code == 404
 
     # On character pages the group is collapsed (server-rendered).
-    dashboard_wallet = respx.get(WALLET_URL).respond(json=1.0)
+    # The dashboard is DB-pure (2026-12-12): its wallet reads the
+    # char-wallet sync's column, never the network — with no wallet
+    # route registered at all, the all-mocked router below would fail
+    # the test if the render reached for ESI again.
     dashboard = await client.get("/dashboard")
     assert 'aria-expanded="false"' in dashboard.text
-    assert dashboard_wallet.call_count == 1
 
 
 @respx.mock
