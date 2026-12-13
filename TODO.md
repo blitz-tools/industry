@@ -187,6 +187,12 @@ context.
   find the successor route and re-enable; off the tick walk since
   2026-12-12 per the owner's direction, so the tick stops connecting
   to the dead endpoint)
+- [#294](https://github.com/blitz-tools/industry/issues/294) —
+  The SDE pipeline moves to sde.evetech.net (open, size XL — CCP's
+  SDE-over-HTTP API replaces the zip download; investigation done,
+  migration map and release/version-gating design on the issue. Same
+  post retires most ESI /universe routes, which the app's resolver
+  still falls back to — the mirror becomes the deliberate source)
 
 ---
 
