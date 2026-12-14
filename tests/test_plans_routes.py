@@ -1491,15 +1491,16 @@ async def test_materials_tab_routes_per_facility(client, chain_db):  # noqa: F81
     assert detail.status_code == 200
     # The both-facilities row carries both structures' chips, in kind
     # order; the manufacturing-only row carries the Azbel alone. The
-    # row's name cell (up to its </td>) holds the chips.
+    # chips live in the row's Stages-at column (the placement directive,
+    # owner direction 2026-12-14) — scoped to the whole row.
     i = detail.text.index('alt="">Tritanium')
-    trit_cell = detail.text[i : detail.text.index("</td>", i)]
-    assert "Amamake - Test Azbel" in trit_cell
-    assert "Amamake - Test Tatara" in trit_cell
+    trit_row = detail.text[i : detail.text.index("</tr>", i)]
+    assert "Amamake - Test Azbel" in trit_row
+    assert "Amamake - Test Tatara" in trit_row
     i = detail.text.index('alt="">Test Ice Product')
-    ice_cell = detail.text[i : detail.text.index("</td>", i)]
-    assert "Amamake - Test Azbel" in ice_cell
-    assert "Amamake - Test Tatara" not in ice_cell
+    ice_row = detail.text[i : detail.text.index("</tr>", i)]
+    assert "Amamake - Test Azbel" in ice_row
+    assert "Amamake - Test Tatara" not in ice_row
     # The intro names each facility's tracked container; so does the
     # multibuy note.
     assert (

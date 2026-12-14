@@ -2137,6 +2137,7 @@ def material_groups(
     routes: dict[int, set[str]] | None = None,
     structures: Mapping[str, str | None] | None = None,
     volumes: Mapping[int, float | None] | None = None,
+    homes: Mapping[str, str | None] | None = None,
 ) -> list[tuple[str, list[dict]]]:
     """The acquisition table's grouping: rows by display label, largest
     requirement first within each group, each row carrying its meter
@@ -2145,7 +2146,13 @@ def material_groups(
     unpinned kind reading nothing (the gaps-only default hides covered
     rows). `volumes` (unit_volumes) adds `m3` — the requirement's
     total volume, the haul-sizing number (owner direction 2026-12-14);
-    a type without a mirror row reads None and renders a placeholder."""
+    a type without a mirror row reads None and renders a placeholder.
+    `homes` (kind → claimed staging container label, the #212/#244
+    claims) adds `stages_at` — the placement directive the owner
+    directed 2026-12-14: each consuming facility kind with its
+    structure AND its claimed container, or an explicit no-claim
+    placeholder (the column must answer "where do I put it", never
+    invent a container)."""
     groups: dict[str, list[dict]] = {}
     for row in materials:
         label = raw_label(row.category_name, row.group_name, row.name)
@@ -2156,12 +2163,22 @@ def material_groups(
         else:
             meter = "low"
         at: tuple[str, ...] = ()
+        stages: tuple[dict, ...] = ()
         if routes is not None and structures is not None:
-            at = tuple(
-                structures[kind]
+            kinds = [
+                kind
                 for kind in HOME_KINDS
                 if kind in routes.get(row.type_id, ())
                 and structures.get(kind)
+            ]
+            at = tuple(structures[kind] for kind in kinds)
+            stages = tuple(
+                {
+                    "kind": HOME_KIND_LABELS.get(kind, kind),
+                    "structure": structures[kind],
+                    "container": (homes or {}).get(kind),
+                }
+                for kind in kinds
             )
         unit = volumes.get(row.type_id) if volumes else None
         groups.setdefault(label, []).append(
@@ -2176,6 +2193,7 @@ def material_groups(
                 "meter": meter,
                 "gap": max(0, row.required_qty - row.available_qty),
                 "at": at,
+                "stages_at": stages,
                 "m3": row.required_qty * unit if unit is not None else None,
             }
         )

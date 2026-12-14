@@ -332,7 +332,7 @@
    snapshot can lag in-game moves past 30 minutes — a fresh sync that
    still shows the old stock is ESI catching up, not a measurement
    error, and the Refresh action re-reads on demand. #}
-<p class="meta-line">Chain terminators summed across all phases, re-measured by the refresh tick as assets sync.{% if home_views %} Materials stage per facility: {% for hv in home_views %}{{ hv.kind_label }} → <b>{{ hv.container }}</b> at {{ hv.structure }}{{ ' · ' if not loop.last }}{% endfor %} — each facility's materials track in its claimed container.{% endif %} Green = covered, yellow = partial, pink = under half. Gaps only by default.</p>
+<p class="meta-line">Chain terminators summed across all phases, re-measured by the refresh tick as assets sync.{% if market_panel %} Purchases read the <b>{{ market_panel.buy_hub_label or market_panel.hub_label }}</b> book — the buy-side pin from the input setup.{% endif %}{% if home_views %} Materials stage per facility: {% for hv in home_views %}{{ hv.kind_label }} → <b>{{ hv.container }}</b> at {{ hv.structure }}{{ ' · ' if not loop.last }}{% endfor %} — each facility's materials track in its claimed container.{% endif %} Green = covered, yellow = partial, pink = under half. Gaps only by default.</p>
 {% if sources %}{{ source_chips.source_list("Measured against:", sources) }}{% else %}<div class="source-list"><span class="source-list-label">Measured against:</span><div class="source-row">{{ pool_badge | lower }}</div></div>{% endif %}
 
 <div style="margin-bottom: 0.75rem;">
@@ -347,6 +347,7 @@
       <th class="num">m³</th>
       <th class="num">Available</th>
       <th>Coverage</th>
+      <th>Stages at</th>
       <th>Acquire via</th>
     </tr>
   </thead>
@@ -354,11 +355,11 @@
     {% for label, rows in material_groups %}
     {% set visible = rows | rejectattr('meter', 'equalto', 'full') | list %}
     {% if show_all or visible %}
-    <tr class="group-row"><td colspan="6">{{ label }}</td></tr>
+    <tr class="group-row"><td colspan="7">{{ label }}</td></tr>
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
     <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if row.at %} <span class="route-chips">{% for structure in row.at %}<span class="route-chip" title="The facility this material stages at; both facilities list when a type feeds two.">{{ structure }}</span>{% endfor %}</span>{% endif %}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.required_qty) }}</td>
       <td class="num">{{ format_m3(row.m3) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
@@ -368,7 +369,17 @@
           <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
         </div>
       </td>
-      <td class="muted">{{ row.row.acquire_via or 'Market' }}</td>
+      <td>
+        {# The placement directive (owner direction 2026-12-14): the
+           consuming facility kind's pinned structure and its claimed
+           staging container — where the material must land to feed the
+           job. No claim reads the placeholder, never an invented
+           container; a type feeding two kinds lists both. #}
+        {% if row.stages_at %}
+        <span class="route-chips">{% for stage in row.stages_at %}<span class="route-chip" title="{{ stage.kind }} materials at {{ stage.structure }} — claim a staging home in the Material sources panel to name the container and measure job inputs from it.">{{ stage.kind }} → {{ stage.structure }} · {{ stage.container if stage.container else 'no home claimed' }}</span>{% endfor %}</span>
+        {% else %}<span class="muted">—</span>{% endif %}
+      </td>
+      <td class="muted">{% if 'arket' in (row.row.acquire_via or 'Market') and market_panel %}{{ row.row.acquire_via or 'Market' }} · {{ market_panel.buy_hub_label or market_panel.hub_label }}{% else %}{{ row.row.acquire_via or 'Market' }}{% endif %}</td>
     </tr>
     {% endif %}
     {% endfor %}
@@ -382,7 +393,7 @@
     <tr class="group-row">
       <td colspan="2">Total m³ — {{ 'all types' if show_all else 'gaps only' }}</td>
       <td class="num">{{ format_m3(visible_m3) }}</td>
-      <td colspan="3"></td>
+      <td colspan="4"></td>
     </tr>
   </tfoot>
 </table>

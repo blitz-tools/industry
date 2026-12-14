@@ -428,16 +428,6 @@ async def _plan_detail_response(
     }
     routes = type_facility_routes(nodes)
     volumes = await unit_volumes(db, {row.type_id for row in materials})
-    groups = material_groups(materials, routes, facility_structures, volumes)
-    # The haul-sizing total (owner direction 2026-12-14): the visible
-    # rows' requirement volume — the gaps-only default sums the short
-    # rows' freight, show-all the whole bill.
-    visible_m3 = sum(
-        row["m3"] or 0
-        for _label, rows in groups
-        for row in rows
-        if show_all or row["meter"] != "full"
-    )
     # The staging homes, per facility kind (issue #244): each claimed
     # kind's container — the synced name at render, so an in-game
     # rename only changes the label; the association is the item id.
@@ -448,6 +438,18 @@ async def _plan_detail_response(
     home_kind_labels = {
         kind: await container_label(db, item_id) for kind, item_id in homes.items()
     }
+    groups = material_groups(
+        materials, routes, facility_structures, volumes, home_kind_labels
+    )
+    # The haul-sizing total (owner direction 2026-12-14): the visible
+    # rows' requirement volume — the gaps-only default sums the short
+    # rows' freight, show-all the whole bill.
+    visible_m3 = sum(
+        row["m3"] or 0
+        for _label, rows in groups
+        for row in rows
+        if show_all or row["meter"] != "full"
+    )
     home_views = [
         {
             "key": kind,
