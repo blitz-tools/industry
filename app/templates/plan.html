@@ -271,6 +271,7 @@
     <tr>
       <th>Material</th>
       <th class="num">Required</th>
+      <th class="num">m³</th>
       <th class="num">Available</th>
       <th>Coverage</th>
       <th>Acquire via</th>
@@ -280,13 +281,14 @@
     {% for label, rows in raw_groups %}
     {% set visible = rows | rejectattr('meter', 'equalto', 'full') | list %}
     {% if show_all or visible %}
-    <tr class="group-row"><td colspan="5">{{ label }}</td></tr>
+    <tr class="group-row"><td colspan="6">{{ label }}</td></tr>
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
     <tr{{ ' class="t1-input"' if row.t1 }}>
       <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% set counted_lines = stock_lines.get(row.row.type_id, []) | selectattr('counted') | list %}{% if counted_lines %}<br>
         <span class="muted" style="font-size: 0.78rem;">{% for line in counted_lines %}{{ '{:,}'.format(line.qty) }} {{ line.path or line.label }}{% if not loop.last %}<br>{% endif %}{% endfor %}</span>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.qty) }}</td>
+      <td class="num">{% if row.m3 is not none %}{{ '{:,.1f}'.format(row.m3) }}{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>
         <div class="meter-cell">
@@ -301,6 +303,16 @@
     {% endif %}
     {% endfor %}
   </tbody>
+  {# The haul-sizing total (owner direction 2026-12-14): the visible
+     rows' requirement volume — the gaps-only default sums the short
+     rows' freight, show-all the whole bill. #}
+  <tfoot>
+    <tr class="group-row">
+      <td colspan="2">Total m³ — {{ 'all types' if show_all else 'gaps only' }}</td>
+      <td class="num">{{ '{:,.1f}'.format(visible_m3) }}</td>
+      <td colspan="3"></td>
+    </tr>
+  </tfoot>
 </table>
 
 {% if not show_all and covered_count %}

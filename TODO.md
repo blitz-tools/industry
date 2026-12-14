@@ -239,6 +239,25 @@ context.
   means bring the hauler, buy-orders means shuttle the market alt.
   Rides #211's chip surface; "ask walk" reuses the M12 basis
   picker's term)
+- [#309](https://github.com/blitz.tools/industry/issues/309) —
+  Orders-sync write-phase contention spikes page renders 3-7×
+  (open, design-first, size M — measured across a full cadence:
+  0.4s baseline, 2.8-3.7s in the write window; the timeline lives
+  on #305, and #306's overlay names the wait meanwhile)
+- [#310](https://github.com/blitz.tools/industry/issues/310) —
+  Haul planning (open, design-first, size L — the buy bill's total
+  m³ plus a computed ship suggestion from the characters' synced
+  inventories, the owner's Prowler-lowsec vs DST-highsec tiers; the
+  freight half of #307's ship-choice story. First slice — the m³
+  column and visible-rows totals on both raw-materials tables —
+  landed same-session)
+- [#311](https://github.com/blitz.tools/industry/issues/311) —
+  Blue/green dev deployment (open, backlog, size XL — the rendered
+  app always runs landed code while the working branch stages in
+  parallel; data migrates continuously between them, stressing
+  inline upgrade at per-change granularity below #294's
+  per-release cutover. Seeded by the mid-edit 500 the owner hit
+  during live testing)
 
 ---
 

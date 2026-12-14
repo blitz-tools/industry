@@ -102,6 +102,7 @@ from ..plans import (
     status_badge,
     stock_gap_meters,
     type_facility_routes,
+    unit_volumes,
 )
 from ..scheduler import schedule_plan
 from ..templates import templates
@@ -426,7 +427,17 @@ async def _plan_detail_response(
         for kind in HOME_KINDS
     }
     routes = type_facility_routes(nodes)
-    groups = material_groups(materials, routes, facility_structures)
+    volumes = await unit_volumes(db, {row.type_id for row in materials})
+    groups = material_groups(materials, routes, facility_structures, volumes)
+    # The haul-sizing total (owner direction 2026-12-14): the visible
+    # rows' requirement volume — the gaps-only default sums the short
+    # rows' freight, show-all the whole bill.
+    visible_m3 = sum(
+        row["m3"] or 0
+        for _label, rows in groups
+        for row in rows
+        if show_all or row["meter"] != "full"
+    )
     # The staging homes, per facility kind (issue #244): each claimed
     # kind's container — the synced name at render, so an in-game
     # rename only changes the label; the association is the item id.
@@ -931,6 +942,7 @@ async def _plan_detail_response(
             "material_groups": groups,
             "covered_count": covered_count,
             "show_all": show_all,
+            "visible_m3": visible_m3,
             "toggle_href": toggle_href,
             "pool_badge": pool_badge(plan),
             # The multibuy dialog's staging note (issue #244): one
