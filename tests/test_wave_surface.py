@@ -520,6 +520,15 @@ async def test_pager_defaults_to_the_open_wave(chain_db):  # noqa: F811
     }
     assert view["bar"]["now"]["state"] == "waiting"
     assert view["bar"]["now"]["waiting_since"] == waiting_since
+    # The surfaces' composed reads: the state line, the counts, the
+    # caption's wait, and the hover's anchor.
+    assert view["pager"]["state_line"] == "open — installs now, waiting on you"
+    assert view["pager"]["progress_label"] == "0 of 1 delivered · 1 not installed"
+    assert view["bar"]["now"]["caption"].startswith("day 0.5 · waiting ")
+    assert (
+        view["bar"]["now"]["wait_title"]
+        == "waiting since 09:00 — the last actual completion observed"
+    )
     # A landed wave pages as past; an open-ward page as current.
     view = await _view(
         chain_db,
@@ -530,6 +539,8 @@ async def test_pager_defaults_to_the_open_wave(chain_db):  # noqa: F811
     )
     assert view["pager"]["meta"] == "past"
     assert view["pager"]["observed"]["delivered"] == 1
+    assert view["pager"]["state_line"] == "landed — deliveries confirmed"
+    assert view["pager"]["progress_label"] == "1 of 1 delivered"
 
     # All landed: the pager defaults to the last wave.
     observation = replace(
@@ -540,6 +551,46 @@ async def test_pager_defaults_to_the_open_wave(chain_db):  # noqa: F811
     )
     assert view["pager"]["index"] == 3
     assert view["pager"]["meta"] == "current"
+    assert view["pager"]["state_line"] == "landed — deliveries confirmed"
+
+    # A gated page names the wave it waits on; in-flight and
+    # ready-pickup reads compose from the credited counts.
+    observation = replace(
+        observation,
+        landed=frozenset({1}),
+        open_index=2,
+        line_hours=8.0,
+        state="running",
+        waiting_since=None,
+        waves={
+            1: WaveObserved(1, 1, 1, 1, 0, 0, None, None),
+            2: WaveObserved(2, 2, 2, 1, 1, 0, None, None),
+            3: WaveObserved(3, 1, 1, 0, 0, 1, None, None),
+        },
+    )
+    view = await _view(chain_db, schedule, now_hours=8.0, observation=observation)
+    assert view["pager"]["state_line"] == "in flight — 1 job running"
+    assert view["pager"]["progress_label"] == "1 of 2 delivered · 1 running"
+    view = await _view(
+        chain_db, schedule, now_hours=8.0, wave_page=3, observation=observation
+    )
+    assert view["pager"]["state_line"] == "gated — waiting on wave 2"
+    # Ready pickups read as the actionable wait; the projection keeps
+    # the 9c vocabulary when no observation rides the view.
+    observation = replace(
+        observation,
+        waves={
+            1: WaveObserved(1, 1, 1, 1, 0, 0, None, None),
+            2: WaveObserved(2, 2, 2, 1, 0, 1, None, None),
+            3: WaveObserved(3, 1, 1, 0, 0, 1, None, None),
+        },
+    )
+    view = await _view(chain_db, schedule, now_hours=8.0, observation=observation)
+    assert view["pager"]["state_line"] == "work done — 1 ready, deliver in-game"
+    view = await _view(chain_db, schedule, now_hours=7.0)
+    assert view["pager"]["state_line"] == "current — installs now"
+    assert view["pager"]["progress_label"] is None
+    assert "waiting" not in view["bar"]["now"]["caption"]
 
 
 async def test_pager_defaults_to_current_and_clamps(chain_db):  # noqa: F811
@@ -1233,10 +1284,11 @@ async def test_detail_line_waits_without_observation(client, chain_db, db_sessio
     text = response.text
 
     # 3h of wall clock moved nothing: the line waits at day 0.
-    assert re.search(r'class="now-line" style="left: 0\.0%', text)
+    assert re.search(r'class="now-line waiting" style="left: 0\.0%', text)
+    assert "day 0.0 · waiting" in text
     assert re.search(r'class="wave-pager-label">Wave 1</span>', text)
+    assert "open — installs now, waiting on you" in text
     assert 'class="wave-seg current"' not in text
-    assert "day 0.0 of" in text
 
 
 @respx.mock
@@ -1362,10 +1414,13 @@ async def test_detail_line_rides_observed_windows(
     assert response.status_code == 200
     text = response.text
 
-    assert re.search(r'class="now-line" style="left: 66\.0%', text)
+    assert re.search(r'class="now-line running" style="left: 66\.0%', text)
     assert re.search(r'class="wave-pager-label">Wave 3</span>', text)
     assert 'class="wave-seg current"' in text
     assert "day 0.5 of" in text
+    # The pager reads the gate: wave 3 is open with its job running.
+    assert "in flight — 1 job running" in text
+    assert "0 of 1 delivered · 1 running" in text
 
 
 @respx.mock
@@ -1486,8 +1541,13 @@ async def test_detail_line_holds_when_observed_windows_close(
     assert response.status_code == 200
     text = response.text
 
-    assert re.search(r'class="now-line" style="left: 68\.0%', text)
+    assert re.search(r'class="now-line waiting" style="left: 68\.0%', text)
+    # The caption names the wait from the observed anchor; the pager
+    # reads the closed window against the gate.
+    assert re.search(r"day 0\.5 · waiting ", text)
+    assert "waiting since " in text
     assert re.search(r'class="wave-pager-label">Wave 3</span>', text)
+    assert "work done — awaiting delivery confirmation" in text
 
 
 @respx.mock

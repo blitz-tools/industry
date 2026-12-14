@@ -65,7 +65,7 @@ from .esi.assets import (
 from .industry import ACTIVITY_SLOT_POOLS, character_slots
 from .models import DataSync
 from .scheduler import WaveSchedule
-from .templates import format_duration
+from .templates import format_age, format_duration
 
 # The window chips' curated set — the continuous mode (0h: no grid,
 # installs the moment slots free — the short-build answer to
@@ -386,6 +386,35 @@ def wave_observation(
     return WaveObservation(landed, open_index, line, "running", None, credited)
 
 
+def _wait_label(waiting_since: datetime | None) -> str:
+    """The waiting caption's elapsed read, from the observed anchor —
+    a static fact at render (format_age's freshness form), never live
+    drift math: the app names what it observed and when."""
+    if waiting_since is None:
+        return "waiting"
+    age = format_age(waiting_since)
+    if age == "just now":
+        return "waiting just now"
+    return f"waiting {age.removesuffix(' ago')}"
+
+
+def _wait_title(
+    waiting_since: datetime | None, synced_at: datetime | None
+) -> str | None:
+    """The waiting read's hover: the observed anchor's clock time and
+    the observation clock's stamp (#309's tick latency visible as dead
+    time). None when nothing observed."""
+    parts = []
+    if waiting_since is not None:
+        parts.append(
+            f"waiting since {waiting_since:%H:%M}"
+            " — the last actual completion observed"
+        )
+    if synced_at is not None:
+        parts.append(f"last jobs sync {format_age(synced_at)}")
+    return " · ".join(parts) or None
+
+
 async def last_jobs_sync(
     db: AsyncSession,
     *,
@@ -635,11 +664,18 @@ async def wave_surface_view(
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
     bar = _bar_view(schedule, now_hours, phase_names)
     if bar is not None and observation is not None:
-        # The wait reads (#325; the surfaces render them in slice 3,
-        # the data rides now): the line's state and its observed
-        # anchors — the waiting caption's timestamp and the
-        # observation clock's stamp.
+        # The wait reads (#325, slice 3's surfaces): the line's state
+        # rides its class (muted while waiting), the caption names the
+        # wait from the observed anchor, and the hover carries the
+        # sync stamp — static facts, never live drift math.
         bar["now"]["state"] = observation.state
+        if observation.state == "waiting":
+            bar["now"]["caption"] = (
+                f"{bar['now']['caption']} · {_wait_label(observation.waiting_since)}"
+            )
+        bar["now"]["wait_title"] = _wait_title(
+            observation.waiting_since, observation.synced_at
+        )
         bar["now"]["waiting_since"] = observation.waiting_since
         bar["now"]["synced_at"] = observation.synced_at
 
@@ -687,6 +723,58 @@ async def wave_surface_view(
         paged_observed = (
             observation.waves.get(wave.index) if observation is not None else None
         )
+        # The pager's state read (#325, slice 3's surfaces): the
+        # observation reads the gate — landed / in flight / work done
+        # / open / gated — while the projection keeps the 9c
+        # vocabulary. The paged wave's credited progress composes the
+        # counts line beside it.
+        if observation is not None:
+            if wave.index in observation.landed:
+                state_line = "landed — deliveries confirmed"
+            elif wave.index == observation.open_index:
+                if paged_observed is not None and paged_observed.running > 0:
+                    state_line = (
+                        f"in flight — {paged_observed.running} job"
+                        f"{'s' if paged_observed.running != 1 else ''} running"
+                    )
+                elif (
+                    paged_observed is not None
+                    and paged_observed.ready > 0
+                    and paged_observed.entries > 0
+                    and paged_observed.credited >= paged_observed.entries
+                ):
+                    state_line = (
+                        f"work done — {paged_observed.ready} ready, deliver in-game"
+                    )
+                elif (
+                    paged_observed is not None
+                    and paged_observed.entries > 0
+                    and paged_observed.credited >= paged_observed.entries
+                ):
+                    state_line = "work done — awaiting delivery confirmation"
+                else:
+                    state_line = "open — installs now, waiting on you"
+            else:
+                state_line = f"gated — waiting on wave {observation.open_index}"
+        else:
+            state_line = (
+                "current — installs now"
+                if page == current
+                else "past — what installed and when"
+                if page < current
+                else "future — not the plan's current wave"
+            )
+        progress_label = None
+        if paged_observed is not None and paged_observed.entries > 0:
+            parts = [f"{paged_observed.delivered} of {paged_observed.entries} delivered"]
+            if paged_observed.running:
+                parts.append(f"{paged_observed.running} running")
+            if paged_observed.ready:
+                parts.append(f"{paged_observed.ready} ready — deliver in-game")
+            missing = paged_observed.entries - paged_observed.credited
+            if missing > 0:
+                parts.append(f"{missing} not installed")
+            progress_label = " · ".join(parts)
         pager = {
             "index": page,
             "count": count,
@@ -744,6 +832,13 @@ async def wave_surface_view(
                 if paged_observed is not None
                 else None
             ),
+            # The state read (#325): the observation's gate
+            # vocabulary, the 9c projection strings otherwise.
+            "state_line": state_line,
+            # The counts line (#325): "3 of 5 delivered · 2 running ·
+            # 1 not installed" — None in the projected read and for
+            # waves with no claimable entries (pure copy waves).
+            "progress_label": progress_label,
         }
 
         # The install cards: one per scheduled participant, the paged
