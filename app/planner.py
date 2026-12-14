@@ -208,18 +208,26 @@ def adjusted_material_quantity(
     hull_material: float,
     rig_me_percent: float,
 ) -> int:
-    """One material's required quantity: base × runs × (1−ME/100) ×
-    hull material × (1−rig/100), rounded half-up once at the end of the
-    chain, floored at one unit per run (ME never reduces a consumable
-    below the run count)."""
-    product = (
-        Decimal(base_qty)
-        * runs
-        * (Decimal("1") - Decimal(me_percent) / 100)
-        * Decimal(str(hull_material))
-        * (Decimal("1") - Decimal(str(rig_me_percent)) / 100)
+    """One material's required quantity: the per-run quantity —
+    base × (1−ME/100) × hull material × (1−rig/100), rounded half-up,
+    floored at one unit per run (ME never reduces a consumable below
+    the run count) — times the run count. The game rounds per run
+    (issue #332, pinned live on plan 1's Hammerhead II install: 3 ×
+    0.98 × 0.99 × 0.962 = 2.8 → 3 per run → 60 for 20 runs, where
+    rounding once after the whole chain reads 56), so a compound
+    discount never shaves whole units off a multi-run total; the
+    per-run shape also keeps node totals equal to the sum of any
+    per-job quotes."""
+    per_run = max(
+        1,
+        round_half_up(
+            Decimal(base_qty)
+            * (Decimal("1") - Decimal(me_percent) / 100)
+            * Decimal(str(hull_material))
+            * (Decimal("1") - Decimal(str(rig_me_percent)) / 100)
+        ),
     )
-    return max(runs, round_half_up(product))
+    return per_run * runs
 
 
 def job_time_seconds(
@@ -380,6 +388,39 @@ def bpc_pool_runs(owned: list[BlueprintRow]) -> int:
     run-coverage number that drives M5/M9 copy planning when no
     original exists."""
     return sum(row.runs or 0 for row in owned if not row.is_original)
+
+
+def bpc_capacities_for(
+    has_original: bool,
+    owned: list[BlueprintRow],
+    overlay: InventionPlan | None,
+) -> tuple[int, ...] | None:
+    """The deal's copy-capacity pool for one node (issue #333): the
+    actual owned copies' runs (largest first) when any are held; while
+    invention is pending with nothing owned yet, the overlay's
+    PROJECTED shape stands in — successes_needed copies at
+    runs_per_success each — so the split sizes minimal jobs against the
+    physical shape the loop is buying (2 × 10 for a 20-run target),
+    never the bare slot pool (which dealt 10 two-run jobs against zero
+    copies on the live plan 1). None keeps the slot-bound deal: an
+    original held (the copy track owns parallelism) or nothing held
+    with no overlay (the missing-blueprint surface owns that state)."""
+    if has_original:
+        return None
+    if owned:
+        return tuple(
+            sorted(
+                (row.runs for row in owned if row.runs is not None and row.runs >= 0),
+                reverse=True,
+            )
+        )
+    if (
+        overlay is not None
+        and overlay.runs_per_success > 0
+        and overlay.successes_needed > 0
+    ):
+        return (overlay.runs_per_success,) * overlay.successes_needed
+    return None
 
 
 @dataclass
@@ -1480,23 +1521,10 @@ async def chain_plan(
             bp_demand_runs=(
                 None if has_original else runs_by_bp.get(header.blueprint_type_id)
             ),
-            bpc_capacities=(
-                None
-                # An original held (the copy track owns parallelism) or
-                # nothing held at all (the missing-blueprint surface
-                # owns that state — the deal stays slot-bound, never
-                # zeroed).
-                if has_original or not owned
-                else tuple(
-                    sorted(
-                        (
-                            row.runs
-                            for row in owned
-                            if row.runs is not None and row.runs >= 0
-                        ),
-                        reverse=True,
-                    )
-                )
+            bpc_capacities=bpc_capacities_for(
+                has_original,
+                owned,
+                invention_overlays.get(header.blueprint_type_id),
             ),
             materials=materials,
             base_quantities=base_quantities,

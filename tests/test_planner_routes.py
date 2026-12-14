@@ -312,7 +312,8 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     assert "Phase 1 — Fuel Block" in response.text
     assert "Phase 4 — Battleship" in response.text
     assert "Phase 3 — Capital Component" in response.text
-    assert "Capital Power Generator 471" in response.text  # 550 × ME 10 × Azbel factors
+    # 47/run (per-run round, issue #332) × 10 runs
+    assert "Capital Power Generator 470" in response.text
     # No runs column (the per-node quantity lists went with it).
     assert "<th>Runs</th>" not in response.text
     # Tier 3: full-chain terminators by category.

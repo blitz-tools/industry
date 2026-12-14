@@ -314,13 +314,17 @@ def test_adjusted_walk_applies_node_me_and_facility():
     )
     (adj_target,) = nodes_by_type(adjusted, 100)
     adj_demands = {d.type_id: d for d in adj_target.demands}
-    # 500 × 0.9 × 0.95 = 427.5 → 428; 20 × 0.9 × 0.95 = 17.1 → 17.
-    assert adj_demands[1].required_qty == 428
-    assert adj_demands[110].required_qty == 17
+    # Per-run rounding (issue #332): round(50 × 0.9 × 0.95) = 43/run
+    # → 430 (rounding once after the chain read 427.5 → 428); the
+    # base-2 material's discount vanishes at run granularity —
+    # round(2 × 0.9 × 0.95) = 2/run → 20, the unadjusted shape.
+    assert adj_demands[1].required_qty == 430
+    assert adj_demands[110].required_qty == 20
     # The child's requirement (and so its runs) follows the adjusted
-    # demand: 17 at 3/run → 6 runs (unadjusted: 20 → 7).
+    # demand: 20 at 3/run → 7 runs (same as unadjusted — the per-run
+    # floor absorbed the discount).
     (adj_component,) = nodes_by_type(adjusted, 110)
-    assert adj_component.qty == 17 and adj_component.runs == 6
+    assert adj_component.qty == 20 and adj_component.runs == 7
     (component,) = nodes_by_type(result, 110)
     assert component.qty == 20 and component.runs == 7
 
@@ -643,16 +647,18 @@ async def test_chain_plan_resolves_miniature_chain(chain_db):
     assert target.calc.me == 10 and target.calc.te == 20  # the corp BPO
     assert target.calc.has_original and target.calc.bpc_pool_runs is None
     demands = {m.type_id: m for m in target.calc.materials}
-    # The M4 goldens: direct Tritanium and the CPG requirement.
+    # The M4 goldens: direct Tritanium and the CPG requirement
+    # (per-run rounding, issue #332: round(55 × 0.9 × 0.99 × 0.962) =
+    # 47/run × 10 = 470).
     assert demands[TRITANIUM].required_qty == 68_571_360
-    assert demands[CPG].required_qty == 471
+    assert demands[CPG].required_qty == 470
 
-    # Phase 3: the CPG at 471 required → 157 runs; its own demand for
-    # the carbide is 100/run × 157 × Azbel factors (0.99 × 0.962) = 14,952.
+    # Phase 3: the CPG at 470 required → 157 runs; its own demand for
+    # the carbide is round(100 × 0.99 × 0.962) = 95/run × 157 = 14,915.
     cpg = _node(chain, CPG, phase=3)
     assert cpg.runs == 157
     carbide_demand = {m.type_id: m for m in cpg.calc.materials}[CARBIDE]
-    assert carbide_demand.required_qty == 14_952
+    assert carbide_demand.required_qty == 14_915
     assert carbide_demand.base_qty == 100
 
     # Phase 2: the carbide reaction — 14,952 at 10,000/run → 2 runs; its
@@ -999,6 +1005,13 @@ async def test_chain_plan_t2_target_gains_invention_overlay(invention_chain_db):
     assert overlay.expected_materials == ((20172, 224), (20416, 224))
     assert overlay.facts is not None
     assert overlay.facts.duration_seconds == 192_000
+    # The pending-invention projection (issue #333): no copies owned
+    # yet, so the deal's capacity pool is the overlay's projected
+    # shape — successes_needed copies at runs_per_success each — never
+    # None (which fell the deal to bare slot parallelism).
+    assert overlay.runs_per_success == 1
+    assert overlay.successes_needed == 1
+    assert node.calc.bpc_capacities == (1,)
 
 
 async def test_chain_plan_measures_invention_inputs(invention_chain_db):

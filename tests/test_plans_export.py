@@ -163,14 +163,14 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     demands = {m["type_id"]: m for m in json.loads(target.materials_json)}
     assert demands[TRITANIUM]["required_qty"] == 68_571_360
     assert demands[TRITANIUM]["buildable"] is False
-    assert demands[CPG]["required_qty"] == 471
+    assert demands[CPG]["required_qty"] == 470
     assert demands[CPG]["buildable"] is True
 
     cpg = nodes[CPG]
     assert cpg.phase == 3 and cpg.runs == 157
     assert not cpg.has_original and cpg.bpc_pool_runs == 11
     cpg_demands = {m["type_id"]: m for m in json.loads(cpg.materials_json)}
-    assert cpg_demands[CARBIDE]["required_qty"] == 14_952
+    assert cpg_demands[CARBIDE]["required_qty"] == 14_915
 
     # Export-time stage states and availability (the same values the
     # planner page showed; the refresh tick owns them from here on).

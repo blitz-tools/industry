@@ -168,13 +168,24 @@ def test_material_chain_me_hull_rig():
         )
         == 68_571_360
     )
-    # A smaller input rounding mid-chain: 55 × 10 × 0.9 × 0.99 × 0.962
-    # = 471.4281 → 471 (round once, at the end).
+    # A smaller input rounding per run (issue #332): 55 × 0.9 × 0.99 ×
+    # 0.962 = 47.14 → 47 per run → 470 for 10 runs (rounding once after
+    # the whole chain would read 471).
     assert (
         adjusted_material_quantity(
             55, 10, me_percent=10, hull_material=0.99, rig_me_percent=3.8
         )
-        == 471
+        == 470
+    )
+    # The live pin: Hammerhead II's Guidance Systems at the Sotiyo —
+    # 3 × 0.98 (ME 2) × 0.99 (hull) × 0.962 (T1 rig lowsec) = 2.8 → 3
+    # per run → 60 for 20 runs, where round-once-per-node reads 56 (the
+    # game charged 60 for two 10-run jobs; the owner was 4 short).
+    assert (
+        adjusted_material_quantity(
+            3, 20, me_percent=2, hull_material=0.99, rig_me_percent=3.8
+        )
+        == 60
     )
 
 

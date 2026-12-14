@@ -213,10 +213,10 @@ async def test_chain_plan_calculates_typhoon(planner_db):
     by_name = {material.name: material for material in target.calc.materials}
     assert by_name["Tritanium"].required_qty == 68_571_360
     assert by_name["Tritanium"].buildable is False
-    assert by_name["Capital Power Generator"].required_qty == 471
+    assert by_name["Capital Power Generator"].required_qty == 470
     assert by_name["Capital Power Generator"].buildable is True
 
-    # The input node one phase below: 471 required at 3/run → 157 runs.
+    # The input node one phase below: 470 required at 3/run → 157 runs.
     (cpg,) = [node for node in chain.buildable_nodes if node.type_id == 20410]
     assert cpg.runs == 157
     assert cpg.blueprint_type_id == 20411

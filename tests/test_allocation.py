@@ -596,21 +596,43 @@ async def test_suggest_allocation_threads_exclusions(allocation_db):
 # --- Copy-bound sizing (issue #219) ----------------------------------------------------
 
 
-def test_bpc_bound_splits_cap_at_the_copies():
-    """A copy-backed manufacturing node's concurrency is its distinct
-    copies, never the slot pool (the live plan-16 finding: 10 one-run
-    jobs dealt against 3 held copies). The slot pool would size 10
-    jobs; the copies cap the deal at 3 (4-3-3), locked at three."""
+def test_bpc_bound_splits_size_minimal_jobs_first():
+    """A copy-backed manufacturing node's deal sizes minimal jobs
+    first (issue #333 superseding #219's even split): each job is one
+    copy's install sized at the max production limit, so 10 runs
+    against three 50-run copies is ONE 10-run job — matching the
+    phase plan's honest node row — not the slot pool's 10 one-run
+    jobs, and not #219's 4-3-3 spread (the two untouched copies bank
+    whole). The lock still states the physical copy count."""
     nodes = [_node(488, 1, 1, 10, mpl=200, bpc_capacities=(50, 50, 50))]
     result = allocate(nodes, LIVE_POOL)
 
     split = result.splits[0]
     assert split.basis == "blueprints"
-    assert split.jobs == 3
+    assert split.jobs == 1
     assert split.lock == 3
     sizes = [size for a in split.assignments for size in a.run_sizes]
-    assert sorted(sizes, reverse=True) == [4, 3, 3]
+    assert sizes == [10]
     assert sum(sizes) == 10  # the target never shrinks
+
+
+def test_bpc_bound_minimal_jobs_match_the_phase_plan():
+    """The live plan-1 pin (issue #333): a 20-run target at max
+    production limit 10 against seven 10-run invented BPCs deals
+    TWO 10-run jobs — the phase plan's shape (ceil(20/10)), consuming
+    2 of the 7 copies — never the slot pool's 10 two-run jobs (the
+    stale pre-invention deal the wave rendered) and not a 7 × 3
+    spread across every copy."""
+    nodes = [_node(20, 1, 1, 20, mpl=10, bpc_capacities=(10,) * 7)]
+    result = allocate(nodes, LIVE_POOL)
+
+    split = result.splits[0]
+    assert split.basis == "blueprints"
+    assert split.jobs == 2
+    assert split.lock == 7
+    sizes = [size for a in split.assignments for size in a.run_sizes]
+    assert sizes == [10, 10]
+    assert sum(sizes) == 20
 
 
 def test_bpc_bound_sizes_clamp_per_copy_and_carry_the_shortfall():
