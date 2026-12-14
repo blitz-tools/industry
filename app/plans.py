@@ -95,6 +95,7 @@ from .models import (
     UniverseCorporation,
     UniverseLocation,
     UniverseRegion,
+    UniverseType,
 )
 from .planner import (
     SDE_ACTIVITY_KEYS,
@@ -2111,17 +2112,38 @@ def type_facility_routes(nodes: list[BuildPlanNode]) -> dict[int, set[str]]:
     return routes
 
 
+async def unit_volumes(
+    db: AsyncSession, type_ids: set[int]
+) -> dict[int, float | None]:
+    """The haul-planning volume map (owner direction 2026-12-14): type
+    id → unit m³ from the live-universe mirror. Types absent from the
+    mirror simply don't key the map — the consumer reads them as no
+    volume (the no-fabricated-numbers rule: a missing volume renders a
+    placeholder, never a zero)."""
+    if not type_ids:
+        return {}
+    rows = await db.execute(
+        select(UniverseType.type_id, UniverseType.volume).where(
+            UniverseType.type_id.in_(type_ids)
+        )
+    )
+    return {type_id: volume for type_id, volume in rows.all()}
+
+
 def material_groups(
     materials: list[BuildPlanMaterial],
     routes: dict[int, set[str]] | None = None,
     structures: Mapping[str, str | None] | None = None,
+    volumes: Mapping[int, float | None] | None = None,
 ) -> list[tuple[str, list[dict]]]:
     """The acquisition table's grouping: rows by display label, largest
     requirement first within each group, each row carrying its meter
     class, gap, and — with `routes`/`structures` (issue #244) — the
     pinned facilities the type stages at, one per consuming kind, an
     unpinned kind reading nothing (the gaps-only default hides covered
-    rows)."""
+    rows). `volumes` (unit_volumes) adds `m3` — the requirement's
+    total volume, the haul-sizing number (owner direction 2026-12-14);
+    a type without a mirror row reads None and renders a placeholder."""
     groups: dict[str, list[dict]] = {}
     for row in materials:
         label = raw_label(row.category_name, row.group_name, row.name)
@@ -2139,6 +2161,7 @@ def material_groups(
                 if kind in routes.get(row.type_id, ())
                 and structures.get(kind)
             )
+        unit = volumes.get(row.type_id) if volumes else None
         groups.setdefault(label, []).append(
             {
                 "row": row,
@@ -2151,6 +2174,7 @@ def material_groups(
                 "meter": meter,
                 "gap": max(0, row.required_qty - row.available_qty),
                 "at": at,
+                "m3": row.required_qty * unit if unit is not None else None,
             }
         )
     return sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))

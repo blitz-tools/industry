@@ -128,6 +128,7 @@ from ..plans import (
     raw_label,
     state_pairs,
     state_qs,
+    unit_volumes,
 )
 from ..scheduler import schedule_chain
 from ..templates import templates
@@ -576,13 +577,18 @@ def _intermediate_tier(views: list[dict]) -> list[dict]:
 
 
 def _raw_groups(
-    chain: ChainResult, t1_input_types: set[int] | None = None
+    chain: ChainResult,
+    t1_input_types: set[int] | None = None,
+    volumes: Mapping[int, float | None] | None = None,
 ) -> list[tuple[str, list[dict]]]:
     """The acquisition table's grouping: chain terminators by display
     label, largest requirement first within each group, each row
     carrying its meter class and gap (the mockup's gaps-only default
     hides covered rows). `t1_input_types` tints the terminators
-    specific to a T1-input sub-tree."""
+    specific to a T1-input sub-tree. `volumes` (unit_volumes) adds
+    `m3` — the requirement's total volume, the haul-sizing number
+    (owner direction 2026-12-14); a type without a mirror row reads
+    None and renders a placeholder."""
     groups: dict[str, list[dict]] = {}
     for row in chain.raw_totals:
         label = raw_label(row.category_name, row.group_name, row.name)
@@ -593,6 +599,7 @@ def _raw_groups(
             meter = "warn"
         else:
             meter = "low"
+        unit = volumes.get(row.type_id) if volumes else None
         groups.setdefault(label, []).append(
             {
                 "row": row,
@@ -603,6 +610,7 @@ def _raw_groups(
                 "gap": max(0, row.qty - on_hand),
                 "acquire": RAW_ACQUIRE.get(label, "Market"),
                 "t1": row.type_id in (t1_input_types or set()),
+                "m3": row.qty * unit if unit is not None else None,
             }
         )
     return sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))
@@ -1451,9 +1459,22 @@ async def planner_plan_page(
     labeled_sources = await _labeled_sources(db, plan)
     _apply_container_claims(labeled_sources, claims, set(owned_containers.values()))
     home_chips = _home_chip_views(request, owned_containers)
-    raw_groups = _raw_groups(plan.chain, plan.t1_input_types)
+    raw_groups = _raw_groups(
+        plan.chain,
+        plan.t1_input_types,
+        await unit_volumes(db, {row.type_id for row in plan.chain.raw_totals}),
+    )
     covered_count = sum(
         1 for _label, rows in raw_groups for row in rows if row["meter"] == "full"
+    )
+    # The haul-sizing total (owner direction 2026-12-14): the visible
+    # rows' requirement volume — gaps-only sums the short rows'
+    # freight, show-all the whole bill.
+    visible_m3 = sum(
+        row["m3"] or 0
+        for _label, rows in raw_groups
+        for row in rows
+        if show_all or row["meter"] != "full"
     )
     target_node = plan.chain.target_node
     # The LP acquisition front: when the target's blueprint is
@@ -1575,6 +1596,7 @@ async def planner_plan_page(
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "show_all": show_all,
+            "visible_m3": visible_m3,
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,
             "qty": qty,
