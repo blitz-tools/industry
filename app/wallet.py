@@ -171,6 +171,59 @@ async def wallet_divisions_view(
     ]
 
 
+async def _entry_transactions(
+    db: AsyncSession,
+    owner_type: str,
+    owner_id: int,
+    entries: list[tuple[int, int]],
+) -> dict[tuple[int, int], list[tuple[str, int, float]]]:
+    """The market record joining wallet entries via journal_ref_id
+    (owner direction 2026-12-14): (division, entry id) pairs →
+    per-entry item lines (name, quantity, unit price), names resolved
+    in one batch. Entries without a joining transaction key nothing —
+    the caller reads None (fees, contracts, transfers). The shared
+    read behind the wallet journal's, the realized ledger's, and the
+    tag-offers' Item columns — one join, three surfaces, no drift."""
+    if not entries:
+        return {}
+    tx_rows = (
+        await db.execute(
+            select(
+                WalletTransaction.division,
+                WalletTransaction.journal_ref_id,
+                WalletTransaction.type_id,
+                WalletTransaction.quantity,
+                WalletTransaction.unit_price,
+            ).where(
+                WalletTransaction.owner_type == owner_type,
+                WalletTransaction.owner_id == owner_id,
+                WalletTransaction.journal_ref_id.in_([e for _, e in entries]),
+            )
+        )
+    ).all()
+    if not tx_rows:
+        return {}
+    tx_names: dict[int, str] = {}
+    type_ids = {t[2] for t in tx_rows}
+    if type_ids:
+        tx_names = dict(
+            (
+                await db.execute(
+                    text(
+                        "SELECT typeID, typeName FROM sde_invTypes"
+                        " WHERE typeID IN :ids"
+                    ).bindparams(bindparam("ids", sorted(type_ids), expanding=True))
+                )
+            ).all()
+        )
+    items: dict[tuple[int, int], list[tuple[str, int, float]]] = {}
+    for division, entry_id, type_id, quantity, unit_price in tx_rows:
+        items.setdefault((division, int(entry_id or 0)), []).append(
+            (tx_names.get(type_id, f"#{type_id}"), quantity, unit_price)
+        )
+    return items
+
+
 async def wallet_journal_page(
     db: AsyncSession,
     corporation_id: int,
@@ -391,46 +444,13 @@ async def wallet_journal_page(
         dismissed_keys = set()
 
     # The market record per page row (owner direction 2026-12-14): the
-    # transactions joining each entry via journal_ref_id — item name,
-    # quantity, unit price — names resolved in one batch (the
-    # counterparty idiom). Entries with no joining transaction keep
-    # None (fees, contracts, transfers — the non-market rows).
-    tx_items: dict[tuple[int, int], list[tuple[str, int, float]]] = {}
-    if page_entry_ids:
-        tx_rows = (
-            await db.execute(
-                select(
-                    WalletTransaction.division,
-                    WalletTransaction.journal_ref_id,
-                    WalletTransaction.type_id,
-                    WalletTransaction.quantity,
-                    WalletTransaction.unit_price,
-                ).where(
-                    WalletTransaction.owner_type == OWNER_CORPORATION,
-                    WalletTransaction.owner_id == corporation_id,
-                    WalletTransaction.journal_ref_id.in_(page_entry_ids),
-                )
-            )
-        ).all()
-        tx_type_ids = {t[2] for t in tx_rows}
-        tx_names: dict[int, str] = {}
-        if tx_type_ids:
-            tx_names = dict(
-                (
-                    await db.execute(
-                        text(
-                            "SELECT typeID, typeName FROM sde_invTypes"
-                            " WHERE typeID IN :ids"
-                        ).bindparams(
-                            bindparam("ids", sorted(tx_type_ids), expanding=True)
-                        )
-                    )
-                ).all()
-            )
-        for division, entry_id, type_id, quantity, unit_price in tx_rows:
-            tx_items.setdefault((division, int(entry_id or 0)), []).append(
-                (tx_names.get(type_id, f"#{type_id}"), quantity, unit_price)
-            )
+    # shared transactions join — the Item column's data.
+    tx_items = await _entry_transactions(
+        db,
+        OWNER_CORPORATION,
+        corporation_id,
+        [(row.division, row.entry_id) for row in rows],
+    )
 
     def _taggable(row) -> bool:
         config = configs.get(row.division)
@@ -1045,46 +1065,18 @@ async def _tagged_entries(
         )
     ).all()
     # The market record per tagged row (owner direction 2026-12-14):
-    # the transactions joining each entry via journal_ref_id, names
-    # batch-resolved — the wallet page's Item column, twin surface.
-    tx_items: dict[tuple[int, int], list[tuple[str, int, float]]] = {}
-    if rows:
-        tx_rows = (
-            await db.execute(
-                select(
-                    WalletTransaction.division,
-                    WalletTransaction.journal_ref_id,
-                    WalletTransaction.type_id,
-                    WalletTransaction.quantity,
-                    WalletTransaction.unit_price,
-                ).where(
-                    WalletTransaction.owner_type == rows[0].owner_type,
-                    WalletTransaction.owner_id == rows[0].owner_id,
-                    WalletTransaction.journal_ref_id.in_(
-                        [row.entry_id for row in rows]
-                    ),
-                )
-            )
-        ).all()
-        tx_type_ids = {t[2] for t in tx_rows}
-        tx_names: dict[int, str] = {}
-        if tx_type_ids:
-            tx_names = dict(
-                (
-                    await db.execute(
-                        text(
-                            "SELECT typeID, typeName FROM sde_invTypes"
-                            " WHERE typeID IN :ids"
-                        ).bindparams(
-                            bindparam("ids", sorted(tx_type_ids), expanding=True)
-                        )
-                    )
-                ).all()
-            )
-        for division, entry_id, type_id, quantity, unit_price in tx_rows:
-            tx_items.setdefault((division, int(entry_id or 0)), []).append(
-                (tx_names.get(type_id, f"#{type_id}"), quantity, unit_price)
-            )
+    # the shared transactions join — the wallet page's Item column,
+    # twin surface.
+    tx_items = (
+        await _entry_transactions(
+            db,
+            rows[0].owner_type,
+            rows[0].owner_id,
+            [(row.division, row.entry_id) for row in rows],
+        )
+        if rows
+        else {}
+    )
     return [
         TaggedEntryRow(
             entry_id=row.entry_id,
@@ -1189,6 +1181,15 @@ async def recent_unassociated_entries(
         .scalars()
         .all()
     )
+    # The market record per offer row (owner direction 2026-12-14):
+    # the shared transactions join — the tag offers get the same Item
+    # column the journal and the ledger render.
+    tx_items = await _entry_transactions(
+        db,
+        OWNER_CORPORATION,
+        corporation_id,
+        [(row.division, row.entry_id) for row in rows],
+    )
     return [
         JournalRow(
             entry_id=row.entry_id,
@@ -1203,6 +1204,7 @@ async def recent_unassociated_entries(
             context_id=row.context_id,
             counterparty_label="",
             context_label=None,
+            tx_items=tx_items.get((row.division, row.entry_id)),
         )
         for row in rows
     ]
