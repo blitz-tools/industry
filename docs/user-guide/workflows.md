@@ -227,6 +227,33 @@ other plans). A plan completes on its own when every node is
 satisfied: build nodes delivered, purchased nodes with the commodity
 sitting in the pool.
 
+### The wave line and the wait
+
+The plan detail's wave bar keeps the schedule's shape as a fixed
+projection — phase segments, the modeled wall — with one live
+element: the vertical line. It never advances on the clock. It
+crosses a wave only when the sync confirms the prior wave's
+deliveries (the same boundary the wave notifications read), and
+between crossings it rides the observed jobs' actual windows — a
+running job carries the line through its wave's segment. When the
+observed work is done, the line turns muted and holds at the wave's
+end: the plan is waiting, and the caption says on what ("waiting
+1.2 h", the hover naming the anchor and the last jobs sync).
+
+The Wave installs tab's pager follows the same gate. The open wave
+is the default, its state line reading **landed — deliveries
+confirmed**, **in flight — N jobs running**, **work done — N ready,
+deliver in-game**, **open — installs now, waiting on you**, or
+**gated — waiting on wave N**, with the credited counts beside it
+("2 of 5 delivered · 2 running · 1 not installed"). A completed
+plan's wall tile adds the observed split against the modeled one —
+*Actual — work X + wait Y over Z wall* — the end-of-run accounting
+of every gap where nothing was running.
+
+> **Figure — plans.waveline** *(pending the screenshot pass)*: the
+> wave bar's muted waiting line with its caption, and the Wave
+> installs pager's open-wave default with the credited counts.
+
 > **Figure — plans.progress** *(pending the screenshot pass)*: a plan
 > detail with an In-progress node carrying its matched job, and the
 > plans list's progress column.

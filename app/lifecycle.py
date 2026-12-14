@@ -451,14 +451,19 @@ async def market_drift(
     schedule: WaveSchedule,
     nodes: Sequence[BuildPlanNode],
     current_sell_per: float | None,
+    landed: set[int] | frozenset[int] | None = None,
 ) -> dict:
     """The Market panel's drift clauses (the sell re-check's readout):
     the at-calculation pin's figures, the sell-side drift against the
     current live read, and the next delivery event to await — the
     first wave not yet landed, from the same delivered-vs-scheduled
-    derivation the tick's boundary event runs. Every slot is None when
-    its basis is missing (no pin, no price, no schedule — the degrade
-    convention, never a guessed number)."""
+    derivation the tick's boundary event runs. `landed` (#325 slice
+    4's coherence call) threads the render's one derivation through —
+    the wave line, the notification, and this readout read one
+    boundary; None computes it here (the tick's callers and the
+    tests). Every slot is None when its basis is missing (no pin, no
+    price, no schedule — the degrade convention, never a guessed
+    number)."""
 
     reading = await calculation_reading(db, plan.id)
     at_sell_per = reading.sell_per if reading is not None else None
@@ -469,13 +474,17 @@ async def market_drift(
     )
     next_wave: Wave | None = None
     if schedule.waves:
-        build = [node for node in nodes if node.sourcing == "build"]
-        landed = landed_waves(
-            schedule,
-            {(node.type_id, node.phase): node.delivered_qty for node in build},
-            {(node.type_id, node.phase): node.products_per_run for node in build},
-            {(node.type_id, node.phase): node.qty for node in build},
-        )
+        if landed is None:
+            build = [node for node in nodes if node.sourcing == "build"]
+            landed = landed_waves(
+                schedule,
+                {(node.type_id, node.phase): node.delivered_qty for node in build},
+                {
+                    (node.type_id, node.phase): node.products_per_run
+                    for node in build
+                },
+                {(node.type_id, node.phase): node.qty for node in build},
+            )
         next_wave = next_recheck_wave(schedule, landed)
     return {
         "at_sell_per": at_sell_per,

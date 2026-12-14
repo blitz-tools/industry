@@ -287,13 +287,17 @@ context.
   the wave line moves only on sync-observed job completions,
   never on wall-clock projection; the waiting state renders the
   human-gated dead time as a first-class "I'm waiting" surface.
-  **Design recorded on the issue 2026-12-14**: the delivered-fact
-  gate reusing `landed_waves`, the line riding observed job
-  windows with the bar shape fixed, the `wave_ready` notification
-  as the ready-for-next-wave nudge, and the retrospective wait
-  ledger at plan completion; implementation slices 2–4 re-size at
-  pickup. Constrains #284's per-edge gating design; the M9 re-arm
-  loop is the existing observation-driven precedent)
+  **Landed 2026-12-14 in three slices — PRs #336/#337/#340**: the
+  delivered-fact gate reusing `landed_waves` (one derivation behind
+  the wave line, the `wave_ready` notification, and the market
+  drift), the line riding the observed job windows with the bar
+  shape fixed and its wait surfaces (the muted line, the waiting
+  caption, the pager's landed / in flight / work done / open /
+  gated vocabulary with the credited counts), and the retrospective
+  wait ledger on the completed plan's wall tile — validated
+  headless against the live run. Constrains #284's per-edge gating
+  design; the M9 re-arm loop is the existing observation-driven
+  precedent)
 - [#332](https://github.com/blitz-tools/industry/issues/332) —
   Material quantities rounded once per node; the game rounds per
   run (**CLOSED via PR #334, 2026-12-14**: the per-run factor

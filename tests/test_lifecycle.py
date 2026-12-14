@@ -529,6 +529,48 @@ async def test_market_drift_degrades_without_bases(chain_db):  # noqa: F811
     assert drift["next_wave"] == 1
 
 
+async def test_market_drift_reads_the_threaded_landed(chain_db):  # noqa: F811
+    """#325 slice 4's coherence call: `landed` threads the render's
+    one derivation through — the drift's next re-check reads the set
+    it is given, never a second computation. An empty set points at
+    wave 1 even when the delivered facts would land waves 1–2; a full
+    set points past the end (None)."""
+    from app.scheduler import schedule_plan
+
+    plan = await _active_plan(chain_db, delivered={FUEL: 2})
+    schedule = await schedule_plan(chain_db, plan=plan)
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # The internal derivation would land waves 1–2 (next: W3); the
+    # threaded set wins.
+    drift = await market_drift(
+        chain_db,
+        plan=plan,
+        schedule=schedule,
+        nodes=nodes,
+        current_sell_per=None,
+        landed=frozenset(),
+    )
+    assert drift["next_wave"] == 1
+    drift = await market_drift(
+        chain_db,
+        plan=plan,
+        schedule=schedule,
+        nodes=nodes,
+        current_sell_per=None,
+        landed=frozenset({1, 2, 3, 4}),
+    )
+    assert drift["next_wave"] is None
+
+
 async def test_settled_verdicts_retire_on_commitment(chain_db):  # noqa: F811
     """The ledger's retirement rule: a build-verdict row retires when
     its jobs install (running reads the observed start, delivered the

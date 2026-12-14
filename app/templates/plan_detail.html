@@ -177,6 +177,7 @@
   <div class="stat">
     <p class="stat-value">{% if waves and waves.pager %}{{ waves.end_label }}{% else %}{{ format_duration(totals.seconds) }}{% endif %}</p>
     <p class="stat-label">{% if waves and waves.pager %}Wall time, wave-scheduled — work {{ waves.work_label }} + dead {{ waves.dead_label }}{% else %}Chain time, serial · no assignment to schedule{% endif %} · target job {{ format_duration(target_node.job_seconds) }}</p>
+    {% if observed_wall %}<p class="stat-label">Actual — work {{ format_duration(observed_wall.work) }} + wait {{ format_duration(observed_wall.wait) }} over {{ format_duration(observed_wall.span) }} wall (activation → completion)</p>{% endif %}
   </div>
   <div class="stat">
     <p class="stat-value"{% if isk_per_hour is not none and isk_per_hour < 0 %} style="color: var(--pink);"{% elif isk_per_hour is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(isk_per_hour) }} per hour">{% if isk_per_hour is not none %}{{ format_isk_compact(isk_per_hour) }}<span class="per-hour">/h</span>{% else %}—{% endif %}</p>
