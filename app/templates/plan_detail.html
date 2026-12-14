@@ -297,6 +297,14 @@
         {% if plan.status in ('draft', 'active') %}
         {% if node.id in locked_nodes %}
         <button type="button" class="verdict-chip purchase" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">Purchase</button>
+        {% elif dead %}
+        {# A dead node's chip must not present as actionable (the
+           2026-12-14 second #314 incident: a build chip on a dead
+           node, clicked, silently did nothing and its inputs never
+           joined the bill — correctly, since a purchase supplies its
+           consumer). The disabled chip names the revival path
+           instead. #}
+        <button type="button" class="verdict-chip {{ node.sourcing }}" disabled title="Unnecessary — a later-phase purchase supplies this node's consumer, so its build and its input bill are out of the plan. Flipping that purchase back to Build (the chip on the purchased consumer) revives this node; marking it here changes nothing while the consumer buys.">{{ 'Purchase' if purchased else 'Build' }}</button>
         {% else %}
         <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
           <input type="hidden" name="node" value="{{ node.id }}">
