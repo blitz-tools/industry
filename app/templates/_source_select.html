@@ -4,7 +4,10 @@
    `source_groups` in context. Selections apply THEMSELVES (owner
    direction 2026-12-09 — no Apply button): each change rebuilds the
    URL and swaps the page, with the panel re-opening after its own
-   re-render — the server stays authoritative for every recomputation.
+   re-render at its own scroll position (the centered 90vh panel
+   scrolls internally over this long list; a mid-list pick must not
+   restart the list at its top — the 2026-12-13 panel-reset find) —
+   the server stays authoritative for every recomputation.
    The trigger uses the chip model (drop-chip): standard chip size, no
    hover fill.
 
