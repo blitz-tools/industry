@@ -225,17 +225,19 @@ async def sync_all_characters(
     characters: Sequence[Character],
     *,
     resolver: UniverseResolver,
+    kinds: Sequence[str] | None = None,
 ) -> list[SyncOutcome]:
-    """Sync every character's data kinds; one failure never aborts the
-    rest. Every character's facts snapshot BEFORE the first fetch —
-    the pass reads no ORM attribute mid-flow (#226)."""
+    """Sync every character's data kinds — all of them, or the `kinds`
+    subset (#338's jobs fast path); one failure never aborts the rest.
+    Every character's facts snapshot BEFORE the first fetch — the pass
+    reads no ORM attribute mid-flow (#226)."""
     async with _sync_lock:
         snapshots = [CharacterSync.from_character(c) for c in characters]
         return [
             outcome
             for character, cs in zip(characters, snapshots, strict=True)
             for outcome in await _sync_one_character(
-                db, esi, resolver, character, cs
+                db, esi, resolver, character, cs, kinds=kinds
             )
         ]
 
@@ -246,16 +248,21 @@ async def _sync_one_character(
     resolver: UniverseResolver,
     character: Character,
     cs: CharacterSync,
+    *,
+    kinds: Sequence[str] | None = None,
 ) -> list[SyncOutcome]:
-    """Sync one character's kinds: assets (with universe resolution),
-    blueprints, skills, and industry jobs, each with its own scope gate
-    and outcome. A dead refresh token short-circuits the remaining kinds —
+    """Sync one character's kinds — all of them, or the `kinds`
+    subset (#338's jobs fast path) — each with its own scope gate and
+    outcome. A dead refresh token short-circuits the remaining kinds —
     they would all fail the same way, and each failure re-attempts the
-    refresh."""
-    first = await _sync_character_assets(db, esi, resolver, character, cs)
-    outcomes = [first]
-    dead_token = first.status == "reauth"
+    refresh. The kind tuple stays in pass order (assets first: the
+    heaviest kind and its universe resolution lead; the order is
+    behavior, not convention) and resolves at call time — a `kinds`
+    selection filters it, never reorders it."""
+    outcomes: list[SyncOutcome] = []
+    dead_token = False
     for kind, fetch in (
+        (KIND_CHAR_ASSETS, _sync_character_assets),
         (KIND_CHAR_BLUEPRINTS, _sync_character_blueprints),
         (KIND_CHAR_SKILLS, _sync_character_skills),
         (KIND_CHAR_SKILL_QUEUE, _sync_character_skill_queue),
@@ -264,6 +271,8 @@ async def _sync_one_character(
         (KIND_CHAR_LOCATION, _sync_character_location),
         (KIND_CHAR_WALLET, _sync_character_wallet),
     ):
+        if kinds is not None and kind not in kinds:
+            continue
         if dead_token:
             # Near-zero duration is honest: the kind was skipped, not run.
             await _record_data_sync(
@@ -2015,4 +2024,65 @@ async def asset_sync_loop(
     interval = settings.assets_sync_interval_minutes * 60
     while True:
         await sync_tick(session_factory, http, settings)
+        await asyncio.sleep(interval)
+
+
+async def jobs_sync_tick(
+    session_factory: async_sessionmaker[AsyncSession],
+    http: Any,
+    settings: Settings,
+) -> None:
+    """One jobs-only sync pass (#338): every character's char-jobs
+    plus the corp's corp-jobs — the #325 observation clock's fast
+    path, decoupled from the heavyweight 30-minute pass. ESI
+    edge-caches the jobs routes for ~5 minutes (observed on the dev
+    deployment), so this cadence asks exactly as often as the answer
+    can change; the ETag layer makes the full pass's overlapping fetch
+    a 304. The full pass keeps syncing jobs as belt-and-braces. Same
+    never-raise contract, maintenance-mode/schema-gate skips, scope
+    gates, and snapshot discipline as the full pass; the lightweight
+    write matches the plans tick's posture (no WAL checkpoint — the
+    full pass and the world tick carry the net)."""
+    if maintenance_mode() or await schema_pending(session_factory):
+        return
+    try:
+        async with session_factory() as db:
+            characters = (
+                (await db.execute(select(Character).order_by(Character.name)))
+                .scalars()
+                .all()
+            )
+            if not characters:
+                return
+            esi = ESIClient(http, settings, db)
+            resolver = UniverseResolver(db, esi, settings=settings)
+            outcomes = await sync_all_characters(
+                db, esi, characters, resolver=resolver, kinds=(KIND_CHAR_JOBS,)
+            )
+            # The corporation sync shares the tick's never-raise
+            # contract; the gate inside records failures.
+            corp_outcomes = await sync_corporation(
+                db, esi, resolver=resolver, kinds=(KIND_CORP_JOBS,)
+            )
+            if corp_outcomes is not None:
+                outcomes.extend(corp_outcomes)
+            for outcome in outcomes:
+                if outcome.status == "error":
+                    logger.warning(
+                        "jobs sync failed for %s: %s", outcome.name, outcome.detail
+                    )
+    except Exception:
+        logger.exception("jobs sync tick failed")
+
+
+async def jobs_sync_loop(
+    session_factory: async_sessionmaker[AsyncSession],
+    http: Any,
+    settings: Settings,
+) -> None:
+    """Tick once shortly after startup (a restarted server converges
+    without waiting out the interval), then every interval."""
+    interval = settings.jobs_sync_interval_minutes * 60
+    while True:
+        await jobs_sync_tick(session_factory, http, settings)
         await asyncio.sleep(interval)
