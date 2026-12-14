@@ -223,6 +223,14 @@ context.
   at setup time. The sell-side mirror of #190; the Graviton-physics
   datacore wall from the live-run setup — 7 sell units in Hek vs 50
   needed — is the seed case on the issue)
+- [#305](https://github.com/blitz.tools/industry/issues/305) —
+  The rendering overlay (**fixed same-session 2026-12-14**: swaps
+  sometimes land in slow windows with no signal the click landed;
+  a fixed bottom-center "Rendering…" chip with the live elapsed
+  count now rides every swapMain fetch and the sourcing POSTs,
+  role=status, counter aria-hidden, spinner respecting
+  prefers-reduced-motion, validated with a throttled fetch in
+  headless chromium)
 
 ---
 

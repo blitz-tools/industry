@@ -1617,6 +1617,48 @@ button.danger:hover {
   box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.45);
 }
 
+/* The rendering overlay (owner direction 2026-12-14): a swapMain
+   fetch can land in a slow window (tick contention, cold caches)
+   with no visual signal that the click landed. The overlay names the
+   wait while any swap fetch is in flight — small, fixed
+   bottom-center, present but never blocking. The elapsed counter is
+   the live read of the actual wait; the spinner respects
+   prefers-reduced-motion (static ring, the counter still moves). */
+.render-overlay {
+  position: fixed;
+  bottom: 1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 80;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0.4rem 0.75rem;
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.45);
+  font-size: 0.85rem;
+}
+
+.render-overlay .render-spinner {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex: none;
+  border: 2px solid var(--line);
+  border-top-color: var(--cyan);
+  border-radius: 50%;
+  animation: render-spin 0.8s linear infinite;
+}
+
+@keyframes render-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .render-overlay .render-spinner { animation: none; }
+}
+
 .ms-select,
 .drop-select {
   position: relative;
