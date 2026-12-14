@@ -231,6 +231,14 @@ context.
   role=status, counter aria-hidden, spinner respecting
   prefers-reduced-motion, validated with a throttled fetch in
   headless chromium)
+- [#307](https://github.com/blitz.tools/industry/issues/307) —
+  The raw materials page's buy destination + sourcing-mode chip
+  (open, size M — the first field feedback of the live run: name
+  the target location to travel to, and carry a computed
+  ask-walk/buy-orders chip from the #303 depth math; ask-walk
+  means bring the hauler, buy-orders means shuttle the market alt.
+  Rides #211's chip surface; "ask walk" reuses the M12 basis
+  picker's term)
 
 ---
 
