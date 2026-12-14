@@ -1317,6 +1317,41 @@ class WalletJournalSync(Base, TimestampMixin):
     )
 
 
+class WalletTransaction(Base, TimestampMixin):
+    """One wallet transaction, verbatim from
+    /corporations/{id}/wallets/{division}/transactions/ — the market
+    record the journal lacks (owner direction 2026-12-14: the journal's
+    market entries carry no item or count, so linking entries to plans
+    needs this join). Append-only on the game-global transaction id;
+    `journal_ref_id` is the exact join back to the wallet_journal entry
+    carrying the same transfer — #318's recommended-tag matching rides
+    the same join. Division sits in the primary key with the walk's
+    per-division shape (the journal's pattern), though transaction ids
+    are game-global."""
+
+    __tablename__ = "wallet_transactions"
+    __table_args__ = (
+        Index(
+            "ix_wallet_transactions_journal",
+            "owner_type",
+            "owner_id",
+            "journal_ref_id",
+        ),
+    )
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    division: Mapped[int] = mapped_column(primary_key=True)
+    transaction_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    journal_ref_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    is_buy: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    quantity: Mapped[int] = mapped_column(nullable=False)
+    unit_price: Mapped[float] = mapped_column(Float, nullable=False)
+    client_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    date: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+
+
 class WalletDivision(Base, TimestampMixin):
     """One division's owner-facing config (M16): the corp-renamed name
     (from esi-corporations.read_divisions.v1 when the grant holds it;

@@ -125,6 +125,7 @@
       <th{% if sort == 'division' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'division' %} active{% endif %}" href="{{ sort_links.division }}" title="Sort by division">Division{% if sort == 'division' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
       <th{% if sort == 'ref' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'ref' %} active{% endif %}" href="{{ sort_links.ref }}" title="Sort by reference type">Ref type{% if sort == 'ref' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
       <th>Description</th>
+      <th>Item</th>
       <th>Counterparty</th>
       <th>Reason</th>
       <th>Job</th>
@@ -140,6 +141,16 @@
       <td>{{ row.division_label }}</td>
       <td>{{ row.ref_type }}</td>
       <td class="type-name">{{ row.description }}</td>
+      <td>
+        {# The market record the journal lacks (owner direction
+           2026-12-14): the entry's transactions join via
+           journal_ref_id — item × count at unit price. A batched
+           release joins several; fees and transfers join none and
+           read the placeholder. #}
+        {% if row.tx_items %}
+        {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
+        {% else %}<span class="muted">—</span>{% endif %}
+      </td>
       <td>{{ row.counterparty_label }}</td>
       <td>{{ row.reason or '—' }}</td>
       <td>{{ row.context_label or '—' }}</td>

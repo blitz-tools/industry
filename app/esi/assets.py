@@ -46,6 +46,7 @@ from ..models import (
     WalletDivision,
     WalletJournal,
     WalletJournalSync,
+    WalletTransaction,
 )
 from ..schema_gate import schema_pending
 from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
@@ -78,6 +79,7 @@ KIND_CORP_BLUEPRINTS = "corp-blueprints"
 KIND_CORP_JOBS = "corp-jobs"
 KIND_CORP_WALLETS = "corp-wallets"
 KIND_CORP_WALLET_JOURNAL = "corp-wallet-journal"
+KIND_CORP_WALLET_TRANSACTIONS = "corp-wallet-transactions"
 KIND_CHAR_BLUEPRINTS = "char-blueprints"
 KIND_CHAR_SKILLS = "char-skills"
 KIND_CHAR_SKILL_QUEUE = "char-skill-queue"
@@ -101,6 +103,7 @@ CORP_KINDS = (
     KIND_CORP_JOBS,
     KIND_CORP_WALLETS,
     KIND_CORP_WALLET_JOURNAL,
+    KIND_CORP_WALLET_TRANSACTIONS,
 )
 
 # ESI's marker item for a rented office (corporation assets only): each
@@ -1284,6 +1287,9 @@ async def _sync_corporation_locked(
         KIND_CORP_WALLET_JOURNAL: lambda: _sync_corp_wallet_journal(
             db, esi, main, main_cs, corp_id, label
         ),
+        KIND_CORP_WALLET_TRANSACTIONS: lambda: _sync_corp_wallet_transactions(
+            db, esi, main, main_cs, corp_id, label
+        ),
     }
     return [await runners[kind]() for kind in selected]
 
@@ -1748,6 +1754,101 @@ async def _sync_corp_wallet_journal(
         # Party names are enrichment, never worth an error status.
         await _resolve_journal_parties(db, esi, corp_id)
     return outcome
+
+
+def _transaction_values(
+    owner_type: str, owner_id: int, division: int, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """ESI wallet-transaction rows to owner-keyed table values — the
+    market record the journal lacks (owner direction 2026-12-14). Rows
+    without a transaction id or a parseable date are skipped; the price
+    key accepts both ESI spellings (`unit_price`, older `price`)."""
+    values = []
+    for row in rows:
+        transaction_id = row.get("transaction_id")
+        date = _parse_esi_datetime(row.get("date"))
+        if transaction_id is None or date is None:
+            continue
+        values.append(
+            {
+                "owner_type": owner_type,
+                "owner_id": owner_id,
+                "division": division,
+                "transaction_id": transaction_id,
+                "journal_ref_id": row.get("journal_ref_id"),
+                "type_id": row.get("type_id") or 0,
+                "is_buy": bool(row.get("is_buy")),
+                "quantity": row.get("quantity") or 0,
+                "unit_price": row.get("unit_price") or row.get("price") or 0.0,
+                "client_id": row.get("client_id"),
+                "date": date,
+            }
+        )
+    return values
+
+
+async def _sync_corp_wallet_transactions(
+    db: AsyncSession,
+    esi: ESIClient,
+    main: Character,
+    main_cs: CharacterSync,
+    corp_id: int,
+    label: str,
+) -> SyncOutcome:
+    """The transactions mirror of the journal family (owner direction
+    2026-12-14): per-division paginated walk of
+    /corporations/{id}/wallets/{division}/transactions/, append-only
+    inserts on the game-global transaction id. No backfill marker —
+    the walk always starts at page 1 and stops at the first fully-known
+    page (transactions only append newest-first, so a known page means
+    the deeper ones are known too), the page cap, or ESI's natural end.
+    The journal_ref_id column is the exact join back to wallet_journal;
+    #318's recommended-tag matching rides it."""
+
+    async def replace() -> int:
+        appended = 0
+        divisions = (
+            await db.execute(
+                select(WalletBalance.division).where(
+                    WalletBalance.owner_type == OWNER_CORPORATION,
+                    WalletBalance.owner_id == corp_id,
+                )
+            )
+        ).scalars().all()
+        for division in sorted(divisions):
+            page_count = 0
+            async for page in esi.iter_paginated(
+                main,
+                f"/corporations/{corp_id}/wallets/{division}/transactions/",
+            ):
+                page_count += 1
+                values = _transaction_values(
+                    OWNER_CORPORATION, corp_id, division, page
+                )
+                if values:
+                    result = await db.execute(
+                        sqlite_insert(WalletTransaction)
+                        .on_conflict_do_nothing()
+                        .values(values)
+                    )
+                    appended += result.rowcount or 0
+                    if (result.rowcount or 0) == 0:
+                        # A fully-known page: deeper pages are known too.
+                        break
+                if page_count >= MAX_JOURNAL_PAGES:
+                    break
+        return appended
+
+    return await _sync_data_kind(
+        db,
+        kind=KIND_CORP_WALLET_TRANSACTIONS,
+        holder=main_cs,
+        owner_type=OWNER_CORPORATION,
+        owner_id=corp_id,
+        owner_name=label,
+        scope=CORP_WALLETS_SCOPE,
+        replace=replace,
+    )
 
 
 async def _resolve_journal_parties(
