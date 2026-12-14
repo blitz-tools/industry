@@ -289,6 +289,22 @@ context.
   human-gated dead time as a first-class "I'm waiting" surface.
   Constrains #284's per-edge gating design; the M9 re-arm loop is
   the existing observation-driven precedent)
+- [#332](https://github.com/blitz-tools/industry/issues/332) —
+  Material quantities rounded once per node; the game rounds per
+  run (**CLOSED via PR #334, 2026-12-14**: the per-run factor
+  rounds half-up floored at 1/run, then × runs — the live pin,
+  Guidance Systems 60 for 20 runs where round-once read 56, the
+  owner four short at install; rig/hull proven real by exact TE
+  calibration on invention job 683314306)
+- [#333](https://github.com/blitz-tools/industry/issues/333) —
+  Wave installs over-parallelize invention-sourced nodes (open,
+  size L — the sizing half landed via PR #334, 2026-12-14:
+  minimal-jobs-first `copy_bound_sizes` dealing 2×10 against
+  seven 10-run BPCs, the slot pool out of the copy-bound branch
+  entirely, and the invention overlay's projected shape standing
+  in pre-settlement. Remaining: re-derivation — already-exported
+  plans keep their pinned deal until re-exported; options and
+  the exclusion-persistence caveat on the issue)
 
 ---
 
