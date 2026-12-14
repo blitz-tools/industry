@@ -3682,6 +3682,18 @@ main.is-loading::after {
   white-space: nowrap;
 }
 
+/* #325: the line's wait state — muted (the dead-zone family's tone)
+   while the plan waits on the next wave (observed work done, nothing
+   installed beyond it), the yellow advance tone returning with the
+   next observed window. The caption follows its line. */
+.now-line.waiting {
+  border-left-color: var(--muted);
+}
+
+.now-caption.waiting {
+  color: var(--muted);
+}
+
 .wave-ticks {
   display: flex;
   margin-top: 5px;
