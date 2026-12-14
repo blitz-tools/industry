@@ -399,6 +399,9 @@ async def test_every_sync_kind_writes_sync_runs(app, db_session):
     respx.get(f"{base}/corporations/{CORP_ID}/wallets/1/journal/").respond(
         json=[], headers={"X-Pages": "1"}
     )
+    respx.get(
+        f"{base}/corporations/{CORP_ID}/wallets/1/transactions/"
+    ).respond(json=[], headers={"X-Pages": "1"})
     respx.get(f"{base}/corporations/{CORP_ID}/divisions/").respond(
         json={"wallet": []}
     )
@@ -431,6 +434,7 @@ async def test_every_sync_kind_writes_sync_runs(app, db_session):
         "corp-jobs",
         "corp-wallets",
         "corp-wallet-journal",
+        "corp-wallet-transactions",
     ):
         run = by_key.get((kind, "corporation", CORP_ID))
         assert run is not None, kind

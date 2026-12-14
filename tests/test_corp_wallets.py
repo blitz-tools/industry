@@ -134,6 +134,12 @@ def _mock_common(
             json=balances or [{"division": 1, "balance": 10.0}]
         ),
         "names": respx.post(NAMES_URL).respond(json=[]),
+        # The transactions mirror (owner direction 2026-12-14): any
+        # division, empty pages — the journal tests assert on journal
+        # behavior, and the walk ends at ESI's natural empty page.
+        "transactions": respx.get(
+            url__regex=r".+/wallets/\d+/transactions/"
+        ).respond(json=[]),
     }
     if division_names is not None or hangar_names is not None:
         routes["divisions"] = respx.get(DIVISIONS_URL).respond(
@@ -226,11 +232,12 @@ async def test_sync_wallet_balances_and_journal(app, db_session):
 
     # The grant holds no blueprints/jobs/assets scopes and those
     # endpoints are unmocked — no-scope without HTTP (the implicit
-    # scope-gate assertion); both wallet kinds sync.
+    # scope-gate assertion); the wallet kinds sync.
     assert [outcome.status for outcome in outcomes] == [
         "no-scope",
         "no-scope",
         "no-scope",
+        "synced",
         "synced",
         "synced",
     ]

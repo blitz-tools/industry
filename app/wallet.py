@@ -34,7 +34,7 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import asc, func, select
+from sqlalchemy import asc, bindparam, func, select, text
 from sqlalchemy import desc as sql_desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -50,6 +50,7 @@ from .models import (
     WalletDivision,
     WalletEntryTag,
     WalletJournal,
+    WalletTransaction,
 )
 
 # Division 1 is the Master wallet by game rule — the label ESI reports
@@ -101,6 +102,13 @@ class JournalRow:
     tag_state: str | None = None
     tag_plan_name: str | None = None
     taggable: bool = False
+    # The market record the journal lacks (owner direction
+    # 2026-12-14): the entry's transactions join via journal_ref_id —
+    # each carries item name, quantity, and unit price. One entry may
+    # join several (a batched escrow release); None means no
+    # transaction joins (fees, contracts, transfers — the non-market
+    # rows).
+    tx_items: list[tuple[str, int, float]] | None = None
 
 
 def division_label(division: int, name: str | None) -> str:
@@ -382,6 +390,48 @@ async def wallet_journal_page(
     else:
         dismissed_keys = set()
 
+    # The market record per page row (owner direction 2026-12-14): the
+    # transactions joining each entry via journal_ref_id — item name,
+    # quantity, unit price — names resolved in one batch (the
+    # counterparty idiom). Entries with no joining transaction keep
+    # None (fees, contracts, transfers — the non-market rows).
+    tx_items: dict[tuple[int, int], list[tuple[str, int, float]]] = {}
+    if page_entry_ids:
+        tx_rows = (
+            await db.execute(
+                select(
+                    WalletTransaction.division,
+                    WalletTransaction.journal_ref_id,
+                    WalletTransaction.type_id,
+                    WalletTransaction.quantity,
+                    WalletTransaction.unit_price,
+                ).where(
+                    WalletTransaction.owner_type == OWNER_CORPORATION,
+                    WalletTransaction.owner_id == corporation_id,
+                    WalletTransaction.journal_ref_id.in_(page_entry_ids),
+                )
+            )
+        ).all()
+        tx_type_ids = {t[2] for t in tx_rows}
+        tx_names: dict[int, str] = {}
+        if tx_type_ids:
+            tx_names = dict(
+                (
+                    await db.execute(
+                        text(
+                            "SELECT typeID, typeName FROM sde_invTypes"
+                            " WHERE typeID IN :ids"
+                        ).bindparams(
+                            bindparam("ids", sorted(tx_type_ids), expanding=True)
+                        )
+                    )
+                ).all()
+            )
+        for division, entry_id, type_id, quantity, unit_price in tx_rows:
+            tx_items.setdefault((division, int(entry_id or 0)), []).append(
+                (tx_names.get(type_id, f"#{type_id}"), quantity, unit_price)
+            )
+
     def _taggable(row) -> bool:
         config = configs.get(row.division)
         if config is None or not config.reconcile:
@@ -413,6 +463,7 @@ async def wallet_journal_page(
                 reason=row.reason,
                 amount=row.amount,
                 balance=row.balance,
+                tx_items=tx_items.get((row.division, row.entry_id)),
                 context_id=row.context_id,
                 counterparty_label=_counterparty(row),
                 context_label=context_label,
