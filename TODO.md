@@ -215,6 +215,14 @@ context.
   now rides the msPanelReopen handoff — mid-list picks stay put,
   reproduced before/after with headless chromium against the dev
   deployment)
+- [#303](https://github.com/blitz.tools/industry/issues/303) —
+  Buy-side depth awareness (open, design-first, size L — the
+  buy-market pin is binary today; when a line's requirement exceeds
+  the pinned market's sell-side volume, flag it and list
+  alternate-hub fills with their extra cost, steering the builder
+  at setup time. The sell-side mirror of #190; the Graviton-physics
+  datacore wall from the live-run setup — 7 sell units in Hek vs 50
+  needed — is the seed case on the issue)
 
 ---
 
