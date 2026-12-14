@@ -1005,6 +1005,11 @@ class TaggedEntryRow:
     amount: float
     note: str | None
     node_id: int | None
+    # The market record the journal lacks (owner direction 2026-12-14,
+    # the realized-ledger twin of the wallet page's Item column): the
+    # entry's transactions via journal_ref_id — item, quantity, unit
+    # price. None on non-market rows.
+    tx_items: list[tuple[str, int, float]] | None = None
 
 
 async def _tagged_entries(
@@ -1013,6 +1018,8 @@ async def _tagged_entries(
     rows = (
         await db.execute(
             select(
+                WalletEntryTag.owner_type,
+                WalletEntryTag.owner_id,
                 WalletEntryTag.entry_id,
                 WalletEntryTag.division,
                 WalletEntryTag.note,
@@ -1037,6 +1044,47 @@ async def _tagged_entries(
             .order_by(WalletJournal.date.desc(), WalletEntryTag.entry_id)
         )
     ).all()
+    # The market record per tagged row (owner direction 2026-12-14):
+    # the transactions joining each entry via journal_ref_id, names
+    # batch-resolved — the wallet page's Item column, twin surface.
+    tx_items: dict[tuple[int, int], list[tuple[str, int, float]]] = {}
+    if rows:
+        tx_rows = (
+            await db.execute(
+                select(
+                    WalletTransaction.division,
+                    WalletTransaction.journal_ref_id,
+                    WalletTransaction.type_id,
+                    WalletTransaction.quantity,
+                    WalletTransaction.unit_price,
+                ).where(
+                    WalletTransaction.owner_type == rows[0].owner_type,
+                    WalletTransaction.owner_id == rows[0].owner_id,
+                    WalletTransaction.journal_ref_id.in_(
+                        [row.entry_id for row in rows]
+                    ),
+                )
+            )
+        ).all()
+        tx_type_ids = {t[2] for t in tx_rows}
+        tx_names: dict[int, str] = {}
+        if tx_type_ids:
+            tx_names = dict(
+                (
+                    await db.execute(
+                        text(
+                            "SELECT typeID, typeName FROM sde_invTypes"
+                            " WHERE typeID IN :ids"
+                        ).bindparams(
+                            bindparam("ids", sorted(tx_type_ids), expanding=True)
+                        )
+                    )
+                ).all()
+            )
+        for division, entry_id, type_id, quantity, unit_price in tx_rows:
+            tx_items.setdefault((division, int(entry_id or 0)), []).append(
+                (tx_names.get(type_id, f"#{type_id}"), quantity, unit_price)
+            )
     return [
         TaggedEntryRow(
             entry_id=row.entry_id,
@@ -1047,6 +1095,7 @@ async def _tagged_entries(
             amount=row.amount,
             note=row.note,
             node_id=row.node_id,
+            tx_items=tx_items.get((row.division, row.entry_id)),
         )
         for row in rows
     ]

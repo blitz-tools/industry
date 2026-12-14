@@ -917,6 +917,7 @@
         <th>Date</th>
         <th>Kind</th>
         <th>Description</th>
+        <th>Item</th>
         <th>Note</th>
         <th class="num">Amount</th>
         <th><span class="sr-only">Actions</span></th>
@@ -928,6 +929,11 @@
         <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
         <td>Expense</td>
         <td class="type-name">{{ row.description }}</td>
+        <td>
+          {% if row.tx_items %}
+          {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
         <td>{{ row.note or row.reason or '—' }}</td>
         <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
         <td>
@@ -947,6 +953,11 @@
         <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
         <td>Revenue</td>
         <td class="type-name">{{ row.description }}</td>
+        <td>
+          {% if row.tx_items %}
+          {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
+          {% else %}<span class="muted">—</span>{% endif %}
+        </td>
         <td>{{ row.note or row.reason or '—' }}</td>
         <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
         <td>
