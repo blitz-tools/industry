@@ -207,6 +207,14 @@ context.
   in Hek and sells in Rens under a ~40m outlay cap; commodity
   re-checked against the real local books the same day, Hammerhead
   II the lead)
+- [#301](https://github.com/blitz.tools/industry/issues/301) —
+  The Material sources panel resets its own scroll on every
+  selection (**fixed 2026-12-13, PR #302**: the centered 90vh panel
+  scrolls internally over the long source list, and the self-apply
+  swap's rebuilt panel reopened at scrollTop 0; the panel's scroll
+  now rides the msPanelReopen handoff — mid-list picks stay put,
+  reproduced before/after with headless chromium against the dev
+  deployment)
 
 ---
 

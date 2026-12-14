@@ -358,7 +358,13 @@ window.initPlanPage = () => {
         .forEach((radio) => next.append("home", `${radio.name.slice(5)}:${radio.value}`));
       // The panel re-opens after its own swap (the rebuild resets it
       // hidden) — a live selection must not abandon the list mid-click.
+      // The panel's own scroll rides along: it is the whole interaction
+      // now that selections apply live (the centered 90vh panel, not
+      // the page, is where mid-list selecting happens — the owner's
+      // 2026-12-13 find: every selection reset the panel to its top
+      // because the re-rendered element reopens at scrollTop 0).
       msPanelReopen = true;
+      msPanelScroll = panel.scrollTop;
       const query = next.toString();
       const base = window.location.pathname;
       swapMain(base + (query ? "?" + query : ""), true, true);
@@ -392,6 +398,7 @@ window.initPlanPage = () => {
     if (msPanelReopen) {
       msPanelReopen = false;
       panel.hidden = false;
+      panel.scrollTop = msPanelScroll;
     }
   }
   // The Ore panel's family table (the 2026-12-09 review call:
@@ -444,8 +451,13 @@ let pendingLeave = null;
 let pendingStay = null;
 // The Material sources panel's self-apply handoff: set before the
 // apply-swap, consumed by the rebuilt panel's init so the list stays
-// open across its own re-render (owner direction 2026-12-09).
+// open across its own re-render (owner direction 2026-12-09). The
+// panel's scroll position travels with it — the centered 90vh panel
+// scrolls internally over the long source list, and a selection
+// mid-list must not restart the list at its top (the 2026-12-13
+// panel-reset find).
 let msPanelReopen = false;
+let msPanelScroll = 0;
 
 function refreshUnsavedPlan() {
   unsavedPlanUrl = document.querySelector("main .export-form")
