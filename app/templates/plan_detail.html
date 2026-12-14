@@ -360,7 +360,7 @@
     <tr>
       <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if row.at %} <span class="route-chips">{% for structure in row.at %}<span class="route-chip" title="The facility this material stages at; both facilities list when a type feeds two.">{{ structure }}</span>{% endfor %}</span>{% endif %}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.required_qty) }}</td>
-      <td class="num">{% if row.m3 is not none %}{{ '{:,.1f}'.format(row.m3) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{{ format_m3(row.m3) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>
         <div class="meter-cell">
@@ -381,7 +381,7 @@
   <tfoot>
     <tr class="group-row">
       <td colspan="2">Total m³ — {{ 'all types' if show_all else 'gaps only' }}</td>
-      <td class="num">{{ '{:,.1f}'.format(visible_m3) }}</td>
+      <td class="num">{{ format_m3(visible_m3) }}</td>
       <td colspan="3"></td>
     </tr>
   </tfoot>

@@ -105,6 +105,17 @@ def format_qty(value: int | None) -> str:
     return "—" if value is None else f"{value:,}"
 
 
+def format_m3(value: float | None) -> str:
+    """The m³ form for the haul-sizing columns: two decimals, trailing
+    zeros stripped (the 2026-12-14 field find — a fixed one-decimal
+    form rounded Morphite's 0.56 to 0.6, and real volumes range from
+    hundredths to millions). None renders the placeholder, the
+    no-fabricated-numbers rule."""
+    if value is None:
+        return "—"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
 def format_age(then: datetime | None) -> str:
     """A timestamp → the freshness form ("8 min ago") — sync and refresh
     stamps on the plans surfaces. None renders "never"."""
@@ -125,6 +136,7 @@ templates.env.globals["format_duration"] = format_duration
 templates.env.globals["format_isk"] = format_isk
 templates.env.globals["format_isk_compact"] = format_isk_compact
 templates.env.globals["format_qty"] = format_qty
+templates.env.globals["format_m3"] = format_m3
 templates.env.globals["format_age"] = format_age
 
 
