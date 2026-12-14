@@ -5,18 +5,27 @@ segments with hatched dead zones, segment shares of the chain end, the
 now-line), the pager (the scheduler's globally-numbered waves, the
 current wave the default), and the per-character install cards (the
 paged wave's job tiles plus the next-up queue from the install lists).
+The #325 observation layer lives here too: the wave line's read (the
+gate, the windows, the wait) as pure functions over the schedule and
+the claimed jobs, plus the observation clock's stamp.
 
-Settle decisions of record (2026-12-04, slice start):
+Settle decisions of record (2026-12-04, slice start; the wave-line
+bullet superseded 2026-12-14 by #325):
 
-- The now-line anchors on `activated_at` — the plan activates when its
-  first job installs, which is wave 1 at hour 0 — and RE-ANCHORS at
-  each phase's observed start (the owner's 2026-12-04 review
-  refinement): wall clock maps to schedule hours piecewise, so a phase
-  that began late shifts the timeline after it rather than the line
-  sliding linearly along the model. Drafts read day 0. Drift between
-  the model and actually-installed jobs shows as the now-line running
-  past or ahead of the wave fills — exactly the information the bar
-  should surface.
+- The wave line's driver is OBSERVATION (issue #325, owner direction
+  2026-12-14): a wave's successors open only on sync-confirmed
+  completions — the delivered-fact gate `landed_waves` derives (app/
+  lifecycle.py), the same boundary the wave_ready notification reads —
+  and the line rides the observed jobs' actual windows in between:
+  each wave's first observed start anchors its modeled install point,
+  the actual work span maps affinely onto the modeled segment, and
+  the line holds at the modeled end once the observed windows close
+  (the human-gated dead time renders from the observed anchors —
+  never live drift math, which would only amplify sync latency).
+  Wall clock moves the line only through work that actually exists.
+  This supersedes the 2026-12-04 activation anchor with per-phase
+  re-anchoring (the ancestor of the per-wave mapping); drafts and the
+  calculated page stay pure projection — day 0, nothing observed.
 - The 6h login window is a PERSISTED plan parameter (migration 0026,
   the assignment_mode precedent): planner state riding the export, so
   the plan of record's wave grid is a fact of the plan, not of the
@@ -27,21 +36,34 @@ Settle decisions of record (2026-12-04, slice start):
   The in-game install is the action; there is no button to build.
 - Purchases amend and the wave model owns re-derivation: the schedule
   recomputes on render, wave numbers renumber honestly, and the pager
-  (view-only URL state) defaults to the time-anchored current wave.
+  (view-only URL state) defaults to the observation's open wave — the
+  first unlanded — for active plans, the time-anchored current wave
+  for projections.
 
 The bar's invariant: the current segment's fill edge and the now-line
 are the same point — both derive from one now value against one
 timeline, so they coincide by construction (data tones cyan, dead
-zones hatched, per design/README.md's wave-bar conventions).
+zones hatched, per design/README.md's wave-bar conventions). The
+observation read keeps the invariant by feeding the line's observed
+position through the same now.
 """
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import size_mix
+from .esi.assets import (
+    KIND_CHAR_JOBS,
+    KIND_CORP_JOBS,
+    OWNER_CHARACTER,
+    OWNER_CORPORATION,
+)
 from .industry import ACTIVITY_SLOT_POOLS, character_slots
+from .models import DataSync
 from .scheduler import WaveSchedule
 from .templates import format_duration
 
@@ -125,50 +147,281 @@ def current_wave_index(schedule: WaveSchedule, now_hours: float) -> int:
     return current or (schedule.waves[0].index if schedule.waves else 0)
 
 
-def anchored_now_hours(
+# --- The observation read (#325: the gate, the windows, the wait) ------------------
+
+
+@dataclass(frozen=True)
+class WaveObserved:
+    """One wave's state from the credited claims: the claimable job
+    entries it holds (copy jobs never correlate — the matcher's
+    ACTIVITY_RECONCILE maps only manufacturing and reactions — so
+    they read outside these counts; the gate skips them already),
+    the claimed jobs credited to it by cumulative per-node runs (the
+    same bookkeeping `landed_waves`' thresholds use, bridging
+    node-level claims to entry-level waves), their status counts,
+    and the observed time windows the line rides — the earliest
+    start and the latest actual end."""
+
+    index: int
+    entries: int
+    credited: int
+    delivered: int
+    running: int
+    ready: int
+    first_start: datetime | None
+    last_end: datetime | None
+
+
+@dataclass(frozen=True)
+class WaveObservation:
+    """The wave line's observation read (issue #325, owner direction
+    2026-12-14): the line NEVER advances on wall clock — a wave's
+    successors open only when the sync confirms completion (the
+    delivered-fact gate `landed_waves` derives, the same boundary the
+    wave_ready notification reads), and the line rides the open
+    wave's observed job windows in between. `open_index` is the first
+    unlanded wave (0 when every wave landed or nothing waves) — the
+    pager's default; `line_hours` is the line's position in schedule
+    hours — the wave's install point when nothing is installed
+    there, the affine read of its observed span against the modeled
+    segment while work executes, the modeled end once the observed
+    windows close; `state` is "running" (observed work executing) or
+    "waiting" (observed work done, the next wave not installed — the
+    human-gated dead time, anchored by `waiting_since`, the latest
+    actual completion at or below the open wave); `waves` carries
+    each wave's WaveObserved for the pager's progress read;
+    `synced_at` is the observation clock's stamp (the caller threads
+    it in — the derivation is pure, never a DB read)."""
+
+    landed: frozenset[int]
+    open_index: int
+    line_hours: float
+    state: str
+    waiting_since: datetime | None
+    waves: Mapping[int, WaveObserved]
+    synced_at: datetime | None = None
+
+
+def _job_observed_end(job) -> datetime | None:
+    """A claimed job's actual end: the measured completion first
+    (`completed_date` — synced since the M2 jobs sync, first read
+    here), then the duration the game itself fixed at install
+    (`end_date` — ground truth against the scheduler's modeled
+    hours), then the observed start as the last-resort degrade."""
+    return job.completed_date or job.end_date or job.start_date
+
+
+def credit_wave_jobs(
+    schedule: WaveSchedule,
+    jobs_by_key: Mapping[tuple[int, int], Sequence],
+) -> dict[int, WaveObserved]:
+    """PURE: credit each claimed job to its wave by cumulative
+    per-node runs — the same bookkeeping `landed_waves`' thresholds
+    use, bridging node-level claims (the correlation's unit) to
+    entry-level waves (the scheduler's). A job lands in the wave
+    whose obligation range contains its first claimed run: a job
+    straddling waves counts once, in its begin wave (the honest
+    fallback where counts read ambiguous is obligation phrasing,
+    never a guessed split); claimed runs past the model's
+    expectation (an off-app over-install) ride the key's last wave;
+    a claim whose key holds no scheduled entry credits nothing
+    (purchased nodes left the calendar). Copy entries (activity 5)
+    stay outside the claimable denominator — they never claim, so a
+    wave made purely of copies reads zero everything. Statuses:
+    delivered counts delivered, active/paused count running, ready
+    counts ready — cancelled jobs never claim (the matcher drops
+    them)."""
+
+    entries_by_wave: dict[int, int] = {}
+    expected: dict[tuple[int, int], dict[int, int]] = {}
+    for wave in schedule.waves:
+        claimable = 0
+        for entry in wave.jobs:
+            if entry.activity_id == 5:
+                continue  # copies never correlate (ACTIVITY_RECONCILE)
+            claimable += 1
+            by_key = expected.setdefault((entry.type_id, entry.phase), {})
+            by_key[wave.index] = by_key.get(wave.index, 0) + entry.runs
+        entries_by_wave[wave.index] = claimable
+
+    counts: dict[int, dict] = {
+        index: {
+            "credited": 0,
+            "delivered": 0,
+            "running": 0,
+            "ready": 0,
+            "first_start": None,
+            "last_end": None,
+        }
+        for index in entries_by_wave
+    }
+    for key, jobs in jobs_by_key.items():
+        by_wave = expected.get(key)
+        if not by_wave or not jobs:
+            continue
+        ordered = sorted(
+            (job for job in jobs if job.start_date is not None),
+            key=lambda job: job.start_date,
+        )
+        indices = sorted(by_wave)
+        cumulative: list[tuple[int, int]] = []
+        total = 0
+        for index in indices:
+            total += by_wave[index]
+            cumulative.append((index, total))
+        placed = 0
+        for job in ordered:
+            # The wave whose obligation range contains the job's
+            # first claimed run; past every threshold (an off-app
+            # over-install) the key's last wave carries it.
+            target = cumulative[-1][0]
+            for index, threshold in cumulative:
+                if placed < threshold:
+                    target = index
+                    break
+            placed += job.runs or 0
+            slot = counts[target]
+            slot["credited"] += 1
+            if job.status == "delivered":
+                slot["delivered"] += 1
+            elif job.status in ("active", "paused"):
+                slot["running"] += 1
+            elif job.status == "ready":
+                slot["ready"] += 1
+            if slot["first_start"] is None or job.start_date < slot["first_start"]:
+                slot["first_start"] = job.start_date
+            end = _job_observed_end(job)
+            if end is not None and (
+                slot["last_end"] is None or end > slot["last_end"]
+            ):
+                slot["last_end"] = end
+    return {
+        index: WaveObserved(
+            index=index,
+            entries=entries_by_wave[index],
+            credited=slot["credited"],
+            delivered=slot["delivered"],
+            running=slot["running"],
+            ready=slot["ready"],
+            first_start=slot["first_start"],
+            last_end=slot["last_end"],
+        )
+        for index, slot in counts.items()
+    }
+
+
+def _latest_end(
+    observed: Mapping[int, WaveObserved], ceiling: int
+) -> datetime | None:
+    """The latest actual end among the observed waves at or below
+    `ceiling` — the waiting caption's anchor (the gate-opening work
+    end, then the open wave's own close)."""
+    ends = [
+        row.last_end
+        for index, row in observed.items()
+        if index <= ceiling and row.last_end is not None
+    ]
+    return max(ends) if ends else None
+
+
+def wave_observation(
     schedule: WaveSchedule,
     *,
-    activated_at: datetime,
-    phase_starts: Mapping[int, datetime],
+    jobs_by_key: Mapping[tuple[int, int], Sequence],
+    landed: frozenset[int],
     now: datetime,
-) -> float:
-    """The schedule's now, anchored on activation and RE-ANCHORED at
-    each phase's observed start (the owner's 2026-12-04 review
-    direction): wall clock maps to schedule hours piecewise — 1:1 from
-    `activated_at`, then 1:1 from each phase's earliest correlated job
-    start — so a phase that began late shifts the timeline after it
-    instead of the now-line sliding linearly along the model (a missed
-    phase start reads as the line running into the next phase's span).
-    `phase_starts` maps phase → earliest observed job start; phases
-    with no observation inherit the previous anchor and run 1:1 from
-    there. A later phase's observation can never run the clock
-    backwards."""
+) -> WaveObservation:
+    """PURE: assemble the wave line's read — the per-wave crediting,
+    the open wave (the first unlanded), and the line's position and
+    state. The line rides the OPEN wave's observed windows only:
+    waves install serially under the gate (the app's own install
+    guidance opens a wave's sheet only after its predecessor lands),
+    so an off-app parallel install reads on the credited counts
+    without moving the line — the gate is the precedence, never the
+    clock. All-landed reads the line at the last wave's end,
+    waiting, anchored on the latest actual completion."""
 
-    # The anchor points, by schedule position: activation at hour 0,
-    # then each observed phase start at its modeled start hour.
-    anchors = [(activated_at, 0.0)]
-    for span in schedule.phases:
-        observed = phase_starts.get(span.phase)
-        if observed is not None:
-            anchors.append((observed, span.start_hours))
-    anchors.sort(key=lambda point: point[1])
-    points: list[tuple[datetime, float]] = []
-    latest: datetime | None = None
-    for wall, hours in anchors:
-        if latest is not None and wall < latest:
-            continue
-        points.append((wall, hours))
-        latest = wall
+    credited = credit_wave_jobs(schedule, jobs_by_key)
+    waves_by_index = {wave.index: wave for wave in schedule.waves}
+    if not waves_by_index:
+        return WaveObservation(landed, 0, 0.0, "waiting", None, credited)
+    open_index = min(
+        (index for index in waves_by_index if index not in landed),
+        default=0,
+    )
+    if not open_index:
+        last = max(waves_by_index.values(), key=lambda wave: wave.index)
+        return WaveObservation(
+            landed,
+            0,
+            last.end_hours,
+            "waiting",
+            _latest_end(credited, last.index),
+            credited,
+        )
+    wave = waves_by_index[open_index]
+    anchor = _latest_end(credited, open_index)
+    observed = credited.get(open_index)
+    if observed is None or observed.credited == 0 or observed.first_start is None:
+        # Nothing installed in the open wave: the line sits at its
+        # install point, waiting on the owner.
+        return WaveObservation(
+            landed, open_index, wave.install_hours, "waiting", anchor, credited
+        )
+    last_end = observed.last_end or observed.first_start
+    if now >= last_end:
+        # The observed windows closed: hold at the modeled end and
+        # anchor the wait on the actual completion.
+        return WaveObservation(
+            landed, open_index, wave.end_hours, "waiting", anchor, credited
+        )
+    span = (last_end - observed.first_start).total_seconds()
+    if span <= 0:
+        return WaveObservation(
+            landed, open_index, wave.install_hours, "running", None, credited
+        )
+    fraction = (now - observed.first_start).total_seconds() / span
+    fraction = min(max(fraction, 0.0), 1.0)
+    line = wave.install_hours + fraction * (wave.end_hours - wave.install_hours)
+    return WaveObservation(landed, open_index, line, "running", None, credited)
 
-    if now <= points[0][0]:
-        return 0.0
-    anchor_wall, anchor_hours = points[0]
-    for wall, hours in points:
-        if now >= wall:
-            anchor_wall, anchor_hours = wall, hours
-        else:
-            break
-    return anchor_hours + (now - anchor_wall).total_seconds() / 3600
+
+async def last_jobs_sync(
+    db: AsyncSession,
+    *,
+    participant_ids: Sequence[int],
+    corporation_id: int | None,
+) -> datetime | None:
+    """The observation clock's stamp (#325): the OLDEST synced_at
+    among the jobs-sync rows the plan's observation depends on — each
+    participant's char-jobs row and the corporation's corp-jobs row
+    (a job can run on either side) — naming the freshest moment the
+    whole basis is known consistent; #309's tick latency reads here
+    as visible dead time. None when any side has never synced (the
+    basis is not yet whole, never overstated)."""
+
+    expected_keys: list[tuple[str, int]] = [
+        (OWNER_CHARACTER, cid) for cid in participant_ids
+    ]
+    if corporation_id is not None:
+        expected_keys.append((OWNER_CORPORATION, corporation_id))
+    if not expected_keys:
+        return None
+    conditions = []
+    for owner_type, owner_id in expected_keys:
+        kind = KIND_CORP_JOBS if owner_type == OWNER_CORPORATION else KIND_CHAR_JOBS
+        conditions.append(
+            (DataSync.kind == kind)
+            & (DataSync.owner_type == owner_type)
+            & (DataSync.owner_id == owner_id)
+        )
+    rows = (
+        await db.execute(select(DataSync.owner_type, DataSync.owner_id,
+                                 DataSync.synced_at).where(or_(*conditions)))
+    ).all()
+    if len(rows) < len(expected_keys):
+        return None  # a side has never synced — the basis is not whole
+    return min(row[2] for row in rows)
 
 
 def _pager_href(base: str, wave: int) -> str:
@@ -328,6 +581,7 @@ async def wave_surface_view(
     sources: Sequence[Mapping] | None = None,
     bp_paths: Mapping[int, str] | None = None,
     home_paths: Mapping[str, str | None] | None = None,
+    observation: WaveObservation | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -353,6 +607,13 @@ async def wave_surface_view(
     `source_labels` (the where-from QOL, 2026-12-08) names the counted
     material sources on the section's meta line — where the jobs'
     inputs stage from, beside where the output lands.
+    `observation` (#325) supersedes the wall clock as the line's
+    driver — the caller passes its `line_hours` as `now_hours` — and
+    the pager defaults to its open wave (the first unlanded, settle
+    decision 2), the paged wave's credited progress riding the pager
+    and the wait state plus its observed anchors riding the bar's
+    now-line. None keeps the projected read (drafts, the calculated
+    page).
     None when nothing
     waves, nothing is unschedulable, and nothing is unassigned — the
     honest empty state (a pre-9b plan with no assignment rows)."""
@@ -373,6 +634,14 @@ async def wave_surface_view(
     )
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
     bar = _bar_view(schedule, now_hours, phase_names)
+    if bar is not None and observation is not None:
+        # The wait reads (#325; the surfaces render them in slice 3,
+        # the data rides now): the line's state and its observed
+        # anchors — the waiting caption's timestamp and the
+        # observation clock's stamp.
+        bar["now"]["state"] = observation.state
+        bar["now"]["waiting_since"] = observation.waiting_since
+        bar["now"]["synced_at"] = observation.synced_at
 
     # The work/dead split (the owner's 2026-12-04 direction): dead time
     # is the gap between consecutive phases (window-boundary waiting —
@@ -397,7 +666,16 @@ async def wave_surface_view(
     cards: list[dict] = []
     if schedule.waves:
         count = len(schedule.waves)
-        current = current_wave_index(schedule, now)
+        # The observation's open wave is the pager's default (#325,
+        # settle decision 2) — the first unlanded wave, the sheet the
+        # plan is waiting on; all-landed pages the last wave. Without
+        # an observation (drafts, the calculated page) the projected
+        # current wave stays the default.
+        current = (
+            (observation.open_index or count)
+            if observation is not None
+            else current_wave_index(schedule, now)
+        )
         page = (
             wave_page
             if wave_page is not None and 1 <= wave_page <= count
@@ -406,6 +684,9 @@ async def wave_surface_view(
         wave = schedule.waves[page - 1]
         prev_wave = schedule.waves[page - 2] if page > 1 else None
         next_wave = schedule.waves[page] if page < count else None
+        paged_observed = (
+            observation.waves.get(wave.index) if observation is not None else None
+        )
         pager = {
             "index": page,
             "count": count,
@@ -449,6 +730,20 @@ async def wave_surface_view(
                 "end_label": day_label(wave.end_hours),
                 "jobs": len(wave.jobs),
             },
+            # The paged wave's credited progress (#325): the pager's
+            # counts line — expected claimable entries against the
+            # credited jobs by status. None in the projected read.
+            "observed": (
+                {
+                    "expected": paged_observed.entries,
+                    "credited": paged_observed.credited,
+                    "delivered": paged_observed.delivered,
+                    "running": paged_observed.running,
+                    "ready": paged_observed.ready,
+                }
+                if paged_observed is not None
+                else None
+            ),
         }
 
         # The install cards: one per scheduled participant, the paged

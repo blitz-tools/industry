@@ -1,19 +1,23 @@
 """M9 9c slice 2 tests: the wave surfaces. The plan detail's wave bar
 renders the scheduler's real decomposition (phase segments with hatched
-dead zones, the now-line anchored on activation time and coinciding
-with the current fill edge), wave paging goes real (the pager pages the
-scheduler's waves, the current wave the default, re-derivations
+dead zones, the line coinciding with the current fill edge), the wave
+line driven by the #325 observation read (the delivered-fact gate, the
+observed job windows, the wait states — never the wall clock), wave
+paging goes real (the pager pages the
+scheduler's waves, the observation's open wave the default,
+re-derivations
 renumber honestly), the per-character install lists render (the paged
 wave's tiles plus the next-up queue), the early-start states derive
 from materialized readiness and correlation (never a persisted
 control), the 6h window is a persisted plan parameter (planner state
 riding the export, migration 0026), and the calculated page carries the
-same sections (the 9b precedent)."""
+same sections (the 9b precedent — it stays projection, day 0)."""
 
 import json
 import math
 import re
-from datetime import timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
@@ -36,8 +40,12 @@ from app.scheduler import (
 from app.templates import format_duration
 from app.wave_views import (
     WINDOW_CHOICES,
+    WaveObservation,
+    WaveObserved,
+    credit_wave_jobs,
     current_wave_index,
     parse_wave_page,
+    wave_observation,
     wave_surface_view,
 )
 from tests.conftest import token_response
@@ -260,77 +268,278 @@ def test_parse_wave_page():
     assert parse_wave_page(Params("-2")) is None
 
 
-def test_anchored_now_re_anchors_at_observed_phase_starts():
-    """The owner's review direction: activation anchors hour 0, and
-    each phase's earliest correlated job start RE-ANCHORS the timeline
-    — a phase that began late shifts everything after it, so the
-    now-line tracks what actually happened instead of sliding linearly
-    along the model."""
-    from datetime import datetime as dt
+# --- #325: the observation-gated wave line -------------------------------------------
 
-    from app.wave_views import anchored_now_hours
 
+def _obs_entry(type_id, phase, runs, *, activity_id=1):
+    """A schedulable entry as the crediting read sees it."""
+    return SimpleNamespace(
+        character_id=MAIN,
+        type_id=type_id,
+        phase=phase,
+        activity_id=activity_id,
+        runs=runs,
+    )
+
+
+def _obs_wave(index, install, end, jobs=()):
+    """One wave as the observation read sees it."""
+    return SimpleNamespace(
+        index=index, install_hours=install, end_hours=end, jobs=list(jobs)
+    )
+
+
+def _obs_job(runs, status, start, *, end=None, completed=None):
+    """A claimed industry job as the observation read sees it."""
+    return SimpleNamespace(
+        runs=runs,
+        status=status,
+        start_date=start,
+        end_date=end,
+        completed_date=completed,
+    )
+
+
+def test_credit_wave_jobs_counts_straddles_and_overinstalls():
+    """The #325 crediting: claimed jobs credit to waves by cumulative
+    per-node runs — the landed_waves bookkeeping — with statuses
+    counted, completed_date the preferred actual end, copy entries
+    outside the claimable denominator, a straddling job counted once
+    in its begin wave, and an over-install riding the key's last
+    wave."""
+    start = datetime(2026, 12, 14, 12, 0)
+    schedule = SimpleNamespace(
+        waves=[
+            # W1 carries a copy rider — never claimable, so it stays
+            # outside the denominator.
+            _obs_wave(
+                1,
+                0.0,
+                4.0,
+                [_obs_entry(101, 1, 2), _obs_entry(303, 1, 10, activity_id=5)],
+            ),
+            _obs_wave(2, 6.0, 10.0, [_obs_entry(101, 1, 2)]),
+            _obs_wave(3, 12.0, 13.0, [_obs_entry(202, 2, 4)]),
+        ]
+    )
+    jobs = {
+        (101, 1): [
+            _obs_job(
+                2,
+                "delivered",
+                start,
+                completed=start + timedelta(hours=2),
+            ),
+            _obs_job(
+                2,
+                "active",
+                start + timedelta(hours=6),
+                end=start + timedelta(hours=7),
+            ),
+        ],
+        (202, 2): [
+            _obs_job(
+                4,
+                "ready",
+                start + timedelta(hours=12),
+                end=start + timedelta(hours=13),
+            ),
+        ],
+    }
+    credited = credit_wave_jobs(schedule, jobs)
+    assert credited[1].entries == 1  # the copy rider reads outside
+    assert credited[1].credited == 1
+    assert credited[1].delivered == 1
+    assert credited[1].running == 0
+    # completed_date wins over end_date (None here) for the actual end.
+    assert credited[1].last_end == start + timedelta(hours=2)
+    assert credited[2].running == 1
+    assert credited[2].last_end == start + timedelta(hours=7)
+    assert credited[3].ready == 1
+    assert credited[3].first_start == start + timedelta(hours=12)
+
+    # A straddling job (4 runs across W1+W2's 101 obligation) counts
+    # once, in its begin wave.
+    straddle = _obs_job(
+        4, "active", start, end=start + timedelta(hours=3)
+    )
+    credited = credit_wave_jobs(schedule, {(101, 1): [straddle]})
+    assert credited[1].credited == 1
+    assert credited[2].credited == 0
+
+    # A claimed run past the model's expectation (an off-app
+    # over-install) rides the key's last wave; a claim with no
+    # scheduled entry credits nothing.
+    over = [
+        _obs_job(10, "active", start, end=start + timedelta(hours=3)),
+        _obs_job(5, "active", start, end=start + timedelta(hours=3)),
+    ]
+    credited = credit_wave_jobs(schedule, {(101, 1): over, (999, 1): over})
+    assert credited[1].credited == 1
+    assert credited[2].credited == 1
+    assert all(row.credited == 0 for index, row in credited.items() if index == 3)
+
+
+def test_wave_observation_line_rides_the_open_wave():
+    """The #325 line: it rides the open wave's observed windows
+    (affine onto the modeled segment), holds at the modeled end once
+    they close, sits at the install point when nothing is installed
+    there, and lands at the end when every wave has landed — the
+    crossing only ever the gate's, never the clock's."""
+    now = datetime(2026, 12, 14, 12, 0)
+    schedule = SimpleNamespace(
+        waves=[
+            _obs_wave(1, 0.0, 4.0, [_obs_entry(101, 1, 2)]),
+            _obs_wave(2, 6.0, 10.0, [_obs_entry(202, 2, 2)]),
+            _obs_wave(3, 12.0, 13.0, [_obs_entry(303, 3, 1)]),
+        ]
+    )
+    jobs = {
+        (101, 1): [
+            _obs_job(
+                2,
+                "delivered",
+                now - timedelta(hours=6),
+                completed=now - timedelta(hours=5),
+            )
+        ],
+        (202, 2): [
+            _obs_job(
+                2,
+                "active",
+                now - timedelta(hours=1),
+                end=now + timedelta(hours=3),
+            )
+        ],
+    }
+
+    # W1 landed, W2 open with a running job: the line maps the
+    # observed span [now-1h, now+3h] affinely onto [6, 10] — a
+    # quarter through.
+    obs = wave_observation(
+        schedule, jobs_by_key=jobs, landed=frozenset({1}), now=now
+    )
+    assert obs.open_index == 2
+    assert obs.state == "running"
+    assert obs.line_hours == pytest.approx(7.0)
+
+    # The observed windows closed: hold at the modeled end, anchored
+    # on the actual completion.
+    obs = wave_observation(
+        schedule,
+        jobs_by_key=jobs,
+        landed=frozenset({1}),
+        now=now + timedelta(hours=5),
+    )
+    assert obs.state == "waiting"
+    assert obs.line_hours == 10.0
+    assert obs.waiting_since == now + timedelta(hours=3)
+
+    # Nothing installed in the open wave: the line sits at its
+    # install point, waiting on the owner, anchored on the prior
+    # wave's work end.
+    obs = wave_observation(
+        schedule,
+        jobs_by_key={(101, 1): jobs[(101, 1)]},
+        landed=frozenset({1}),
+        now=now,
+    )
+    assert obs.open_index == 2
+    assert obs.state == "waiting"
+    assert obs.line_hours == 6.0
+    assert obs.waiting_since == now - timedelta(hours=5)
+
+    # The gate opens W3 (W2 landed): W3 uninstalled, the line at its
+    # install point, the anchor still the latest observed end.
+    obs = wave_observation(
+        schedule, jobs_by_key=jobs, landed=frozenset({1, 2}), now=now
+    )
+    assert obs.open_index == 3
+    assert obs.state == "waiting"
+    assert obs.line_hours == 12.0
+    assert obs.waiting_since == now + timedelta(hours=3)
+
+    # Every wave landed: the line at the last wave's end, anchored on
+    # the latest actual completion.
+    obs = wave_observation(
+        schedule, jobs_by_key=jobs, landed=frozenset({1, 2, 3}), now=now
+    )
+    assert obs.open_index == 0
+    assert obs.line_hours == 13.0
+    assert obs.state == "waiting"
+
+    # No observation at all: an active plan's line waits at day 0 —
+    # the clock never moves it.
+    obs = wave_observation(schedule, jobs_by_key={}, landed=frozenset(), now=now)
+    assert obs.open_index == 1
+    assert obs.state == "waiting"
+    assert obs.line_hours == 0.0
+    assert obs.waiting_since is None
+
+
+async def test_pager_defaults_to_the_open_wave(chain_db):  # noqa: F811
+    """The observation's open wave (the first unlanded — settle
+    decision 2) is the pager's default; the paged wave's credited
+    progress rides the pager; the bar's now-line carries the wait
+    state and its observed anchors. Earlier waves read past, later
+    ones future — the gate, never the clock, moves the default."""
     schedule = schedule_waves(
-        [_job(MAIN, 10, 1, 1, 4.0), _job(MAIN, 20, 2, 1, 2.0)],
+        [
+            _job(MAIN, 10, 1, 1, 4.0),
+            _job(MAIN, 10, 1, 1, 4.0),
+            _job(MAIN, 20, 2, 1, 2.0),
+        ],
         ceilings=CEILINGS_MAIN,
-    )  # phase 1 [0, 4], dead 4→6, phase 2 [6, 8]
-    activated = dt(2026, 12, 1, 12, 0)
-    now = dt(2026, 12, 1, 21, 0)  # 9h after activation
-
-    # No observations: linear from activation.
-    assert (
-        anchored_now_hours(
-            schedule, activated_at=activated, phase_starts={}, now=now
-        )
-        == pytest.approx(9.0)
+    )  # W1 @0, W2 @6 (phase 1), W3 @12 (phase 2)
+    waiting_since = datetime(2026, 12, 14, 9, 0)
+    observation = WaveObservation(
+        landed=frozenset({1, 2}),
+        open_index=3,
+        line_hours=12.0,
+        state="waiting",
+        waiting_since=waiting_since,
+        waves={
+            1: WaveObserved(1, 1, 1, 1, 0, 0, None, None),
+            2: WaveObserved(2, 1, 1, 1, 0, 0, None, None),
+            3: WaveObserved(3, 1, 0, 0, 0, 0, None, None),
+        },
     )
-
-    # Phase 2 started 2h late (modeled hour 6 = 18:00; observed 20:00):
-    # the timeline re-anchors, so 21:00 reads hour 6 + 1 = 7 — not 9.
-    assert anchored_now_hours(
-        schedule,
-        activated_at=activated,
-        phase_starts={2: dt(2026, 12, 1, 20, 0)},
-        now=now,
-    ) == pytest.approx(7.0)
-
-    # An early phase-2 start compresses: observed 17:00 → 6 + 4 = 10
-    # (past the modeled end — the drift shows, honestly).
-    assert anchored_now_hours(
-        schedule,
-        activated_at=activated,
-        phase_starts={2: dt(2026, 12, 1, 17, 0)},
-        now=now,
-    ) == pytest.approx(10.0)
-
-    # Phase 1's own observed start refines the base anchor.
-    assert anchored_now_hours(
-        schedule,
-        activated_at=activated,
-        phase_starts={1: dt(2026, 12, 1, 14, 0)},
-        now=now,
-    ) == pytest.approx(7.0)
-
-    # A later phase's observation can never run the clock backwards:
-    # phase 2 "observed" before activation drops, leaving the linear
-    # read.
-    assert anchored_now_hours(
-        schedule,
-        activated_at=activated,
-        phase_starts={2: dt(2026, 12, 1, 11, 0)},
-        now=now,
-    ) == pytest.approx(9.0)
-
-    # Now before activation reads day 0.
-    assert (
-        anchored_now_hours(
-            schedule,
-            activated_at=activated,
-            phase_starts={},
-            now=dt(2026, 12, 1, 10, 0),
-        )
-        == 0.0
+    view = await _view(
+        chain_db, schedule, now_hours=12.0, observation=observation
     )
+    assert view["pager"]["index"] == 3
+    assert view["pager"]["current"] == 3
+    assert view["pager"]["meta"] == "current"
+    # W3 is open with nothing installed: the counts read honestly.
+    assert view["pager"]["observed"] == {
+        "expected": 1,
+        "credited": 0,
+        "delivered": 0,
+        "running": 0,
+        "ready": 0,
+    }
+    assert view["bar"]["now"]["state"] == "waiting"
+    assert view["bar"]["now"]["waiting_since"] == waiting_since
+    # A landed wave pages as past; an open-ward page as current.
+    view = await _view(
+        chain_db,
+        schedule,
+        now_hours=12.0,
+        wave_page=2,
+        observation=observation,
+    )
+    assert view["pager"]["meta"] == "past"
+    assert view["pager"]["observed"]["delivered"] == 1
+
+    # All landed: the pager defaults to the last wave.
+    observation = replace(
+        observation, landed=frozenset({1, 2, 3}), open_index=0, line_hours=13.0
+    )
+    view = await _view(
+        chain_db, schedule, now_hours=13.0, observation=observation
+    )
+    assert view["pager"]["index"] == 3
+    assert view["pager"]["meta"] == "current"
 
 
 async def test_pager_defaults_to_current_and_clamps(chain_db):  # noqa: F811
@@ -1005,11 +1214,11 @@ async def test_detail_install_cards_carry_the_output_expectation(
 
 
 @respx.mock
-async def test_detail_now_line_anchors_on_activation(client, chain_db, db_session):  # noqa: F811
-    """The settle decision: activated_at anchors chain start — an
-    active plan's now-line sits at wall-clock elapsed since activation,
-    the current wave follows it, and the current segment's fill edge
-    coincides (the bar's invariant)."""
+async def test_detail_line_waits_without_observation(client, chain_db, db_session):  # noqa: F811
+    """#325: an active plan with no observed installs keeps the line
+    at day 0 — the clock never moves it, the pager stays on wave 1
+    (the open wave), and the fresh-plan day-0 read stays ahead (the
+    line and the fill edge coincide at 0)."""
     from app.db import utc_now
 
     await _login(client)
@@ -1023,39 +1232,46 @@ async def test_detail_now_line_anchors_on_activation(client, chain_db, db_sessio
     assert response.status_code == 200
     text = response.text
 
-    # now = 3h of the 18.75h chain ≈ 16.0%, inside phase 1.
-    assert re.search(r'class="now-line" style="left: 1[56]\.\d+%', text)
+    # 3h of wall clock moved nothing: the line waits at day 0.
+    assert re.search(r'class="now-line" style="left: 0\.0%', text)
     assert re.search(r'class="wave-pager-label">Wave 1</span>', text)
-    assert 'class="wave-seg current"' in text
-    # The current segment carries a partial fill.
-    assert re.search(r'class="seg-fill" style="width: \d+\.\d+%', text)
-    # The progress title reads the same clock.
-    assert "day 0.1 of" in text
+    assert 'class="wave-seg current"' not in text
+    assert "day 0.0 of" in text
 
 
 @respx.mock
-async def test_detail_now_line_re_anchors_on_phase_starts(
+async def test_detail_line_rides_observed_windows(
     client, chain_db, db_session  # noqa: F811
 ):
-    """The review refinement, live: a phase that began late — its
-    first correlated job installed after the modeled start —
-    re-anchors the timeline, so the now-line and the current fill
-    follow the observed start rather than linear time from
-    activation."""
+    """The #325 line, live: wave 1 and 2's fuel deliveries landed (the
+    delivered-fact gate opens wave 3), and a running carbide job —
+    observed through the claims — carries the line through wave 3's
+    modeled segment by its actual window: half through the job reads
+    hour 12.375 of the 18.75h chain. The job installs under a
+    non-participant so the live slot read keeps the schedule intact."""
     from app.db import utc_now
-    from app.models import BuildPlanJob, IndustryJob
+    from app.models import BuildPlanJob, BuildPlanNode, IndustryJob
 
     await _login(client)
     plan_id = await _manual_plan(chain_db)
     plan = await db_session.get(BuildPlan, plan_id)
     plan.status = "active"
-    plan.activated_at = utc_now() - timedelta(hours=15)
+    plan.activated_at = utc_now() - timedelta(hours=2)
     await db_session.commit()
 
-    # A correlated phase-2 job (the carbide, modeled to start at
-    # activation + 12h) installed 2h late — observed 1h ago, since
-    # delivered (a delivered job holds no slot, so the live occupancy
-    # read leaves the schedule intact).
+    now = utc_now()
+    fuel = (
+        (
+            await db_session.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan_id,
+                    BuildPlanNode.type_id == FUEL,
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
     carbide = (
         (
             await db_session.execute(
@@ -1068,31 +1284,77 @@ async def test_detail_now_line_re_anchors_on_phase_starts(
         .scalars()
         .one()
     )
-    chain_db.add(
-        IndustryJob(
-            owner_type="corporation",
-            owner_id=98000001,
-            job_id=990_001,
-            installer_id=MAIN,
-            activity_id=11,
-            blueprint_type_id=CARBIDE,
-            runs=2,
-            successful_runs=2,
-            status="delivered",
-            start_date=utc_now() - timedelta(hours=1),
-            end_date=None,
-            completed_date=utc_now() - timedelta(minutes=30),
-            station_id=None,
+    # The gate's delivered facts: both fuel units in the pool (the
+    # tick would derive this from the claims; the render reads the
+    # materialized column — the fixture pins it directly).
+    fuel.delivered_qty = 2
+    await db_session.flush()
+
+    def claim(node, job_id, **fields):
+        chain_db.add(
+            IndustryJob(
+                owner_type="corporation",
+                owner_id=98000001,
+                job_id=job_id,
+                installer_id=fields.pop("installer_id", MAIN),
+                activity_id=fields.pop("activity_id"),
+                blueprint_type_id=fields.pop("blueprint_type_id"),
+                **fields,
+            )
         )
+        chain_db.add(
+            BuildPlanJob(
+                plan_id=plan_id,
+                node_id=node.id,
+                owner_type="corporation",
+                owner_id=98000001,
+                job_id=job_id,
+            )
+        )
+
+    # Two delivered fuel jobs (no slot held) — wave 1 and 2 land.
+    claim(
+        fuel,
+        990_001,
+        activity_id=1,
+        blueprint_type_id=FUEL,
+        runs=1,
+        successful_runs=1,
+        status="delivered",
+        start_date=now - timedelta(hours=2),
+        end_date=None,
+        completed_date=now - timedelta(minutes=115),
+        station_id=None,
     )
-    chain_db.add(
-        BuildPlanJob(
-            plan_id=plan_id,
-            node_id=carbide.id,
-            owner_type="corporation",
-            owner_id=98000001,
-            job_id=990_001,
-        )
+    claim(
+        fuel,
+        990_002,
+        activity_id=1,
+        blueprint_type_id=FUEL,
+        runs=1,
+        successful_runs=1,
+        status="delivered",
+        start_date=now - timedelta(minutes=100),
+        end_date=None,
+        completed_date=now - timedelta(minutes=90),
+        station_id=None,
+    )
+    # The open wave's running job: installed half an hour ago, ending
+    # half an hour from now — half through wave 3's modeled span
+    # [12, 12.75] reads hour 12.375 (66.0% of the 18.75h chain).
+    claim(
+        carbide,
+        990_003,
+        installer_id=MATE,
+        activity_id=11,
+        blueprint_type_id=CARBIDE,
+        runs=2,
+        successful_runs=None,
+        status="active",
+        start_date=now - timedelta(minutes=30),
+        end_date=now + timedelta(minutes=30),
+        completed_date=None,
+        station_id=None,
     )
     await chain_db.commit()
 
@@ -1100,13 +1362,132 @@ async def test_detail_now_line_re_anchors_on_phase_starts(
     assert response.status_code == 200
     text = response.text
 
-    # now reads hour 13 of the 18.75h chain ≈ 69.3% (a linear read
-    # from activation would say 15h ≈ 80% — the 2h-late phase start
-    # shifted the timeline).
-    assert re.search(r'class="now-line" style="left: 69\.\d+%', text)
+    assert re.search(r'class="now-line" style="left: 66\.0%', text)
+    assert re.search(r'class="wave-pager-label">Wave 3</span>', text)
     assert 'class="wave-seg current"' in text
-    # Phase 2's fill counts from its observed start: (13−12)/6.75 ≈ 15%.
-    assert re.search(r'class="seg-fill" style="width: 1[45]\.\d+%', text)
+    assert "day 0.5 of" in text
+
+
+@respx.mock
+async def test_detail_line_holds_when_observed_windows_close(
+    client, chain_db, db_session  # noqa: F811
+):
+    """Once the open wave's observed windows close (the job
+    delivered, completed_date an hour ago) the line holds at the
+    wave's modeled end — hour 12.75 of the 18.75h chain — waiting on
+    the sync-confirmed gate, never creeping past it on the clock."""
+    from app.db import utc_now
+    from app.models import BuildPlanJob, BuildPlanNode, IndustryJob
+
+    await _login(client)
+    plan_id = await _manual_plan(chain_db)
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.status = "active"
+    plan.activated_at = utc_now() - timedelta(hours=2)
+    await db_session.commit()
+
+    now = utc_now()
+    fuel = (
+        (
+            await db_session.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan_id,
+                    BuildPlanNode.type_id == FUEL,
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    carbide = (
+        (
+            await db_session.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan_id,
+                    BuildPlanNode.type_id == CARBIDE,
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    fuel.delivered_qty = 2
+    carbide.running_qty = 0
+    await db_session.flush()
+
+    def claim(node, job_id, **fields):
+        chain_db.add(
+            IndustryJob(
+                owner_type="corporation",
+                owner_id=98000001,
+                job_id=job_id,
+                installer_id=fields.pop("installer_id", MAIN),
+                activity_id=fields.pop("activity_id"),
+                blueprint_type_id=fields.pop("blueprint_type_id"),
+                **fields,
+            )
+        )
+        chain_db.add(
+            BuildPlanJob(
+                plan_id=plan_id,
+                node_id=node.id,
+                owner_type="corporation",
+                owner_id=98000001,
+                job_id=job_id,
+            )
+        )
+
+    claim(
+        fuel,
+        990_001,
+        activity_id=1,
+        blueprint_type_id=FUEL,
+        runs=1,
+        successful_runs=1,
+        status="delivered",
+        start_date=now - timedelta(hours=2),
+        end_date=None,
+        completed_date=now - timedelta(minutes=115),
+        station_id=None,
+    )
+    claim(
+        fuel,
+        990_002,
+        activity_id=1,
+        blueprint_type_id=FUEL,
+        runs=1,
+        successful_runs=1,
+        status="delivered",
+        start_date=now - timedelta(minutes=100),
+        end_date=None,
+        completed_date=now - timedelta(minutes=90),
+        station_id=None,
+    )
+    # Wave 3's job delivered an hour ago: its window is closed, so
+    # the line holds at wave 3's modeled end — the gate (carbide's
+    # materialized delivery) has NOT opened wave 4, so the line
+    # waits there rather than moving on.
+    claim(
+        carbide,
+        990_003,
+        activity_id=11,
+        blueprint_type_id=CARBIDE,
+        runs=2,
+        successful_runs=2,
+        status="delivered",
+        start_date=now - timedelta(minutes=90),
+        end_date=None,
+        completed_date=now - timedelta(minutes=60),
+        station_id=None,
+    )
+    await chain_db.commit()
+
+    response = await client.get(f"/plans/{plan_id}")
+    assert response.status_code == 200
+    text = response.text
+
+    assert re.search(r'class="now-line" style="left: 68\.0%', text)
+    assert re.search(r'class="wave-pager-label">Wave 3</span>', text)
 
 
 @respx.mock
