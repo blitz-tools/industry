@@ -1651,6 +1651,13 @@ button.danger:hover {
   animation: render-spin 0.8s linear infinite;
 }
 
+/* Anchored journal rows (the wallet tag posts land on the row they
+   acted on — the 2026-12-14 scroll-reset find): breathing room under
+   the sticky chrome so the landed row reads in context. */
+#journal tr[id^="entry-"] {
+  scroll-margin-top: 5rem;
+}
+
 @keyframes render-spin {
   to { transform: rotate(360deg); }
 }

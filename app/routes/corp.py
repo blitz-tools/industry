@@ -17,6 +17,7 @@ character page — only the render-time role gate touches ESI, through the
 ETag cache.
 """
 
+import re
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode
 
@@ -461,8 +462,9 @@ async def corp_jobs_page(
 # wallets page's filter query, the plan detail's tab, and the two
 # post-action anchors.
 _WALLET_BACK_QUERY: dict[str, tuple[str, ...]] = {
-    "dir": ("expense", "revenue"),
+    "dir": ("expense", "revenue", "asc", "desc"),
     "assoc": ("job", "unlinked"),
+    "sort": ("date", "division", "ref", "amount", "balance"),
     "tab": ("market",),
 }
 _WALLET_BACK_ANCHORS = ("journal", "realized-ledger")
@@ -479,8 +481,13 @@ def _wallet_back(value: str | None) -> str:
     back to the wallets page."""
     if not value:
         return "/corp/wallets"
-    path, _, rest = value.partition("?")
-    query, _, anchor = rest.partition("#")
+    # Anchor first, then query: a back with an anchor but no query
+    # (the unfiltered journal — /corp/wallets#entry-…) must parse the
+    # anchor, not glue it to the path (the 2026-12-14 find — the old
+    # ?-first split sent every unfiltered anchor through the plan-path
+    # branch and fell back to the bare page).
+    path_q, _, anchor = value.partition("#")
+    path, _, query = path_q.partition("?")
     if path == "/corp/wallets":
         target = "/corp/wallets"
     else:
@@ -493,6 +500,11 @@ def _wallet_back(value: str | None) -> str:
         if key == "division" and item.isdigit():
             # int() → str() rewrites the numerals server-side.
             pairs.append(("division", str(int(item))))
+        elif key == "page" and item.isdigit():
+            # Same numeral rewrite; the tagged row's page rides the
+            # back so a page-3 tag lands on page 3 (the 2026-12-14
+            # scroll-reset find).
+            pairs.append(("page", str(int(item))))
         else:
             # The comparison uses the request's copy; the append uses the
             # whitelisted constant (the taint break).
@@ -506,6 +518,12 @@ def _wallet_back(value: str | None) -> str:
     for allowed_anchor in _WALLET_BACK_ANCHORS:
         if anchor == allowed_anchor:
             target += "#" + allowed_anchor
+    # The per-row anchors (the 2026-12-14 scroll-reset find): a tag or
+    # untag lands on the row it acted on, so the reconciliation keeps
+    # its place down a long journal. Validated by pattern, not
+    # enumeration — the row grammar is entry-<division>-<entry id>.
+    if re.fullmatch(r"entry-\d+-\d+", anchor):
+        target += "#" + anchor
     return target
 
 
@@ -582,8 +600,15 @@ async def corp_wallets_page(
         [("sort", sort), ("dir", "desc" if sort_desc else "asc")] if sort else []
     )
     sync = await _data_sync(db, KIND_CORP_WALLET_JOURNAL, corporation_id)
+    # The tag posts' back target carries the WHOLE view state — filters,
+    # sort, and page — so a page-3 tag with an active sort lands back on
+    # page 3, same sort, at the row it acted on (the 2026-12-14
+    # scroll-reset find; the row anchors ride the forms themselves).
+    back_pairs = [*filter_pairs, *sort_state]
+    if used_page > 1:
+        back_pairs.append(("page", str(used_page)))
     back_url = "/corp/wallets" + (
-        ("?" + urlencode(filter_pairs)) if filter_pairs else ""
+        ("?" + urlencode(back_pairs)) if back_pairs else ""
     )
     return templates.TemplateResponse(
         request,

@@ -135,7 +135,7 @@
   </thead>
   <tbody>
     {% for row in rows %}
-    <tr>
+    <tr id="entry-{{ row.division }}-{{ row.entry_id }}">
       <td>{{ row.date.strftime('%Y-%m-%d %H:%M') }}</td>
       <td>{{ row.division_label }}</td>
       <td>{{ row.ref_type }}</td>
@@ -149,7 +149,7 @@
         <form class="inline-form" method="post" action="/corp/wallets/untag">
           <input type="hidden" name="division" value="{{ row.division }}">
           <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
-          <input type="hidden" name="back" value="{{ back_url }}#journal">
+          <input type="hidden" name="back" value="{{ back_url }}#entry-{{ row.division }}-{{ row.entry_id }}">
           <button class="icon-button" type="submit" title="Remove the tag" aria-label="Remove the tag">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
           </button>
@@ -159,13 +159,13 @@
         <form class="inline-form" method="post" action="/corp/wallets/untag">
           <input type="hidden" name="division" value="{{ row.division }}">
           <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
-          <input type="hidden" name="back" value="{{ back_url }}#journal">
+          <input type="hidden" name="back" value="{{ back_url }}#entry-{{ row.division }}-{{ row.entry_id }}">
           <button class="icon-button" type="submit" title="Restore the entry to reconciliation" aria-label="Restore the entry to reconciliation">
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.61-3.89" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13.5 1.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </form>
         {% elif row.taggable %}
-        <button type="button" class="icon-button tag-open" data-division="{{ row.division }}" data-entry="{{ row.entry_id }}" data-facts="{{ row.date.strftime('%Y-%m-%d') }} · {{ row.division_label }} · {{ row.ref_type }} · {{ row.description }} · {{ '{:+,.2f}'.format(row.amount) }} ISK" data-reason="{{ row.reason or '' }}" title="Tag this entry to a plan" aria-label="Tag this entry to a plan">
+        <button type="button" class="icon-button tag-open" data-division="{{ row.division }}" data-entry="{{ row.entry_id }}" data-back="{{ back_url }}#entry-{{ row.division }}-{{ row.entry_id }}" data-facts="{{ row.date.strftime('%Y-%m-%d') }} · {{ row.division_label }} · {{ row.ref_type }} · {{ row.description }} · {{ '{:+,.2f}'.format(row.amount) }} ISK" data-reason="{{ row.reason or '' }}" title="Tag this entry to a plan" aria-label="Tag this entry to a plan">
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
         </button>
         {% else %}
@@ -200,7 +200,7 @@
     <input class="form-input" type="text" name="note" id="tag-dialog-note" placeholder="Note (prefilled from the reason comment)" aria-label="Tag note">
     <input type="hidden" name="division" id="tag-dialog-division">
     <input type="hidden" name="entry_id" id="tag-dialog-entry">
-    <input type="hidden" name="back" value="{{ back_url }}#journal">
+    <input type="hidden" name="back" id="tag-dialog-back" value="{{ back_url }}#journal">
     <div class="form-actions">
       <button type="button" id="tag-dialog-cancel" class="danger">Cancel</button>
       <button type="submit" formaction="/corp/wallets/dismiss">Dismiss</button>
