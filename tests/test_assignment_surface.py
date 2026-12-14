@@ -410,12 +410,14 @@ async def test_export_persists_assignments(client, chain_db, db_session):  # noq
     cpg_rows = [row for row in rows if row.node_id == cpg_node.id]
     # The exclusion rode into the export: the CPG node's jobs all
     # pinned to Test Pilot. The dealt count is the COPY-BOUND deal
-    # (issue #219) — the pool's bigger copy clamps one job and the
-    # shortfall rides a remainder job — one more than the node's
-    # mpl-arithmetic jobs column.
+    # (issues #219, #333): every copy installs one clamped job (6 and
+    # 5) and the true shortfall rides one trailing job (157 − 11 =
+    # 146 — the old even-split sizing consumed only the first copy and
+    # hid the 5-run one behind a bigger remainder), two more than the
+    # node's mpl-arithmetic jobs column (no limit row → one job).
     assert cpg_rows
     assert {row.character_id for row in cpg_rows} == {MAIN}
-    assert sum(row.jobs for row in cpg_rows) == cpg_node.jobs + 1
+    assert sum(row.jobs for row in cpg_rows) == cpg_node.jobs + 2
     # The exclusion is per-node: the other nodes still snapshot (the
     # fuel block and the Typhoon gate onto Test Pilot alone in this
     # fixture — the mate's only shareable node was the CPG).

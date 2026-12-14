@@ -403,30 +403,34 @@ def job_sizes(runs: int, jobs: int) -> list[int]:
     return [base + 1] * extra + [base] * (jobs - extra)
 
 
-def capacity_bound_sizes(
+def copy_bound_sizes(
     runs: int,
-    jobs: int,
     capacities: Sequence[int],
     max_production_limit: int | None,
 ) -> list[int]:
-    """Run sizes for a copy-bound split (issue #219): the even
-    end-together split, each job clamped to its copy's runs and the
-    blueprint's max production limit; a shortfall (total capacity or
-    the limit below the target) rides one extra trailing job — the
+    """Run sizes for a copy-bound split (issues #219, #333): minimal
+    jobs first — each job is one copy's install, sized at the
+    blueprint's max production limit and clamped to that copy's runs,
+    mapping onto the largest copies in order so the fewest copies are
+    touched (the untouched remainder banks as residue). Copies (or the
+    limit) below the per-job size force more jobs — the #219 provision
+    shape; a pool-wide shortfall rides one extra trailing job (the
     target never silently shrinks, the runs-short gating flags the
-    shortage, and the split's lock keeps concurrency at the physical
+    shortage), and the split's lock keeps concurrency at the physical
     copy count while the remainder serializes behind a freed copy."""
-    if jobs <= 0:
+    if runs <= 0 or not capacities:
         return []
     limit = runs if max_production_limit is None else max_production_limit
     if limit <= 0:
         limit = runs
     sizes: list[int] = []
     remaining = runs
-    for even, capacity in zip(job_sizes(runs, jobs), capacities, strict=False):
+    for capacity in sorted(
+        (c for c in capacities if c > 0), reverse=True
+    ):
         if remaining <= 0:
             break
-        size = min(even, capacity, limit)
+        size = min(limit, capacity, remaining)
         sizes.append(size)
         remaining -= size
     if remaining > 0:
@@ -503,17 +507,14 @@ def _split_node(
         lock = jobs
         sizes = job_sizes(node.runs, jobs)
     elif node.bpc_capacities is not None:
-        # Copy-bound manufacturing (issue #219): every distinct copy is
-        # one concurrent job — the slot pool can parallelize past the
-        # pool's copies, physics can't. Jobs cap at the copies, sizes
-        # clamp per copy, and the split locks at the copy count.
-        pool = sum(assignee.ceilings.get(pool_key, 0) for assignee in eligible)
-        jobs = min(
-            sized_jobs(node.runs, node.max_production_limit, pool),
-            len(node.bpc_capacities),
-        )
-        sizes = capacity_bound_sizes(
-            node.runs, jobs, node.bpc_capacities, node.max_production_limit
+        # Copy-bound manufacturing (issues #219, #333): minimal jobs
+        # first — each job one copy's install, sized at the max
+        # production limit and clamped to its copy's runs. The slot
+        # pool never sizes this deal (10 slots must not read as 10
+        # two-run jobs against 7 copies); the split locks at the
+        # physical copy count.
+        sizes = copy_bound_sizes(
+            node.runs, node.bpc_capacities, node.max_production_limit
         )
         jobs = len(sizes)
         basis = "blueprints"
