@@ -453,6 +453,70 @@ async def last_jobs_sync(
     return min(row[2] for row in rows)
 
 
+# --- The retrospective wait ledger (#325 slice 4) ------------------------------------
+
+
+@dataclass(frozen=True)
+class ObservedWall:
+    """The end-of-run wall decomposition: the observed span
+    (activation → completion) against the union of the claimed jobs'
+    actual windows — work time the union covers, wait time everything
+    else (the human-gated gaps the schedule followed rather than
+    led). The observed sibling of the wall tile's modeled work/dead
+    split."""
+
+    span_seconds: int
+    work_seconds: int
+    wait_seconds: int
+
+
+def observed_wall(
+    jobs: Sequence,
+    *,
+    activated_at: datetime | None,
+    completed_at: datetime | None,
+) -> ObservedWall | None:
+    """PURE: the retrospective wait ledger's arithmetic. Each claimed
+    job contributes its actual window — [start_date, the observed end
+    (completed_date, else end_date — the duration the game fixed at
+    install)] — clamped to the span; overlapping and parallel jobs
+    UNION, so work time never double-counts. Wait is the span minus
+    the work: every gap where nothing observed was executing, the
+    dead time the wave line's waiting states named live. None when
+    the anchors are missing or inverted — never a guessed number."""
+
+    if activated_at is None or completed_at is None:
+        return None
+    if completed_at <= activated_at:
+        return None
+    windows: list[tuple[datetime, datetime]] = []
+    for job in jobs:
+        if job.start_date is None:
+            continue
+        end = _job_observed_end(job)
+        if end is None or end <= job.start_date:
+            continue
+        start = max(job.start_date, activated_at)
+        end = min(end, completed_at)
+        if end > start:
+            windows.append((start, end))
+    # The union: sort by start and merge the overlaps.
+    windows.sort()
+    merged: list[list[datetime]] = []
+    for start, end in windows:
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    work = sum(int((end - start).total_seconds()) for start, end in merged)
+    span = int((completed_at - activated_at).total_seconds())
+    return ObservedWall(
+        span_seconds=span,
+        work_seconds=work,
+        wait_seconds=max(0, span - work),
+    )
+
+
 def _pager_href(base: str, wave: int) -> str:
     """One pager link: the page's existing query rides, the wave param
     appends (the cost-basis ride-along rule)."""

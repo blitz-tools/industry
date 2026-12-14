@@ -84,6 +84,13 @@ is the wave model's job (M9), never a local patch.
 - **ESI client**: ETag-cached GETs with per-character token refresh,
   rate-limit handling, and scope-gated calls only — scopeless calls are
   guaranteed 403s and burn ESI's error-limit budget.
+- **Observation-gated wave line (#325)**: the plan detail's wave
+  surfaces read one pure derivation over the synced jobs
+  (`landed_waves` in `app/lifecycle.py`) — the same boundary that
+  fires the wave-ready notification and the market drift's next
+  re-check — so the line, the nudge, and the drift never disagree; the
+  line itself rides the observed job windows, never wall-clock
+  projection.
 - **Universe resolver**: type, location, and structure names resolve at
   sync time through a write-once cache; location ids that arrive without
   a usable type classify by id range (stations below 10¹² answer on the

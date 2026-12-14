@@ -1765,3 +1765,126 @@ async def test_wall_readout_denominates_on_the_build_timeline(chain_db):  # noqa
     assert view["end_hours"] == pytest.approx(1.0)
     assert view["end_label"] == "0.0 d"
     assert view["dead_hours"] == pytest.approx(0.0)
+
+
+# --- #325 slice 4: the retrospective wait ledger -------------------------------------
+
+
+def test_observed_wall_unions_clamps_and_degrades():
+    """The retrospective wait ledger's arithmetic: overlapping and
+    parallel windows UNION (work never double-counts), windows clamp
+    to the span, completed_date is the preferred observed end, a job
+    without a start contributes nothing, and the missing or inverted
+    anchors degrade to None — never a guessed number."""
+    from app.wave_views import observed_wall
+
+    act = datetime(2026, 12, 14, 12, 0)
+    done = act + timedelta(hours=6)
+
+    def job(start, *, end=None, completed=None):
+        return SimpleNamespace(
+            start_date=start, end_date=end, completed_date=completed
+        )
+
+    # Two overlapping windows [12:00, 14:00] ∪ [13:00, 15:00] = 3h
+    # work; the 6h span leaves 3h wait.
+    wall = observed_wall(
+        [
+            job(act, completed=act + timedelta(hours=2)),
+            job(act + timedelta(hours=1), end=act + timedelta(hours=3)),
+        ],
+        activated_at=act,
+        completed_at=done,
+    )
+    assert wall.span_seconds == 6 * 3600
+    assert wall.work_seconds == 3 * 3600
+    assert wall.wait_seconds == 3 * 3600
+
+    # A pre-activation start clamps into the span; a startless job
+    # contributes nothing.
+    wall = observed_wall(
+        [
+            job(act - timedelta(hours=1), completed=act + timedelta(hours=1)),
+            SimpleNamespace(start_date=None, end_date=None, completed_date=None),
+        ],
+        activated_at=act,
+        completed_at=done,
+    )
+    assert wall.work_seconds == 3600
+    assert wall.wait_seconds == 5 * 3600
+
+    # Missing or inverted anchors degrade to None.
+    assert observed_wall([], activated_at=act, completed_at=None) is None
+    assert observed_wall([], activated_at=done, completed_at=act) is None
+
+
+@respx.mock
+async def test_detail_renders_the_retrospective_wait_ledger(
+    client, chain_db, db_session  # noqa: F811
+):
+    """A complete plan's wall tile carries the observed split beside
+    the modeled one: the union of the claimed windows as work, the
+    gaps as wait — 'Actual — work 2 h + wait 7 h over 9 h wall' for
+    two 1h jobs inside a 9h activation-to-completion span."""
+    from app.db import utc_now
+    from app.models import BuildPlanJob, BuildPlanNode, IndustryJob
+
+    await _login(client)
+    plan_id = await _manual_plan(chain_db)
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.status = "complete"
+    plan.activated_at = utc_now() - timedelta(hours=10)
+    plan.completed_at = utc_now() - timedelta(hours=1)
+    await db_session.commit()
+
+    now = utc_now()
+    fuel = (
+        (
+            await db_session.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan_id,
+                    BuildPlanNode.type_id == FUEL,
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+
+    def claim(job_id, start, completed):
+        chain_db.add(
+            IndustryJob(
+                owner_type="corporation",
+                owner_id=98000001,
+                job_id=job_id,
+                installer_id=MAIN,
+                activity_id=1,
+                blueprint_type_id=FUEL,
+                runs=1,
+                successful_runs=1,
+                status="delivered",
+                start_date=start,
+                end_date=None,
+                completed_date=completed,
+                station_id=None,
+            )
+        )
+        chain_db.add(
+            BuildPlanJob(
+                plan_id=plan_id,
+                node_id=fuel.id,
+                owner_type="corporation",
+                owner_id=98000001,
+                job_id=job_id,
+            )
+        )
+
+    # Two 1h jobs — at activation and 5h in — inside the 9h span:
+    # work 2h, wait 7h.
+    claim(990_001, now - timedelta(hours=10), now - timedelta(hours=9))
+    claim(990_002, now - timedelta(hours=5), now - timedelta(hours=4))
+    await chain_db.commit()
+
+    response = await client.get(f"/plans/{plan_id}")
+    assert response.status_code == 200
+    assert "Actual — work 2 h + wait 7 h over 9 h wall" in response.text

@@ -108,7 +108,12 @@ from ..plans import (
 from ..scheduler import schedule_plan
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
-from ..wave_views import last_jobs_sync, wave_observation, wave_surface_view
+from ..wave_views import (
+    last_jobs_sync,
+    observed_wall,
+    wave_observation,
+    wave_surface_view,
+)
 
 router = APIRouter()
 
@@ -718,10 +723,58 @@ async def _plan_detail_response(
     # times, so the early-start states derive from what actually
     # happened.
     schedule = await schedule_plan(db, plan=plan)
+    # The wave line's observation read (#325, owner direction
+    # 2026-12-14): the line never advances on wall clock — it crosses
+    # waves only on the sync-confirmed delivered facts and rides the
+    # open wave's observed job windows in between, holding at its
+    # modeled end once they close. The observation clock's stamp (the
+    # stalest jobs-sync row over the plan's sides) rides the wait
+    # reads. Drafts and never-activated plans stay projection — day 0,
+    # nothing observed.
+    if plan.status == "draft" or plan.activated_at is None or not schedule.waves:
+        now_hours = 0.0
+        observation = None
+    else:
+        observed_nodes = [node for node in nodes if node.sourcing == "build"]
+        landed = landed_waves(
+            schedule,
+            {
+                (node.type_id, node.phase): node.delivered_qty
+                for node in observed_nodes
+            },
+            {
+                (node.type_id, node.phase): node.products_per_run
+                for node in observed_nodes
+            },
+            {(node.type_id, node.phase): node.qty for node in observed_nodes},
+        )
+        observation = replace(
+            wave_observation(
+                schedule,
+                jobs_by_key={
+                    (node.type_id, node.phase): job_views.get(node.id, {}).get(
+                        "jobs", []
+                    )
+                    for node in observed_nodes
+                },
+                landed=frozenset(landed),
+                now=utc_now(),
+            ),
+            synced_at=await last_jobs_sync(
+                db,
+                participant_ids=[
+                    row["character_id"]
+                    for row in json.loads(plan.participants_json)
+                ],
+                corporation_id=plan.corporation_id,
+            ),
+        )
+        now_hours = observation.line_hours
     # The sell re-check's readout clauses (the lifecycle variant):
     # drift against the at-calculation pin and the next delivery
-    # event to await — the same delivered-vs-scheduled derivation the
-    # tick's boundary event runs.
+    # event to await — reading the SAME landed derivation the wave
+    # line crossed on (#325 slice 4's coherence call: one boundary
+    # behind the line, the notification, and the drift).
     if market_panel:
         market_panel["drift"] = await market_drift(
             db,
@@ -729,6 +782,7 @@ async def _plan_detail_response(
             schedule=schedule,
             nodes=nodes,
             current_sell_per=market_panel["sell_per"],
+            landed=(observation.landed if observation is not None else None),
         )
     # The realized ledger (M16): the automatic install actuals and the
     # curated tags composed per plan, plus the tagging offers against
@@ -797,54 +851,29 @@ async def _plan_detail_response(
         if invention and invention["has_batches"] and plan.status != "draft"
         else None
     )
-    # The wave line's observation read (#325, owner direction
-    # 2026-12-14): the line never advances on wall clock — it crosses
-    # waves only on the sync-confirmed delivered facts (the same
-    # `landed_waves` boundary the wave_ready notification and the
-    # market re-check read) and rides the open wave's observed job
-    # windows in between, holding at its modeled end once they close.
-    # The observation clock's stamp (the stalest jobs-sync row over
-    # the plan's sides) rides the wait reads. Drafts and
-    # never-activated plans stay projection — day 0, nothing observed.
-    if plan.status == "draft" or plan.activated_at is None or not schedule.waves:
-        now_hours = 0.0
-        observation = None
-    else:
-        observed_nodes = [node for node in nodes if node.sourcing == "build"]
-        landed = landed_waves(
-            schedule,
-            {
-                (node.type_id, node.phase): node.delivered_qty
-                for node in observed_nodes
-            },
-            {
-                (node.type_id, node.phase): node.products_per_run
-                for node in observed_nodes
-            },
-            {(node.type_id, node.phase): node.qty for node in observed_nodes},
+    # The retrospective wait ledger (#325 slice 4): the observed wall
+    # at completion — work (the union of the claimed jobs' actual
+    # windows) + wait (everything else, the human-gated gaps the
+    # wave line's waiting states named live). Pure re-read of the
+    # timestamps already synced; renders on the wall tile beside the
+    # modeled split.
+    wall_ledger = None
+    if plan.status == "complete":
+        ledger = observed_wall(
+            [
+                job
+                for view in job_views.values()
+                for job in view["jobs"]
+            ],
+            activated_at=plan.activated_at,
+            completed_at=plan.completed_at,
         )
-        observation = replace(
-            wave_observation(
-                schedule,
-                jobs_by_key={
-                    (node.type_id, node.phase): job_views.get(node.id, {}).get(
-                        "jobs", []
-                    )
-                    for node in observed_nodes
-                },
-                landed=frozenset(landed),
-                now=utc_now(),
-            ),
-            synced_at=await last_jobs_sync(
-                db,
-                participant_ids=[
-                    row["character_id"]
-                    for row in json.loads(plan.participants_json)
-                ],
-                corporation_id=plan.corporation_id,
-            ),
-        )
-        now_hours = observation.line_hours
+        if ledger is not None:
+            wall_ledger = {
+                "work": ledger.work_seconds,
+                "wait": ledger.wait_seconds,
+                "span": ledger.span_seconds,
+            }
     node_views = {
         (node.type_id, node.phase): {
             "state": node.state,
@@ -1024,6 +1053,7 @@ async def _plan_detail_response(
             "cycles": json.loads(plan.cycles_json),
             "copy_facility": copy_facility,
             "waves": waves,
+            "observed_wall": wall_ledger,
             "isk_per_hour": isk_per_hour,
             "notifications": notifications,
             "invention": invention,
