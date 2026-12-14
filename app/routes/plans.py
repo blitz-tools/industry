@@ -7,7 +7,7 @@ and the plan-shaping redirects. Conventions follow the structures
 routes (one form, 303 redirects, the server validates everything)."""
 
 import json
-from datetime import datetime
+from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
@@ -34,6 +34,7 @@ from ..invention_loop import (
     invention_loop_view,
 )
 from ..lifecycle import (
+    landed_waves,
     market_drift,
     record_calculation_reading,
     settled_verdicts,
@@ -107,7 +108,7 @@ from ..plans import (
 from ..scheduler import schedule_plan
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
-from ..wave_views import anchored_now_hours, wave_surface_view
+from ..wave_views import last_jobs_sync, wave_observation, wave_surface_view
 
 router = APIRouter()
 
@@ -796,28 +797,54 @@ async def _plan_detail_response(
         if invention and invention["has_batches"] and plan.status != "draft"
         else None
     )
-    # The now-line's anchor (the owner's review direction): activation
-    # anchors chain start, and each phase's earliest correlated job
-    # start RE-ANCHORS the timeline after it — a missed phase start
-    # shows as the now-line running into the next phase's span, never
-    # a linear slide along the model. Drafts read day 0.
-    phase_starts: dict[int, datetime] = {}
-    for node in nodes:
-        for job in job_views.get(node.id, {}).get("jobs", []):
-            if job.start_date is not None and (
-                node.phase not in phase_starts
-                or job.start_date < phase_starts[node.phase]
-            ):
-                phase_starts[node.phase] = job.start_date
-    if plan.status == "draft" or plan.activated_at is None:
+    # The wave line's observation read (#325, owner direction
+    # 2026-12-14): the line never advances on wall clock — it crosses
+    # waves only on the sync-confirmed delivered facts (the same
+    # `landed_waves` boundary the wave_ready notification and the
+    # market re-check read) and rides the open wave's observed job
+    # windows in between, holding at its modeled end once they close.
+    # The observation clock's stamp (the stalest jobs-sync row over
+    # the plan's sides) rides the wait reads. Drafts and
+    # never-activated plans stay projection — day 0, nothing observed.
+    if plan.status == "draft" or plan.activated_at is None or not schedule.waves:
         now_hours = 0.0
+        observation = None
     else:
-        now_hours = anchored_now_hours(
+        observed_nodes = [node for node in nodes if node.sourcing == "build"]
+        landed = landed_waves(
             schedule,
-            activated_at=plan.activated_at,
-            phase_starts=phase_starts,
-            now=utc_now(),
+            {
+                (node.type_id, node.phase): node.delivered_qty
+                for node in observed_nodes
+            },
+            {
+                (node.type_id, node.phase): node.products_per_run
+                for node in observed_nodes
+            },
+            {(node.type_id, node.phase): node.qty for node in observed_nodes},
         )
+        observation = replace(
+            wave_observation(
+                schedule,
+                jobs_by_key={
+                    (node.type_id, node.phase): job_views.get(node.id, {}).get(
+                        "jobs", []
+                    )
+                    for node in observed_nodes
+                },
+                landed=frozenset(landed),
+                now=utc_now(),
+            ),
+            synced_at=await last_jobs_sync(
+                db,
+                participant_ids=[
+                    row["character_id"]
+                    for row in json.loads(plan.participants_json)
+                ],
+                corporation_id=plan.corporation_id,
+            ),
+        )
+        now_hours = observation.line_hours
     node_views = {
         (node.type_id, node.phase): {
             "state": node.state,
@@ -852,6 +879,7 @@ async def _plan_detail_response(
         },
         now_hours=now_hours,
         wave_page=wave,
+        observation=observation,
         pager_base=f"/plans/{plan_id}"
         + (("?" + urlencode(pager_params)) if pager_params else ""),
         assignment_mode=mode_label(plan.assignment_mode),
