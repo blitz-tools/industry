@@ -310,6 +310,14 @@ context.
   in pre-settlement. Remaining: re-derivation — already-exported
   plans keep their pinned deal until re-exported; options and
   the exclusion-persistence caveat on the issue)
+- [#338](https://github.com/blitz.tools/industry/issues/338) —
+  The jobs fast-path sync loop (**landed 2026-12-14, PR #339**:
+  char-jobs + corp-jobs in their own 5-minute loop beside the
+  30-minute assets pass — ESI edge-caches the jobs routes ~5 min,
+  so the cadence asks exactly as often as the answer can change;
+  the kinds narrowing threaded through the character pass, the
+  full pass kept as belt-and-braces behind the ETag 304s. #325's
+  observation clock: worst-case gate latency ~35 min → ~10)
 
 ---
 

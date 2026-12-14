@@ -51,6 +51,12 @@ class Settings(BaseSettings):
 
     # Asset sync: background interval and page-render knobs.
     assets_sync_interval_minutes: int = 30
+    # Jobs fast-path sync (#338): char-jobs + corp-jobs decoupled from
+    # the assets pass — the #325 observation clock. ESI edge-caches the
+    # jobs routes ~5 minutes, so this cadence asks exactly as often as
+    # the answer can change; the heavyweight kinds (assets/container
+    # contents — edge-cached ~1 hour) stay on the 30-minute pass.
+    jobs_sync_interval_minutes: int = 5
     assets_page_size: int = 50
     # The ranked Capability table's page size (M12) — the snapshot
     # holds the whole buildable catalog, so the page reads a window.

@@ -10,13 +10,20 @@ import respx
 from sqlalchemy import select
 
 from app.db import utc_now
-from app.esi.assets import sync_all_characters, sync_tick
+from app.esi.assets import (
+    KIND_CHAR_JOBS,
+    jobs_sync_tick,
+    sync_all_characters,
+    sync_tick,
+)
 from app.esi.client import ESIClient
 from app.esi.universe import UniverseResolver
 from app.models import (
     Asset,
     AssetSync,
     Character,
+    DataSync,
+    IndustryJob,
     UniverseCategory,
     UniverseGroup,
     UniverseLocation,
@@ -372,6 +379,119 @@ async def test_sync_tick_survives_esi_failure(app, db_session):
     assert sync_row is not None
     assert sync_row.status == "error"
     assert "500" in sync_row.detail
+
+
+# --- The jobs fast path (#338) -------------------------------------------------------
+
+
+WITH_JOBS = "publicData esi-industry.read_character_jobs.v1"
+
+
+def _job_row(job_id: int, **overrides) -> dict:
+    row = {
+        "job_id": job_id,
+        "installer_id": 1234,
+        "activity_id": 1,
+        "blueprint_type_id": 1230,
+        "runs": 10,
+        "successful_runs": None,
+        "status": "active",
+        "start_date": "2026-12-14T12:00:00Z",
+        "end_date": "2026-12-15T12:00:00Z",
+        "completed_date": None,
+        "station_id": STATION_ID,
+    }
+    row.update(overrides)
+    return row
+
+
+def _mock_jobs(character_id: int, jobs: list[dict]):
+    return respx.get(
+        f"https://esi.test/latest/characters/{character_id}/industry/jobs/",
+        params={"include_completed": "true"},
+    ).respond(json=jobs, headers={"X-Pages": "1"})
+
+
+@respx.mock
+async def test_jobs_only_pass_narrows_the_kinds(app, db_session):
+    """#338: `kinds` narrows the character pass to char-jobs — the
+    fast path's mechanism. Only the jobs route is mocked, so any other
+    kind's fetch raises respx's no-route error: the narrowing proves
+    itself by construction. The jobs rows land with the completed
+    history parsed, and no other kind records anything."""
+    character = await _seed_character(db_session, scopes=WITH_JOBS)
+    esi = _make_esi(app, db_session)
+    resolver = _make_resolver(db_session, esi)
+    _mock_jobs(
+        character.character_id,
+        [
+            _job_row(1),
+            _job_row(
+                2,
+                status="delivered",
+                successful_runs=10,
+                completed_date="2026-12-14T13:00:00Z",
+            ),
+        ],
+    )
+
+    outcomes = await sync_all_characters(
+        db_session, esi, [character], resolver=resolver, kinds=(KIND_CHAR_JOBS,)
+    )
+
+    assert [outcome.status for outcome in outcomes] == ["synced"]
+    jobs = (await db_session.execute(select(IndustryJob))).scalars().all()
+    assert sorted(job.job_id for job in jobs) == [1, 2]
+    delivered = next(job for job in jobs if job.job_id == 2)
+    assert delivered.completed_date is not None
+    sync = await db_session.get(DataSync, ("char-jobs", "character", 1234))
+    assert sync.status == "ok"
+    # The heavyweight kinds never ran: no AssetSync row, and char-jobs
+    # is the only character data_syncs row.
+    assert await db_session.get(AssetSync, ("character", 1234)) is None
+    kinds_ran = set(
+        (
+            await db_session.execute(
+                select(DataSync.kind).where(DataSync.owner_type == "character")
+            )
+        ).scalars()
+    )
+    assert kinds_ran == {"char-jobs"}
+
+
+@respx.mock
+async def test_jobs_sync_tick_runs_the_fast_path(app, db_session):
+    """The #338 tick: char-jobs (+ corp-jobs when a main is selected)
+    on its own session, every other kind untouched. No main is seeded
+    here, so the corporation half reads None — the character half
+    alone proves the tick; only the jobs route is mocked."""
+    character = await _seed_character(db_session, scopes=WITH_JOBS)
+    _mock_jobs(character.character_id, [_job_row(7)])
+
+    await jobs_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
+
+    jobs = (await db_session.execute(select(IndustryJob))).scalars().all()
+    assert [job.job_id for job in jobs] == [7]
+    sync = await db_session.get(DataSync, ("char-jobs", "character", 1234))
+    assert sync.status == "ok"
+    assert await db_session.get(AssetSync, ("character", 1234)) is None
+
+
+@respx.mock
+async def test_jobs_sync_tick_survives_esi_failure(app, db_session):
+    """The fast loop shares the never-raise contract: a hard ESI error
+    is recorded on the jobs kind, the tick returns."""
+    character = await _seed_character(db_session, scopes=WITH_JOBS)
+    respx.get(
+        f"https://esi.test/latest/characters/{character.character_id}/industry/jobs/",
+        params={"include_completed": "true"},
+    ).respond(status_code=500, json="esi broke")
+
+    await jobs_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
+
+    sync = await db_session.get(DataSync, ("char-jobs", "character", 1234))
+    assert sync.status == "error"
+    assert "500" in sync.detail
 
 
 @respx.mock

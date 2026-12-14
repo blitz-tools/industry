@@ -16,7 +16,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from .config import Settings, get_settings, maintenance_mode
 from .db import make_engine, make_session_factory
-from .esi.assets import asset_sync_loop
+from .esi.assets import asset_sync_loop, jobs_sync_loop
 from .esi.world import world_sync_loop
 from .plans import plans_refresh_loop
 from .routes import (
@@ -82,6 +82,11 @@ async def lifespan(app: FastAPI):
     sync_task = asyncio.create_task(
         asset_sync_loop(app.state.session_factory, app.state.http, settings)
     )
+    # Jobs fast-path sync (#338): the observation clock's 5-minute
+    # loop beside the heavyweight 30-minute pass.
+    jobs_task = asyncio.create_task(
+        jobs_sync_loop(app.state.session_factory, app.state.http, settings)
+    )
     # Background SDE check: the published dump MD5 at most once per
     # configured interval; a change drop-and-reimports the mirror.
     sde_task = asyncio.create_task(sde_check_loop(settings))
@@ -100,11 +105,13 @@ async def lifespan(app: FastAPI):
     )
     yield
     sync_task.cancel()
+    jobs_task.cancel()
     sde_task.cancel()
     world_task.cancel()
     plans_task.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await sync_task
+        await jobs_task
         await sde_task
         await world_task
         await plans_task
