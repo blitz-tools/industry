@@ -28,7 +28,7 @@ from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urlencode
 
-from sqlalchemy import delete, func, inspect, select
+from sqlalchemy import bindparam, delete, func, inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
@@ -95,7 +95,6 @@ from .models import (
     UniverseCorporation,
     UniverseLocation,
     UniverseRegion,
-    UniverseType,
 )
 from .planner import (
     SDE_ACTIVITY_KEYS,
@@ -2116,16 +2115,19 @@ async def unit_volumes(
     db: AsyncSession, type_ids: set[int]
 ) -> dict[int, float | None]:
     """The haul-planning volume map (owner direction 2026-12-14): type
-    id → unit m³ from the live-universe mirror. Types absent from the
-    mirror simply don't key the map — the consumer reads them as no
-    volume (the no-fabricated-numbers rule: a missing volume renders a
+    id → unit m³ read from the SDE mirror — the deliberate source for
+    static type data. The ESI universe mirror only covers types the
+    resolver has touched, which read as gaps against real bills (the
+    2026-12-14 field find: Guidance Systems, Particle Accelerator
+    Unit, and R.A.M.-Robotics all missing). Types absent from the SDE
+    simply don't key the map — the consumer reads them as no volume
+    (the no-fabricated-numbers rule: a missing volume renders a
     placeholder, never a zero)."""
     if not type_ids:
         return {}
     rows = await db.execute(
-        select(UniverseType.type_id, UniverseType.volume).where(
-            UniverseType.type_id.in_(type_ids)
-        )
+        text("SELECT typeID, volume FROM sde_invTypes WHERE typeID IN :ids")
+        .bindparams(bindparam("ids", sorted(type_ids), expanding=True))
     )
     return {type_id: volume for type_id, volume in rows.all()}
 
