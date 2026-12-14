@@ -577,6 +577,46 @@ const ensurePageScripts = (doc) => {
   return Promise.all(loads);
 };
 
+// --- The rendering overlay (owner direction 2026-12-14) ------------------
+// A swap fetch can land in a slow window (tick contention, cold
+// caches) with no signal the click landed. The overlay names the wait
+// — "Rendering…" plus the live elapsed count — from the moment a
+// fetch is in flight until the swap lands; a failed fetch falls back
+// to full navigation and the overlay rides through it (the arriving
+// page carries no overlay element, so no manual teardown is needed).
+// One overlay per page: a second wait (a burst selection's swap
+// overlapping a tab change) reuses the visible element's start.
+let renderOverlayEl = null;
+let renderOverlayTimer = null;
+function showRenderOverlay() {
+  if (renderOverlayEl) return;
+  renderOverlayEl = document.createElement("div");
+  renderOverlayEl.className = "render-overlay";
+  // role=status announces the wait once; the ticking counter is
+  // aria-hidden so screen readers don't re-announce every 100ms.
+  renderOverlayEl.setAttribute("role", "status");
+  const spinner = document.createElement("span");
+  spinner.className = "render-spinner";
+  const label = document.createElement("span");
+  label.textContent = "Rendering…";
+  const counter = document.createElement("span");
+  counter.className = "render-counter muted";
+  counter.setAttribute("aria-hidden", "true");
+  renderOverlayEl.append(spinner, label, counter);
+  const start = performance.now();
+  renderOverlayTimer = window.setInterval(() => {
+    counter.textContent = `${((performance.now() - start) / 1000).toFixed(1)}s`;
+  }, 100);
+  document.body.appendChild(renderOverlayEl);
+}
+function hideRenderOverlay() {
+  if (!renderOverlayEl) return;
+  renderOverlayEl.remove();
+  renderOverlayEl = null;
+  window.clearInterval(renderOverlayTimer);
+  renderOverlayTimer = null;
+}
+
 function swapMain(url, push = true, keepScroll = true) {
   const scrollY = window.scrollY;
   // An in-place swap that keeps the viewport must also keep the phase
@@ -590,6 +630,7 @@ function swapMain(url, push = true, keepScroll = true) {
         (row) => row.open
       )
     : [];
+  showRenderOverlay();
   fetch(url, { headers: { "X-Requested-With": "fetch" } })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -625,6 +666,7 @@ function swapMain(url, push = true, keepScroll = true) {
       // back to planner) land at the top of the arriving page.
       if (keepScroll) window.scrollTo({ top: scrollY });
       else window.scrollTo({ top: 0 });
+      hideRenderOverlay();
     })
     .catch(() => {
       window.location.assign(url);
@@ -799,6 +841,7 @@ if (!window.initPlannerPageWired) {
     const openRows = Array.from(
       document.querySelectorAll("details.phase-row")
     ).filter((row) => row.open).map((row) => row.id);
+    showRenderOverlay();
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -837,6 +880,7 @@ if (!window.initPlannerPageWired) {
         // after the phase rows land at their restored state.
         window.applyPlanSectionStates?.();
         window.scrollTo({ top: scrollY });
+        hideRenderOverlay();
       })
       .catch(() => {
         form.submit();  // native fallback: the full-navigation POST
