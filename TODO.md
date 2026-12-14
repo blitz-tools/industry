@@ -258,6 +258,37 @@ context.
   inline upgrade at per-change granularity below #294's
   per-release cutover. Seeded by the mid-edit 500 the owner hit
   during live testing)
+- [#314](https://github.com/blitz.tools/industry/issues/314) —
+  Purchase-marking kills its subtree silently, and locked/dead
+  chips read as broken toggles (open, size L — the live run hit it
+  three times from different angles; the sharpest edge landed via
+  PR #322, dead nodes rendering disabled chips naming the revival
+  path. Remaining: name the kill at the marking click, and grey
+  dead commodities out of the market tab's rows)
+- [#316](https://github.com/blitz.tools/industry/issues/316) —
+  Staging-home claims lost from URL state before save (open, size M
+  — the save guard degrades silently by design; the live plan's
+  claims were re-established directly with guards verified: mfg →
+  `__001`, rxn → `__R001`, inv → `__001`. Design call: whether
+  claims stay URL state at all)
+- [#317](https://github.com/blitz.tools/industry/issues/317) —
+  Wallet tagging reset the screen to the top (**CLOSED via PR
+  #319, 2026-12-14**: row anchors `entry-<division>-<id>`, back
+  targets carrying the whole view state, and an anchor-first parse
+  fixing a latent bug that had broken every unfiltered anchor since
+  M16)
+- [#318](https://github.com/blitz.tools/industry/issues/318) —
+  Multi-select tagging + recommended tags (open, size L — the
+  matching basis landed via PR #320's `wallet_transactions`
+  join, verified live against the run's purchases; remaining scope
+  is the bulk-tagging surface and the suggestion UI)
+- [#325](https://github.com/blitz.tools/industry/issues/325) —
+  Observation-gated wave advance (open, design-first, size XL —
+  the wave line moves only on sync-observed job completions,
+  never on wall-clock projection; the waiting state renders the
+  human-gated dead time as a first-class "I'm waiting" surface.
+  Constrains #284's per-edge gating design; the M9 re-arm loop is
+  the existing observation-driven precedent)
 
 ---
 
