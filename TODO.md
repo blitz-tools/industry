@@ -282,6 +282,13 @@ context.
   matching basis landed via PR #320's `wallet_transactions`
   join, verified live against the run's purchases; remaining scope
   is the bulk-tagging surface and the suggestion UI)
+- [#325](https://github.com/blitz.tools/industry/issues/325) —
+  Observation-gated wave advance (open, design-first, size XL —
+  the wave line moves only on sync-observed job completions,
+  never on wall-clock projection; the waiting state renders the
+  human-gated dead time as a first-class "I'm waiting" surface.
+  Constrains #284's per-edge gating design; the M9 re-arm loop is
+  the existing observation-driven precedent)
 
 ---
 
