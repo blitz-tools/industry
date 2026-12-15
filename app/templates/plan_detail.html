@@ -1017,7 +1017,12 @@
   </table>
   {% endif %}
   {% if untagged %}
-  <details class="tag-offers">
+  {# The offers block carries its own anchor + section memory: a tag
+     post's round trip lands HERE (not the market panel's top — the
+     2026-12-15 owner find, the #317 scroll-reset pattern's sibling),
+     and the details re-opens where the reader left off (the
+     plan-sections localStorage rule rides data-section). #}
+  <details class="tag-offers" id="tag-offers" data-section="tag-offers">
     <summary>Tag an entry against this plan ({{ untagged|length }} offered)</summary>
     <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.</p>
     <table class="asset-table">
@@ -1049,7 +1054,7 @@
               <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
               <input type="hidden" name="plan_id" value="{{ plan.id }}">
               <input type="hidden" name="note" value="{{ row.reason or '' }}">
-              <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
+              <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#tag-offers">
               <button class="icon-button" type="submit" title="Tag this entry to {{ plan.name }}" aria-label="Tag this entry to {{ plan.name }}">
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
               </button>

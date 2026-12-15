@@ -338,6 +338,29 @@ async def test_corp_wallets_tag_flow(client, chain_db):  # noqa: F811
     # The tag offers list the sale (unassociated), never the fees.
     assert "Tag an entry against this plan" in detail.text
     assert "250,000,000.00" in detail.text
+    # The offers block anchors itself and its forms land back on it —
+    # tagging from the list keeps the reader at the list (the
+    # 2026-12-15 owner find; the #317 scroll-reset pattern's sibling).
+    assert 'id="tag-offers"' in detail.text
+    assert 'data-section="tag-offers"' in detail.text
+    assert f'back" value="/plans/{plan.id}?tab=market#tag-offers"' in detail.text
+
+    # Tagging the sale through the offers form lands on the offers
+    # anchor, not the panel top.
+    response = await client.post(
+        "/corp/wallets/tag",
+        data={
+            "division": "1",
+            "entry_id": str(sale.entry_id),
+            "plan_id": str(plan.id),
+            "back": f"/plans/{plan.id}?tab=market#tag-offers",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (
+        response.headers["location"] == f"/plans/{plan.id}?tab=market#tag-offers"
+    )
 
     # Untag from the plan detail returns to its market tab.
     response = await client.post(
@@ -474,6 +497,13 @@ def test_wallet_back_grammar():
     assert (
         _wallet_back("/plans/14?tab=market#realized-ledger")
         == "/plans/14?tab=market#realized-ledger"
+    )
+    # The tag-offers anchor (the 2026-12-15 owner find): a tag from
+    # the market tab's offers list lands back on the offers block,
+    # not the panel top.
+    assert (
+        _wallet_back("/plans/14?tab=market#tag-offers")
+        == "/plans/14?tab=market#tag-offers"
     )
     # Outside the grammar: unknown keys, values, and anchors are
     # dropped; untrusted targets fall back whole.

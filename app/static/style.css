@@ -1668,6 +1668,14 @@ button.danger:hover {
   scroll-margin-top: 5rem;
 }
 
+/* The market tab's tag-offers block carries the same rule (the
+   2026-12-15 owner find — a tag from the offers list lands back on
+   the offers list, not the panel top): light breathing room so the
+   summary reads in context above the list. */
+#tag-offers {
+  scroll-margin-top: 2rem;
+}
+
 @keyframes render-spin {
   to { transform: rotate(360deg); }
 }
