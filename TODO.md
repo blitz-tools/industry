@@ -241,15 +241,18 @@ context.
   picker's term)
 - [#309](https://github.com/blitz.tools/industry/issues/309) —
   Orders-sync write-phase contention spikes page renders 3-7×
-  (open, design-first, size M — measured across a full cadence:
-  0.4s baseline, 2.8-3.7s in the write window; the timeline lives
-  on #305, and #306's overlay names the wait meanwhile.
-  **Diagnosis landed 2026-12-15, PR #341**: the stall is the open
-  region transaction (~40s holds, reproduced live — 3.3-3.4s
-  fetches against a 0.54s baseline), not the WAL's idle residue;
-  the chunked in-place replace (per-chunk commits, the settled
-  trade: a mid-region failure leaves a partially-updated book,
-  self-healing next cadence) plus pre/post-family WAL checkpoints)
+  (**CLOSED via PR #341, 2026-12-15**: the stall was the open
+  region transaction — reproduced live at 3.3s fetches against a
+  0.54s baseline in ~40s bursts, never the WAL's idle residue. The
+  chunked in-place replace — per-chunk commits with a pacing
+  checkpoint, the settled trade of a partially-updated book on
+  mid-region failure, self-healing next cadence — plus pre/post-
+  family WAL checkpoints took the write-window median to baseline
+  (0.51s) and the post-family residue to 4MB. The accepted
+  boundary: ~⅓ of samples spiking 2-4.4s, the pass's I/O floor
+  (~800MB of WAL append + copy per cadence) — moved only by a
+  write-volume reduction, filed as #342 with the PostgreSQL
+  question)
 - [#310](https://github.com/blitz.tools/industry/issues/310) —
   Haul planning (open, design-first, size L — the buy bill's total
   m³ plus a computed ship suggestion from the characters' synced
@@ -328,6 +331,17 @@ context.
   the kinds narrowing threaded through the character pass, the
   full pass kept as belt-and-braces behind the ETag 304s. #325's
   observation clock: worst-case gate latency ~35 min → ~10)
+- [#342](https://github.com/blitz.tools/industry/issues/342) —
+  The orders replace's write-volume floor (open, design-first,
+  size M — #309's accepted boundary: ~⅓ of write-window samples
+  spiking 2-4.4s, the pass's ~800MB/cadence I/O floor. Lever 1:
+  the diff-based replace (skip unchanged rows — bounded by Jita's
+  real churn, measurable cheaply). Lever 2, the design gate:
+  PostgreSQL — the SaaS migration's engine anyway — likely erases
+  the reader contention outright but turns the wholesale replace
+  into dead-tuple churn, making the diff lever MORE important
+  under MVCC. The pickup call: build on SQLite now, or land the
+  write path once on the engine that stays)
 
 ---
 
