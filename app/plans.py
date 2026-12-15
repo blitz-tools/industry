@@ -2011,23 +2011,23 @@ async def plan_verdict_purchases(
 # --- Reads (DB-pure; pages never re-run the resolver) ----------------------------
 
 
-async def plans_overview(db: AsyncSession) -> list[dict]:
+async def plans_overview(
+    db: AsyncSession, *, include_archived: bool = False
+) -> list[dict]:
     """The list page's rows: plans newest first with their snapshot
     counts (nodes, phases, acquisition types) and the progress-meter
     counts (delivered / needed build nodes — purchased and dead nodes
     excluded, the same necessity rule the completion check runs, so the
-    meter never disagrees with a plan the tick already completed)."""
-    plans = (
-        (
-            await db.execute(
-                select(BuildPlan).order_by(
-                    BuildPlan.created_at.desc(), BuildPlan.id.desc()
-                )
-            )
-        )
-        .scalars()
-        .all()
+    meter never disagrees with a plan the tick already completed).
+    Archived plans stay out unless asked for (owner direction
+    2026-12-15: archived is the ledger's retirement — the record
+    remains, the working list stays clean; the toggle reaches them)."""
+    query = select(BuildPlan).order_by(
+        BuildPlan.created_at.desc(), BuildPlan.id.desc()
     )
+    if not include_archived:
+        query = query.where(BuildPlan.status != "archived")
+    plans = (await db.execute(query)).scalars().all()
     nodes_by_plan: dict[int, list[BuildPlanNode]] = {}
     if plans:
         for node in (
@@ -2330,6 +2330,8 @@ def status_badge(plan: BuildPlan) -> str:
         "active": "plan-state active",
         "complete": "owned",
         "abandoned": "missing",
+        # The quiet record state — the badge reads as neutral history.
+        "archived": "plan-state",
     }.get(plan.status, "plan-state")
 
 
@@ -3688,7 +3690,9 @@ async def refresh_plans_tick(
                 plan_id
                 for (plan_id,) in (
                     await db.execute(
-                        select(BuildPlan.id).where(BuildPlan.status != "abandoned")
+                        select(BuildPlan.id).where(
+                            BuildPlan.status.not_in(("abandoned", "archived"))
+                        )
                     )
                 ).all()
             ]
@@ -3696,7 +3700,10 @@ async def refresh_plans_tick(
             try:
                 async with session_factory() as db:
                     plan = await db.get(BuildPlan, plan_id)
-                    if plan is None or plan.status == "abandoned":
+                    if (
+                        plan is None
+                        or plan.status in ("abandoned", "archived")
+                    ):
                         continue
                     # The status BEFORE this pass's refresh — the
                     # lifecycle pass reads the transition (the complete

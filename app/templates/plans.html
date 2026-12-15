@@ -24,17 +24,36 @@
   </div>
 </div>
 
+{# The archived toggle (owner direction 2026-12-15): archived plans
+   stay out of the working list — the ledger's retirement, record
+   kept — and this link reaches them when there's something to reach
+   for. #}
+{% if archived_count %}
+<div class="assets-toolbar">
+  {% if show_archived %}
+  <a class="button-link" href="/plans" title="Back to the working list — archived plans stay out unless asked for.">Hide archived ({{ archived_count }})</a>
+  {% else %}
+  <a class="button-link" href="/plans?show=archived" title="Archived plans — completed, every entry tagged, the ledger realized. The record stays; the working list stays clean.">Show archived ({{ archived_count }})</a>
+  {% endif %}
+</div>
+{% endif %}
+
 <form method="post" action="/plans/bulk" id="plans-bulk-form">
 {% if rows %}
-<!-- Bulk management: selection + Activate / Abandon / Delete. Abandon
-     and Delete confirm through the dialogs below (their bar buttons
-     carry data-confirm; the dialog confirms submit the same form
-     without it, so the scripting layer lets them through). -->
+<!-- Bulk management: selection + Activate / Complete / Abandon /
+     Archive / Delete. Abandon, Complete, and Delete confirm through
+     the dialogs below (their bar buttons carry data-confirm; the
+     dialog confirms submit the same form without it, so the
+     scripting layer lets them through); Archive and Unarchive are
+     reversible and never confirm. -->
 <div class="bulk-bar">
-  <span class="bulk-hint">Select plans to activate, deactivate, abandon, or delete them</span>
+  <span class="bulk-hint">Select plans to activate, complete, abandon, archive, or delete them</span>
   <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts. Plans also activate automatically when their first job is detected.">Activate</button>
   <button type="submit" name="action" value="deactivate" title="Deactivate the selected active plans — back to draft.">Deactivate</button>
+  <button type="submit" name="action" value="complete" data-confirm="complete" title="Mark the selected draft and active plans complete — the manual close-out for work the pool observation missed. Keeps the record and its job tags; frees the plan's containers.">Complete</button>
   <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft and active plans — terminal.">Abandon</button>
+  <button type="submit" name="action" value="archive" title="Archive the selected completed plans — the ledger's retirement. The record stays; the plan leaves the list and the tag picker. Reversible (Unarchive).">Archive</button>
+  <button type="submit" name="action" value="unarchive" title="Return the selected archived plans to complete — they rejoin the list and the tag picker.">Unarchive</button>
   <button type="submit" name="action" value="delete" data-confirm="delete" class="danger" title="Delete the selected abandoned plans — permanent.">Delete</button>
 </div>
 {% endif %}
@@ -84,6 +103,15 @@
 <!-- Bulk confirmations (the structures delete-dialog pattern: in-app
      dialogs, never browser popups; the confirms submit the bulk form
      natively — action POSTs never swap in place) -->
+<dialog id="bulk-complete-dialog" class="app-dialog" aria-labelledby="bulk-complete-title">
+  <h3 id="bulk-complete-title">Mark plans complete</h3>
+  <p>Mark the selected plans complete?</p>
+  <p class="field-hint">The manual close-out for finished work the pool observation missed. The record and its job tags stay, the plan's containers free up, and wallet tags keep landing on its ledger. Terminal. Draft and active plans in the selection only.</p>
+  <div class="form-actions">
+    <button type="button" data-cancel>Cancel</button>
+    <button type="submit" form="plans-bulk-form" name="action" value="complete" class="primary">Mark complete</button>
+  </div>
+</dialog>
 <dialog id="bulk-abandon-dialog" class="app-dialog" aria-labelledby="bulk-abandon-title">
   <h3 id="bulk-abandon-title">Abandon plans</h3>
   <p>Abandon the selected plans?</p>

@@ -87,6 +87,12 @@ context.
   Sell-rate prediction + recommended run count per market
 - [#191](https://github.com/blitz-tools/industry/issues/191) —
   Post-completion logistics workflow (depends on #189 + #190)
+- [#362](https://github.com/blitz.tools/industry/issues/362) —
+  Market analytics dashboard — realized P&L over time and per plan
+  (M17's first analytics remainder)
+- [#363](https://github.com/blitz.tools/industry/issues/363) —
+  Per-item profitability — which items earn and burn ISK across plans
+  (design-first: the attribution rule)
 
 ### Platform / administration
 

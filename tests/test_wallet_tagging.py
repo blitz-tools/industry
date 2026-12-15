@@ -418,6 +418,44 @@ async def test_tagging_needs_the_division_opt_in(client, chain_db):  # noqa: F81
     assert "Tag an entry against this plan" not in detail.text
 
 
+@respx.mock
+async def test_corp_wallets_no_plans_hides_the_tag_glyph(client, chain_db):  # noqa: F811
+    """The zero-plans state (the 2026-12-15 live find): the dialog
+    renders only when a plan can receive tags, so the glyph rides the
+    same condition — a rendered glyph with no dialog behind it is a
+    dead button that reads as broken. Tagged rows keep their label and
+    untag form (both post directly, no dialog), the note names the
+    state, and the abandoned plan's own page still accepts tags from
+    its Market tab's offers."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    # The owner's live shape: the only plan, abandoned, with a tag
+    # already recorded against it.
+    plan.status = "abandoned"
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
+    )
+    await chain_db.commit()
+
+    page = await client.get("/corp/wallets")
+
+    assert page.status_code == 200
+    # No plan can receive tags: no dialog, no glyph, the note instead.
+    assert 'id="tag-dialog"' not in page.text
+    assert "tag-open" not in page.text
+    assert "No plan can receive new tags" in page.text
+    # The tagged row keeps its plan label and its untag form.
+    assert plan.name in page.text
+    assert "/corp/wallets/untag" in page.text
+
+    # The note's promise holds: the abandoned plan's own page still
+    # offers the sale for tagging.
+    detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+    assert "Tag an entry against this plan" in detail.text
+    assert "250,000,000.00" in detail.text
+
+
 def test_wallet_back_grammar():
     """_wallet_back rebuilds its target from validated parts — only the
     grammar the wallet surfaces generate survives, and the

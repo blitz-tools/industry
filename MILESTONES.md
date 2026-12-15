@@ -74,15 +74,18 @@ paid contracts), or **pick a better target**.
 | M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger). M13 **complete — 2026-12-06, PRs #163–#169** (the skill-queue sync family + the /training skill planner — queue-aware per-character plans, the efficiency ranking with the validation of record at both anchors, the Flat/Distributed model, the prerequisite train order with baseline training times, three review rounds; the completion record and deferred-items ledger live in the M13 section). M16 **complete — 2026-12-07, PRs #172–#182** (the wallet journal & realized cost accounting — corp wallet sync + browser, the derived job association with the opt-in per-division reconciliation and baseline dismissal, the flow chart, the curated tags + the realized ledger on the plan detail, the corp-LP curated balance + distribution, the notifications' webhook outbound; the completion record and deferred-validation note live in the M16 section). M11 free-floating; **the next fork is the owner's: M14 (capsuleer bidding — still blocked on the multi-user platform track) vs M11 (the chain DAG)** |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 | Plan-display revisit | ✅ **Complete — 2026-12-08, PRs #228–#233** (the #216-soak follow-up + issue #225: hangar division names synced, the location-path resolver, the Blueprints-tab full roster with live status, per-division source selection with default-measure-nothing, source chips + stacked stock lines, and the wave/invention setup sheets — the decisions of record live in the plan-display revisit section) |
+| M17 — realized P&L analytics & the plan record lifecycle | 🚧 **In progress — 2026-12-15** (the lifecycle slices landed: manual Mark complete + the archived retirement with the wallet glyph/dialog consistency fix riding along; the analytics surfaces recorded as issues — see the M17 section) |
 
-**Pick up at**: **M16 is complete — 2026-12-07, PRs #172–#182** (the
-wallet journal & realized cost accounting — the corp wallet sync and
-browser, the derived job association and its opt-in reconciliation
-config, the flow chart, the curated tags and the realized ledger,
-the corp-LP curated balance + distribution, and the notifications'
-webhook outbound; the completion record, the owner decisions of
-record, and the deferred-validation note live in the M16 section).
-**The fork narrows to the owner's: M14 (capsuleer bidding &
+**Pick up at**: **M17 — realized P&L analytics & the plan record
+lifecycle — in progress (2026-12-15)**: the lifecycle slices landed
+(manual Mark complete — the owner's close-out for work the pool
+observation missed — plus the archived retirement, the wallets
+glyph/dialog consistency fix, and the one-off flip of the live
+Hammerhead plan; the M17 section holds the decisions and validation
+of record). The analytics remainders live as issues: the market
+analytics dashboard (P&L over time and per plan, under the Market
+nav group) and per-item profitability (design-first). Beside them,
+**the fork narrows to the owner's: M14 (capsuleer bidding &
 contracts — still blocked on the multi-user platform track) vs M11
 (the chain DAG, free-floating)** — the platform track (local
 accounts, admin menu) is the only unblock for M14; M11 needs
@@ -4516,6 +4519,88 @@ expenses — revisit with the platform track); node-level tag
 attribution (the API accepts node_id, no UI picker in v1); the
 chart's other candidate graphs (balance over time per division);
 the owner's further webhook testing (noted 2026-12-07 — later).
+
+---
+
+## M17 — Realized P&L analytics & the plan record lifecycle
+
+*(Product direction 2026-12-15, from the live tagging validation: the
+first real plan — Hammerhead II ×20 — ran through the wallet tagging
+flow, and the owner's follow-on wants. Two halves: the lifecycle
+vocabulary that keeps a finished plan's record alive and taggable, and
+the analytics surfaces the accumulated ledger data makes possible.)*
+
+**The live find that opened it (2026-12-15)**: the first plan was
+ABANDONED when the work finished — the only manual terminal action —
+which deleted its job claims (the ledger's automatic fee half) and,
+with it the only plan, dropped the wallets tag dialog's picker to
+empty while the tag glyphs kept rendering (a dead button — fixed the
+same day: the glyph and the dialog now render on the same condition,
+`taggable_plans`, with a note naming the zero-plans state). The
+`complete` status already existed (the tick's pool-observed
+auto-completion), already released container claims, already froze
+job claims in place, and already stayed in the tag picker — the gap
+was a MANUAL path to it and a retirement state after tagging wraps.
+
+**Scope**
+
+- **Mark complete (landed 2026-12-15)**: the owner's manual close-out
+  for work the pool observation missed — the product can leave the
+  container between ticks, so the auto-completion never sees it
+  delivered. Detail button (terminal, confirms through the abandon
+  pattern's dialog) + list bulk action; fires the same complete
+  notification the tick would; keeps the record and its job claims
+  (the abandon contrast), releases the plan's containers, and the
+  plan keeps accepting wallet tags — taxes, fees, and sale income
+  keep landing on its ledger.
+- **Archived (landed 2026-12-15)**: the ledger's retirement —
+  completed, every wallet entry tagged, the P&L realized. Complete
+  is the only entry state (unfinished work abandons); the plan
+  leaves the working list (a `?show=archived` toggle reaches it) and
+  the tag picker, every row stays. Reversible: Unarchive returns it
+  to complete, so a premature archive never dead-ends the tagging
+  workflow. `archived_at` stamps the current state (cleared on
+  unarchive).
+- **Market analytics dashboard** *(recorded as an issue — not yet
+  scheduled)*: a dedicated surface under the Market nav group
+  (owner direction 2026-12-15: the Markets pages hold the market
+  definitions, so the market-facing analytics live beside them) —
+  realized P&L over time and per plan, built from the accumulated
+  ledger data (fees via the live claims join, curated tags, journal
+  entry dates as the time axis), with room to grow into the owner's
+  fuller dashboard vision: comparisons, current buy/sell order
+  tracking, markets-to-target suggestions, and sell-price
+  suggestions for completed commodities.
+- **Per-item profitability** *(recorded as an issue — design-first)*:
+  type-level gains/losses across plans — which items earn ISK and
+  which burn it, feeding future build decisions. Needs an
+  attribution rule first (node-level tags: `WalletEntryTag.node_id`
+  exists with no picker in v1 — M16's deferred item, now load-bearing
+  for this).
+
+**Owner decisions of record (2026-12-15)**: manual complete covers
+the tick-latency miss (both draft and active may be completed by
+hand); completed plans keep receiving tags (the realized ledger's
+revenue side is post-completion market activity — taxes, fees,
+income); archive is complete-only and reversible; abandoned plans
+keep Delete as their cleanup path (archive is not a second way to
+hide unfinished work); the analytics home is the Market nav group.
+
+**Validation of record (2026-12-15)**: the lifecycle landed against
+the live deployment — the flipped Hammerhead plan (the one-off data
+fix: abandoned→complete, keeping its 17 tags; the fee half stays
+empty, the abandon deleted those claims) renders the realized
+ledger, accepts tags from the wallets glyph (picker:
+"Hammerhead II ×20 (complete)"), and round-trips
+archive→unarchive. Headless-Chrome verified the surfaces; the full
+test suite (1073) passed with the lifecycle routes, bulk actions,
+claims survival, and picker exclusion covered.
+
+**Open questions (park, decide at pickup)**: the dashboard's first
+slice order (P&L over time vs per plan); whether the per-item
+attribution rule is node-level tags or an allocation default; when
+the market-facing expansions (order tracking, targeting, price
+suggestions) join the dashboard.
 
 ---
 

@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import RedirectResponse, Response
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..assignment import mode_label
@@ -323,11 +323,22 @@ def _detail_tabs(
 async def plans_page(request: Request, db: DbDep):
     """The plan home: stat tiles over the snapshots and the plan table
     with per-plan progress meters (delivered / buildable nodes),
-    newest first."""
+    newest first. Archived plans stay out of the working list unless
+    the toggle asks for them (owner direction 2026-12-15 — the ledger's
+    retirement: record kept, list clean)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
-    rows = await plans_overview(db)
+    show_archived = request.query_params.get("show") == "archived"
+    rows = await plans_overview(db, include_archived=show_archived)
     unread = await unread_notification_counts(db)
+    # The toggle only renders when there's something to reach for.
+    archived_count = (
+        await db.execute(
+            select(func.count()).select_from(BuildPlan).where(
+                BuildPlan.status == "archived"
+            )
+        )
+    ).scalar_one()
     return templates.TemplateResponse(
         request,
         "plans.html",
@@ -339,6 +350,8 @@ async def plans_page(request: Request, db: DbDep):
             "drafts": sum(1 for row in rows if row["plan"].status == "draft"),
             "node_total": sum(row["nodes"] for row in rows),
             "material_total": sum(row["materials"] for row in rows),
+            "show_archived": show_archived,
+            "archived_count": archived_count,
             "pool_badge": pool_badge,
             "status_badge": status_badge,
         },
@@ -816,9 +829,14 @@ async def _plan_detail_response(
     # the plan's corporation (the Market panel's realized-ledger
     # block — one-click tagging with the plan fixed).
     realized = await realized_ledger(db, plan, nodes)
+    # Archived is the ledger's retirement: the realized record renders
+    # (the P&L), but no NEW associations are offered — tagging finished
+    # before the archive, and the escape hatch is Unarchive (owner
+    # direction 2026-12-15; the picker exclusion's twin on this
+    # surface).
     untagged = (
         await recent_unassociated_entries(db, plan.corporation_id, limit=10)
-        if plan.corporation_id is not None
+        if plan.corporation_id is not None and plan.status != "archived"
         else []
     )
     # The boundary events' nudges, unread (the lifecycle variant's
@@ -1318,7 +1336,7 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     session_factory = request.app.state.session_factory
     http = request.app.state.http
 
-    if plan.status != "abandoned":
+    if plan.status not in ("abandoned", "archived"):
         async def work() -> str | None:
             sync_state: str | None = None
             async with session_factory() as sync_db:
@@ -1337,7 +1355,10 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
                 # fetches roll sessions back mid-pass, #226's hazard
                 # class).
                 fresh = await sync_db.get(BuildPlan, plan_id)
-                if fresh is not None and fresh.status != "abandoned":
+                if (
+                    fresh is not None
+                    and fresh.status not in ("abandoned", "archived")
+                ):
                     await refresh_plan(sync_db, fresh)
                 await sync_db.commit()
                 # The re-measure moved the plan's world (#329's
@@ -1353,7 +1374,7 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     view_pairs = cost_basis_pairs(basis)
     if tab is not None and tab != DETAIL_TAB_DEFAULT:
         view_pairs.append(("tab", tab))
-    if plan.status != "abandoned":
+    if plan.status not in ("abandoned", "archived"):
         view_pairs.append(("syncing", "1"))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""
@@ -1504,24 +1525,108 @@ async def plan_abandon(request: Request, db: DbDep, plan_id: int):
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
 
+@router.post("/plans/{plan_id}/complete")
+async def plan_complete(request: Request, db: DbDep, plan_id: int):
+    """Mark complete: the owner's manual close-out for work the tick's
+    pool observation missed (owner direction 2026-12-15 — the product
+    can leave the container between ticks, so the auto-completion
+    never sees it delivered). The same terminal state the tick
+    computes, with everything that state means: container claims
+    release (draft/active hold them), job claims FREEZE in place — the
+    correlation pass only rewrites draft/active, so unlike Abandon the
+    fee→plan association stays as the ledger record — and the plan
+    keeps accepting wallet tags (taxes, fees, sale income) for its
+    realized ledger. The lifecycle pass fires the same complete
+    notification the tick would (local import: the cycle break, the
+    bpo_ladder pattern). Terminal plans are a no-op redirect."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status in ("draft", "active"):
+        prior_status = plan.status
+        plan.status = "complete"
+        plan.completed_at = utc_now()
+        from ..lifecycle import lifecycle_pass
+
+        await lifecycle_pass(db, plan=plan, prior_status=prior_status)
+        await db.commit()
+        invalidate_plan_schedule(plan.id)
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+@router.post("/plans/{plan_id}/archive")
+async def plan_archive(request: Request, db: DbDep, plan_id: int):
+    """Archive: the ledger's retirement (owner direction 2026-12-15) —
+    the plan completed, every wallet entry tagged, the P&L realized.
+    The record stays whole (every row, every tag); the plan leaves the
+    list and the tag picker. Complete-only by design: unfinished work
+    abandons instead. Reversible — Unarchive returns it to complete —
+    so no confirmation dialog (the confirm pattern is for terminal
+    actions). Terminal and non-complete plans are a no-op redirect."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status == "complete":
+        plan.status = "archived"
+        plan.archived_at = utc_now()
+        await db.commit()
+        invalidate_plan_schedule(plan.id)
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+@router.post("/plans/{plan_id}/unarchive")
+async def plan_unarchive(request: Request, db: DbDep, plan_id: int):
+    """Unarchive: the archive escape hatch — the plan returns to
+    complete, rejoining the list and the tag picker (a premature
+    archive never dead-ends the tagging workflow; archived_at clears
+    so it stamps the current state, never history). Non-archived
+    plans are a no-op redirect."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status == "archived":
+        plan.status = "complete"
+        plan.archived_at = None
+        await db.commit()
+        invalidate_plan_schedule(plan.id)
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
 @router.post("/plans/bulk")
 async def plans_bulk(request: Request, db: DbDep):
-    """List-screen plan management: Activate, Deactivate, Abandon, or
-    Delete the selected plans. Each action applies to the applicable
-    subset of the selection — Activate: drafts; Deactivate: active
-    plans (the false-positive escape hatch — the tick never re-activates
-    a previously activated plan); Abandon: drafts and active plans;
+    """List-screen plan management: Activate, Deactivate, Complete,
+    Abandon, Archive, Unarchive, or Delete the selected plans. Each
+    action applies to the applicable subset of the selection —
+    Activate: drafts; Deactivate: active plans (the false-positive
+    escape hatch — the tick never re-activates a previously activated
+    plan); Complete: drafts and active plans (the manual close-out,
+    the detail route's lifecycle pass included); Abandon: drafts and
+    active plans; Archive: complete plans; Unarchive: archived plans;
     Delete: abandoned plans only, permanently (the snapshot rows
     cascade away; a superseded-by pointer to a deleted plan nulls out,
     never dangles). One claims pass plus a synchronous refresh per
     activation, matching the detail page's Activate; abandonment clears
-    claims immediately. Terminal plans reject every action, and the
-    server never trusts form construction."""
+    claims immediately. Terminal plans reject every action they don't
+    apply to, and the server never trusts form construction."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     form = await request.form()
     action = (form.get("action") or "").strip()
-    if action not in ("activate", "deactivate", "abandon", "delete"):
+    if action not in (
+        "activate",
+        "deactivate",
+        "complete",
+        "abandon",
+        "archive",
+        "unarchive",
+        "delete",
+    ):
         return RedirectResponse("/plans", status_code=303)
     plan_ids = [
         int(value) for value in form.getlist("plan_id") if value.strip().isdigit()
@@ -1537,10 +1642,23 @@ async def plans_bulk(request: Request, db: DbDep):
             activated.append(plan)
         elif action == "deactivate" and plan.status == "active":
             plan.status = "draft"
+        elif action == "complete" and plan.status in ("draft", "active"):
+            prior_status = plan.status
+            plan.status = "complete"
+            plan.completed_at = utc_now()
+            from ..lifecycle import lifecycle_pass
+
+            await lifecycle_pass(db, plan=plan, prior_status=prior_status)
         elif action == "abandon" and plan.status in ("draft", "active"):
             plan.status = "abandoned"
             plan.abandoned_at = utc_now()
             await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id))
+        elif action == "archive" and plan.status == "complete":
+            plan.status = "archived"
+            plan.archived_at = utc_now()
+        elif action == "unarchive" and plan.status == "archived":
+            plan.status = "complete"
+            plan.archived_at = None
         elif action == "delete" and plan.status == "abandoned":
             await db.delete(plan)
     if activated:
