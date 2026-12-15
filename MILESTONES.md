@@ -4582,7 +4582,7 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   registered but unsynced) and the burn-down of the output against
   realized sales (the synced wallet transactions — the ground truth
   already flowing). Yields the **realized sell rate** that feeds
-  #190's target-quantity recommendations (the owner's worked
+  issue #190's target-quantity recommendations (the owner's worked
   example: 20 sold in 5 hours → 4/hour → a 3-day target is
   24 × 3 × 4 = 288) and the aggregate page's sell-rate columns.
 - **Per-item profitability** *(recorded as issue #363 — design-first)*:
