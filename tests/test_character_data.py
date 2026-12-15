@@ -3,6 +3,7 @@ the dead-token short-circuit across kinds, snapshot rows, and the pages
 that read them (DB-pure renders, character filter, active-vs-history
 jobs, the skills overview/table split)."""
 
+import asyncio
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -685,7 +686,7 @@ async def test_jobs_page_sortable_columns(client, db_session):
 
 
 @respx.mock
-async def test_sync_button_shared_route(client, db_session):
+async def test_sync_button_shared_route(app, client, db_session):
     await _login(client, scopes=FULL_GRANT.split())
     _mock_character_endpoints()
     _seed_type_names(db_session)
@@ -696,7 +697,11 @@ async def test_sync_button_shared_route(client, db_session):
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == f"/jobs?char={ALPHA}"
+    # #330's background contract: the churn param rides the redirect
+    # and the pass outlives the request — await the tracked task.
+    assert response.headers["location"] == f"/jobs?char={ALPHA}&syncing=1"
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
     rows = list(
         (
             await db_session.execute(
@@ -713,4 +718,4 @@ async def test_sync_button_shared_route(client, db_session):
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/blueprints"
+    assert response.headers["location"] == "/blueprints?syncing=1"

@@ -8,6 +8,7 @@ gate exists to protect are asserted uncalled (respx routes registered
 with call_count 0).
 """
 
+import asyncio
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -628,7 +629,7 @@ async def test_corp_structure_fragment(client, db_session):
 
 
 @respx.mock
-async def test_corp_assets_sync_button(client, db_session):
+async def test_corp_assets_sync_button(app, client, db_session):
     await _login_with_main(client, db_session)
     _mock_roles(["Director"])
     _mock_corp_assets([[_corp_asset(1, TYPE_MINERAL, 10, "CorpSAG1")]])
@@ -641,7 +642,11 @@ async def test_corp_assets_sync_button(client, db_session):
     )
 
     assert response.status_code == 303
-    assert response.headers["location"] == "/corp/assets?category=materials"
+    assert (
+        response.headers["location"] == "/corp/assets?category=materials&syncing=1"
+    )
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
     rows = list(
         (
             await db_session.execute(

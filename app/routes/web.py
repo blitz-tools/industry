@@ -19,6 +19,7 @@ from ..models import (
     UniverseType,
 )
 from ..plans import roster_eligibility
+from ..sync_now import sync_carry_outcome, sync_running
 from ..templates import portrait_url, templates
 
 router = APIRouter()
@@ -175,6 +176,26 @@ async def _wallet_sync_statuses(
         )
     ).scalars().all()
     return {row.owner_id: row.status for row in rows}
+
+
+@router.get("/sync/status")
+async def sync_status(request: Request):
+    """The churn overlay's poll target (#330's slice): whether a
+    spawned sync pass is in flight, and the most recent pass's outcome
+    for the final reload. 401 HTML-on-JSON for an unauthenticated
+    fetch — the overlay stops polling and leaves the page as-is."""
+    if not is_authenticated(request):
+        return JSONResponse(
+            {"running": False, "outcome": None, "carry_outcome": False},
+            status_code=401,
+        )
+    return JSONResponse(
+        {
+            "running": sync_running(request.app),
+            "outcome": getattr(request.app.state, "sync_outcome", None),
+            "carry_outcome": sync_carry_outcome(request.app),
+        }
+    )
 
 
 @router.get("/dashboard")

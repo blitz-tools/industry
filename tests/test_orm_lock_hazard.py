@@ -28,6 +28,7 @@ own character_id/token reads — the guard's, not a snapshot's, job
 until the owner calls retry semantics).
 """
 
+import asyncio
 import logging
 from urllib.parse import parse_qs, urlparse
 
@@ -178,7 +179,7 @@ async def test_corp_pass_completes_through_mid_pass_rollback(
 
 @respx.mock
 async def test_sync_route_preserves_the_filter_through_rollback(
-    monkeypatch, client, db_session
+    app, monkeypatch, client, db_session
 ):
     """The route-side holder (#226's named example, character form): a
     sync route reading the loaded rows after the pass — the redirect's
@@ -210,8 +211,13 @@ async def test_sync_route_preserves_the_filter_through_rollback(
     assert response.status_code == 303
     assert (
         response.headers["location"]
-        == f"/jobs?char={seeded.character_id}"
+        == f"/jobs?char={seeded.character_id}&syncing=1"
     )
+    # The pass runs in the background (#330): drain it so the
+    # monkeypatched sync actually executed against the rolled-back
+    # session — the survival contract.
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
 
 
 async def test_guard_names_the_offending_attribute(

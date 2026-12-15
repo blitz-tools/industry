@@ -19,6 +19,7 @@ from ..assignment import mode_label
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
+from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
 from ..facilities import default_refinery
 from ..industry import (
@@ -106,6 +107,7 @@ from ..plans import (
     unit_volumes,
 )
 from ..scheduler import schedule_plan
+from ..sync_now import spawn_sync
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
 from ..wave_views import (
@@ -1209,58 +1211,66 @@ async def plan_activate(request: Request, db: DbDep, plan_id: int):
 async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     """Refresh (the soak workflow's one click — move materials in-game,
     click, the meters re-read): force the corporation's ASSET sync —
-    the plan's material sources' owner — then re-measure this plan now,
-    never waiting for the background tick. The sync is the assets kind
-    ALONE (the measurement's only input; blueprints, jobs, and wallets
-    stay on their own cadence) and ETag-cached, so unchanged pages
-    revalidate as 304s — there is no per-container ESI endpoint to
-    narrow further, and CCP's caching contract is respected either way.
-    A sync that cannot run (no main selected, the role gate) records
-    its own outcome and the re-measure still runs against the world as
-    synced. Abandoned plans redirect untouched (the tick skips them;
-    nothing left to measure). The viewed tab and cost basis ride the
-    form and the redirect (the land-where-you-acted rule) — the
-    materials tab is where the meters get checked — and the sync's
-    outcome rides the redirect as the `sync` param, rendered as the
-    detail's one-shot notice (success names the sync time and the
-    ESI-lag caveat; a failure names its reason)."""
+    the plan's material sources' owner — then re-measure this plan,
+    as a background pass (#330's slice: the POST returns immediately
+    and the pass outlives the request; the churn overlay rides the
+    redirect's `syncing` param, polls until the pass lands, then
+    reloads once carrying the sync outcome — the detail's one-shot
+    notice reads the same contract as before, a failed refresh never
+    reading the same as a successful one). The sync is the assets
+    kind ALONE (the measurement's only input; blueprints, jobs, and
+    wallets stay on their own cadence) and ETag-cached, so unchanged
+    pages revalidate as 304s — there is no per-container ESI endpoint
+    to narrow further, and CCP's caching contract is respected either
+    way. A sync that cannot run (no main selected, the role gate)
+    records its own outcome and the re-measure still runs against the
+    world as synced. Abandoned plans redirect untouched (the tick
+    skips them; nothing left to measure). The viewed tab and cost
+    basis ride the form and the redirect (the land-where-you-acted
+    rule) — the materials tab is where the meters get checked."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
     form = await request.form()
-    sync_state = None
+    settings = request.app.state.settings
+    session_factory = request.app.state.session_factory
+    http = request.app.state.http
+
     if plan.status != "abandoned":
-        resolver = UniverseResolver(db, esi, settings=request.app.state.settings)
-        outcomes = await sync_corporation(
-            db, esi, resolver=resolver, kinds=(KIND_CORP_ASSETS,)
-        )
-        # The outcome rides the redirect (the detail renders it as the
-        # sync notice): "ok" when the assets pass synced, the failure
-        # state when it could not run — a failed refresh must never
-        # read the same as a successful one.
-        sync_state = (
-            "no-main"
-            if outcomes is None
-            else "ok" if outcomes[0].status == "synced" else outcomes[0].status
-        )
-        # The sync's fetches can roll back the shared session mid-pass
-        # (a locked telemetry/ETag write expires every ORM instance —
-        # #226's hazard class), and refresh_plan reads this row right
-        # after; re-load it warm (the sweep's re-load recipe) so the
-        # plan's refresh and the redirect never lazy-load an expired
-        # instance outside greenlet context.
-        await db.refresh(plan)
-        await refresh_plan(db, plan)
-        await db.commit()
+        async def work() -> str | None:
+            sync_state: str | None = None
+            async with session_factory() as sync_db:
+                sync_esi = ESIClient(http, settings, sync_db)
+                resolver = UniverseResolver(sync_db, sync_esi, settings=settings)
+                outcomes = await sync_corporation(
+                    sync_db, sync_esi, resolver=resolver, kinds=(KIND_CORP_ASSETS,)
+                )
+                sync_state = (
+                    "no-main"
+                    if outcomes is None
+                    else "ok" if outcomes[0].status == "synced" else outcomes[0].status
+                )
+                # The re-measure reads the plan warm on the pass's own
+                # session (the sweep's re-load recipe — the sync's
+                # fetches roll sessions back mid-pass, #226's hazard
+                # class).
+                fresh = await sync_db.get(BuildPlan, plan_id)
+                if fresh is not None and fresh.status != "abandoned":
+                    await refresh_plan(sync_db, fresh)
+                await sync_db.commit()
+            return sync_state
+
+        spawn_sync(request.app, work, carry_outcome=True)
+
     basis = parse_cost_basis(form)
     tab = _form_tab(form)
     view_pairs = cost_basis_pairs(basis)
     if tab is not None and tab != DETAIL_TAB_DEFAULT:
         view_pairs.append(("tab", tab))
-    if sync_state is not None:
-        view_pairs.append(("sync", sync_state))
+    if plan.status != "abandoned":
+        view_pairs.append(("syncing", "1"))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""
     return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)

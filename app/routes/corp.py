@@ -50,7 +50,7 @@ from ..esi.assets import (
     OWNER_CORPORATION,
     sync_corporation,
 )
-from ..esi.client import ESIError
+from ..esi.client import ESIClient, ESIError
 from ..esi.roles import CorpAccess, check_corp_access
 from ..esi.universe import UniverseResolver, corporation_name
 from ..industry import (
@@ -76,6 +76,7 @@ from ..loyalty import (
 )
 from ..models import Character, DataSync, WalletDivision
 from ..paging import pager_entries, pager_window
+from ..sync_now import spawn_sync
 from ..templates import templates
 from ..wallet import (
     dismiss_entry,
@@ -288,14 +289,25 @@ async def corp_structure_fragment(
 
 @router.post("/corp/assets/sync")
 async def sync_corp_assets(request: Request, db: DbDep, esi: EsiDep):
-    """Force a corporation sync now (awaits a mid-flight pass), then back
-    to /corp/assets preserving the active filters."""
+    """Force a corporation sync as a background pass (#330's slice: the
+    POST returns immediately; the pass outlives the request, and the
+    churn overlay reloads the page when it lands), then back to
+    /corp/assets preserving the active filters."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
 
     settings = request.app.state.settings
-    resolver = UniverseResolver(db, esi, settings=settings)
-    await sync_corporation(db, esi, resolver=resolver)
+    session_factory = request.app.state.session_factory
+    http = request.app.state.http
+
+    async def work() -> str | None:
+        async with session_factory() as sync_db:
+            sync_esi = ESIClient(http, settings, sync_db)
+            resolver = UniverseResolver(sync_db, sync_esi, settings=settings)
+            await sync_corporation(sync_db, sync_esi, resolver=resolver)
+        return None
+
+    spawn_sync(request.app, work)
 
     form = await request.form()
     params = [
@@ -306,26 +318,36 @@ async def sync_corp_assets(request: Request, db: DbDep, esi: EsiDep):
         )
         if value
     ]
-    target = "/corp/assets"
-    if params:
-        target += "?" + urlencode(params)
-    return RedirectResponse(target, status_code=303)
+    params.append(("syncing", "1"))
+    return RedirectResponse("/corp/assets?" + urlencode(params), status_code=303)
 
 
 @router.post("/corp/sync")
 async def sync_corp_data(request: Request, db: DbDep, esi: EsiDep):
-    """The blueprints/jobs pages' Sync now: same corporation sync, back to
-    the page that asked (whitelisted)."""
+    """The blueprints/jobs pages' Sync now: same corporation sync as a
+    background pass (#330's slice), back to the page that asked
+    (whitelisted)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
 
     settings = request.app.state.settings
-    resolver = UniverseResolver(db, esi, settings=settings)
-    await sync_corporation(db, esi, resolver=resolver)
+    session_factory = request.app.state.session_factory
+    http = request.app.state.http
+
+    async def work() -> str | None:
+        async with session_factory() as sync_db:
+            sync_esi = ESIClient(http, settings, sync_db)
+            resolver = UniverseResolver(sync_db, sync_esi, settings=settings)
+            await sync_corporation(sync_db, sync_esi, resolver=resolver)
+        return None
+
+    spawn_sync(request.app, work)
 
     form = await request.form()
     back = trusted_target(form.get("back"), SYNC_BACK_TARGETS, "/corp/assets")
-    return RedirectResponse(back, status_code=303)
+    return RedirectResponse(
+        back + ("?" if "?" not in back else "&") + "syncing=1", status_code=303
+    )
 
 
 async def _data_sync(db, kind: str, corporation_id: int | None):
