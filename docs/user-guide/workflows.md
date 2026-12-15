@@ -88,6 +88,29 @@ the plan.
 > **Figure — planner.deal** *(pending the screenshot pass)*: a node
 > row's character chips and the Distribution control highlighted.
 
+## Mark what to buy instead of build
+
+The calculated page's Market panel carries build-vs-buy verdicts at
+the chosen markets — and the verdicts are actionable before Render.
+Each verdict row carries its authoritative **Build/Purchase** chip
+beside the recommendation, and the panel's bulk chips flip the set:
+
+- **Apply buy verdicts** marks every still-Build commodity whose
+  verdict says Buy for purchase — never the target.
+- **Reset to Build** clears every purchase marking.
+
+A purchase-marked node's build demand drops out of the acquisition
+table, its own requirement joins it as a purchase line, and the deal
+skips it — purchased commodities never install, so the wall-time
+readout follows the marking. Every chip is a native link: the page
+re-renders per click, and the markings ride the plan's links and the
+export form. At Render the markings pin onto the plan, and the plan
+detail owns the chips from there.
+
+> **Figure — planner.sourcing** *(pending the screenshot pass)*: the
+> Market panel's verdict rows with the Build/Purchase chips and the
+> bulk action highlighted.
+
 ## Render the plan
 
 The **Render plan** button (▤, green highlight) on the calculated page

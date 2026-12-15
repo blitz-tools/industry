@@ -119,7 +119,13 @@ context.
 - [#203](https://github.com/blitz-tools/industry/issues/203) —
   Proactive ladder surfacing on the plans list
 - [#211](https://github.com/blitz-tools/industry/issues/211) —
-  Buy-verdict bulk chips on the calculated plan page (pre-render sourcing)
+  Buy-verdict bulk chips on the calculated plan page (pre-render
+  sourcing) (**landed 2026-12-15**: the Market panel's verdict rows
+  carry their authoritative Build/Purchase chips as URL state, the
+  bulk Apply/Reset chips flip the set, the acquisition amendment and
+  the deal exclusion mirror the detail's marking semantics —
+  `apply_sourcing_amendments` over the resolved chain — and the
+  markings pin into the snapshot at export)
 - [#216](https://github.com/blitz-tools/industry/issues/216) —
   Delivery alignment and material attribution (follow-up to #212, which
   landed via PRs #214/#215: named containers + the exclusive claim)

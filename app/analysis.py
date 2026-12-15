@@ -581,6 +581,7 @@ async def chain_plan_economics(
     hub: HubRow | None,
     basis: CostBasis | None = None,
     buy_hub: HubRow | None = None,
+    sourcing: dict[tuple[int, int], str] | None = None,
 ) -> ChainEconomics | None:
     """A calculated plan's economics at one market hub — FROM ZERO (the
     owner's 2026-12-02 direction): the draft stage answers "at what
@@ -590,9 +591,16 @@ async def chain_plan_economics(
     the stock; the rendered plan's running estimate is the surface
     that counts materialized stock, until M16's ledger can reconcile
     materials against the books). `buy_hub` is the split buy side
-    (issue #189); None keeps the single-market behavior. None when no
-    hub is chosen (nothing enabled): the panel renders its no-market
-    state."""
+    (issue #189); None keeps the single-market behavior. `sourcing`
+    is the calculated page's pre-render purchase markings (#211):
+    keyed (type, phase) like the detail's chip states, OVERRIDING the
+    price verdicts in the walk — a marked node spends its buy cost
+    and cuts its subtree regardless of what the prices say (the
+    chips are authoritative; the verdict rows still show the
+    comparison). Purchase lines never join `raw_demand_qty`: their
+    cost flows through the verdict walk's buy side, exactly the
+    detail's split. None when no hub is chosen (nothing enabled): the
+    panel renders its no-market state."""
     if hub is None:
         return None
     return await economics_at_hub(
@@ -602,8 +610,11 @@ async def chain_plan_economics(
         on_hand={},  # from zero — stock shows elsewhere, never credits
         hub=hub,
         raw_demand_qty={
-            row.type_id: row.qty for row in plan.chain.raw_totals
+            row.type_id: row.qty
+            for row in plan.chain.raw_totals
+            if not row.purchase
         },
+        sourcing=sourcing,
         basis=basis,
         buy_hub=buy_hub,
     )

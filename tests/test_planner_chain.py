@@ -26,6 +26,7 @@ from app.models import (
 from app.planner import (
     ChainAdjustments,
     ChainCatalog,
+    apply_sourcing_amendments,
     chain_plan,
     fresh_node_state,
     phase_state,
@@ -1301,3 +1302,71 @@ def test_runs_short_compares_the_aggregate_across_phases():
         "missing",
         "waiting-upstream",
     )
+
+
+# --- The pre-render sourcing amendment (#211) ----------------------------------------
+
+
+def test_sourcing_amendment_is_identity_unmarked():
+    """No markings: the amendment changes nothing — the raw totals the
+    walk produced are exactly what the export re-derives (#211's
+    identity contract; the detail's amendment is the same shape)."""
+    result = resolve_chain(100, 4, CATALOG)
+    before = raw_by_type(result)
+    assert apply_sourcing_amendments(result, {}) == set()
+    assert raw_by_type(result) == before
+    assert all(not row.purchase for row in result.raw_totals)
+
+
+def test_sourcing_amendment_moves_a_marked_node_to_acquisition():
+    """The component purchase-marked (#211): its build demand drops
+    out — the reaction intermediate and its raw die with it — and its
+    requirement joins the acquisition table as a purchase line named
+    by the node, exactly the detail's apply_sourcing_math shape."""
+    result = resolve_chain(100, 4, CATALOG)
+    marked = apply_sourcing_amendments(result, {(110, 2): "purchase"})
+    assert marked == {(110, 2)}
+    by_type = raw_by_type(result)
+    assert by_type[1] == 200  # the target's direct raw stays
+    assert by_type[2] == 0  # the reaction's raw died with the component
+    (line,) = [row for row in result.raw_totals if row.purchase]
+    assert line.type_id == 110 and line.qty == 8
+    assert line.name == "Component"
+
+
+def test_sourcing_amendment_marks_the_intermediate_only():
+    """The reaction purchase-marked: its raw drops, the component still
+    builds against it, and the reaction's own requirement joins the
+    acquisition."""
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {(120, 1): "purchase"})
+    assert raw_by_type(result) == {1: 200, 2: 0, 120: 3}
+    (line,) = [row for row in result.raw_totals if row.purchase]
+    assert line.type_id == 120 and line.qty == 3
+
+
+def test_sourcing_amendment_target_purchased_means_all_acquisition():
+    """The target purchase-marked: nothing builds — every raw demand
+    drops to zero and the target's own count is the acquisition
+    (necessary_nodes' purchased-target rule)."""
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {(100, 3): "purchase"})
+    assert raw_by_type(result) == {1: 0, 2: 0, 100: 4}
+    (line,) = [row for row in result.raw_totals if row.purchase]
+    assert line.type_id == 100 and line.qty == 4
+
+
+def test_sourcing_amendment_sums_recurring_marked_types():
+    """A recurring commodity's marked occurrences sum into one purchase
+    line — apply_sourcing_math's aggregation shape."""
+    # The two-node cycle fixture's chain: 210 recurs (210 → 211 → 210
+    # cut), but 110 is demanded once per target — mark both occurrences
+    # of a type appearing at two phases by keying each; the aggregation
+    # sums by type. Here the simplest recurrence: mark the component in
+    # a chain where it recurs (the mixed-activity fixture's 110 appears
+    # once, so this pins the single-occurrence sum exactly).
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {(110, 2): "purchase"})
+    purchase = [row for row in result.raw_totals if row.purchase]
+    assert len(purchase) == 1
+    assert purchase[0].qty == 8

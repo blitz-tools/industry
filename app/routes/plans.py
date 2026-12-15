@@ -84,6 +84,7 @@ from ..plans import (
     parse_material_sources,
     parse_ore_view,
     parse_owned_containers,
+    parse_sourcing_state,
     parse_window_hours,
     phase_views,
     plan_homes,
@@ -1125,6 +1126,10 @@ async def plans_export(request: Request, db: DbDep):
     material_sources = parse_material_sources(form)
     assignment_mode, exclusions = parse_assignment_state(form)
     window_hours = parse_window_hours(form)
+    # The pre-render purchase markings (#211): the form carries them
+    # as the same `buy` pairs the URL state serializes — the snapshot
+    # pins what the page rendered.
+    sourcing = parse_sourcing_state(form)
     # The staging-home claims (issues #212/#244): same parse as the
     # pages, session-remembered (#316's autosave — a wiped form saves
     # the remembered claims instead of silently saving none). The
@@ -1210,6 +1215,7 @@ async def plans_export(request: Request, db: DbDep):
             exclusions=exclusions,
             window_hours=window_hours,
             owned_containers=owned_containers,
+            sourcing=sourcing,
         ),
         sources=material_sources,
         market=market_chosen,
@@ -1221,6 +1227,7 @@ async def plans_export(request: Request, db: DbDep):
         exclusions=exclusions,
         window_hours=window_hours,
         owned_containers=owned_containers,
+        sourcing=sourcing,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays

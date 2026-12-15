@@ -438,3 +438,53 @@ async def test_export_pins_and_serializes_the_buy_market(client, chain_db):  # n
     assert plan.source_query == "?target=644&qty=10"
     assert "bmkt" not in plan.source_query
     assert json.loads(plan.buy_market_json)["region_id"] == 10000002
+
+
+@respx.mock
+async def test_export_pins_pre_render_purchase_markings(client, chain_db):  # noqa: F811
+    """#211: the calculated page's `buy` params persist into the
+    snapshot exactly as the page rendered them — the marked node pins
+    sourcing=Purchase, its requirement joins the acquisition rows as
+    a purchase line (its raw demands dropped), and the deal never
+    assigns it (purchased nodes never install). The detail owns the
+    chips from here."""
+    from app.models import BuildPlanAssignment
+
+    await _login(client)
+    plan_id = await _export(
+        client,
+        target=TYPHOON,
+        qty=10,
+        buy=[f"{CARBIDE}.2"],
+    )
+
+    nodes = await _nodes(chain_db, plan_id)
+    assert nodes[CARBIDE].sourcing == "purchase"
+    assert nodes[TYPHOON].sourcing == "build"  # the target never flips
+    # The purchase line: the carbide's requirement joined the
+    # acquisition rows as a purchase line, named by the node.
+    materials = await _materials(chain_db, plan_id)
+    carbide_rows = [
+        row
+        for row in materials.values()
+        if row.type_id == CARBIDE
+    ]
+    assert any(row.is_purchase_line for row in carbide_rows)
+    # The deal excludes the purchased node: no assignment rows for it.
+    assignments = (
+        (
+            await chain_db.execute(
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assigned_nodes = {
+        (await chain_db.get(BuildPlanNode, row.node_id)).type_id
+        for row in assignments
+    }
+    assert CARBIDE not in assigned_nodes
+    assert TYPHOON in assigned_nodes  # the rest of the deal survives
