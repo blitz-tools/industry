@@ -2053,6 +2053,17 @@ async def plans_overview(db: AsyncSession) -> list[dict]:
         ).all()
     }
     rows = []
+    # The ladder flag's rung names (#203), one batched merged read —
+    # the SDE authoritative with the universe fallback, the type_names
+    # rule.
+    ladder_ids = sorted(
+        {
+            plan.ladder_blueprint_type_id
+            for plan in plans
+            if plan.ladder_blueprint_type_id is not None
+        }
+    )
+    ladder_names = await type_names(db, ladder_ids) if ladder_ids else {}
     for plan in plans:
         nodes = nodes_by_plan.get(plan.id, [])
         needed = necessary_nodes(nodes)
@@ -2067,6 +2078,7 @@ async def plans_overview(db: AsyncSession) -> list[dict]:
                 "materials": material_counts.get(plan.id, 0),
                 "build": len(build),
                 "delivered": sum(1 for node in build if node.delivered_qty >= node.qty),
+                "ladder_name": ladder_names.get(plan.ladder_blueprint_type_id or 0),
             }
         )
     return rows
@@ -3484,14 +3496,15 @@ async def plan_pool_on_hand(
 
 
 async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
-    """Materialize one plan's progress (the tick's five steps): fresh
+    """Materialize one plan's progress (the tick's six steps): fresh
     availability over the pinned source set, delivery and running
     counts from the correlated jobs, node states through the
-    active-state ladder, then the plan rollups and state machine.
-    Assumes the correlation pass has already run — delivery reads the
-    claims it wrote. Delivery is STICKY (recomputed, never lowered): a
-    complete plan's claims drop out of the correlation pool, so its
-    delivered ledger must not decay underneath it. The caller commits.
+    active-state ladder, the plan's ladder flag, then the plan rollups
+    and state machine. Assumes the correlation pass has already run —
+    delivery reads the claims it wrote. Delivery is STICKY (recomputed,
+    never lowered): a complete plan's claims drop out of the
+    correlation pool, so its delivered ledger must not decay
+    underneath it. The caller commits.
     """
     nodes = (
         (
@@ -3597,7 +3610,23 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
         node.state = state
         node.state_reason = reason
 
-    # 5. Plan rollups + the state machine. draft→active flips the first
+    # 5. The ladder flag (#203): the plan's own count's
+    # max-days-saved rung, pricing-free — the plans list's proactive
+    # surfacing, maintained here so the pool's drift keeps it honest.
+    # Local import: the ladder module reads this module's LP-offer
+    # filter (the cycle break, the bpo_ladder pattern).
+    from .bpo_ladder import ladder_summary
+
+    summary = await ladder_summary(
+        db,
+        plan.target_type_id,
+        count=plan.units,
+        participants=participant_ids,
+    )
+    plan.ladder_days_saved = summary[0] if summary else None
+    plan.ladder_blueprint_type_id = summary[1] if summary else None
+
+    # 6. Plan rollups + the state machine. draft→active flips the first
     # time a job correlates (the export tooltip of record) — but only
     # for NEVER-activated plans: once the owner has activated (or
     # deactivated) a plan, their control is sticky and the tick never

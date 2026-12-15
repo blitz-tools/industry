@@ -2422,6 +2422,9 @@ button.primary:hover,
 }
 
 .badge.owned { border-color: var(--green); color: var(--green); }
+/* The plans list's ladder flag (#203): a discovered efficiency gain
+   — green beside the plan name, the ▲ carrying the "more" reading. */
+.badge.ladder { border-color: var(--green); color: var(--green); }
 .badge.hisec { border-color: var(--green); color: var(--green); }
 .badge.lowsec { border-color: var(--yellow); color: var(--yellow); }
 .badge.nullsec { border-color: var(--pink); color: var(--pink); }

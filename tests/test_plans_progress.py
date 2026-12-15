@@ -9,9 +9,11 @@ summary, progress meters)."""
 
 from datetime import timedelta
 
+import pytest
 import respx
 from sqlalchemy import select
 
+from app.bpo_ladder import bpo_ladder_for_target
 from app.db import utc_now
 from app.models import (
     Asset,
@@ -590,3 +592,56 @@ async def test_purchased_target_completes_on_availability(chain_db):  # noqa: F8
     await _refresh(chain_db, plan)
     plan = await _reload(chain_db, plan.id)
     assert plan.status == "complete" and plan.completed_at is not None
+
+
+@respx.mock
+async def test_refresh_maintains_the_ladder_flag(chain_db):  # noqa: F811
+    """#203: the refresh stamps the plan's own count's max-days-saved
+    rung on the row — the plans list's proactive flag, maintained at
+    the tick's cadence so the pool's drift (a BPO bought, skills
+    trained) keeps it honest."""
+    import json as _json
+
+    plan = await _export(chain_db)
+    # The correlation helper skips the export route's synchronous
+    # refresh, so the flag starts NULL — the refresh's stamp is what
+    # the tick maintains.
+    assert plan.ladder_days_saved is None
+    await _refresh(chain_db, plan)
+
+    # The chain_db golden: the CPG rung tops the ladder at ×10 (its
+    # 2400s copy duration rides this fixture's slice; the pure
+    # planner_db world's Typhoon golden is the ladder suite's own).
+    assert plan.ladder_blueprint_type_id == 20411
+    assert plan.ladder_days_saved == pytest.approx(2 + 5 / 9, abs=1e-3)
+
+    # The same rung the priced report ranks, pricing-free (the flag
+    # never reads the books).
+    participants = [
+        row["character_id"] for row in _json.loads(plan.participants_json)
+    ]
+    ladder = await bpo_ladder_for_target(
+        chain_db,
+        TYPHOON,
+        count=plan.units,
+        participants=participants,
+        pricing=False,
+    )
+    top = ladder.rungs[0]
+    assert plan.ladder_blueprint_type_id == top.blueprint_type_id
+    assert plan.ladder_days_saved == pytest.approx(top.days_saved, abs=1e-9)
+
+
+@respx.mock
+async def test_refresh_ladder_flag_degrades_to_null(chain_db):  # noqa: F811
+    """A target outside the catalog (a raw material pinned as a plan's
+    target by hand, the pre-catalog shape) reads NULL — the flag
+    renders nowhere, never errors the refresh."""
+    plan = await _export(chain_db)
+    plan.target_type_id = TRITANIUM
+    await chain_db.commit()
+
+    await _refresh(chain_db, plan)
+
+    assert plan.ladder_days_saved is None
+    assert plan.ladder_blueprint_type_id is None

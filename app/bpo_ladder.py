@@ -732,11 +732,16 @@ async def bpo_ladder_for_target(
     count: int,
     participants: list[int] | None = None,
     catalog: ChainCatalog | None = None,
+    pricing: bool = True,
 ) -> BpoLadder | None:
     """Resolve one target's chain at the chosen count and compute its
     ladder against the pool — the gap report's card. `catalog` lets the
-    route share the catalog its live re-match already built. None when
-    the type is not a catalog product."""
+    route share the catalog its live re-match already built. `pricing`
+    (the plans list's flag, #203) skips the per-type market reads and
+    the invention tree: the rungs keep their days-saved order (prices
+    only feed the priority badge and the cost column), so the
+    summary's max rung is the same rung the priced report ranks.
+    None when the type is not a catalog product."""
     if catalog is None:
         catalog = await build_chain_catalog(db, [target_type_id])
     if catalog is None or target_type_id not in catalog.headers:
@@ -769,14 +774,19 @@ async def bpo_ladder_for_target(
     # source BPO instead of vanishing.
     recipes = await invention_recipes(db, blueprint_type_ids)
     excluded = set(recipes) | await lp_offer_types(db, blueprint_type_ids)
-    inventions, source_rungs = await _invention_tree(
-        db,
-        recipes,
-        set(blueprint_type_ids),
-        corporation_id=pool.corporation_id,
-        participant_ids=pool.ids,
+    inventions: dict[int, tuple[InventionChild, ...]] = {}
+    source_rungs: list[LadderRung] = []
+    if pricing:
+        inventions, source_rungs = await _invention_tree(
+            db,
+            recipes,
+            set(blueprint_type_ids),
+            corporation_id=pool.corporation_id,
+            participant_ids=pool.ids,
+        )
+    unit_costs = (
+        await _unit_costs(db, blueprint_type_ids) if pricing else {}
     )
-    unit_costs = await _unit_costs(db, blueprint_type_ids)
     return bpo_ladder(
         chain,
         chain_double,
@@ -791,3 +801,33 @@ async def bpo_ladder_for_target(
         inventions=inventions,
         source_rungs=source_rungs,
     )
+
+
+async def ladder_summary(
+    db: AsyncSession,
+    target_type_id: int,
+    *,
+    count: int,
+    participants: list[int] | None = None,
+) -> tuple[float, int] | None:
+    """The plans list's ladder flag (#203): (days saved, blueprint
+    type) of the chain's MAX-days-saved rung at the plan's own count —
+    pricing-free (days-saved needs no market; the settled groundwork's
+    compute discipline, the margin pass's shape), so the per-plan
+    refresh can maintain it at the tick's cadence without the
+    per-type book reads. None when the target is not a catalog
+    product or no rung saves anything — the flag's degrade
+    convention."""
+    ladder = await bpo_ladder_for_target(
+        db,
+        target_type_id,
+        count=count,
+        participants=participants,
+        pricing=False,
+    )
+    if ladder is None or not ladder.rungs:
+        return None
+    top = ladder.rungs[0]  # days-saved-descending; prices never reorder
+    if top.days_saved <= 0:
+        return None
+    return top.days_saved, top.blueprint_type_id

@@ -817,6 +817,15 @@ class BuildPlan(Base, TimestampMixin):
     window_hours: Mapped[int] = mapped_column(nullable=False, default=6)
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     refresh_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The proactive ladder flag (#203): the chain's max-days-saved
+    # rung at the plan's own count, pricing-free, maintained by the
+    # refresh so the pool's drift keeps it honest. NULL: no rung saves
+    # anything (or the target left the catalog) — the flag simply
+    # renders nowhere.
+    ladder_days_saved: Mapped[float | None] = mapped_column(Float(), nullable=True)
+    ladder_blueprint_type_id: Mapped[int | None] = mapped_column(
+        BigInteger, nullable=True
+    )
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     abandoned_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
