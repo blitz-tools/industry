@@ -73,12 +73,13 @@ class Settings(BaseSettings):
     # non-abandoned plans — DB-only reads (availability, correlation,
     # delivery), so a shorter cadence than the asset sync is cheap.
     plans_refresh_interval_minutes: int = 5
-    # SDE import source (python -m app.sde import): fuzzwork's gzipped
-    # SQLite dump of the latest Tranquility release, at a stable URL.
-    sde_dump_url: str = "https://www.fuzzwork.co.uk/dump/latest-sqlite.db.gz"
-    # Background SDE check cadence (admin section): the published MD5 is
-    # compared at most this often; a changed hash triggers a full
-    # drop-and-reimport of the mirror.
+    # SDE import source (python -m app.sde import): CCP's SDE-over-HTTP
+    # API — a stable base URL whose /latest/ manifest pins the exact
+    # release and per-table sha256 versions (#294).
+    sde_base_url: str = "https://sde.evetech.net/tranquility"
+    # Background SDE check cadence (admin section): the manifest's
+    # per-table versions are compared at most this often; changed
+    # tables stream and rebuild selectively.
     sde_check_interval_hours: int = 24
     # Restricted structures (ESI 403) are not retried for this many days —
     # every 403 burns ESI's error-limit budget.
