@@ -27,6 +27,7 @@ from app.config import Settings
 from app.db import Base, make_engine, utc_now
 from app.esi.limiter import ESILimiter
 from app.main import create_app
+from app.scheduler import reset_schedule_cache
 from app.schema_gate import GATE, code_revision
 
 
@@ -188,6 +189,10 @@ async def app():
         )
     # Each test gets a fresh database — drop the shared gate's cache.
     GATE.reset()
+    # …and the schedule cache's (#329): plan ids restart with each
+    # fresh database, so a prior test's cached WaveSchedule must never
+    # answer for this one's plan 1.
+    reset_schedule_cache()
     application.state.session_factory = async_sessionmaker(engine, expire_on_commit=False)
     application.state.http = httpx.AsyncClient()
     clock = FakeClock()

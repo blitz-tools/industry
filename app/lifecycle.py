@@ -1,20 +1,22 @@
 """M9's lifecycle variant (the M6-deferred active-plan slice, picked up
 2026-12-04 as M9's tail rider): the active plan's boundary events.
 
-Waves are COMPUTED ON RENDER (9c slice 1's settle decision — never
-snapshotted), so a boundary event cannot be a persisted "wave N fired"
-row keyed to a wave number. The trigger is a threshold crossing of the
-REFRESHED WORLD against the DERIVED SCHEDULE: a wave's deliveries have
-landed when the refresh tick's materialized node delivery covers every
-job the wave installed (cumulative runs through that wave, counted in
-product units). One boundary event drives every consumer (the owner's
-2026-12-04 settle decision): the in-app notification (the nudge that
-the next installs go in — the wave model's whole point), the sell-side
-re-check reading (the drift trail the Market panel's profit readout
-deltas against), and — in the slice that follows — the invention
-retry-loop re-arm. The settled-verdicts ledger (verdict retirement) is
-the render-side sibling: open decisions retire as reality resolves,
-never disappearing silently.
+Waves are DERIVED, never snapshotted (9c slice 1's settle decision;
+its computed-on-render wording superseded 2026-12-15 by #329's
+generation-keyed cache — app/scheduler.py's module docstring is the
+reconciliation of record), so a boundary event cannot be a persisted
+"wave N fired" row keyed to a wave number. The trigger is a threshold
+crossing of the REFRESHED WORLD against the DERIVED SCHEDULE: a wave's
+deliveries have landed when the refresh tick's materialized node
+delivery covers every job the wave installed (cumulative runs through
+that wave, counted in product units). One boundary event drives every
+consumer (the owner's 2026-12-04 settle decision): the in-app
+notification (the nudge that the next installs go in — the wave
+model's whole point), the sell-side re-check reading (the drift trail
+the Market panel's profit readout deltas against), and — in the slice
+that follows — the invention retry-loop re-arm. The settled-verdicts
+ledger (verdict retirement) is the render-side sibling: open decisions
+retire as reality resolves, never disappearing silently.
 
 Scope pins of record: the estimated profit counts the TOTAL input bill
 (the owner's 2026-12-04 profit-semantics call — input-cost burn-down

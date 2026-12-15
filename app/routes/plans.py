@@ -107,7 +107,7 @@ from ..plans import (
     type_facility_routes,
     unit_volumes,
 )
-from ..scheduler import schedule_plan
+from ..scheduler import invalidate_plan_schedule, schedule_plan
 from ..sync_now import spawn_sync
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
@@ -739,9 +739,11 @@ async def _plan_detail_response(
             if node.blueprint_type_id in bp_paths
         },
     }
-    # The wave surfaces (M9 9c slice 2), computed on render from the
-    # pinned assignments at the participants' CURRENT skills and live
-    # slot budgets — the scheduler's decomposition into the bar, the
+    # The wave surfaces (M9 9c slice 2), derived once per tick
+    # generation (#329's cache — the tick's bump and the mutating
+    # routes' invalidation are the freshness contract) from the pinned
+    # assignments at the participants' CURRENT skills and live slot
+    # budgets — the scheduler's decomposition into the bar, the
     # pager, and the per-character install cards. Node readiness is
     # the refresh's materialized state with the correlated delivery
     # times, so the early-start states derive from what actually
@@ -1230,6 +1232,11 @@ async def plans_export(request: Request, db: DbDep):
     # availability the detail page's running estimate reads.
     await record_calculation_reading(db, plan=plan)
     await db.commit()
+    # The Re-run fork's supersede drops the source plan's cached
+    # schedule with its status change (#329): a fresh export has no
+    # entry to drop — the fork's source does.
+    if from_plan_id is not None:
+        invalidate_plan_schedule(from_plan_id)
     # The claim outcome rides the redirect (#316's surfaced save): the
     # count when any claim persisted, one drop param per guard refusal
     # — the detail renders them as the one-shot notice, so a claim
@@ -1264,6 +1271,9 @@ async def plan_activate(request: Request, db: DbDep, plan_id: int):
         await refresh_job_claims(db)
         await refresh_plan(db, plan)
         await db.commit()
+        # The synchronous refresh moved the plan's world (#329's
+        # cache): the redirect's render re-derives.
+        invalidate_plan_schedule(plan.id)
     # The DB row's id, never the raw path parameter — the url-redirection
     # hygiene every redirect follows (the param is int-coerced by FastAPI,
     # but the loaded row is provably server-side data).
@@ -1323,6 +1333,10 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
                 if fresh is not None and fresh.status != "abandoned":
                     await refresh_plan(sync_db, fresh)
                 await sync_db.commit()
+                # The re-measure moved the plan's world (#329's
+                # cache): the entry dies here, so the reload the churn
+                # overlay triggers re-derives against the fresh read.
+                invalidate_plan_schedule(plan_id)
             return sync_state
 
         spawn_sync(request.app, work, carry_outcome=True)
@@ -1396,6 +1410,9 @@ async def plan_invention_cancel(
     if plan.status == "active":
         await cancel_pending_rearm(db, plan, blueprint_type_id)
         await db.commit()
+        # The overlay change moves the invention copy track (#329's
+        # cache): the redirect's render re-derives.
+        invalidate_plan_schedule(plan.id)
     target = f"/plans/{plan.id}"
     if tab is not None and tab != DETAIL_TAB_DEFAULT:
         target += f"?tab={tab}"
@@ -1428,6 +1445,9 @@ async def plan_invention_decision(
     if plan.status == "active" and decision:
         await decide_loop(db, plan, blueprint_type_id, decision)
         await db.commit()
+        # The decision moves the overlay the copy track reads (#329's
+        # cache): the redirect's render re-derives.
+        invalidate_plan_schedule(plan.id)
     target = f"/plans/{plan.id}"
     if tab is not None and tab != DETAIL_TAB_DEFAULT:
         target += f"?tab={tab}"
@@ -1452,6 +1472,7 @@ async def plan_deactivate(request: Request, db: DbDep, plan_id: int):
     if plan.status == "active":
         plan.status = "draft"
         await db.commit()
+        invalidate_plan_schedule(plan.id)
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
 
@@ -1472,6 +1493,7 @@ async def plan_abandon(request: Request, db: DbDep, plan_id: int):
         plan.abandoned_at = utc_now()
         await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan_id))
         await db.commit()
+        invalidate_plan_schedule(plan.id)
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
 
@@ -1519,6 +1541,12 @@ async def plans_bulk(request: Request, db: DbDep):
         for plan in activated:
             await refresh_plan(db, plan)
     await db.commit()
+    # The bulk actions are the detail routes' mutations in list form
+    # (#329's cache): every selected plan's entry dies with its
+    # action — a deleted plan's too, so the cache never outlives its
+    # row.
+    for plan_id in plan_ids:
+        invalidate_plan_schedule(plan_id)
     return RedirectResponse("/plans", status_code=303)
 
 
@@ -1630,6 +1658,11 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     await apply_sourcing_math(db, nodes, materials)
     await refresh_plan(db, plan)
     await db.commit()
+    # The marking is the one mutation that redraws the calendar
+    # itself (#329's cache): the fetch path's in-place render below —
+    # or the redirect's — must re-derive, never read the pre-marking
+    # schedule.
+    invalidate_plan_schedule(plan.id)
     # The fetch path skips the 303-then-refetch round trip: render the
     # detail directly and name the final URL in a header (the history
     # entry must never be the action URL — the /plans/{id}/{action}

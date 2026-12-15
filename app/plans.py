@@ -123,7 +123,7 @@ from .refinery import (
     refine_rate,
     solve_ore_mix,
 )
-from .scheduler import WINDOW_HOURS
+from .scheduler import WINDOW_HOURS, bump_schedule_generation
 from .schema_gate import schema_pending
 from .training import refining_training_rows
 from .wallet import plan_install_actuals
@@ -3583,7 +3583,9 @@ async def refresh_plans_tick(
     (M9's variant: boundary-event notifications and market readings)
     plus the invention retry loop's re-arm pass (the variant's slice 2)
     ride the same transaction, so a notification, a re-arm, and the
-    delivery they name commit together. Skips entirely in
+    delivery they name commit together. The pass ENDS by bumping the
+    schedule-cache generation (#329, finding 1): the materialization
+    just moved the world every plan page reads. Skips entirely in
     read-only maintenance mode (the marker file) — the materializing
     writes are exactly what a held database must not see — and while
     the schema gate is pending (issue #192)."""
@@ -3639,6 +3641,11 @@ async def refresh_plans_tick(
                             await db.commit()
                 except Exception:
                     logger.exception("plan %s refresh-error write failed", plan_id)
+        # The generation bump (#329, finding 1): every plan is
+        # materialized, so the renders that follow re-derive against
+        # the world this tick just wrote — one schedule per plan per
+        # generation, the tick and the page renders sharing it.
+        bump_schedule_generation()
     except Exception:
         logger.exception("plans refresh tick failed")
 

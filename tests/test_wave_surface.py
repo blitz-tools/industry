@@ -33,6 +33,8 @@ from app.scheduler import (
     SchedJob,
     Wave,
     WaveSchedule,
+    bump_schedule_generation,
+    invalidate_plan_schedule,
     schedule_chain,
     schedule_plan,
     schedule_waves,
@@ -1888,3 +1890,117 @@ async def test_detail_renders_the_retrospective_wait_ledger(
     response = await client.get(f"/plans/{plan_id}")
     assert response.status_code == 200
     assert "Actual — work 2 h + wait 7 h over 9 h wall" in response.text
+
+
+# --- The render cache (#329, finding 1) -------------------------------------------------
+
+
+def _derivation_spy(monkeypatch) -> list[int]:
+    """Count `_derive_plan_schedule` calls (the uncached body), keyed
+    by plan id — the cache's observable: how many full placements a
+    sequence of reads actually paid for."""
+    import app.scheduler as scheduler
+
+    calls: list[int] = []
+    real = scheduler._derive_plan_schedule
+
+    async def spy(db, *, plan, effective_window):
+        calls.append(plan.id)
+        return await real(db, plan=plan, effective_window=effective_window)
+
+    monkeypatch.setattr(scheduler, "_derive_plan_schedule", spy)
+    return calls
+
+
+@respx.mock
+async def test_renders_share_one_schedule_per_generation(
+    client, chain_db, monkeypatch  # noqa: F811
+):
+    """#329's finding 1: every GET of the plan page used to re-derive
+    the full two-pass placement. One derivation per plan per tick
+    generation now — repeated renders share it, and the tick's
+    generation bump re-derives against the world the tick just
+    materialized (the module docstring's reconciliation of the settle
+    decision: bounded staleness one tick, the cadence the
+    computed-on-render rule was protecting)."""
+    await _login(client)
+    plan_id = await _manual_plan(chain_db)
+    await chain_db.commit()
+    calls = _derivation_spy(monkeypatch)
+
+    for _ in range(3):
+        response = await client.get(f"/plans/{plan_id}")
+        assert response.status_code == 200
+    assert calls == [plan_id]  # three renders, one derivation
+
+    bump_schedule_generation()
+    await client.get(f"/plans/{plan_id}")
+    assert calls == [plan_id, plan_id]  # the new generation re-derives
+
+
+@respx.mock
+async def test_marking_invalidates_the_cached_schedule(
+    client, chain_db, monkeypatch  # noqa: F811
+):
+    """The marking POST's eager invalidation: the render that follows
+    re-derives, so the calendar the owner lands on reads the marking —
+    the carbide phase marked Purchase leaves the calendar and wave 2
+    becomes the last wave, never the pre-marking cache's four."""
+    await _login(client)
+    plan_id = await _manual_plan(chain_db)
+    await chain_db.commit()
+    calls = _derivation_spy(monkeypatch)
+
+    text = (await client.get(f"/plans/{plan_id}", params={"wave": 2})).text
+    assert re.search(r'class="wave-pager-label">Wave 2</span>', text)
+    assert 'title="No later wave"' not in text  # W3/W4 still exist
+    assert calls == [plan_id]
+
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"sourcing": "purchase", "phase": 2},
+        follow_redirects=True,
+    )
+    assert response.status_code == 200
+    assert calls == [plan_id, plan_id]  # the landing render re-derived
+
+    text = (await client.get(f"/plans/{plan_id}", params={"wave": 2})).text
+    assert re.search(r'class="wave-pager-label">Wave 2</span>', text)
+    assert 'title="No later wave"' in text  # the calendar lost a phase
+    assert calls == [plan_id, plan_id]  # still one generation, one entry
+
+
+async def test_what_if_windows_bypass_the_cache(chain_db):  # noqa: F811
+    """The explicit-window what-if reads never touch the cache — never
+    served from it, never stored into it — and the plan's pinned-window
+    read caches independently beside them."""
+    plan_id = await _manual_plan(chain_db)
+    await chain_db.commit()
+    plan = await chain_db.get(BuildPlan, plan_id)
+
+    continuous = await schedule_plan(chain_db, plan=plan, window_hours=0.0)
+    again = await schedule_plan(chain_db, plan=plan, window_hours=0.0)
+    assert continuous is not again  # every what-if read derives
+    assert continuous.window_hours == 0.0
+
+    pinned = await schedule_plan(chain_db, plan=plan)
+    reread = await schedule_plan(chain_db, plan=plan)
+    assert pinned is reread  # the pinned window caches
+    assert pinned.window_hours == 6.0  # never answered a what-if window
+
+
+async def test_invalidation_is_per_plan(chain_db):  # noqa: F811
+    """The eager drop is the plan's own entry, never a sibling's — two
+    plans sharing a generation keep independent cache entries."""
+    first_id = await _manual_plan(chain_db)
+    second_id = await _manual_plan(chain_db)
+    await chain_db.commit()
+    first = await chain_db.get(BuildPlan, first_id)
+    second = await chain_db.get(BuildPlan, second_id)
+
+    one = await schedule_plan(chain_db, plan=first)
+    two = await schedule_plan(chain_db, plan=second)
+    invalidate_plan_schedule(first_id)
+
+    assert await schedule_plan(chain_db, plan=second) is two
+    assert await schedule_plan(chain_db, plan=first) is not one
