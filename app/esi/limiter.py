@@ -71,8 +71,16 @@ class ESILimiter:
                 if current is None or until > current:
                     self._group_paused_until[group] = until
 
-    async def wait_if_paused(self, group: str | None = None) -> None:
-        """Sleep (via the injectable clock) until the relevant pause lifts."""
+    async def wait_if_paused(
+        self, group: str | None = None, *, fail_fast: bool = False
+    ) -> None:
+        """Sleep (via the injectable clock) until the relevant pause
+        lifts. `fail_fast` (#330's slice): a UI-context caller — the
+        corp overview's live roles check — refuses the up-to-120s hold
+        a bulk sync's pause would impose on a page render, raising
+        RateLimitPaused instead for the caller's explanatory degrade.
+        The sync paths keep the patient wait: their whole job is to
+        outlast the pause."""
         now = self._clock.now()
         till = self._error_paused_until
         if group is not None:
@@ -80,6 +88,16 @@ class ESILimiter:
             if group_till is not None and group_till > till:
                 till = group_till
         if till > now:
+            if fail_fast:
+                # Local import (the bpo_ladder cycle-break pattern): the
+                # exception subclasses the client's ESIError so the
+                # catch-and-degrade handlers treat it like any failure.
+                from .client import RateLimitPaused
+
+                raise RateLimitPaused(
+                    "ESI rate limits are paused — retry shortly"
+                    f" ({(till - now).total_seconds():.0f}s)"
+                )
             await self._clock.sleep((till - now).total_seconds())
 
     def pause_for_retry_after(self, seconds: float | None) -> None:

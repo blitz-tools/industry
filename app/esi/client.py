@@ -76,6 +76,14 @@ class ESIError(Exception):
     """ESI returned an error response."""
 
 
+class RateLimitPaused(ESIError):
+    """The limiter is paused (an error-limit budget burn or a group
+    cooldown) and the caller asked to fail fast instead of sleeping it
+    out — #330's slice: UI-context calls degrade to a retry-shortly
+    state rather than holding a request for up to 120s. The sync paths
+    never raise it: they keep the patient wait."""
+
+
 class ESIStatusError(ESIError):
     """ESI returned a non-retryable HTTP error status; code on .status_code."""
 
@@ -113,20 +121,29 @@ class ESIClient:
         path: str,
         *,
         params: dict[str, Any] | None = None,
+        ui: bool = False,
     ) -> Any:
         """GET an authenticated ESI endpoint. `path` may contain
-        "{character_id}", formatted with the character's ID."""
+        "{character_id}", formatted with the character's ID. `ui`
+        (#330's slice): a request-path caller (the corp overview's
+        live roles check) refuses the limiter's up-to-120s pause —
+        RateLimitPaused for its retry-shortly degrade. The sync
+        default keeps the patient wait."""
         path = path.format(character_id=character.character_id)
         body, _ = await self._get_core(
-            path, params, owner_id=character.character_id, character=character
+            path, params, owner_id=character.character_id, character=character, ui=ui
         )
         return body
 
-    async def get_public(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+    async def get_public(
+        self, path: str, *, params: dict[str, Any] | None = None, ui: bool = False
+    ) -> Any:
         """GET an unauthenticated (universe) ESI endpoint. Same ETag caching
-        and back-off machinery; cache rows key under the public owner."""
+        and back-off machinery; cache rows key under the public owner.
+        `ui`: fail fast through a limiter pause instead of sleeping
+        (#330's slice) — the request-path callers' flag."""
         body, _ = await self._get_core(
-            path, params, owner_id=PUBLIC_OWNER_ID, character=None
+            path, params, owner_id=PUBLIC_OWNER_ID, character=None, ui=ui
         )
         return body
 
@@ -354,6 +371,7 @@ class ESIClient:
         owner_id: int,
         character: Character | None,
         raw: bool = False,
+        ui: bool = False,
     ) -> tuple[Any, dict[str, str]]:
         """Shared GET machinery: ETag cache, token when authenticated,
         retry/back-off. Returns (parsed body, persisted headers). A path
@@ -397,7 +415,9 @@ class ESIClient:
         refreshed_401 = False
         response: httpx.Response | None = None
         for attempt in range(MAX_ATTEMPTS):
-            await self._limiter.wait_if_paused(self._route_groups.get(path))
+            await self._limiter.wait_if_paused(
+                self._route_groups.get(path), fail_fast=ui
+            )
             try:
                 response = await self._request(url, token, params, etag)
             except httpx.HTTPError as exc:

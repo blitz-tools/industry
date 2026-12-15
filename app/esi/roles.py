@@ -51,7 +51,9 @@ async def check_corp_access(esi: ESIClient, character: Character) -> CorpAccess:
     if not has_roles_scope(character):
         return CorpAccess("no-scope")
     try:
-        body = await esi.get(character, "/characters/{character_id}/roles/")
+        body = await esi.get(
+            character, "/characters/{character_id}/roles/", ui=True
+        )
     except ReauthorizationRequired:
         return CorpAccess("reauth")
     except ESIError as exc:
