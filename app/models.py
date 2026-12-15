@@ -76,6 +76,15 @@ class EsiCache(Base, TimestampMixin):
     """
 
     __tablename__ = "esi_cache"
+    __table_args__ = (
+        # #327's index: the opportunistic prune deletes on
+        # updated_at < cutoff inside every cache store, and the table
+        # carries multi-MB response bodies — without the index each
+        # store full-scans it (the 2026-12-13 performance sweep's
+        # sharpest background edge, ~40k stores/day on the orders
+        # sweep alone).
+        Index("ix_esi_cache_updated_at", "updated_at"),
+    )
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     character_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
