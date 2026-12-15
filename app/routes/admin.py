@@ -336,13 +336,16 @@ def _format_bytes(value: int | None) -> str:
     return f"{value / 1024 / 1024 / 1024:.2f} GB"
 
 
-async def _observability_data(db: DbDep, settings) -> dict:
+async def _observability_data(db: DbDep, settings, *, include_stats: bool = True) -> dict:
     """The observability page's whole render context (DB-pure like
     every render): every sync kind's latest run (status, duration,
     staleness) across the public, character, and corporation sections,
     plus per-group ESI rate-limit headroom and the legacy error-limit
     budget. Shared by the page route and the periodic-redraw fragment
-    (the panels route) so both render the same data."""
+    (the panels route) so both render the same panels — except
+    `include_stats` (#326): the SQLite health block is page-load
+    data, so the 30-second poll skips the 53-table COUNT sweep and
+    the page renders it once per visit."""
     world_fresh_after = timedelta(minutes=2 * settings.world_sync_interval_minutes)
     assets_fresh_after = timedelta(minutes=2 * settings.assets_sync_interval_minutes)
     now = utc_now()
@@ -465,10 +468,14 @@ async def _observability_data(db: DbDep, settings) -> dict:
             )
         return groups
 
+    # The market hubs read ONCE per render (#326): the structure names
+    # here and the sync band's hub rows below both consumed a
+    # hub_rows() call — each re-running ensure_seed_hubs.
+    hubs = await hub_rows(db)
     # Structure-market rows name their hub (the registry's copy).
     structure_names = {
         hub.location_id: hub.name
-        for hub in await hub_rows(db)
+        for hub in hubs
         if hub.kind == KIND_STRUCTURE and hub.location_id
     }
     character_groups = _owner_groups(OWNER_CHARACTER)
@@ -545,17 +552,21 @@ async def _observability_data(db: DbDep, settings) -> dict:
         reverse=True,
     )[:24]
 
-    # SQLite health: storage usage and row counts, read at render time.
-    stats = await sqlite_stats(db, settings.database_url)
-    database = {
-        "storage": _format_bytes(stats["file_bytes"]),
-        "used": _format_bytes(stats["used_bytes"]),
-        "reclaimable": _format_bytes(stats["free_bytes"]),
-        "wal": _format_bytes(stats["wal_bytes"]),
-        "journal_mode": stats["journal_mode"],
-        "total_rows": stats["total_rows"],
-        "tables": stats["tables"],
-    }
+    # SQLite health: storage usage and row counts, read at render time —
+    # page loads only (#326): the 53-table COUNT sweep is health data,
+    # not per-poll data; the panels fragment skips it.
+    database = None
+    if include_stats:
+        stats = await sqlite_stats(db, settings.database_url)
+        database = {
+            "storage": _format_bytes(stats["file_bytes"]),
+            "used": _format_bytes(stats["used_bytes"]),
+            "reclaimable": _format_bytes(stats["free_bytes"]),
+            "wal": _format_bytes(stats["wal_bytes"]),
+            "journal_mode": stats["journal_mode"],
+            "total_rows": stats["total_rows"],
+            "tables": stats["tables"],
+        }
 
     return {
         "families": families,
@@ -568,7 +579,7 @@ async def _observability_data(db: DbDep, settings) -> dict:
             # family's per-hub rows (one pass covers every enabled hub,
             # so the last run is shared; structure hubs carry none —
             # contracts arrive via the region scan).
-            "market_hubs": await hub_rows(db),
+            "market_hubs": hubs,
             "hub_contract_counts": dict(
                 (
                     await db.execute(
@@ -681,13 +692,18 @@ async def admin_sync_panels(request: Request, db: DbDep):
     """The observability panels as a bare fragment — the periodic
     redraw's fetch target (same data builder as the page, the same
     fetch-target contract as the asset fragments: 401 HTML on auth
-    failure, never a redirect the fetch would follow)."""
+    failure, never a redirect the fetch would follow). The SQLite
+    health block is page-load data (#326): the 30-second poll skips
+    its 53-table COUNT sweep — the card lives in the page wrapper
+    outside the swapped region."""
     if not is_authenticated(request):
         return HTMLResponse(
             "<p class='warn'>Not authorized — reload the page to sign in.</p>",
             status_code=401,
         )
-    context = await _observability_data(db, request.app.state.settings)
+    context = await _observability_data(
+        db, request.app.state.settings, include_stats=False
+    )
     return templates.TemplateResponse(request, "_obs_panels.html", context)
 
 
