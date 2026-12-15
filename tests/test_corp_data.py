@@ -4,6 +4,7 @@ and the pages that read them (DB-pure renders apart from the role gate,
 active-vs-history jobs filter, installer resolution through tracked
 characters)."""
 
+import asyncio
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -439,7 +440,7 @@ async def test_corp_jobs_page_sortable_columns(client, db_session):
 
 
 @respx.mock
-async def test_corp_sync_button_shared_route(client, db_session):
+async def test_corp_sync_button_shared_route(app, client, db_session):
     await _login_with_main(client, db_session)
     _mock_roles(["Director"])
     _mock_corp_endpoints()
@@ -458,7 +459,11 @@ async def test_corp_sync_button_shared_route(client, db_session):
         "/corp/sync", data={"back": "/corp/jobs"}, follow_redirects=False
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/corp/jobs"
+    # #330's background contract: the churn param rides the redirect
+    # and the pass outlives the request — await the tracked task.
+    assert response.headers["location"] == "/corp/jobs?syncing=1"
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
     rows = list(
         (
             await db_session.execute(
@@ -473,7 +478,7 @@ async def test_corp_sync_button_shared_route(client, db_session):
         "/corp/sync", data={"back": "https://evil.example"}, follow_redirects=False
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/corp/assets"
+    assert response.headers["location"] == "/corp/assets?syncing=1"
 
 
 @respx.mock

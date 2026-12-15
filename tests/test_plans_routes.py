@@ -6,6 +6,7 @@ Re-run redirect, the Purchase⇄Build markings (chips, phase-bulk, the
 fresh-gate lock), the multibuy export, and the on-demand refresh (the
 soak workflow's one click)."""
 
+import asyncio
 import json
 from dataclasses import asdict
 from datetime import datetime
@@ -1724,7 +1725,7 @@ async def test_plan_refresh_unknown_plan(client, chain_db):  # noqa: F811
 
 
 @respx.mock
-async def test_plan_refresh_syncs_assets_and_remeasures(client, chain_db):  # noqa: F811
+async def test_plan_refresh_syncs_assets_and_remeasures(app, client, chain_db):  # noqa: F811
     """The soak workflow's one click (issue #216's verification loop):
     POST refresh forces the corporation's ASSET sync — the assets kind
     ALONE, never the blueprints/jobs/wallets kinds — and re-measures
@@ -1797,10 +1798,19 @@ async def test_plan_refresh_syncs_assets_and_remeasures(client, chain_db):  # no
         data={"tab": "materials"},
         follow_redirects=False,
     )
+    # #330's background contract: the redirect returns immediately
+    # with the churn param — the sync had not run yet (the survival
+    # proof) — and the overlay's final reload threads the outcome.
     assert response.status_code == 303
     assert response.headers["location"] == (
-        f"/plans/{plan_id}?tab=materials&sync=ok"
+        f"/plans/{plan_id}?tab=materials&syncing=1"
     )
+    assert roles.call_count == 0  # the request never touched ESI
+    assert assets.call_count == 0
+
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
+
     assert roles.call_count == 1
     assert assets.call_count == 1
     # The narrowing: the assets kind alone — blueprints, jobs, and
@@ -1808,11 +1818,18 @@ async def test_plan_refresh_syncs_assets_and_remeasures(client, chain_db):  # no
     assert blueprints.call_count == 0
     assert jobs.call_count == 0
 
-    # The outcome renders as the one-shot notice: the sync time and
-    # the ESI-lag caveat (a fresh sync can still read the pre-move
-    # world — the soak's 2026-12-08 finding).
-    followed = await client.get(response.headers["location"])
+    # The overlay's final reload: the outcome rides app.state, carried
+    # into the reload's query — the detail renders the one-shot
+    # notice (the sync time and the ESI-lag caveat) exactly as the
+    # inline contract did.
+    assert app.state.sync_outcome == "ok"
+    assert app.state.sync_outcome_carry is True
+    followed = await client.get(
+        f"/plans/{plan_id}?tab=materials&sync=ok&syncing=1"
+    )
     assert followed.status_code == 200
+    assert "Syncing — the world is being refreshed" in followed.text
+    followed = await client.get(f"/plans/{plan_id}?tab=materials&sync=ok")
     assert "Corporation asset sync ran" in followed.text
     assert "ESI's asset data can lag in-game moves" in followed.text
     # A clean sync leaves no persistent header issue.
@@ -1840,11 +1857,11 @@ async def test_plan_refresh_skips_abandoned(client, chain_db):  # noqa: F811
 
 
 @respx.mock
-async def test_plan_refresh_failure_notice(client, chain_db):  # noqa: F811
+async def test_plan_refresh_failure_notice(app, client, chain_db):  # noqa: F811
     """A sync that cannot run must never read the same as a successful
-    one: the role gate failing rides the redirect as its state and the
-    detail names the reason (the meters still re-measure the world as
-    last synced)."""
+    one: the role gate failing becomes the pass's outcome, the
+    overlay's final reload carries it, and the detail names the
+    reason (the meters still re-measure the world as last synced)."""
     await _login_with_corp_grant(client)
     plan_id = await _export(client)
     respx.get(ROLES_URL).respond(json={"roles": []})  # not a Director
@@ -1855,9 +1872,15 @@ async def test_plan_refresh_failure_notice(client, chain_db):  # noqa: F811
     )
 
     assert response.status_code == 303
-    assert "sync=no-roles" in response.headers["location"]
+    assert "syncing=1" in response.headers["location"]
+    assert "sync=" not in response.headers["location"]
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
     assert assets.call_count == 0  # the gate never reached the kind
-    followed = await client.get(response.headers["location"])
+    assert app.state.sync_outcome == "no-roles"
+    followed = await client.get(
+        f"/plans/{plan_id}?tab=materials&sync=no-roles"
+    )
     assert followed.status_code == 200
     assert "Corporation asset sync did not run" in followed.text
     assert "the main holds no Director/CEO role" in followed.text

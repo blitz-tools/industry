@@ -6,6 +6,7 @@ All data is seeded directly in the DB — page renders must never touch ESI
 (respx routes stay at call_count 0, and respx raises on unmatched calls).
 """
 
+import asyncio
 import re
 from datetime import timedelta
 from urllib.parse import parse_qs, quote, urlparse
@@ -770,7 +771,7 @@ async def test_assets_page_requires_auth(client):
 
 
 @respx.mock
-async def test_manual_sync_forces_and_preserves_filters(client, db_session):
+async def test_manual_sync_forces_and_preserves_filters(app, client, db_session):
     await _login(client)
     respx.post(SSO_TOKEN_URL).respond(json=token_response())
     station = respx.get(
@@ -837,10 +838,20 @@ async def test_manual_sync_forces_and_preserves_filters(client, db_session):
         follow_redirects=False,
     )
 
+    # #330's background contract: the redirect returns immediately,
+    # carrying the churn overlay's param, and the pass runs on the
+    # app's loop — outliving the request. Await the tracked task so
+    # the data assertions read the landed world (the test's proof of
+    # the survival contract: the request completed long before the
+    # pass did).
     assert response.status_code == 303
     assert response.headers["location"] == (
-        f"/assets?chars={ALPHA}&region={REGION_FORGE}&category=materials"
+        f"/assets?chars={ALPHA}&region={REGION_FORGE}"
+        f"&category=materials&syncing=1"
     )
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
+
     assert assets.call_count == 1
     assert station.call_count == 1  # universe resolution ran
 

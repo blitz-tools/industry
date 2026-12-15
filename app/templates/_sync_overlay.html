@@ -1,0 +1,42 @@
+{# #330's churn overlay (owner direction 2026-12-15): a sync-now POST
+   returns immediately and spawns its pass in the background — leaving
+   the page never cancels it — so the page needs a first-class "we're
+   churning" signal while the pass runs. The overlay rides the
+   redirect's `syncing` param (every page gets it through the base
+   template), polls /sync/status until the pass lands, then reloads
+   once — stripping the `syncing` param so the reload doesn't re-arm
+   the overlay, and threading the pass's outcome when the spawning
+   surface carries it (the plan detail's one-shot sync notice). The
+   spinner respects prefers-reduced-motion (the #305 overlay's
+   convention). #}
+{% if authenticated and request.query_params.get('syncing') == '1' %}
+<div class="render-overlay sync-overlay" role="status" aria-live="polite">
+  <span class="render-spinner" aria-hidden="true"></span>
+  <span>Syncing — the world is being refreshed…</span>
+</div>
+<script>
+(() => {
+  const url = new URL(location.href);
+  url.searchParams.delete('syncing');
+  const timer = setInterval(async () => {
+    let status = null;
+    try {
+      const res = await fetch('/sync/status', {
+        headers: { 'X-Requested-With': 'fetch' },
+      });
+      if (res.ok) status = await res.json();
+    } catch (err) {
+      /* the fetch failed (auth expiry, shutdown): stop polling and
+         land on the stripped URL — the pass still runs server-side */
+    }
+    if (status === null || !status.running) {
+      clearInterval(timer);
+      if (status && status.outcome && status.carry_outcome) {
+        url.searchParams.set('sync', status.outcome);
+      }
+      location.replace(url.toString());
+    }
+  }, 2000);
+})();
+</script>
+{% endif %}

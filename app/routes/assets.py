@@ -31,9 +31,11 @@ from ..assets import (
 )
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import sync_all_characters
+from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
 from ..models import Character
 from ..paging import pager_window
+from ..sync_now import spawn_sync
 from ..templates import templates
 
 router = APIRouter()
@@ -184,15 +186,31 @@ async def structure_fragment(
 
 @router.post("/assets/sync")
 async def sync_assets(request: Request, db: DbDep, esi: EsiDep):
-    """Force a full sync now (awaits the background pass if one is
-    mid-flight), then back to /assets preserving the active filters."""
+    """Force a full sync now — as a background pass (#330's slice: the
+    POST spawns it and returns immediately; leaving the page never
+    cancels it), then back to /assets preserving the active filters.
+    The churn overlay rides the redirect's `syncing` param and reloads
+    the page when the pass lands."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
 
-    characters = await _load_characters(db)
     settings = request.app.state.settings
-    resolver = UniverseResolver(db, esi, settings=settings)
-    await sync_all_characters(db, esi, characters, resolver=resolver)
+    session_factory = request.app.state.session_factory
+    http = request.app.state.http
+
+    async def work() -> str | None:
+        async with session_factory() as sync_db:
+            sync_esi = ESIClient(http, settings, sync_db)
+            resolver = UniverseResolver(sync_db, sync_esi, settings=settings)
+            # Fresh rows on the pass's own session — the request's
+            # instances never cross sessions (#226's hazard class).
+            roster = await _load_characters(sync_db)
+            await sync_all_characters(
+                sync_db, sync_esi, roster, resolver=resolver
+            )
+        return None
+
+    spawn_sync(request.app, work)
 
     form = await request.form()
     params = [
@@ -204,7 +222,5 @@ async def sync_assets(request: Request, db: DbDep, esi: EsiDep):
         )
         if value
     ]
-    target = "/assets"
-    if params:
-        target += "?" + urlencode(params)
-    return RedirectResponse(target, status_code=303)
+    params.append(("syncing", "1"))
+    return RedirectResponse("/assets?" + urlencode(params), status_code=303)

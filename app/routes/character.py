@@ -23,6 +23,7 @@ from ..esi.assets import (
     OWNER_CHARACTER,
     sync_all_characters,
 )
+from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
 from ..industry import (
     TECH_CHOICES,
@@ -43,6 +44,7 @@ from ..industry import (
 )
 from ..models import Character
 from ..paging import pager_entries
+from ..sync_now import spawn_sync
 from ..templates import templates
 from . import trusted_target
 
@@ -295,28 +297,35 @@ async def character_jobs_page(
 
 @router.post("/character/sync")
 async def sync_character_data(request: Request, db: DbDep, esi: EsiDep):
-    """The character data pages' Sync now: same per-character sync pass as
-    the background tick, then back to the page that asked (whitelisted),
+    """The character data pages' Sync now: the per-character sync pass as
+    a background task (#330's slice — the POST returns immediately and
+    the pass outlives the request; the churn overlay reloads the page
+    when it lands), then back to the page that asked (whitelisted),
     keeping its character filter."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
 
     characters = await _load_characters(db)
-    # The sync's fetches can roll back the shared session mid-pass (a
-    # locked telemetry/ETag write expires every ORM instance — #226's
-    # hazard class); snapshot the ids the redirect derives from, warm
-    # at load, instead of reading the rows again after the pass.
+    # The filter re-derives from the tracked ids so only a known one is
+    # threaded through — same trusted-constant rule as back. Read warm
+    # before the pass spawns; the pass re-loads its own roster.
     char_ids = {c.character_id for c in characters}
     settings = request.app.state.settings
-    resolver = UniverseResolver(db, esi, settings=settings)
-    await sync_all_characters(db, esi, characters, resolver=resolver)
+    session_factory = request.app.state.session_factory
+    http = request.app.state.http
+
+    async def work() -> str | None:
+        async with session_factory() as sync_db:
+            sync_esi = ESIClient(http, settings, sync_db)
+            resolver = UniverseResolver(sync_db, sync_esi, settings=settings)
+            roster = await _load_characters(sync_db)
+            await sync_all_characters(sync_db, sync_esi, roster, resolver=resolver)
+        return None
+
+    spawn_sync(request.app, work)
 
     form = await request.form()
     back = trusted_target(form.get("back"), SYNC_BACK_TARGETS, "/blueprints")
-    # Carry the page's own state back: the character filter and the jobs
-    # history toggle (a sync that silently reverts the view reads as data
-    # loss). The filter re-derives from the tracked ids so only a known
-    # one is threaded through — same trusted-constant rule as back.
     params = []
     raw_char = (form.get("char") or "").strip()
     char = next((cid for cid in char_ids if str(cid) == raw_char), None)
@@ -324,5 +333,5 @@ async def sync_character_data(request: Request, db: DbDep, esi: EsiDep):
         params.append(("char", str(char)))
     if form.get("all") == "1":
         params.append(("all", "1"))
-    target = back + ("?" + urlencode(params) if params else "")
-    return RedirectResponse(target, status_code=303)
+    params.append(("syncing", "1"))
+    return RedirectResponse(back + "?" + urlencode(params), status_code=303)

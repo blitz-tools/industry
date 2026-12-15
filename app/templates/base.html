@@ -97,6 +97,7 @@
       <p>Database maintenance in progress — running read-only. Pages render from synced data; syncs and changes are paused until the maintenance marker is removed.</p>
     </div>
     {% endif %}
+    {% include "_sync_overlay.html" %}
     {% block content %}{% endblock %}
   </main>
   <script src="/static/app.js?v={{ static_version }}"></script>

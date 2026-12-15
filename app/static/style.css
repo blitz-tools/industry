@@ -1651,6 +1651,16 @@ button.danger:hover {
   animation: render-spin 0.8s linear infinite;
 }
 
+/* #330's churn overlay (owner direction 2026-12-15): the sync-now
+   POSTs spawn their pass and return immediately, so the pass's
+   duration needs its own first-class signal — the same visual
+   language as the rendering overlay (small, fixed bottom-center,
+   present but never blocking), riding the `syncing` param until the
+   poll says the pass landed. */
+.sync-overlay .render-spinner {
+  border-top-color: var(--yellow);
+}
+
 /* Anchored journal rows (the wallet tag posts land on the row they
    acted on — the 2026-12-14 scroll-reset find): breathing room under
    the sticky chrome so the landed row reads in context. */
