@@ -14,7 +14,7 @@ import respx
 from sqlalchemy import select
 
 from app.db import utc_now
-from app.models import Character
+from app.models import Character, UniverseCorporation
 from tests.conftest import make_access_token, mock_roster_metadata, token_response
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
@@ -242,11 +242,16 @@ async def test_corp_overview_no_main(client):
 @respx.mock
 async def test_corp_overview_no_scope(client, db_session):
     """A main whose grant predates the roles scope gets an explanatory
-    state — and the roles endpoint is never called."""
+    state — and neither the roles endpoint nor the corporation
+    resolution is called: the render is DB-pure (#330's slice), so a
+    pre-sync main renders the no-corporation degrade instead of
+    blocking on live ESI; the sync resolves and persists."""
     await _login(client)
     await _set_main(client, ALPHA)
-    respx.get(PUBLIC_CHAR_URL).respond(json={"corporation_id": CORP_ID})
-    respx.get(CORP_URL).respond(json={"name": "Blitz Holdings"})
+    char_route = respx.get(PUBLIC_CHAR_URL).respond(
+        json={"corporation_id": CORP_ID}
+    )
+    corp_route = respx.get(CORP_URL).respond(json={"name": "Blitz Holdings"})
     roles_route = respx.get(ROLES_URL).respond(json={"roles": ["Director"]})
 
     response = await client.get("/corp")
@@ -254,20 +259,26 @@ async def test_corp_overview_no_scope(client, db_session):
     assert "missing the roles scope" in response.text
     assert "Re-Auth" in response.text
     assert roles_route.call_count == 0
-    # The corporation resolved and persisted for ESI-free renders.
+    # The DB-pure render: no live corporation resolution at all.
+    assert char_route.call_count == 0
+    assert corp_route.call_count == 0
+    # Nothing persisted at render — the sync owns the resolution.
     alpha = await db_session.get(Character, ALPHA)
-    assert alpha.corporation_id == CORP_ID
+    assert alpha.corporation_id is None
 
 
 @respx.mock
 async def test_corp_overview_director_ok(client, db_session):
     await _login(client, scopes=ROLES_GRANT)
     await _set_main(client, ALPHA)
-    # Stored corporation membership skips the public character lookup.
+    # Stored corporation membership plus the synced name cache: the
+    # render is DB-pure (#330's slice) — the universe_corporations row
+    # the sync upserts is the name the page serves.
     alpha = await db_session.get(Character, ALPHA)
     alpha.corporation_id = CORP_ID
+    db_session.add(UniverseCorporation(corporation_id=CORP_ID, name="Blitz Holdings"))
     await db_session.commit()
-    respx.get(CORP_URL).respond(json={"name": "Blitz Holdings"})
+    corp_route = respx.get(CORP_URL).respond(json={"name": "Blitz Holdings"})
     respx.get(ROLES_URL).respond(json={"roles": ["Director", "Personnel_Manager"]})
 
     response = await client.get("/corp")
@@ -275,6 +286,7 @@ async def test_corp_overview_director_ok(client, db_session):
     assert "Blitz Holdings" in response.text
     assert "Director" in response.text
     assert "role confirmed" in response.text
+    assert corp_route.call_count == 0
 
 
 @respx.mock
@@ -283,6 +295,7 @@ async def test_corp_overview_ceo_ok(client, db_session):
     await _set_main(client, ALPHA)
     alpha = await db_session.get(Character, ALPHA)
     alpha.corporation_id = CORP_ID
+    db_session.add(UniverseCorporation(corporation_id=CORP_ID, name="Blitz Holdings"))
     await db_session.commit()
     respx.get(CORP_URL).respond(json={"name": "Blitz Holdings"})
     respx.get(ROLES_URL).respond(json={"roles": ["CEO"]})

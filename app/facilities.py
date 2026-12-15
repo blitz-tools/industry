@@ -33,7 +33,7 @@ assumption; the capability flag stays structure-level and curated.
 
 from dataclasses import dataclass
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.client import ESIClient
@@ -475,38 +475,38 @@ async def import_candidates(db: AsyncSession) -> list[ImportCandidate]:
 
 
 async def system_suggestions(
-    db: AsyncSession, esi: ESIClient, query: str, *, limit: int = 25
+    db: AsyncSession, query: str, *, limit: int = 25
 ) -> list[dict]:
     """Type-ahead over the systems the app has resolved (local only —
     ESI's /search/ route is gone, so systems outside the synced
     footprint can't be suggested yet; entering them lands when a sync
-    observes them, a recorded limitation). Each suggestion carries the
-    system's security (ESI per candidate, ETag-cached) so the form can
-    select the matching security chip on pick — the mockup's
-    "security 0.3 · lowsec" row."""
+    observes them, a recorded limitation). DB-pure (#330's slice, the
+    roster-page precedent): the security reads the SDE mirror's
+    mapSolarSystems — the same full-precision security_status the
+    live route returned, and the join needs zero ESI where the old
+    per-candidate fetch issued up to 25 serial calls per request when
+    cold. A system the mirror doesn't carry (never imported) degrades
+    its security to None: the chip stays unselected. Each suggestion
+    carries the classified security so the form can select the
+    matching chip on pick — the mockup's "security 0.3 · lowsec"
+    row."""
     pattern = f"{query.strip()}%"
     rows = (
         await db.execute(
-            select(
-                UniverseLocation.location_id,
-                UniverseLocation.name,
-            )
-            .where(
-                UniverseLocation.kind == "solar_system",
-                UniverseLocation.name.ilike(pattern),
-            )
-            .order_by(UniverseLocation.name)
-            .limit(limit)
+            text(
+                "SELECT ul.location_id, ul.name, m.security"
+                " FROM universe_locations ul"
+                " LEFT JOIN sde_mapSolarSystems m"
+                "   ON m.solarSystemID = ul.location_id"
+                " WHERE ul.kind = 'solar_system' AND ul.name LIKE :pattern"
+                " ORDER BY ul.name LIMIT :limit"
+            ),
+            {"pattern": pattern, "limit": limit},
         )
     ).all()
     suggestions = []
-    for system_id, name in rows:
-        security_status: float | None = None
-        try:
-            body = await esi.get_public(f"/universe/systems/{system_id}/")
-            security_status = float(body.get("security_status", 0.0))
-        except Exception:
-            security_status = None  # ESI down: the chip stays unselected
+    for system_id, name, security in rows:
+        security_status = float(security) if security is not None else None
         suggestions.append(
             {
                 "system_id": system_id,

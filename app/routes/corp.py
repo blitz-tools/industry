@@ -50,9 +50,8 @@ from ..esi.assets import (
     OWNER_CORPORATION,
     sync_corporation,
 )
-from ..esi.client import ESIError
 from ..esi.roles import CorpAccess, check_corp_access
-from ..esi.universe import UniverseResolver, corporation_name
+from ..esi.universe import UniverseResolver
 from ..industry import (
     TECH_CHOICES,
     blueprint_facet_options,
@@ -74,7 +73,7 @@ from ..loyalty import (
     loyalty_issuer_candidates,
     set_corp_loyalty_balance,
 )
-from ..models import Character, DataSync, WalletDivision
+from ..models import Character, DataSync, UniverseCorporation, WalletDivision
 from ..paging import pager_entries, pager_window
 from ..templates import templates
 from ..wallet import (
@@ -107,27 +106,30 @@ async def _load_main(db) -> Character | None:
     ).scalar_one_or_none()
 
 
-async def _resolve_corporation_id(db, esi, main: Character) -> int | None:
-    """The main's corporation id: public data, persisted on first resolve
-    so later renders (and the sync) stay ESI-free for the id."""
-    if main.corporation_id is not None:
-        return main.corporation_id
-    try:
-        info = await esi.get_public(f"/characters/{main.character_id}/")
-        corporation_id = info.get("corporation_id")
-    except ESIError:
-        corporation_id = None
-    if corporation_id is not None:
-        main.corporation_id = corporation_id
-        await db.commit()
-    return corporation_id
+def _resolve_corporation_id(main: Character) -> int | None:
+    """The main's persisted corporation id — DB-pure (#330's slice, the
+    roster-page precedent): the character sync resolves and persists
+    it (the wallet kind's public-sheet pass), so renders never touch
+    ESI. None before the first sync after a fresh registration."""
+    return main.corporation_id
 
 
-async def _resolve_corporation(db, esi, main: Character) -> tuple[int | None, str | None]:
-    """The corporation id plus its live name (overview only — data pages
-    need just the id and stay DB-pure)."""
-    corporation_id = await _resolve_corporation_id(db, esi, main)
-    return corporation_id, await corporation_name(db, esi, corporation_id)
+async def _cached_corporation_name(db, corporation_id: int | None) -> str | None:
+    """The synced corporation name from universe_corporations — the
+    render read (#330's slice): the sync's corporation_name upserts
+    the cache, so the page serves the resolved row and never blocks
+    on live ESI. None before the first sync names it."""
+    if not corporation_id:
+        return None
+    row = await db.get(UniverseCorporation, corporation_id)
+    return row.name if row is not None else None
+
+
+async def _resolve_corporation(db, main: Character) -> tuple[int | None, str | None]:
+    """The corporation id plus its synced name (overview only — data
+    pages need just the id; both reads are DB-pure)."""
+    corporation_id = _resolve_corporation_id(main)
+    return corporation_id, await _cached_corporation_name(db, corporation_id)
 
 
 @router.get("/corp")
@@ -142,7 +144,7 @@ async def corp_overview(request: Request, db: DbDep, esi: EsiDep):
     corporation_id = None
     corporation_name_text = None
     if main is not None:
-        corporation_id, corporation_name_text = await _resolve_corporation(db, esi, main)
+        corporation_id, corporation_name_text = await _resolve_corporation(db, main)
         access = await check_corp_access(esi, main)
 
     return templates.TemplateResponse(
@@ -171,7 +173,7 @@ async def corp_assets_page(request: Request, db: DbDep, esi: EsiDep):
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=302)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     selected_category = parse_category(request.query_params.get("category"))
     view = await system_groups(
@@ -348,7 +350,7 @@ async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: i
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=302)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     filters, sort, sort_desc = parse_blueprint_params(request.query_params)
     facets = await blueprint_facets(db, OWNER_CORPORATION, [corporation_id or 0])
@@ -411,7 +413,7 @@ async def corp_jobs_page(
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=302)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     sort_keys = jobs_sort_keys(multi_owner=False)
     sort, sort_desc = parse_sort_params(request.query_params, sort_keys)
@@ -545,7 +547,7 @@ async def corp_wallets_page(
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=302)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     division_param = request.query_params.get("division")
     division = (
@@ -651,7 +653,7 @@ async def corp_wallets_tag(request: Request, db: DbDep, esi: EsiDep):
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=303)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     form = await request.form()
     division = form.get("division")
@@ -687,7 +689,7 @@ async def corp_wallets_untag(request: Request, db: DbDep, esi: EsiDep):
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=303)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     form = await request.form()
     division = form.get("division")
@@ -713,7 +715,7 @@ async def corp_wallets_dismiss(request: Request, db: DbDep, esi: EsiDep):
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=303)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     form = await request.form()
     division = form.get("division")
@@ -746,7 +748,7 @@ async def corp_wallets_divisions_save(request: Request, db: DbDep, esi: EsiDep):
     main = await _load_main(db)
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=303)
-    corporation_id = await _resolve_corporation_id(db, esi, main)
+    corporation_id = _resolve_corporation_id(main)
 
     form = await request.form()
     configs = (
