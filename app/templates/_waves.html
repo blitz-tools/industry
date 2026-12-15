@@ -69,10 +69,12 @@
   <span class="meta-line">{{ waves.pager.state_line }}</span>
 </div>
 {# The wave model's semantics, out of the render (issue #252's
-   verbosity call): the schedule decomposes LIVE ON RENDER from the
-   pinned assignments at current skills and live slot budgets, so the
-   synced world's drift (or a purchase re-derivation) shows
-   immediately; a future wave's job whose inputs are ready is
+   verbosity call): the schedule decomposes LIVE from the pinned
+   assignments at current skills and live slot budgets — one
+   derivation per tick generation (#329's cache: the tick's bump and
+   the mutating routes' invalidation keep it at the tick's cadence),
+   so the synced world's drift (or a purchase re-derivation) shows
+   within that cadence; a future wave's job whose inputs are ready is
    eligible for early start — the install IS the action, there is no
    button — and a job already running reads pre-started. #}
 <p class="meta-line">Wave {{ waves.pager.index }} of {{ waves.pager.count }} — {{ waves.pager.wave.phase_label }} · installs {{ waves.pager.wave.install_label }} · delivers {{ waves.pager.wave.end_label }} · {{ waves.pager.wave.jobs }} job{{ 's' if waves.pager.wave.jobs != 1 }}{% if waves.pager.progress_label %} — {{ waves.pager.progress_label }}{% endif %}.{% if waves.assignment_mode %} Pinned at export under the {{ waves.assignment_mode }} distribution.{% endif %}</p>

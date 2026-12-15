@@ -679,3 +679,46 @@ async def test_detail_renders_the_settled_line(client, chain_db):  # noqa: F811
     text = (await client.get(f"/plans/{plan.id}")).text
     assert "Settled since calculation:" in text
     assert "Test Fuel Block — running since day 0.1" in text
+
+
+# --- The render cache's tick half (#329, finding 1) ------------------------------------
+
+
+async def test_lifecycle_pass_shares_the_generation_cache(
+    chain_db, monkeypatch  # noqa: F811
+):
+    """The tick's consumer and the page renders share one cache (#329,
+    finding 1): whichever consumer of a generation arrives first
+    derives, the others read — the pass no longer re-derives per plan
+    per tick behind the renders' backs — and the tick's
+    post-materialization bump starts the next generation, so the next
+    pass derives against the world that tick just wrote."""
+    import app.scheduler as scheduler
+
+    plan = await _active_plan(chain_db, delivered={FUEL: 1})
+    calls: list[int] = []
+    real = scheduler._derive_plan_schedule
+
+    async def spy(db, *, plan, effective_window):
+        calls.append(plan.id)
+        return await real(db, plan=plan, effective_window=effective_window)
+
+    monkeypatch.setattr(scheduler, "_derive_plan_schedule", spy)
+
+    await lifecycle_pass(chain_db, plan=plan, prior_status="draft")
+    await chain_db.commit()
+    assert len(calls) == 1
+
+    # The quiet-rule pass re-reads the same generation's schedule —
+    # one derivation, two passes.
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="active")
+    await chain_db.commit()
+    assert written == []
+    assert len(calls) == 1
+
+    # The tick's bump ends the generation: the next pass re-derives.
+    scheduler.bump_schedule_generation()
+    await lifecycle_pass(chain_db, plan=plan, prior_status="active")
+    await chain_db.commit()
+    assert len(calls) == 2
+    assert len(await _notifications(chain_db, plan.id)) == 1

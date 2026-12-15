@@ -5,11 +5,20 @@ runs what): the scheduler places 9b's pinned assignments onto a
 calendar — serial phases in v1 (the pickup's settled decision;
 pipelining stays open until a chain shows wave boundaries, not BPO
 copy queues, gating the schedule), install batches (waves) at window
-boundaries, the 6h login window a plan parameter. Waves are COMPUTED
-ON RENDER from the pinned assignments (the 2026-12-04 settle decision
-— never snapshotted), so they stay consistent with live skills,
-blueprints, and slot budgets as the synced world drifts; a Re-run
-re-derives everything, assignments included.
+boundaries, the 6h login window a plan parameter. Waves are DERIVED
+LIVE from the pinned assignments, never snapshotted (the 2026-12-04
+settle decision; its computed-on-render wording superseded 2026-12-15
+by #329, finding 1): `schedule_plan` caches its WaveSchedule
+process-wide keyed (plan, generation) — the plans tick bumps the
+generation after its per-plan materialization (`refresh_plans_tick`,
+app/plans.py), and plan-mutating routes drop their plan's entry
+eagerly, so every consumer within a tick-generation (the detail render
+and the tick's lifecycle pass) shares one computation against the
+world the tick just materialized. Bounded staleness — one tick's
+cadence — is exactly the freshness the settle decision protected: the
+synced inputs (skills, blueprints, slot budgets) drift no faster than
+the tick that re-materializes them, and a Re-run re-derives everything,
+assignments included.
 
 Model (reference/timeline_model.py's executable spec, re-derived at
 live inputs):
@@ -1280,20 +1289,60 @@ async def schedule_chain(
 # --- The persisted side: the rendered plan's pinned assignments -----------------
 
 
+# The render cache (#329, finding 1): one WaveSchedule per plan per
+# generation, process-wide. The plans tick bumps the generation after
+# its per-plan materialization; plan-mutating routes drop their plan's
+# entry after committing; every consumer within a generation shares one
+# computation. What-if reads (an explicit `window_hours`) bypass the
+# cache both ways: never served from it, never stored into it.
+_schedule_cache: dict[tuple[int, int], WaveSchedule] = {}
+_schedule_generation = 0
+
+
+def bump_schedule_generation() -> None:
+    """The plans tick's materialization signal: the world the cache
+    reads just moved, so a new generation begins and every plan
+    re-derives on its next read. Old-generation entries die here — the
+    cache is bounded by the plans one generation actually renders."""
+    global _schedule_generation
+    _schedule_generation += 1
+    _schedule_cache.clear()
+
+
+def invalidate_plan_schedule(plan_id: int) -> None:
+    """A plan-mutating route's eager drop (markings, activation,
+    refresh, invention actions, abandon): the next render re-derives
+    against the mutated plan, never the pre-mutation schedule."""
+    _schedule_cache.pop((plan_id, _schedule_generation), None)
+
+
+def reset_schedule_cache() -> None:
+    """Test isolation: each fresh test database restarts plan ids, so
+    the conftest app fixture resets the cache beside the schema
+    gate's."""
+    global _schedule_generation
+    _schedule_generation = 0
+    _schedule_cache.clear()
+
+
 async def schedule_plan(
     db: AsyncSession,
     *,
     plan: BuildPlan,
     window_hours: float | None = None,
 ) -> WaveSchedule:
-    """The rendered plan's waves, computed on render (the settle
-    decision): the pinned assignments and node snapshots plus the
-    participants' CURRENT skills and slot budgets. Per-run times
-    re-derive from the SDE mirror and the export's pinned facility
-    facts (registry edits never move a plan); purchased nodes drop out
-    of the calendar — the plan page owns that state. The login window
-    is the plan's own pinned parameter (migration 0026); the
-    `window_hours` argument overrides it for what-if reads."""
+    """The rendered plan's waves, derived once per tick generation
+    (#329, finding 1 — the module docstring's reconciliation of the
+    settle decision): the pinned assignments and node snapshots plus
+    the participants' CURRENT skills and slot budgets, cached
+    process-wide keyed (plan, generation) — the tick's bump and the
+    mutating routes' eager invalidation are the freshness contract.
+    Per-run times re-derive from the SDE mirror and the export's
+    pinned facility facts (registry edits never move a plan);
+    purchased nodes drop out of the calendar — the plan page owns
+    that state. The login window is the plan's own pinned parameter
+    (migration 0026); the `window_hours` argument overrides it for
+    what-if reads, which bypass the cache."""
 
     effective_window = (
         window_hours
@@ -1304,6 +1353,27 @@ async def schedule_plan(
             else WINDOW_HOURS
         )
     )
+    if window_hours is None:
+        cached = _schedule_cache.get((plan.id, _schedule_generation))
+        if cached is not None:
+            return cached
+    schedule = await _derive_plan_schedule(
+        db, plan=plan, effective_window=effective_window
+    )
+    if window_hours is None:
+        _schedule_cache[(plan.id, _schedule_generation)] = schedule
+    return schedule
+
+
+async def _derive_plan_schedule(
+    db: AsyncSession,
+    *,
+    plan: BuildPlan,
+    effective_window: float,
+) -> WaveSchedule:
+    """schedule_plan's uncached body — the placement loop over the
+    plan's pinned rows and the synced world (two-pass when copyable
+    nodes provision)."""
 
     nodes = (
         (
@@ -1510,16 +1580,18 @@ async def schedule_plan(
             for job in jobs
             if (job.type_id, job.phase) not in copyable_keys
         ] + provisioned
-        return schedule_waves(
+        schedule = schedule_waves(
             jobs,
             ceilings=ceilings,
             window_hours=effective_window,
             copies=tuple(provisions),
             inventions=inventions,
         )
-    return schedule_waves(
-        jobs,
-        ceilings=ceilings,
-        window_hours=effective_window,
-        inventions=inventions,
-    )
+    else:
+        schedule = schedule_waves(
+            jobs,
+            ceilings=ceilings,
+            window_hours=effective_window,
+            inventions=inventions,
+        )
+    return schedule
