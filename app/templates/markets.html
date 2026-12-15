@@ -68,7 +68,7 @@
           <td class="muted">player market</td>
           <td class="muted">{% if hub.system_name %}{{ hub.system_name }} · {% endif %}structure market</td>
           <td>{% if not structure_scope_held %}<span class="badge missing">scope needed</span>
-            <div class="muted">{{ markets_scope }} · <a href="/characters">re-auth on the Roster</a></div>
+            <div class="muted">{{ markets_scope }} · <a href="/auth/eve/login?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}">Re-Auth</a></div>
             {% elif hub.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge plan-state">disabled</span>{% endif %}</td>
           <td style="text-align: right; white-space: nowrap;">
             <form method="post" action="/markets/{{ hub.id }}/toggle" class="inline-form">
@@ -126,7 +126,7 @@
             <option value="structure" {{ 'selected' if form_kind == 'structure' }}>Player-structure market</option>
           </select>
           {% endif %}
-          <span class="field-hint">player markets need {{ markets_scope }} held by a rostered character — <a href="/characters">re-auth on the Roster</a> grants it</span>
+          <span class="field-hint">player markets need {{ markets_scope }} held by a rostered character — <a href="/auth/eve/login?next={{ (request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) | urlencode }}">Re-Auth</a> grants it</span>
         </div>
 
         <div class="field" id="field-region"{% if form_kind != 'region' %} hidden{% endif %}>
