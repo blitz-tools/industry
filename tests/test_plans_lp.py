@@ -67,7 +67,9 @@ async def _seed_test_offers(db):
                 ak_cost=0,
                 isk_cost=20_000_000,
             ),
-            LpOfferRequirement(offer_id=1, type_id=12345, quantity=8),
+            LpOfferRequirement(
+                corporation_id=STORE, offer_id=1, type_id=12345, quantity=8
+            ),
             UniverseType(type_id=12345, name="Test Package"),
         ]
     )

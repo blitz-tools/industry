@@ -70,6 +70,12 @@ def test_first_import_builds_the_mirror(tmp_path):
             " toSolarSystemID, toConstellationID, toRegionID"
             " FROM sde_mapSolarSystemJumps"
         ).fetchall() == [(10000002, 20000002, 30000777, 30000778, 20000003, 10000002)]
+        # The store list (#358): every npcCorporations row lands, the
+        # non-store corp reading the empty list.
+        assert con.execute(
+            "SELECT corporationID, lpOfferTables FROM sde_npcCorporations"
+            " ORDER BY corporationID"
+        ).fetchall() == [(1000001, "[]"), (1000002, "[6,9,58,62]")]
         # Provenance: the release and the per-table versions.
         release, versions_json = con.execute(
             "SELECT release, table_versions FROM sde_meta WHERE id = 1"

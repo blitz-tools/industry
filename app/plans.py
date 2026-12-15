@@ -28,7 +28,7 @@ from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urlencode
 
-from sqlalchemy import and_, bindparam, func, inspect, or_, select, text
+from sqlalchemy import and_, bindparam, func, inspect, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
@@ -2592,7 +2592,7 @@ async def lp_offers_for(db: AsyncSession, blueprint_type_id: int) -> list[LPOffe
             await db.execute(
                 select(LpOffer)
                 .where(LpOffer.type_id == blueprint_type_id)
-                .order_by(LpOffer.offer_id)
+                .order_by(LpOffer.corporation_id, LpOffer.offer_id)
             )
         )
         .scalars()
@@ -2604,7 +2604,15 @@ async def lp_offers_for(db: AsyncSession, blueprint_type_id: int) -> list[LPOffe
         (
             await db.execute(
                 select(LpOfferRequirement).where(
-                    LpOfferRequirement.offer_id.in_([row.offer_id for row in rows])
+                    tuple_(
+                        LpOfferRequirement.corporation_id,
+                        LpOfferRequirement.offer_id,
+                    ).in_(
+                        [
+                            (row.corporation_id, row.offer_id)
+                            for row in rows
+                        ]
+                    )
                 )
             )
         )
@@ -2612,9 +2620,12 @@ async def lp_offers_for(db: AsyncSession, blueprint_type_id: int) -> list[LPOffe
         .all()
     )
     names = await type_names(db, [row.type_id for row in requirements])
-    by_offer: dict[int, list[LpOfferRequirement]] = {}
+    # The offer join keys by the STORE PAIR — the offer id alone is
+    # shared across stores (#358's live audit), so a bare-id join
+    # would cross stores.
+    by_offer: dict[tuple[int, int], list[LpOfferRequirement]] = {}
     for row in requirements:
-        by_offer.setdefault(row.offer_id, []).append(row)
+        by_offer.setdefault((row.corporation_id, row.offer_id), []).append(row)
     return [
         LPOffer(
             corporation_id=row.corporation_id,
@@ -2628,7 +2639,9 @@ async def lp_offers_for(db: AsyncSession, blueprint_type_id: int) -> list[LPOffe
                     names.get(req.type_id, str(req.type_id)),
                     req.quantity,
                 )
-                for req in by_offer.get(row.offer_id, [])
+                for req in by_offer.get(
+                    (row.corporation_id, row.offer_id), []
+                )
             ),
             bpcs_per_offer=row.quantity,
         )

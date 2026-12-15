@@ -164,6 +164,18 @@ RECORDS = {
             "maxProductionLimit": 1,
         },
     ],
+    # The store-corporation slice (#358): lpOfferTables non-empty
+    # exactly on store corporations — the LP offers sync's store
+    # list. The live-probed shape (CBD Corporation carries
+    # [6, 9, 58, 62]; non-store corps omit the field entirely).
+    "npcCorporations": [
+        {
+            "corporationID": 1000002,
+            "lpOfferTables": [6, 9, 58, 62],
+            "name": _name("CBD Corporation"),
+        },
+        {"corporationID": 1000001, "name": _name("Doomheim")},
+    ],
 }
 
 

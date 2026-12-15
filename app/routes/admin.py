@@ -243,7 +243,9 @@ _SYNC_FAMILIES = {
     },
     KIND_LP_OFFERS: {
         "label": "LP store offers",
-        "source": "fuzzwork lpstore · not ESI, no rate-limit budget",
+        "source": (
+            "ESI loyalty stores · public route, store list from the SDE mirror"
+        ),
     },
     # The fw-systems family (2026-12-10) is APPENDED, never inserted —
     # the sync-durations chart assigns hues by this dict's order, and

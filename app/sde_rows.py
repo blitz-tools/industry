@@ -45,8 +45,13 @@ and pinned by the fixture tests beside them:
 - Missing optional fields (marketGroupID on market types, `en` on a
   name dict) read as NULL, never KeyError — the record schema varies
   by row.
+- `npcCorporations` feeds only the store list (#358): the corporation
+  key plus `lpOfferTables` as compact JSON text ("[]" on non-store
+  corps) — the LP offers sync iterates it against ESI's public
+  loyalty-store route.
 """
 
+import json
 from collections.abc import Iterable, Mapping
 
 # The source tables the mirror consumes, in import order (the systems
@@ -67,6 +72,11 @@ SOURCE_TABLES: tuple[str, ...] = (
     "typeDogma",
     "industryActivities",
     "blueprints",
+    # The store-corporation slice (#358): npcCorporations'
+    # lpOfferTables lists the loyalty-store corporations the LP
+    # offers family iterates — the SDE's own store list, replacing
+    # the fuzzwork dataset's.
+    "npcCorporations",
 )
 
 # Each source table's mirror targets (the tables a changed source
@@ -92,6 +102,7 @@ SOURCE_MIRRORS: dict[str, tuple[str, ...]] = {
     "industryActivities": ("sde_ramActivities",),
     "mapSolarSystems": ("sde_mapSolarSystems",),
     "mapStargates": ("sde_mapSolarSystemJumps",),
+    "npcCorporations": ("sde_npcCorporations",),
 }
 
 # The mirror's column contract — the names the app's queries read (the
@@ -136,6 +147,11 @@ MIRROR_COLUMNS: dict[str, tuple[str, ...]] = {
         "fromRegionID", "fromConstellationID", "fromSolarSystemID",
         "toSolarSystemID", "toConstellationID", "toRegionID",
     ),
+    # The store list (#358): the LP offers sync reads the corporation
+    # key and the offer-table ids (JSON text — non-empty exactly on
+    # store corporations; the LP offer TABLE ids themselves are CCP's
+    # internal grouping, preserved for the day a consumer wants them).
+    "sde_npcCorporations": ("corporationID", "lpOfferTables"),
 }
 
 # Every mirror table the new source feeds (the import's table
@@ -400,6 +416,25 @@ def system_region_map(record: Mapping) -> tuple[int, tuple[int, int]]:
     )
 
 
+def npc_corporations_rows(record: Mapping) -> dict[str, list[tuple]]:
+    """npcCorporations → the store-corporation slice (#358): the
+    corporation key and its LP offer-table ids as compact JSON text —
+    "[]" on a non-store corporation (the field is absent there),
+    never NULL, so the sync's emptiness filter is a plain
+    string compare away and the list survives for future consumers."""
+    return {
+        "sde_npcCorporations": [
+            (
+                record.get("corporationID"),
+                json.dumps(
+                    sorted(record.get("lpOfferTables") or []),
+                    separators=(",", ":"),
+                ),
+            )
+        ],
+    }
+
+
 ADAPTERS = {
     "types": types_rows,
     "groups": groups_rows,
@@ -412,6 +447,7 @@ ADAPTERS = {
     "blueprints": blueprints_rows,
     "mapSolarSystems": map_solar_systems_rows,
     "mapStargates": map_stargates_rows,
+    "npcCorporations": npc_corporations_rows,
 }
 
 
@@ -439,8 +475,6 @@ def adapt_lines(
     """A convenience over adapt_record for whole jsonl contents (the
     fixture tests' shape); the import streams line-by-line itself and
     calls adapt_record directly so a 3 MB table never loads whole."""
-    import json
-
     rows: dict[str, list[tuple]] = {
         mirror: [] for mirror in SOURCE_MIRRORS[source_table]
     }
