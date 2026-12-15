@@ -190,11 +190,14 @@ async def test_admin_observability_family_live(app, client, db_session):
 
 @respx.mock
 async def test_world_tick_tails_the_wal_checkpoint(app, db_session, monkeypatch):
-    """#226's hygiene net rides the tick tail: the checkpoint runs once
-    per pass, after every tick session has closed — the guaranteed
-    reset window the 2026-12-10 hunt added (the old single-session pass
-    held a read mark across the families' ESI minutes and the log
-    never reset)."""
+    """#226's hygiene net rides the tick tail: the checkpoint runs after
+    every tick session has closed — the guaranteed reset window the
+    2026-12-10 hunt added (the old single-session pass held a read
+    mark across the families' ESI minutes and the log never reset).
+    #309 adds the heavy-book discipline: the orders family (due in
+    this pass) checkpoints before AND after itself, so its WAL
+    residue never outlives the family — the tail net still fires
+    last."""
     calls = []
 
     async def record(factory):
@@ -211,4 +214,9 @@ async def test_world_tick_tails_the_wal_checkpoint(app, db_session, monkeypatch)
         json=[], headers={"X-Pages": "1"}
     )
     await world_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
-    assert calls == [app.state.session_factory]
+    # pre-orders + post-orders + the tick tail.
+    assert calls == [
+        app.state.session_factory,
+        app.state.session_factory,
+        app.state.session_factory,
+    ]
