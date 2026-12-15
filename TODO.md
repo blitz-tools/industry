@@ -93,6 +93,9 @@ context.
 - [#363](https://github.com/blitz.tools/industry/issues/363) —
   Per-item profitability — which items earn and burn ISK across plans
   (design-first: the attribution rule)
+- [#365](https://github.com/blitz-tools/industry/issues/365) —
+  Plan market listings — burn-down tracking on the Market tab (the
+  corp-orders sync + the realized sell rate feeding #190 and #362)
 
 ### Platform / administration
 

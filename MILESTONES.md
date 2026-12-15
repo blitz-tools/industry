@@ -4561,7 +4561,7 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   to complete, so a premature archive never dead-ends the tagging
   workflow. `archived_at` stamps the current state (cleared on
   unarchive).
-- **Market analytics dashboard** *(recorded as an issue — not yet
+- **Market analytics dashboard** *(recorded as issue #362 — not yet
   scheduled)*: a dedicated surface under the Market nav group
   (owner direction 2026-12-15: the Markets pages hold the market
   definitions, so the market-facing analytics live beside them) —
@@ -4570,8 +4570,22 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   entry dates as the time axis), with room to grow into the owner's
   fuller dashboard vision: comparisons, current buy/sell order
   tracking, markets-to-target suggestions, and sell-price
-  suggestions for completed commodities.
-- **Per-item profitability** *(recorded as an issue — design-first)*:
+  suggestions for completed commodities. The per-plan/aggregate
+  split settled 2026-12-15: **per-plan realized P&L lives in the
+  plan's own Market tab** (the realized ledger block already
+  renders there — the dashboard links, it never duplicates), and
+  the aggregate page lists each plan's realized numbers with
+  **drill-down into the plan** from its rows.
+- **Plan market listings & burn-down** *(recorded as issue #365)*:
+  the plan's Market tab tracks the plan's actual market presence —
+  our live listings (a new corp-orders sync kind; the scope is
+  registered but unsynced) and the burn-down of the output against
+  realized sales (the synced wallet transactions — the ground truth
+  already flowing). Yields the **realized sell rate** that feeds
+  #190's target-quantity recommendations (the owner's worked
+  example: 20 sold in 5 hours → 4/hour → a 3-day target is
+  24 × 3 × 4 = 288) and the aggregate page's sell-rate columns.
+- **Per-item profitability** *(recorded as issue #363 — design-first)*:
   type-level gains/losses across plans — which items earn ISK and
   which burn it, feeding future build decisions. Needs an
   attribution rule first (node-level tags: `WalletEntryTag.node_id`
@@ -4600,7 +4614,9 @@ claims survival, and picker exclusion covered.
 slice order (P&L over time vs per plan); whether the per-item
 attribution rule is node-level tags or an allocation default; when
 the market-facing expansions (order tracking, targeting, price
-suggestions) join the dashboard.
+suggestions) join the dashboard; how the listings' burn-down curve
+associates sales to plans beyond the pinned target type (the
+attribution discipline the ledger's tagging flow uses).
 
 ---
 
