@@ -75,7 +75,7 @@ async def _export(client) -> int:
         follow_redirects=False,
     )
     assert response.status_code == 303
-    return int(response.headers["location"].rsplit("/", 1)[1])
+    return int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
 
 
 async def test_plans_requires_auth(client):
@@ -364,7 +364,7 @@ async def test_plan_detail_pool_badge_reads_the_sources(client, chain_db):  # no
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
     detail = await client.get(f"/plans/{plan_id}")
     assert "Corp + personal" in detail.text
     listing = await client.get("/plans")
@@ -888,7 +888,7 @@ async def test_bulk_delete_removes_abandoned_plans_and_cascades(
         data={"target": 644, "qty": 10, "from_plan": source_id},
         follow_redirects=False,
     )
-    fork_id = int(fork.headers["location"].rsplit("/", 1)[1])
+    fork_id = int(fork.headers["location"].rsplit("/", 1)[1].split("?")[0])
     source = await _reload_plan(chain_db, source_id)
     assert source.superseded_by_plan_id == fork_id
     await client.post(f"/plans/{fork_id}/abandon", follow_redirects=False)
@@ -1055,7 +1055,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
     plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
@@ -1118,7 +1118,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
         follow_redirects=False,
     )
     assert second.status_code == 303
-    second_id = int(second.headers["location"].rsplit("/", 1)[1])
+    second_id = int(second.headers["location"].rsplit("/", 1)[1].split("?")[0])
     second_plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == second_id))
     ).scalar_one()
@@ -1131,7 +1131,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
         follow_redirects=False,
     )
     assert third.status_code == 303
-    third_id = int(third.headers["location"].rsplit("/", 1)[1])
+    third_id = int(third.headers["location"].rsplit("/", 1)[1].split("?")[0])
     third_plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == third_id))
     ).scalar_one()
@@ -1252,7 +1252,7 @@ async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
     plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
@@ -1299,7 +1299,7 @@ async def test_per_facility_home_claims(client, chain_db):  # noqa: F811
         follow_redirects=False,
     )
     assert second.status_code == 303
-    second_id = int(second.headers["location"].rsplit("/", 1)[1])
+    second_id = int(second.headers["location"].rsplit("/", 1)[1].split("?")[0])
     second_plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == second_id))
     ).scalar_one()
@@ -1379,7 +1379,7 @@ async def test_invention_claims_its_own_home_kind(client, chain_db):  # noqa: F8
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
     plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
@@ -1469,7 +1469,7 @@ async def test_materials_tab_routes_per_facility(client, chain_db):  # noqa: F81
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
 
     # The routing derivation (render-time, from the snapshot's demands
     # and activities): Tritanium consumed at both activities; the ice
@@ -1606,7 +1606,7 @@ async def test_setup_sheets_read_each_pools_home(client, chain_db):  # noqa: F81
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
 
     # One assignment per node so both pools' tiles wave.
     plan = (
@@ -1955,7 +1955,7 @@ async def test_abandon_releases_the_container_claim(client, chain_db):  # noqa: 
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
 
     # The claim holds: greyed out and annotated for other plans.
     planner = await client.get("/planner", params={"target": 644, "qty": 10})
@@ -2037,7 +2037,7 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    plan_id = int(response.headers["location"].rsplit("/", 1)[1])
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
 
     # One assignment so the wave surfaces render (the fuel node's
     # build, on the first pinned participant).
@@ -3274,3 +3274,169 @@ async def test_invention_inputs_export_surfaces(client, chain_db):  # noqa: F811
         "Datacore - Hydromagnetic Physics\t36\n"
         "Datacore - Nanite Engineering\t26\n"
     ) in download_included
+
+
+# --- #316: the claims' session autosave and the surfaced save -----------------------
+
+
+async def _seed_named_container(db) -> None:
+    """The lifecycle fixture's claimable container: __test build (9200)
+    holding Tritanium inside the office hangar, its type resolvable."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9202,
+                type_id=34,
+                quantity=250_000,
+                location_id=9200,
+                location_flag="Unlocked",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__test build",
+            ),
+        ]
+    )
+    await db.commit()
+
+
+@respx.mock
+async def test_export_saves_remembered_claims_from_a_wiped_form(client, chain_db):  # noqa: F811
+    """#316's autosave, the live-run loss end to end: the build-out
+    carried the claims in the URL (the session remembered them), and
+    the save's form arrives wiped — the home params dropped by a
+    link-carry, plan 1's exact shape — so the export persists the
+    remembered claims instead of silently saving none. The redirect
+    surfaces the count."""
+    await _login(client)
+    await _seed_named_container(chain_db)
+
+    page = await client.get(
+        "/planner/plan",
+        params=[
+            ("target", 644),
+            ("qty", 10),
+            ("src", "office:8000"),
+            ("home", "container:9200"),
+        ],
+    )
+    assert page.status_code == 200
+
+    # The wiped save: the export form carries no home fields.
+    response = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "src": "office:8000"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "claims=3" in response.headers["location"]
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
+    plan = await chain_db.get(BuildPlan, plan_id)
+    homes = json.loads(plan.owned_containers_json)
+    assert len(homes) == 3 and set(homes.values()) == {9200}
+    # The notice renders: the save says what it did.
+    detail = await client.get(response.headers["location"])
+    assert "claims saved" in detail.text
+    assert "3 staging-home claims persisted" in detail.text
+
+
+@respx.mock
+async def test_home_none_release_clears_the_remembered_claims(client, chain_db):  # noqa: F811
+    """The release chips' empty remainder serializes `home=none` — the
+    explicit release clears the session's memory rather than the next
+    wiped request refilling it."""
+    await _login(client)
+    await _seed_named_container(chain_db)
+
+    remembered = await client.get(
+        "/planner/plan",
+        params=[
+            ("target", 644),
+            ("qty", 10),
+            ("src", "office:8000"),
+            ("home", "container:9200"),
+        ],
+    )
+    assert remembered.status_code == 200
+    released = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("src", "office:8000"), ("home", "none")],
+    )
+    assert released.status_code == 200
+
+    response = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "src": "office:8000"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "claims" not in response.headers["location"]
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
+    plan = await chain_db.get(BuildPlan, plan_id)
+    assert plan.owned_containers_json is None
+
+
+@respx.mock
+async def test_export_surfaces_dropped_claims(client, chain_db):  # noqa: F811
+    """#316's second half: a guard degradation is a visible result,
+    never silent. A claim held by another live plan rides the redirect
+    as a drop param and the detail's one-shot notice names it."""
+    await _login(client)
+    await _seed_named_container(chain_db)
+
+    first = await client.post(
+        "/plans",
+        data={
+            "target": 644,
+            "qty": 10,
+            "src": "container:9200",
+            "home": "container:9200",
+        },
+        follow_redirects=False,
+    )
+    assert first.status_code == 303
+
+    second = await client.post(
+        "/plans",
+        data={
+            "target": 644,
+            "qty": 10,
+            "src": "office:8000",
+            "home": "container:9200",
+        },
+        follow_redirects=False,
+    )
+    assert second.status_code == 303
+    location = second.headers["location"]
+    assert "claims_drop=manufacturing%3Aowned" in location
+    detail = await client.get(location)
+    assert "claim dropped" in detail.text
+    assert "held by another plan" in detail.text
+    second_id = int(location.rsplit("/", 1)[1].split("?")[0])
+    second_plan = await chain_db.get(BuildPlan, second_id)
+    assert second_plan.owned_containers_json is None

@@ -126,6 +126,7 @@ from ..plans import (
     parse_window_hours,
     planner_state,
     raw_label,
+    remember_homes,
     state_pairs,
     state_qs,
     unit_volumes,
@@ -416,7 +417,10 @@ def _home_chip_views(request: Request, owned_containers: dict[str, int]) -> list
             (key, value)
             for key, value in request.query_params.multi_items()
             if key != "home"
-        ] + home_params(remaining)
+        ] + (
+            home_params(remaining)
+            or [("home", "none")]  # explicit release-all: the session clears
+        )
         chips.append(
             {
                 "label": f"Exclusive {HOME_KIND_LABELS[kind]}",
@@ -809,6 +813,11 @@ async def planner_page(
     from_plan_id = int(from_plan) if from_plan.strip().isdigit() else None
     claims = await container_claims(db, exclude_plan_id=from_plan_id)
     owned_containers = parse_owned_containers(request.query_params)
+    owned_containers = remember_homes(
+        request,
+        owned_containers,
+        present=bool(request.query_params.getlist("home")),
+    )
     owned_containers = {
         kind: item_id
         for kind, item_id in owned_containers.items()
@@ -1276,6 +1285,11 @@ async def planner_plan_page(
     # its own claims.
     claims = await container_claims(db, exclude_plan_id=fork_id)
     owned_containers = parse_owned_containers(request.query_params)
+    owned_containers = remember_homes(
+        request,
+        owned_containers,
+        present=bool(request.query_params.getlist("home")),
+    )
     owned_containers = {
         kind: item_id
         for kind, item_id in owned_containers.items()

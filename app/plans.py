@@ -274,13 +274,17 @@ def parse_owned_containers(params) -> dict[str, int]:
     `home=container:<item id>` form (a Re-run replaying a pre-#244
     source_query) claims every kind — inert where the plan pins no
     facility for the kind, since nothing reads a home for an unpinned
-    facility. Absent or malformed entries drop silently (the optional,
-    off-by-default rule; the server never trusts link construction).
-    The item id is the identity — the container's name is
-    display-only."""
+    facility. `home=none` is the explicit release-all marker (#316:
+    the release chips' empty remainder serializes it so the
+    session-remembered claims clear rather than refill). Absent or
+    malformed entries drop silently (the optional, off-by-default
+    rule; the server never trusts link construction). The item id is
+    the identity — the container's name is display-only."""
     homes: dict[str, int] = {}
     for raw in params.getlist("home"):
         parts = [part.strip() for part in (raw or "").split(":")]
+        if len(parts) == 1 and parts[0] == "none":
+            continue  # explicit-empty: nothing to claim, presence recorded
         if len(parts) == 2 and parts[0] == "container" and parts[1].isdigit():
             for kind in HOME_KINDS:
                 homes[kind] = int(parts[1])
@@ -292,6 +296,33 @@ def parse_owned_containers(params) -> dict[str, int]:
         ):
             homes[parts[0]] = int(parts[2])
     return homes
+
+
+# The session key under which the planner remembers the staging-home
+# claims (#316's autosave).
+SESSION_HOMES_KEY = "planner_homes"
+
+
+def remember_homes(request, parsed: dict[str, int], *, present: bool) -> dict[str, int]:
+    """#316's autosave — the claims survive the URL-fragility class.
+    The URL/form owns the state whenever a `home` param rides the
+    request (shareable links keep working), and the session REMEMBERS
+    it: a later request whose params were wiped (a link-carry that
+    drops them, a rebuilt query — the live-run loss, plan 1's save
+    with no claims) reads the remembered set instead. `home=none`
+    (the release chips' empty remainder) writes the explicit empty so
+    a release clears rather than refills. Remembered values are
+    re-validated by kind (a stale session from an older shape reads
+    as nothing, never a 500)."""
+    if present:
+        request.session[SESSION_HOMES_KEY] = dict(parsed)
+        return parsed
+    stored = request.session.get(SESSION_HOMES_KEY) or {}
+    return {
+        kind: item_id
+        for kind, item_id in stored.items()
+        if kind in HOME_KINDS and isinstance(item_id, int)
+    }
 
 
 def plan_homes(plan: BuildPlan) -> dict[str, int]:

@@ -146,6 +146,9 @@
 {% if sync_notice %}
 <p class="meta-line" style="margin: 0 0 1rem;">{% if sync_notice.ok %}<span class="badge owned">synced {{ sync_notice.time }}</span> Corporation asset sync ran — ESI's asset data can lag in-game moves; if a move isn't showing yet, wait a few minutes and refresh again.{% else %}<span class="badge missing">sync failed</span> Corporation asset sync did not run — {{ sync_notice.reason }}. The meters read the world as last synced.{% endif %}</p>
 {% endif %}
+{% if claims_notice %}
+<p class="meta-line" style="margin: 0 0 1rem;"><span class="badge owned">claims saved</span> {{ claims_notice.count }} staging-home claim{{ 's' if claims_notice.count != 1 else '' }} persisted — the Home badges below name the containers.{% for kind_label, reason in claims_notice.drops %}<br><span class="badge missing">claim dropped</span> {{ kind_label }} — {{ reason }}.{% endfor %}</p>
+{% endif %}
 
 {% if notifications %}
 <!-- Boundary-event notifications (the lifecycle variant): one box per
