@@ -2059,3 +2059,138 @@ async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
     gaps = detail.text.split("Raw gaps — the market is the floor", 1)[1]
     assert "(4.00 Ƶ each)" in gaps
     assert "(2.50 Ƶ each)" not in gaps
+
+
+@respx.mock
+async def test_market_panel_chips_act_pre_render(client, chain_db):  # noqa: F811
+    """#211: the Market panel's verdicts become actionable before
+    Render — the bulk chips and the per-row toggles are native URL
+    links, and a marking re-renders the whole page: the marked node's
+    chip reads Purchase, its requirement joins the acquisition table
+    as a purchase line, its raw demands drop, and the deal loses it
+    (purchased nodes never install — the persisted scheduler's own
+    rule). The export form carries the markings as hidden fields."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=411, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=412, region_id=10000002, type_id=20410, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=100.0,
+                volume_remain=10_000, volume_total=10_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=413, region_id=10000002, type_id=16672, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=20.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=414, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert page.status_code == 200
+
+    # The apply chip: still-Build nodes whose verdict says Buy (the
+    # honest gate; never the target). Follow its href.
+    apply_match = re.search(
+        r'href="(/planner/plan\?[^"]*)"[^>]*>Apply buy verdicts', page.text
+    )
+    assert apply_match, "no apply chip rendered"
+    marked = await client.get(apply_match.group(1).replace("&amp;", "&"))
+    assert marked.status_code == 200
+    text = marked.text
+
+    # The export form serializes the markings (the deal-param shape).
+    assert re.search(
+        r'<input type="hidden" name="buy" value="\d+\.\d+">', text
+    )
+    # The marked rows' authoritative chips read Purchase; the reset
+    # chip replaces the apply chip.
+    assert 'class="verdict-chip purchase" href=' in text
+    reset_match = re.search(r'href="(/planner/plan\?[^"]*)"[^>]*>Reset to Build', text)
+    assert reset_match, "no reset chip after marking"
+    # The acquisition table carries the purchase lines (the marked
+    # commodities' requirement moved there), and their raw demands
+    # dropped (the fuel/ice the carbide chain demanded).
+    acquisition = text.split("Raw materials — acquisition", 1)[1]
+    assert ">purchase</span>" in acquisition
+    # The marked node left the deal (purchased nodes never install —
+    # the persisted scheduler's own rule): its per-node deal chips
+    # render nowhere (the deal params are keyed by the node unit, so
+    # the CPG's chips carry deal=20410.<phase>-<character> hrefs when
+    # it deals, and none when it doesn't).
+    assert "deal=20410." not in text.replace("&amp;", "&")
+
+    # The reset chip clears every marking — the page returns to the
+    # unmarked default (no buy params serialize).
+    reset = await client.get(reset_match.group(1).replace("&amp;", "&"))
+    assert reset.status_code == 200
+    assert '<input type="hidden" name="buy"' not in reset.text
+    assert ">purchase</span>" not in reset.text
+
+
+@respx.mock
+async def test_market_panel_per_row_toggle_flips_one_node(client, chain_db):  # noqa: F811
+    """The per-row chip beside the recommendation: one click marks
+    exactly that node purchase — the page re-renders with the single
+    buy param, and the chip's own href reverses it."""
+    await _login(client)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=421, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=10_000_000, volume_total=10_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=422, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    page = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert page.status_code == 200
+
+    # One verdict row's Build chip: the carbide (its book exists? not
+    # seeded here — the CPG's toggle works regardless of the verdict:
+    # the chip is the authoritative state, never the recommendation).
+    toggle = re.search(
+        r'href="(/planner/plan\?[^"]*buy=\d+\.\d+[^"]*)"'
+        r' title="Marked Build[^"]*">Build</a>',
+        page.text,
+    )
+    assert toggle, "no per-row Build toggle rendered"
+    marked = await client.get(toggle.group(1).replace("&amp;", "&"))
+    assert marked.status_code == 200
+    buy_params = re.findall(r'name="buy" value="(\d+\.\d+)"', marked.text)
+    assert len(buy_params) == 1  # exactly the one node
+
+    # The marked chip now reads Purchase and its href drops the param.
+    unmark = re.search(
+        r'href="(/planner/plan\?[^"]*)"[^>]*'
+        r'title="Marked Purchase[^"]*">Purchase</a>',
+        marked.text,
+    )
+    assert unmark, "no unmark chip after marking"
+    assert "buy=" not in unmark.group(1).replace("&amp;", "&").split("?")[1] or all(
+        f"buy={value}" not in unmark.group(1) for value in buy_params
+    )
+    restored = await client.get(unmark.group(1).replace("&amp;", "&"))
+    assert '<input type="hidden" name="buy"' not in restored.text

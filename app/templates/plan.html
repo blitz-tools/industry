@@ -296,7 +296,7 @@
           <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
         </div>
       </td>
-      <td class="muted">{{ row.acquire }}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
+      <td class="muted">{% if row.row.purchase %}<span class="badge owned" title="A purchase-marked commodity's requirement — moved here by its marking (#211); marking it Build returns its raw demands to this table.">purchase</span> {{ row.acquire }}{% else %}{{ row.acquire }}{% endif %}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
     </tr>
     {% endif %}
     {% endfor %}
@@ -377,7 +377,21 @@
    requirement at the cost basis — pool stock shows in the acquisition
    table but never credits this math (what we hold reconciles against
    the books only as the ledger milestone's job). #}
-<p class="meta-line">Build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>{% if buy_market_label and buy_market_label != market_chosen_label %}, buying at <b>{{ buy_market_label }}</b>{% endif %} — priced at the {{ cost_basis_label }} basis, plus the estimated sell price and the plan's profit readout. The target never appears as a verdict row; a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations — the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
+<p class="meta-line">Build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>{% if buy_market_label and buy_market_label != market_chosen_label %}, buying at <b>{{ buy_market_label }}</b>{% endif %} — priced at the {{ cost_basis_label }} basis, plus the estimated sell price and the plan's profit readout. The target never appears as a verdict row; a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations — the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip; the chips act pre-render (each click re-renders the whole page), and the plan of record owns them once saved.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
+
+{# One chip carrying the state-appropriate action (#211, the detail's
+   pattern as native links): purchase markings present → the reset;
+   none → the apply. The chips stay individually flippable either
+   way. The apply renders ONLY when a still-Build node's verdict says
+   Buy (the honest gate — the raw-gap rows' Buy chips are facts about
+   the shortfall, never flippable nodes). #}
+<div style="margin-bottom: 0.75rem;">
+  {% if market_panel.marked_count %}
+  <a class="chip-button" href="{{ market_panel.reset_href }}" title="Mark every purchase-marked commodity back to Build — its raw demands return to the acquisition table and the purchase line drops.">Reset to Build ({{ market_panel.marked_count }})</a>
+  {% elif market_panel.flippable_verdicts %}
+  <a class="chip-button" href="{{ market_panel.apply_href }}" title="Mark every still-Build commodity whose verdict says Buy for purchase — the chips stay individually flippable afterwards.">Apply buy verdicts ({{ market_panel.flippable_verdicts }})</a>
+  {% endif %}
+</div>
 
 {% if market_hubs %}
 {% set markets_linked = not (buy_market_label and buy_market_label != market_chosen_label) %}
@@ -465,7 +479,13 @@
       <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% else %}—{% endif %}</td>
       <td class="market-verdict">{% if row.verdict == 'build' %}<span class="verdict-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
         {% elif row.verdict == 'buy' %}<span class="verdict-chip purchase" title="building costs more at this market">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
-        {% else %}<span class="muted" title="no book at this market">—</span>{% endif %}</td>
+        {% else %}<span class="muted" title="no book at this market">—</span>{% endif %}
+        {# The authoritative chip (#211): the row's current marking as
+           a URL toggle — marking Purchase moves the commodity to the
+           acquisition table as a purchase line; marking Build returns
+           its raw demands to the table. #}
+        <a class="verdict-chip {{ row.marked }}" href="{{ row.toggle_href }}" title="{{ 'Marked Purchase — click to build it in-corp instead; its raw demands return to the acquisition table and the purchase line drops.' if row.marked == 'purchase' else 'Marked Build — click to purchase it instead; its raw demands leave the acquisition table and the commodity joins it as a purchase line.' }}">{{ 'Purchase' if row.marked == 'purchase' else 'Build' }}</a>
+      </td>
     </tr>
     {% endfor %}
     {% endfor %}

@@ -19,7 +19,7 @@ from sqlalchemy import select
 
 from app.esi.assets import OWNER_CHARACTER
 from app.models import BuildPlan, BuildPlanAssignment, BuildPlanNode, Skill
-from app.plans import parse_assignment_state
+from app.plans import parse_assignment_state, parse_sourcing_state
 from tests.conftest import token_response
 from tests.test_planner_chain import chain_db  # noqa: F401 (fixture)
 from tests.test_planner_plan import planner_db  # noqa: F401 (fixture)
@@ -81,6 +81,55 @@ def test_parse_assignment_state():
     mode, exclusions = parse_assignment_state(Params({}))
     assert mode == "throughput"
     assert exclusions == {}
+
+
+def test_parse_sourcing_state():
+    """The pre-render purchase markings (#211): each `buy` param is one
+    node, `type_id.phase` — the deal param's shape, keyed by the node
+    unit; garbage drops silently; absence means Build everywhere."""
+
+    class Params:
+        def __init__(self, values):
+            self.values = values
+
+        def get(self, key, default=""):
+            return self.values.get(key, default)
+
+        def getlist(self, key):
+            return self.values.get(key, [])
+
+    sourcing = parse_sourcing_state(
+        Params({"buy": ["16672.2", "20410.3"]})
+    )
+    assert sourcing == {(16672, 2): "purchase", (20410, 3): "purchase"}
+
+    sourcing = parse_sourcing_state(
+        Params({"buy": ["bogus", "644", ".2", "20410.3"]})
+    )
+    assert sourcing == {(20410, 3): "purchase"}
+
+    assert parse_sourcing_state(Params({})) == {}
+
+
+def test_sourcing_state_serializes_into_links():
+    """The markings serialize as one `buy` param per purchase-marked
+    node — the state both the page links and the export form carry
+    (the deal-param round trip)."""
+    from app.plans import state_pairs
+
+    sourcing = {(20410, 3): "purchase", (16672, 2): "purchase"}
+    pairs = state_pairs(
+        644, 10, None, {}, None, sourcing=sourcing
+    )
+    buy_pairs = [value for key, value in pairs if key == "buy"]
+    assert buy_pairs == ["16672.2", "20410.3"]  # sorted, stable
+
+    # Build-marked keys (the only other state) never serialize —
+    # absence means Build.
+    pairs = state_pairs(
+        644, 10, None, {}, None, sourcing={(644, 4): "build"}
+    )
+    assert not [key for key, _ in pairs if key == "buy"]
 
 
 # --- The calculated page's section ----------------------------------------------------

@@ -106,6 +106,7 @@ from .planner import (
     NodeCalculation,
     NodeDemand,
     active_node_state,
+    apply_sourcing_amendments,
     fresh_node_state,
     select_blueprint,
 )
@@ -448,6 +449,24 @@ def parse_assignment_state(
     return mode, exclusions
 
 
+def parse_sourcing_state(params) -> dict[tuple[int, int], str]:
+    """The calculated page's pre-render Purchase⇄Build markings
+    (#211): each `buy` param is one purchase-marked node,
+    `type_id.phase` — the deal param's serialization shape, keyed by
+    the (type_id, phase) node unit the economics and the export
+    consume. Absence means Build (the default); malformed values
+    drop silently (the server stays authoritative over link
+    construction). Only purchase markings ride the URL — the detail
+    keeps the full chip surface once the plan exists."""
+    sourcing: dict[tuple[int, int], str] = {}
+    for raw in params.getlist("buy"):
+        type_id, dot, phase = raw.strip().partition(".")
+        if not dot or not (type_id.isdigit() and phase.isdigit()):
+            continue
+        sourcing[(int(type_id), int(phase))] = "purchase"
+    return sourcing
+
+
 def parse_window_hours(params) -> int:
     """The wave scheduler's login window (M9 9c): `win` in hours — 0
     the continuous mode (no grid; installs the moment slots free) —
@@ -508,6 +527,7 @@ def state_pairs(
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
     owned_containers: dict[str, int] | None = None,
+    sourcing: dict[tuple[int, int], str] | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -516,17 +536,19 @@ def state_pairs(
     default — absence-means-default keeps links honest when the default
     changes), the sell-side market override (the same
     absence-means-default rule), the buy-side market override (issue
-    #189 — only when it differs from the SELL choice; absent means the
+    #189 — only when it differs from the sell choice; absent means the
     buy side follows the sell selection), ME/TE overrides, the invention
     decryptor choice (named; absence means none), the invention
     confidence target (absence means the 0.80 default), the assignment
     state (the mode only when efficiency; one deal param per per-node
     character exclusion — absence means the full pool), the wave
     scheduler's login window (only when it differs from the 6h default),
-    and the staging-home claims (issues #212/#244 — one `home` ref per
+    the staging-home claims (issues #212/#244 — one `home` ref per
     facility kind, `<kind>:container:<item id>`; the plan-wide claim
     every kind agrees on serializes as the legacy single
-    `container:<item id>` ref, absent = no claim)."""
+    `container:<item id>` ref, absent = no claim), and the pre-render
+    purchase markings (#211 — one `buy` ref per purchase-marked node,
+    `type_id.phase`; absence means Build everywhere)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -570,6 +592,10 @@ def state_pairs(
             params.append(("deal", f"{type_id}.{phase}-{character_id}"))
     if window_hours != WINDOW_HOURS:
         params.append(("win", str(window_hours)))
+    for type_id, phase in sorted(
+        key for key, value in (sourcing or {}).items() if value == "purchase"
+    ):
+        params.append(("buy", f"{type_id}.{phase}"))
     return params
 
 
@@ -592,6 +618,7 @@ def state_qs(
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
     owned_containers: dict[str, int] | None = None,
+    sourcing: dict[tuple[int, int], str] | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
@@ -613,6 +640,7 @@ def state_qs(
         exclusions,
         window_hours,
         owned_containers,
+        sourcing,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -686,6 +714,7 @@ async def snapshot_plan(
     exclusions: dict[tuple[int, int], set[int]] | None = None,
     window_hours: int = WINDOW_HOURS,
     owned_containers: dict[str, int] | None = None,
+    sourcing: dict[tuple[int, int], str] | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -704,10 +733,16 @@ async def snapshot_plan(
     alone — never a double-claim, never a 500). The tuned
     assignment suggestion rides along: the mode and the per-node
     splits (the calculated page's chips) snapshot into
-    build_plan_assignments. `from_plan_id` is the one auto-abandon
+    build_plan_assignments. The pre-render purchase markings (#211)
+    pin onto their node rows (the detail owns the chips from here),
+    reshape the acquisition rows exactly as the calculated page
+    rendered them (dead subtrees dropped, purchase lines joined), and
+    leave the deal — purchased nodes never install, the persisted
+    scheduler's own rule. `from_plan_id` is the one auto-abandon
     path: the Re-run fork marks that plan abandoned and superseded.
     Fresh exports never touch sibling plans."""
     chain = resolved.chain
+    marked = apply_sourcing_amendments(chain, sourcing)
     target = chain.target_node
     assert target.calc is not None  # chain_plan enriches every buildable
 
@@ -820,7 +855,9 @@ async def snapshot_plan(
                 holds_gate=calc.holds_gate,
                 skills_json=json.dumps(skills),
                 materials_json=json.dumps([asdict(m) for m in calc.materials]),
-                sourcing="build",
+                sourcing=(
+                    "purchase" if (node.type_id, node.phase) in marked else "build"
+                ),
                 available_qty=calc.on_hand or 0,
                 delivered_qty=0,
                 running_qty=0,
@@ -833,7 +870,14 @@ async def snapshot_plan(
     # The tuned assignment suggestion (M9 9b): the engine's splits over
     # the resolved participants, snapshotted per node — the plan of
     # record says who builds what; 9c's install lists read these rows.
+    # Purchase-marked nodes never join the deal (#211): they are
+    # acquired, not installed — the persisted scheduler's own rule.
     assignment_nodes = await chain_assignment_nodes(db, chain)
+    assignment_nodes = [
+        node
+        for node in assignment_nodes
+        if (node.type_id, node.phase) not in marked
+    ]
     allocation = await suggest_allocation(
         db,
         nodes=assignment_nodes,
@@ -875,7 +919,10 @@ async def snapshot_plan(
                 name=row.name,
                 category_name=row.category_name,
                 group_name=row.group_name,
-                is_purchase_line=False,
+                # #211's pre-render purchase lines pin as purchase
+                # lines — the detail's amendment shape, reached at
+                # export instead of by a later marking click.
+                is_purchase_line=row.purchase,
                 required_qty=row.qty,
                 acquire_via=RAW_ACQUIRE.get(label, "Market"),
                 available_qty=row.on_hand or 0,

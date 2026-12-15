@@ -103,6 +103,7 @@ from ..models import AssetName, Character, UniverseCorporation, UniverseLocation
 from ..planner import (
     ChainPlan,
     ChainResult,
+    apply_sourcing_amendments,
     chain_plan,
     facility_time_multiplier,
     fresh_node_state,
@@ -123,6 +124,7 @@ from ..plans import (
     parse_assignment_state,
     parse_material_sources,
     parse_owned_containers,
+    parse_sourcing_state,
     parse_window_hours,
     planner_state,
     raw_label,
@@ -1016,6 +1018,7 @@ async def _allocation_view(
     mode: str,
     exclusions: dict[tuple[int, int], set[int]],
     href_for,
+    sourced_out: set[tuple[int, int]] | None = None,
 ) -> tuple[dict, ChainAllocation]:
     """The deal's render state (M9 9b, folded into the Reverse chain's
     node rows at the owner's 2026-12-04 direction): the engine's
@@ -1029,7 +1032,11 @@ async def _allocation_view(
     for a hypothetical assignment state, so every chip is a working
     native link; the clicks ride planner.js's in-main swap (same page,
     kept scroll), and the whole page re-renders — the wall-time readout
-    and the export form always agree with the deal shown."""
+    and the export form always agree with the deal shown.
+    `sourced_out` (#211) drops the purchase-marked nodes from the
+    deal — acquired, never installed — so the wall time and the
+    assignment rows match what the export snapshots."""
+    sourced_out = sourced_out or set()
     pool = [row.character_id for row in resolved.participants]
     names = {row.character_id: row.name for row in resolved.participants}
     main = (
@@ -1038,6 +1045,7 @@ async def _allocation_view(
     corporation_id = main.corporation_id if main is not None else None
 
     nodes = await chain_assignment_nodes(db, resolved.chain)
+    nodes = [node for node in nodes if (node.type_id, node.phase) not in sourced_out]
     allocation = await suggest_allocation(
         db,
         nodes=nodes,
@@ -1273,6 +1281,11 @@ async def planner_plan_page(
     material_sources = parse_material_sources(request.query_params)
     assignment_mode, exclusions = parse_assignment_state(request.query_params)
     window_hours = parse_window_hours(request.query_params)
+    # The pre-render Purchase⇄Build markings (#211): the calculated
+    # page's URL state, keyed (type, phase) like the deal — purchase-
+    # marked nodes are acquired wholesale, their build demand drops
+    # out, and the markings flow into the export snapshot.
+    sourcing = parse_sourcing_state(request.query_params)
     cost_basis = parse_cost_basis(request.query_params)
     # The fork context rides every link (the acquisition toggle, the
     # back-to-planner link, Calculate's round trips) so a save from a
@@ -1320,6 +1333,12 @@ async def planner_plan_page(
     if plan is None:
         return RedirectResponse("/planner", status_code=302)
 
+    # The markings reshape the resolved chain before anything renders
+    # (#211): the acquisition table, the economics' raw basis, and the
+    # snapshot at export all read the amended chain — one truth, the
+    # same amendment the export re-derives.
+    marked = apply_sourcing_amendments(plan.chain, sourcing)
+
     def _state(decryptor=None, conf=None) -> str:
         return state_qs(
             target,
@@ -1339,6 +1358,7 @@ async def planner_plan_page(
             exclusions=exclusions,
             window_hours=window_hours,
             owned_containers=owned_containers,
+            sourcing=sourcing,
         )
 
     def _href_for(mode, node_exclusions) -> str:
@@ -1360,6 +1380,7 @@ async def planner_plan_page(
             exclusions=node_exclusions,
             window_hours=window_hours,
             owned_containers=owned_containers,
+            sourcing=sourcing,
         )
         # The fork context rides every link (a save from a Re-run visit
         # keeps its source plan) — the assignment chips included.
@@ -1380,6 +1401,7 @@ async def planner_plan_page(
         mode=assignment_mode,
         exclusions=exclusions,
         href_for=_href_for,
+        sourced_out=marked,
     )
     base_href = "/planner/plan" + state_query + fork_qs
     toggle_href = (
@@ -1540,6 +1562,7 @@ async def planner_plan_page(
             assignment_mode=assignment_mode,
             exclusions=exclusions,
             window_hours=choice,
+            sourcing=sourcing,
         )
         return "/planner/plan" + query + fork_qs
 
@@ -1553,8 +1576,39 @@ async def planner_plan_page(
         href_for_window=_win_href,
     )
     economics = await chain_plan_economics(
-        db, plan, market_chosen, basis=cost_basis, buy_hub=buy_market_chosen
+        db,
+        plan,
+        market_chosen,
+        basis=cost_basis,
+        buy_hub=buy_market_chosen,
+        sourcing=sourcing,
     )
+
+    def _sourcing_href(new_sourcing: dict[tuple[int, int], str]) -> str:
+        """The calculated page's own query at a hypothetical marking
+        set (#211): every chip is a working native link — the deal
+        chips' pattern, the whole page re-rendering per click."""
+        return "/planner/plan" + state_qs(
+            target,
+            qty,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
+            material_sources=material_sources,
+            market=market_chosen,
+            market_default=market_default,
+            buy_market=buy_market_chosen,
+            decryptor=decryptor_name,
+            conf=confidence,
+            assignment_mode=assignment_mode,
+            exclusions=exclusions,
+            window_hours=window_hours,
+            owned_containers=owned_containers,
+            sourcing=new_sourcing,
+        ) + fork_qs
+
     market_panel = (
         market_panel_view(
             plan.chain,
@@ -1565,6 +1619,50 @@ async def planner_plan_page(
         if economics is not None
         else None
     )
+    if market_panel:
+        # The verdict rows become actionable pre-render (#211): each
+        # row carries its authoritative chip state as a URL toggle
+        # (marking/unmarking re-renders the whole page — the same
+        # self-applying pattern the assignment chips use), and the
+        # panel's bulk chips flip the set. The honest gate mirrors the
+        # detail's: the apply chip counts still-Build, non-target
+        # nodes whose verdict says Buy — never the target, never the
+        # raw-gap rows' facts. The target never appears as a verdict
+        # row (market_panel_view's rule), so every row is flippable.
+        buy_keys = {
+            (verdict.type_id, verdict.phase)
+            for verdict in economics.verdicts
+            if verdict.verdict == "buy"
+        }
+        target_key = (target_node.type_id, target_node.phase)
+        for group in market_panel["groups"]:
+            for row in group["rows"]:
+                key = (row["type_id"], row["phase"])
+                row["marked"] = "purchase" if key in marked else "build"
+                row["toggle_href"] = _sourcing_href(
+                    {k: v for k, v in sourcing.items() if k != key}
+                    if key in marked
+                    else {**sourcing, key: "purchase"}
+                )
+        market_panel["marked_count"] = len(marked)
+        market_panel["flippable_verdicts"] = sum(
+            1
+            for node in plan.chain.buildable_nodes
+            if (node.type_id, node.phase) in buy_keys
+            and (node.type_id, node.phase) not in marked
+            and not node.is_target
+        )
+        market_panel["apply_href"] = _sourcing_href(
+            {
+                **sourcing,
+                **{
+                    key: "purchase"
+                    for key in buy_keys
+                    if key not in marked and key != target_key
+                },
+            }
+        )
+        market_panel["reset_href"] = _sourcing_href({})
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
     # the from-zero profit against the wave-scheduled wall time — the
     # profitability rate of the plan as designed, moving with every
@@ -1657,6 +1755,7 @@ async def planner_plan_page(
                 exclusions=exclusions,
                 window_hours=window_hours,
                 owned_containers=owned_containers,
+                sourcing=sourcing,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,

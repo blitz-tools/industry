@@ -50,6 +50,7 @@ pattern — a CCP balance pass is a table edit, never a code change):
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -617,7 +618,10 @@ class RawTotal:
     """One chain terminator summed across every phase — the
     raw-material acquisition table's row. `on_hand` (the pool
     measurement) and the category/group classification are filled by
-    chain_plan; None marks the pure walk."""
+    chain_plan; None marks the pure walk. `purchase` marks a
+    pre-render purchase line (#211): a purchase-marked node's
+    requirement moved to acquisition, named by the node — the
+    raw-table shape the detail's purchase lines carry."""
 
     type_id: int
     name: str
@@ -625,6 +629,7 @@ class RawTotal:
     on_hand: int | None = None
     category_name: str | None = None
     group_name: str | None = None
+    purchase: bool = False
 
 
 @dataclass
@@ -679,6 +684,118 @@ class ChainResult:
     def install_missing_nodes(self) -> int:
         return sum(1 for node in self.buildable_nodes
                    if node.calc is not None and node.calc.install.total is None)
+
+
+def apply_sourcing_amendments(
+    chain: ChainResult,
+    sourcing: Mapping[tuple[int, int], str] | None,
+) -> set[tuple[int, int]]:
+    """The pre-render acquisition amendment (#211): the URL state's
+    purchase markings reshape the RESOLVED chain the way the detail's
+    apply_sourcing_math reshapes the snapshot — necessary_nodes' walk
+    over ChainResult, purchase-marked nodes acquired wholesale, dead
+    subtrees (whose only consumers are purchased) dropped, and one
+    purchase line per still-needed purchase-marked type joining the
+    acquisition table (RawTotal.purchase=True — the economics' raw
+    gap basis and the acquisition table read the same rows; the
+    economics EXCLUDES purchase lines from raw_demand_qty, whose
+    cost flows through the verdict walk's buy side instead).
+
+    The walk mirrors plans.necessary_nodes exactly: backward
+    reachability from the target through the still-BUILD nodes'
+    demands (a producer lives at the demanding node's phase − 1),
+    never expanding through a purchase-marked node — everything it
+    would have consumed is dead. A demand counts toward the raw
+    terminators when the row at (type, phase − 1) is terminal (the
+    walk renders every demand as a row there): buildable rows supply
+    their consumers, and the walk's cycle CUTS surface as cycle rows
+    at the same key (the cut demand bills nothing, exactly as the
+    resolver never accumulated it). The target purchase-marked means
+    nothing builds — everything is acquisition. Amends
+    chain.raw_totals in place; an empty marking set changes nothing
+    (the identity the export re-derives). Returns the marked keys."""
+    marked = {
+        key for key, value in (sourcing or {}).items() if value == "purchase"
+    }
+    if not marked:
+        return set()
+
+    rows: dict[tuple[int, int], ChainNode] = {
+        (node.type_id, node.phase): node
+        for phase in chain.phases
+        for node in phase.nodes  # cycle rows included: they gate raw
+    }
+    buildable = {(node.type_id, node.phase): node for node in chain.buildable_nodes}
+    target = chain.target_node
+
+    # The necessary walk, keyed by the (type, phase) node unit. The
+    # target is always necessary — purchase-marked, its own line is
+    # the acquisition and nothing else builds.
+    necessary: set[tuple[int, int]] = set()
+    stack: list[tuple[int, int]] = []
+    target_key = (target.type_id, target.phase)
+    necessary.add(target_key)
+    if target_key not in marked:
+        stack.append(target_key)
+    while stack:
+        node = buildable[stack.pop()]
+        for demand in node.demands:
+            child_key = (demand.type_id, node.phase - 1)
+            if child_key not in buildable or child_key in necessary:
+                continue
+            necessary.add(child_key)
+            if child_key not in marked:
+                stack.append(child_key)
+
+    # The raw terminators recomputed over the necessary BUILD nodes —
+    # dead subtrees and purchased nodes contribute nothing. A demand
+    # counts toward the terminators when the row sitting at (type,
+    # phase − 1) is a TERMINAL row (or nothing): buildable rows supply
+    # their consumers, and the walk's cycle CUTS surface as cycle rows
+    # there (the cut demand bills nothing, exactly as the resolver
+    # never accumulated it). Terminal rows land at the same key — the
+    # walk renders every demand as a row at the demanding node's
+    # phase − 1 — so the row's kind, never its mere existence, is the
+    # test.
+    demands_qty: dict[int, int] = {}
+    for key in necessary:
+        if key in marked:
+            continue
+        node = buildable[key]
+        for demand in node.demands:
+            row = rows.get((demand.type_id, node.phase - 1))
+            if row is not None and (row.buildable or row.cycle):
+                continue
+            demands_qty[demand.type_id] = (
+                demands_qty.get(demand.type_id, 0) + demand.required_qty
+            )
+    for row in chain.raw_totals:
+        if not row.purchase:
+            row.qty = demands_qty.get(row.type_id, 0)
+
+    # One purchase line per still-needed purchase-marked type — the
+    # node's own identity and pool measurement (a recurring commodity
+    # sums its marked occurrences, apply_sourcing_math's shape).
+    purchases: dict[int, tuple[int, ChainNode]] = {}
+    for key in necessary:
+        if key not in marked:
+            continue
+        node = buildable[key]
+        qty, sample = purchases.get(node.type_id, (0, node))
+        purchases[node.type_id] = (qty + node.qty, sample)
+    for type_id, (qty, node) in purchases.items():
+        chain.raw_totals.append(
+            RawTotal(
+                type_id=type_id,
+                name=node.name,
+                qty=qty,
+                on_hand=(node.calc.on_hand if node.calc is not None else None),
+                category_name=None,
+                group_name=node.group_name,
+                purchase=True,
+            )
+        )
+    return marked
 
 
 def _cyclic_types(catalog: ChainCatalog) -> set[int]:
