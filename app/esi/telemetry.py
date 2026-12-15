@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import Integer, cast, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import commit_retrying_locked, utc_now
@@ -184,21 +184,35 @@ async def latest_sync_runs(
     kinds: Sequence[str] | None = None,
 ) -> list[SyncRun]:
     """Latest run per (kind, owner_type, owner_id) — the Observability
-    page's family rows. The filters are the subset rule's mechanism:
+    page's family rows, SQL-side (#326): ROW_NUMBER() over the
+    (kind, owner) partition ordered by started_at, id — the
+    ix_sync_runs_kind_owner index serves the partitioning. The
+    full-table Python fold loaded every retained row per render
+    (~140k rows, ~1.2 s measured); the windowed query reads the
+    handful of winners. The filters are the subset rule's mechanism:
     page-filtered views (the markets sync panel, later) pass their own
     kind list; the central page passes nothing."""
-    query = select(SyncRun).order_by(SyncRun.started_at, SyncRun.id)
-    if owner_type is not None:
-        query = query.where(SyncRun.owner_type == owner_type)
-    if kinds is not None:
-        query = query.where(SyncRun.kind.in_(kinds))
-    runs = (await db.execute(query)).scalars().all()
-    latest: dict[tuple[str, str, int], SyncRun] = {}
-    for run in runs:  # ascending: later rows overwrite earlier ones
-        latest[(run.kind, run.owner_type, run.owner_id)] = run
-    return sorted(
-        latest.values(), key=lambda run: (run.owner_type, run.owner_id, run.kind)
+    window = select(
+        SyncRun.id.label("sid"),
+        func.row_number()
+        .over(
+            partition_by=(SyncRun.kind, SyncRun.owner_type, SyncRun.owner_id),
+            order_by=(SyncRun.started_at.desc(), SyncRun.id.desc()),
+        )
+        .label("rn"),
     )
+    if owner_type is not None:
+        window = window.where(SyncRun.owner_type == owner_type)
+    if kinds is not None:
+        window = window.where(SyncRun.kind.in_(kinds))
+    latest = window.subquery()
+    query = (
+        select(SyncRun)
+        .join(latest, SyncRun.id == latest.c.sid)
+        .where(latest.c.rn == 1)
+        .order_by(SyncRun.owner_type, SyncRun.owner_id, SyncRun.kind)
+    )
+    return list((await db.execute(query)).scalars().all())
 
 
 def parse_rate_limit(value: str | None) -> tuple[int, timedelta] | None:
@@ -241,20 +255,39 @@ class RateGroupHeadroom:
 
 async def rate_group_headroom(db: AsyncSession) -> list[RateGroupHeadroom]:
     """Headroom per X-Ratelimit-Group: the latest observation's parsed
-    limit and remaining, plus the trailing-window Used sum."""
-    observations = (
-        await db.execute(
-            select(RateLimitObservation)
-            .where(RateLimitObservation.group.is_not(None))
-            .order_by(RateLimitObservation.observed_at, RateLimitObservation.id)
+    limit and remaining, plus the trailing-window Used sum — SQL-side
+    (#326): ROW_NUMBER() picks each group's latest row (the
+    ix_rlo_group_observed index serves the partitioning) and the
+    window sums read one small indexed range per group (the window is
+    the group's own parsed size). The full-table Python fold loaded
+    every grouped observation per render (~2.1 s measured) and walked
+    it once per group for the sums."""
+    window = (
+        select(
+            RateLimitObservation.id.label("oid"),
+            func.row_number()
+            .over(
+                partition_by=RateLimitObservation.group,
+                order_by=(
+                    RateLimitObservation.observed_at.desc(),
+                    RateLimitObservation.id.desc(),
+                ),
+            )
+            .label("rn"),
         )
-    ).scalars().all()
-    latest: dict[str, RateLimitObservation] = {}
-    for obs in observations:  # ascending: later rows overwrite earlier ones
-        latest[obs.group] = obs
+        .where(RateLimitObservation.group.is_not(None))
+    )
+    latest = window.subquery()
+    query = (
+        select(RateLimitObservation)
+        .join(latest, RateLimitObservation.id == latest.c.oid)
+        .where(latest.c.rn == 1)
+        .order_by(RateLimitObservation.group)
+    )
+    observations = (await db.execute(query)).scalars().all()
     now = utc_now()
     result = []
-    for group, obs in latest.items():
+    for obs in observations:
         parsed = parse_rate_limit(obs.rate_limit)
         max_tokens = parsed[0] if parsed is not None else None
         window = parsed[1] if parsed is not None else None
@@ -264,15 +297,21 @@ async def rate_group_headroom(db: AsyncSession) -> list[RateGroupHeadroom]:
             pct_used = round(100 * used / max_tokens, 1)
         window_used = None
         if window is not None:
-            cutoff = now - window
-            window_used = sum(
-                other.rate_used or 0
-                for other in observations
-                if other.group == group and other.observed_at >= cutoff
-            )
+            window_used = (
+                await db.execute(
+                    select(
+                        func.coalesce(
+                            func.sum(RateLimitObservation.rate_used), 0
+                        )
+                    ).where(
+                        RateLimitObservation.group == obs.group,
+                        RateLimitObservation.observed_at >= now - window,
+                    )
+                )
+            ).scalar_one()
         result.append(
             RateGroupHeadroom(
-                group=group,
+                group=obs.group,
                 limit_raw=obs.rate_limit,
                 max_tokens=max_tokens,
                 window=window,
@@ -301,56 +340,112 @@ async def latest_error_limit(db: AsyncSession) -> RateLimitObservation | None:
     ).scalar_one_or_none()
 
 
+# The history feeds' bucket (#326): 30 minutes over the 7-day
+# retention ≈ 336 points per series — the sparklines render a bounded
+# few hundred coordinates instead of one per observation (the
+# measured 6.5 MB fragment was mostly 240k-point polylines). Each
+# bucket keeps its WORST reading (min remaining = max used within the
+# bucket) — the operational reading the meter's trend wants.
+HISTORY_BUCKET_SECONDS = 1800
+
+
 async def rate_group_history(
     db: AsyncSession,
 ) -> dict[str, list[tuple[datetime, float]]]:
-    """Per group, (observed_at, percent of window used) for every
-    observation whose limit parses and remaining is present — the
-    over-time sparkline feed. Interpretation runs per observation (the
-    server can change a group's limit between windows); observations
-    that don't compute simply don't chart."""
-    observations = (
+    """Per group, (bucket start, percent of window used) over the
+    retained window — bucketed SQL-side (#326): GROUP BY (group,
+    rate_limit, bucket) with MIN(remaining) per bucket, the buckets
+    bounded to a few hundred points. Interpretation runs per bucket
+    (grouping by the raw limit string too — the server can change a
+    group's limit between windows, and the bucket keeps its own);
+    buckets whose limit doesn't parse simply don't chart, same as
+    before."""
+    now = utc_now()
+    cutoff = now - timedelta(days=RATE_LIMIT_RETENTION_DAYS)
+    bucket_expr = cast(
+        (func.julianday(RateLimitObservation.observed_at) - func.julianday(cutoff))
+        * 86400.0
+        / HISTORY_BUCKET_SECONDS,
+        Integer,
+    )
+    rows = (
         await db.execute(
-            select(RateLimitObservation)
-            .where(RateLimitObservation.group.is_not(None))
-            .order_by(RateLimitObservation.observed_at, RateLimitObservation.id)
+            select(
+                RateLimitObservation.group,
+                RateLimitObservation.rate_limit,
+                bucket_expr.label("bucket"),
+                func.min(RateLimitObservation.rate_remaining).label("min_remaining"),
+            )
+            .where(
+                RateLimitObservation.group.is_not(None),
+                RateLimitObservation.rate_limit.is_not(None),
+                RateLimitObservation.rate_remaining.is_not(None),
+                RateLimitObservation.observed_at >= cutoff,
+            )
+            .group_by(
+                RateLimitObservation.group,
+                RateLimitObservation.rate_limit,
+                bucket_expr,
+            )
+            .order_by(RateLimitObservation.group, bucket_expr)
         )
-    ).scalars().all()
+    ).all()
     history: dict[str, list[tuple[datetime, float]]] = {}
-    for obs in observations:
-        parsed = parse_rate_limit(obs.rate_limit)
-        if parsed is None or not parsed[0] or obs.rate_remaining is None:
+    for group, rate_limit, bucket, min_remaining in rows:
+        parsed = parse_rate_limit(rate_limit)
+        if parsed is None or not parsed[0]:
             continue
         max_tokens = parsed[0]
-        used = max(0, max_tokens - obs.rate_remaining)
-        history.setdefault(obs.group, []).append(
-            (obs.observed_at, round(100 * used / max_tokens, 1))
+        used = max(0, max_tokens - min_remaining)
+        history.setdefault(group, []).append(
+            (
+                cutoff + timedelta(seconds=bucket * HISTORY_BUCKET_SECONDS),
+                round(100 * used / max_tokens, 1),
+            )
         )
     return history
 
 
 async def error_limit_history(db: AsyncSession) -> list[tuple[datetime, float]]:
-    """(observed_at, percent of the documented error budget used) for
-    every observation of the legacy family — the budget meter's
-    sparkline feed."""
-    observations = (
+    """(bucket start, percent of the documented error budget used) over
+    the retained window — bucketed SQL-side like the group history
+    (#326), each bucket keeping its WORST reading (min remainder = max
+    consumed). The budget meter's sparkline feed."""
+    now = utc_now()
+    cutoff = now - timedelta(days=RATE_LIMIT_RETENTION_DAYS)
+    bucket_expr = cast(
+        (func.julianday(RateLimitObservation.observed_at) - func.julianday(cutoff))
+        * 86400.0
+        / HISTORY_BUCKET_SECONDS,
+        Integer,
+    )
+    rows = (
         await db.execute(
-            select(RateLimitObservation)
-            .where(RateLimitObservation.error_limit_remain.is_not(None))
-            .order_by(RateLimitObservation.observed_at, RateLimitObservation.id)
+            select(
+                bucket_expr.label("bucket"),
+                func.min(RateLimitObservation.error_limit_remain).label(
+                    "min_remain"
+                ),
+            )
+            .where(
+                RateLimitObservation.error_limit_remain.is_not(None),
+                RateLimitObservation.observed_at >= cutoff,
+            )
+            .group_by(bucket_expr)
+            .order_by(bucket_expr)
         )
-    ).scalars().all()
+    ).all()
     return [
         (
-            obs.observed_at,
+            cutoff + timedelta(seconds=bucket * HISTORY_BUCKET_SECONDS),
             round(
                 100
-                * max(0, ERROR_LIMIT_BUDGET - obs.error_limit_remain)
+                * max(0, ERROR_LIMIT_BUDGET - min_remain)
                 / ERROR_LIMIT_BUDGET,
                 1,
             ),
         )
-        for obs in observations
+        for bucket, min_remain in rows
     ]
 
 

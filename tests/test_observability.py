@@ -638,7 +638,7 @@ async def test_prune_telemetry_bounds_growth(db_session):
 # --- Over-time views: the history queries and the SVG charts ---
 
 
-async def test_rate_group_history_per_observation(db_session):
+async def test_rate_group_history_buckets_worst_per_interval(db_session):
     now = utc_now()
 
     def obs(minutes_ago, group, rate_limit, remaining):
@@ -654,16 +654,22 @@ async def test_rate_group_history_per_observation(db_session):
 
     db_session.add_all(
         [
-            obs(10, "markets", "100/15m", 90),  # 10% used
-            obs(5, "markets", "100/15m", 50),  # 50% used
-            obs(3, "markets", "garbage", 50),  # unparseable: skipped
+            # One bucket (~70 minutes back): two observations, the
+            # bucket keeps the WORST reading (min remaining = 50%).
+            obs(70, "markets", "100/15m", 90),  # 10% used
+            obs(65, "markets", "100/15m", 50),  # 50% used — the bucket's worst
+            # A later bucket (~10 minutes back): its own point.
+            obs(10, "markets", "100/15m", 80),  # 20% used
+            # Unparseable limit: its bucket simply doesn't chart.
+            obs(3, "markets", "garbage", 50),
+            # Another group charts its own series.
             obs(1, "assets", "200/15m", 100),  # 50% used
         ]
     )
     await db_session.commit()
 
     history = await rate_group_history(db_session)
-    assert [pct for _, pct in history["markets"]] == [10.0, 50.0]
+    assert [pct for _, pct in history["markets"]] == [50.0, 20.0]
     assert [pct for _, pct in history["assets"]] == [50.0]
 
 
@@ -671,24 +677,33 @@ async def test_error_limit_history(db_session):
     now = utc_now()
     db_session.add_all(
         [
+            # One bucket: the worst remainder wins (80 → 20% consumed).
             RateLimitObservation(
-                observed_at=now - timedelta(minutes=2),
+                observed_at=now - timedelta(minutes=70),
                 status_code=200,
                 error_limit_remain=80,
                 path="/x/",
                 owner_id=0,
             ),
             RateLimitObservation(
-                observed_at=now - timedelta(minutes=1),
+                observed_at=now - timedelta(minutes=65),
                 status_code=200,
                 error_limit_remain=90,
+                path="/x/",
+                owner_id=0,
+            ),
+            # A later bucket: its own point.
+            RateLimitObservation(
+                observed_at=now - timedelta(minutes=10),
+                status_code=200,
+                error_limit_remain=95,
                 path="/x/",
                 owner_id=0,
             ),
         ]
     )
     await db_session.commit()
-    assert [pct for _, pct in await error_limit_history(db_session)] == [20.0, 10.0]
+    assert [pct for _, pct in await error_limit_history(db_session)] == [20.0, 5.0]
 
 
 async def test_sync_duration_history_filters(db_session):
@@ -1000,3 +1015,26 @@ async def test_sqlite_stats_reads_pages_and_counts(db_session):
     names = {table["name"]: table["rows"] for table in stats["tables"]}
     assert names.get("sync_runs") == 0
     assert stats["total_rows"] == sum(names.values())
+
+
+@respx.mock
+async def test_database_card_is_page_data_not_poll_data(app, client):
+    """#326's cadence split: the SQLite health card renders on the page
+    (once per visit, outside the swapped region) and never in the
+    30-second panels fragment — the poll skips the 53-table COUNT
+    sweep."""
+    await _login(client)
+
+    page = await client.get("/admin/sync")
+    assert page.status_code == 200
+    assert "SQLite health" in page.text
+    # The card sits outside the redraw wrapper, so the periodic swap
+    # never replaces it.
+    panels_start = page.text.index('id="obs-panels"')
+    card_at = page.text.index("SQLite health")
+    assert card_at > panels_start
+
+    fragment = await client.get("/admin/sync/panels")
+    assert fragment.status_code == 200
+    assert "SQLite health" not in fragment.text
+    assert "sync-source" in fragment.text  # the panels themselves still render

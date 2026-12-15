@@ -27,5 +27,40 @@
 {% include "_obs_panels.html" %}
 </div>
 
+{# The SQLite health card is page-load data (#326): the periodic redraw
+   swaps only #obs-panels' children, so the 53-table COUNT sweep runs
+   once per visit instead of every 30-second poll. #}
+<div class="card">
+  <div class="card-body">
+    <h2>Database</h2>
+    {# Reclaimable space is the freelist (a large fraction of the file
+       = a VACUUM candidate); a persistent WAL file means write-ahead
+       logging with un-checkpointed frames. #}
+    <p class="card-sub">SQLite health — storage usage and row counts, read
+    live at render. Reclaimable space is a VACUUM candidate.</p>
+
+    <p class="meta-line" style="margin: 0.75rem 0 0;">
+      <span class="muted">storage {{ database.storage }} · in use {{ database.used }} · reclaimable {{ database.reclaimable }} · WAL {{ database.wal }} · journal mode {{ database.journal_mode }} · total rows {{ '{:,}'.format(database.total_rows) }}</span>
+    </p>
+
+    <table class="asset-table" style="margin-top: 1rem;">
+      <thead>
+        <tr>
+          <th>Table</th>
+          <th class="num">Rows</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for table in database.tables %}
+        <tr>
+          <td class="type-name">{{ table.name }}</td>
+          <td class="num">{{ '{:,}'.format(table.rows) }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
 <script src="/static/observability.js?v={{ static_version }}"></script>
 {% endblock %}
