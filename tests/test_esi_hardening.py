@@ -557,3 +557,110 @@ async def test_commit_retrying_locked_passes_other_errors_through(
         is False
     )
     assert len(calls) == 1
+
+
+async def test_limiter_fail_fast_raises_instead_of_sleeping(fake_clock):
+    """#330's slice: a UI-context caller (fail_fast=True) refuses the
+    up-to-120s hold a bulk sync's pause would impose on a request —
+    RateLimitPaused, an ESIError the catch-and-degrade handlers map to
+    a retry-shortly state. The sync default keeps the patient wait."""
+    import pytest
+
+    from app.esi.client import RateLimitPaused
+
+    limiter = ESILimiter(fake_clock)
+    limiter.observe(
+        httpx.Response(
+            200,
+            headers={"X-Esi-Error-Limit-Remain": "5", "X-Esi-Error-Limit-Reset": "45"},
+        )
+    )
+    with pytest.raises(RateLimitPaused) as raised:
+        await limiter.wait_if_paused(fail_fast=True)
+    assert "retry shortly" in str(raised.value)
+    # No sleep: the fail-fast path never waited.
+    assert fake_clock.sleeps == []
+    # The same pause, sync default: the patient wait (what the sync
+    # paths see).
+    await limiter.wait_if_paused()
+    assert len(fake_clock.sleeps) == 1
+    # A fresh, unpaused limiter: neither flavor waits or raises.
+    fresh = ESILimiter(fake_clock)
+    await fresh.wait_if_paused(fail_fast=True)
+    await fresh.wait_if_paused()
+    assert len(fake_clock.sleeps) == 1
+
+
+@respx.mock
+async def test_ui_flag_fails_fast_through_the_client(app, db_session):
+    """The client's ui=True threads the fail-fast: a paused limiter
+    makes a UI-flagged call raise RateLimitPaused immediately, while
+    the sync default sleeps it out (the injectable clock records the
+    wait)."""
+    import pytest
+
+    from app.esi.client import ESIClient, RateLimitPaused
+
+    esi = ESIClient(
+        app.state.http,
+        TEST_SETTINGS,
+        db_session,
+        clock=app.state.esi_clock,
+        limiter=app.state.esi_limiter,
+        jitter=lambda: 0.0,
+    )
+    esi._limiter.observe(
+        httpx.Response(
+            200,
+            headers={"X-Esi-Error-Limit-Remain": "5", "X-Esi-Error-Limit-Reset": "45"},
+        )
+    )
+    with pytest.raises(RateLimitPaused):
+        await esi.get_public("/universe/systems/1/", ui=True)
+    assert app.state.esi_clock.sleeps == []  # never waited
+
+
+@respx.mock
+async def test_roles_check_fails_fast_through_a_pause(app, db_session):
+    """#330's recorded case, end to end: the corp overview's live roles
+    check — the one request-path ESI call left after the DB-pure
+    slices — refuses a bulk sync's limiter pause, degrading to the
+    explanatory error state instead of holding the page render for up
+    to 120 seconds."""
+    from datetime import timedelta
+
+    from app.db import utc_now
+    from app.esi.roles import CorpAccess, check_corp_access
+    from app.models import Character
+
+    character = Character(
+        character_id=1234,
+        name="Test Pilot",
+        owner_hash="hash",
+        scopes="esi-characters.read_corporation_roles.v1",
+        access_token="tok",
+        access_token_expires_at=utc_now() + timedelta(minutes=30),
+        refresh_token="R",
+    )
+    db_session.add(character)
+    await db_session.commit()
+
+    esi = ESIClient(
+        app.state.http,
+        TEST_SETTINGS,
+        db_session,
+        clock=app.state.esi_clock,
+        limiter=app.state.esi_limiter,
+        jitter=lambda: 0.0,
+    )
+    esi._limiter.observe(
+        httpx.Response(
+            200,
+            headers={"X-Esi-Error-Limit-Remain": "5", "X-Esi-Error-Limit-Reset": "45"},
+        )
+    )
+    access = await check_corp_access(esi, character)
+    assert isinstance(access, CorpAccess)
+    assert access.status == "error"
+    assert "retry shortly" in (access.detail or "")
+    assert app.state.esi_clock.sleeps == []  # the render never waited
