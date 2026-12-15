@@ -18,6 +18,7 @@ from .config import Settings, get_settings, maintenance_mode
 from .db import make_engine, make_session_factory
 from .esi.assets import asset_sync_loop, jobs_sync_loop
 from .esi.world import world_sync_loop
+from .markets import ensure_seed_hubs
 from .plans import plans_refresh_loop
 from .routes import (
     admin,
@@ -61,6 +62,23 @@ def _wraps_greenlet(exc: BaseException) -> bool:
 DEV_PAUSE_MARKER = _package_dir.parent / ".dev-reload-paused"
 
 
+async def seed_startup_state(session_factory) -> None:
+    """The startup-time seed pass (#326's anomaly resolution, the
+    owner's 2026-12-15 call): the market hub rows exist before any
+    render, so `ensure_seed_hubs` stays a no-op select inside GETs and
+    the render-purity convention holds without exception. Skipped in
+    read-only maintenance mode (the held database must not see
+    writes) — the next unheld startup or the first sync pass seeds.
+    Never raises: a failed seed logs and the next sync seeds."""
+    if maintenance_mode():
+        return
+    try:
+        async with session_factory() as db:
+            await ensure_seed_hubs(db)
+    except Exception:
+        logger.exception("startup hub seed failed — the next sync seeds")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings: Settings = app.state.settings
@@ -77,6 +95,7 @@ async def lifespan(app: FastAPI):
             logger.warning("schema gate: %s", gate_state.message)
         else:
             raise RuntimeError(f"schema gate: {gate_state.message}")
+    await seed_startup_state(app.state.session_factory)
     # Background asset sync (single-process, like the refresh locks in
     # esi/client.py): one tick shortly after startup, then per interval.
     sync_task = asyncio.create_task(
