@@ -90,6 +90,8 @@ def downgrade() -> None:
     """The old single-id shapes cannot represent the shared offer ids
     — the downgrade recreates them empty and the next weekly sync
     refills (the tables are the sync's snapshot cache)."""
+    op.execute("DROP TABLE lp_offer_requirements")
+    op.execute("DROP TABLE lp_offers")
     op.execute(
         "CREATE TABLE lp_offers ("
         " offer_id BIGINT NOT NULL,"
