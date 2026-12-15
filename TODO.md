@@ -189,11 +189,14 @@ context.
   the family now requests the versionless /fw/systems/, verified
   end-to-end live: 160 systems snapshotted)
 - [#294](https://github.com/blitz-tools/industry/issues/294) —
-  The SDE pipeline moves to sde.evetech.net (open, size XL — CCP's
-  SDE-over-HTTP API replaces the zip download; investigation done,
-  migration map and release/version-gating design on the issue. Same
-  post retires most ESI /universe routes, which the app's resolver
-  still falls back to — the mirror becomes the deliberate source)
+  The SDE pipeline moves to sde.evetech.net (**landed 2026-12-15 in
+  two slices — PRs #354/#355**: the adapter layer reshaping the new
+  source's JSON records into the unchanged mirror contract, then the
+  pipeline swap — the manifest gate with per-table sha256 version
+  tracking, the selective streaming import, the atomic staging swap.
+  Live-validated against the dev database: every table's counts match
+  the zip-era mirror exactly. The ESI /universe fallback thinning is
+  the recorded follow-up, not part of the migration)
 - [#298](https://github.com/blitz-tools/industry/issues/298) —
   Three of the five seed hubs pointed at the wrong regions
   (**fixed 2026-12-13, PR #300**: the Rens/Hek/Dodixie books were
