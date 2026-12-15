@@ -428,3 +428,43 @@ async def test_roster_shows_paused_queue(client, app, db_session):
     response = await client.get("/characters")
     assert '<span class="meta-value">—</span>' in response.text
     assert "Paused" not in response.text
+
+
+def test_safe_next_accepts_relative_paths_only():
+    """#200's deep-link guard: the curated whitelist plus any relative
+    path (a re-auth lands back where the reader started, filters and
+    all) — absolute URLs, protocol-relative forms, backslashes, and
+    colon-bearing values read the dashboard; the app has no open
+    redirect."""
+    from app.routes.auth import safe_next
+
+    assert safe_next("/dashboard") == "/dashboard"
+    assert safe_next("/characters") == "/characters"
+    assert safe_next("/assets?chars=123&region=1001") == "/assets?chars=123&region=1001"
+    assert safe_next("/plans/9?tab=installs") == "/plans/9?tab=installs"
+    assert safe_next("/") == "/"
+    assert safe_next("https://evil.example") == "/dashboard"
+    assert safe_next("//evil.example") == "/dashboard"
+    assert safe_next("/\\evil") == "/dashboard"
+    assert safe_next("/assets?time=12:30") == "/dashboard"
+    assert safe_next("") == "/dashboard"
+    assert safe_next("relative/path") == "/dashboard"
+
+
+@respx.mock
+async def test_login_next_lands_back_with_query(client, db_session):
+    """The #200 flow, end to end: a re-auth link carrying a full
+    path+query lands the reader exactly where they started after the
+    SSO round trip."""
+    respx.post(SSO_TOKEN_URL).respond(json=token_response())
+
+    target = "/assets?chars=123&region=1001"
+    response = await client.get(
+        "/auth/eve/login", params={"next": target}, follow_redirects=False
+    )
+    state = _extract_state(response.headers["location"])
+    response = await client.get(
+        "/auth/eve/callback", params={"code": "abc", "state": state}
+    )
+    assert response.status_code == 302
+    assert response.headers["location"] == target

@@ -8,7 +8,7 @@ All data is seeded directly in the DB — page renders must never touch ESI
 
 import re
 from datetime import timedelta
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import respx
 from sqlalchemy import select
@@ -985,3 +985,41 @@ async def test_forget_deletes_asset_rows(client, db_session):
         row.owner_id for row in (await db_session.execute(select(Asset))).scalars()
     }
     assert owners == {BRAVO}
+
+
+@respx.mock
+async def test_reauth_notice_deep_links_back_with_filters(client, db_session):
+    """#200: characters needing re-authorization surface a direct
+    Re-Auth link on the assets page, its next target carrying the
+    current filters verbatim — the round trip lands back where the
+    reader started. No reauth rows, no notice."""
+    await _login(client)
+    await _seed_bravo(db_session)
+    await _seed_world(db_session)
+
+    # No re-auth anywhere: no notice.
+    clean = await client.get("/assets", params={"region": str(REGION_FORGE)})
+    assert "need re-authorization" not in clean.text
+
+    db_session.add(
+        AssetSync(
+            owner_type="character",
+            owner_id=ALPHA,
+            status="reauth",
+            detail="refresh token rejected for Alpha",
+            synced_at=utc_now() - timedelta(minutes=5),
+        )
+    )
+    await db_session.commit()
+
+    filtered = await client.get(
+        "/assets", params={"region": str(REGION_FORGE), "chars": str(ALPHA)}
+    )
+    assert "1 character needs re-authorization" in filtered.text
+    # The deep link carries the page's own query verbatim, urlencoded
+    # as the login route's next parameter.
+    assert (
+        'href="/auth/eve/login?next='
+        + quote(f"/assets?region={REGION_FORGE}&chars={ALPHA}", safe="")
+        in filtered.text
+    )

@@ -7,7 +7,7 @@ touches ESI, and it does so through the same sync entry point.
 """
 
 from datetime import timedelta
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -83,6 +83,17 @@ async def assets_page(request: Request, db: DbDep):
     fresh_after = timedelta(
         minutes=2 * request.app.state.settings.assets_sync_interval_minutes
     )
+    # The #200 deep link: characters needing re-authorization surface
+    # a direct re-auth link that lands back HERE — the current
+    # filters ride the next target verbatim (the page's own params
+    # are already valid).
+    reauth_count = sum(1 for s in sync_statuses if s.status == "reauth")
+    reauth_href = None
+    if reauth_count:
+        target = "/assets" + (
+            f"?{request.url.query}" if request.url.query else ""
+        )
+        reauth_href = "/auth/eve/login?next=" + quote(target, safe="")
     return templates.TemplateResponse(
         request,
         "assets.html",
@@ -101,6 +112,8 @@ async def assets_page(request: Request, db: DbDep):
                 fresh_after=fresh_after,
             ),
             "last_sync_text": humanize_sync_age(last_sync),
+            "reauth_count": reauth_count,
+            "reauth_href": reauth_href,
             "page_size": request.app.state.settings.assets_page_size,
         },
     )

@@ -33,6 +33,25 @@ NEXT_SESSION_KEY = "sso_next"
 VALID_NEXT = frozenset({"/dashboard", "/characters", "/corp"})
 
 
+def safe_next(next: str) -> str:
+    """A safe internal destination for the post-login redirect: the
+    curated whitelist, or any relative path — the #200 deep links
+    carry a full path+query (an assets page's filters, a markets
+    view's basis) so a re-auth lands exactly where the reader
+    started. Absolute URLs and protocol-relative forms read the
+    dashboard; the app has no open redirect."""
+    if next in VALID_NEXT:
+        return next
+    if (
+        next.startswith("/")
+        and not next.startswith("//")
+        and "\\" not in next
+        and ":" not in next
+    ):
+        return next
+    return "/dashboard"
+
+
 def sso_from(request: Request, http) -> SSOClient:
     return SSOClient(http, request.app.state.settings)
 
@@ -74,7 +93,7 @@ async def login(request: Request, http: HttpDep, next: str = "/dashboard"):
     started; a plain sign-in keeps the dashboard."""
     state = secrets.token_urlsafe(24)
     request.session[STATE_SESSION_KEY] = state
-    request.session[NEXT_SESSION_KEY] = next if next in VALID_NEXT else "/dashboard"
+    request.session[NEXT_SESSION_KEY] = safe_next(next)
     return RedirectResponse(sso_from(request, http).authorize_url(state), status_code=302)
 
 

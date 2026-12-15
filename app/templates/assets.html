@@ -11,6 +11,7 @@
     <span class="last-sync">{{ last_sync_text }}</span>
   </form>
 </div>
+{% if reauth_count %}<p class="meta-line">{{ reauth_count }} character{{ 's' if reauth_count != 1 }} need{{ 's' if reauth_count == 1 else '' }} re-authorization — <a href="{{ reauth_href }}">Re-Auth</a> and land back here with the filters intact.</p>{% endif %}
 
 <div class="assets-toolbar">
   <form class="char-filter" method="get" action="/assets" id="asset-filter" data-fragment-base="/assets/structure">
