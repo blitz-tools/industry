@@ -93,7 +93,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -623,6 +623,16 @@ async def _replace_region_book(
                 .values(chunk[offset : offset + 1000])
             )
         await db.commit()
+        # Pacing (lever 4, measured necessary 2026-12-15): the
+        # passive checkpoint copies this chunk's frames into the main
+        # DB before the next chunk appends — the live WAL stays at
+        # one chunk's depth and the post-family TRUNCATE copies only
+        # the tail. Without it the chunk commits became an ~80s
+        # firehose that outran the autocheckpoint, left a ~400MB log,
+        # and the deferred copy owned seven minutes of 2-5s render
+        # stalls after the write phase (the after-measurement on the
+        # issue).
+        await db.execute(text("PRAGMA wal_checkpoint(PASSIVE)"))
     for start in range(0, len(vanished), ORDERS_REPLACE_CHUNK):
         await db.execute(
             delete(MarketOrder).where(
