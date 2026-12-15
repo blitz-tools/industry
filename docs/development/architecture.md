@@ -34,8 +34,10 @@ the app and the suite.
 
 ## The SDE mirror
 
-The `sde_*` namespace is a verbatim mirror of the fuzzwork SQLite dump —
-no alembic migration, no ORM models, drop-and-recreate per release.
+The `sde_*` namespace mirrors CCP's SDE-over-HTTP API
+(`sde.evetech.net` — the `/latest/` manifest pins the exact release
+with per-table sha256 versions; changed tables stream selectively and
+swap in atomically) — no alembic migration, no ORM models.
 Interpreting the data (joins, dedup, labels) belongs to the consuming
 query layer, never the import. See [SDE data](../admin/sde-data.md).
 

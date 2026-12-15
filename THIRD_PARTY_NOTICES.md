@@ -29,8 +29,8 @@ carried.
 
 | Source | Terms | Notes |
 | ------ | ----- | ----- |
-| **fuzzwork SDE dump** — <https://www.fuzzwork.co.uk/dump/> | CCP-derived data (see the CCP row); dumps provided and hosted by fuzzwork | The `sde_*` mirror's upstream — `sde_dump_url` in `app/config.py`, imported verbatim by `app/sde.py`; per-table exports also used for pre-implementation verification (e.g. #188's dogma pins). |
-| **fuzzwork lpstore dataset** — <https://www.fuzzwork.co.uk/lpstore/> | CCP-derived data (see the CCP row) | The M15 LP offers family's one non-ESI source (`app/esi/world.py`). |
+| **fuzzwork SDE dump** — <https://www.fuzzwork.co.uk/dump/> | CCP-derived data (see the CCP row); dumps provided and hosted by fuzzwork | Historical credit: the `sde_*` mirror's upstream until #294 (2026-12-15) moved it to CCP's own SDE-over-HTTP API (`sde.evetech.net`); per-table exports also served pre-implementation verification (e.g. #188's dogma pins). |
+| **fuzzwork lpstore dataset** — <https://www.fuzzwork.co.uk/lpstore/> | CCP-derived data (see the CCP row) | Historical credit: the M15 LP offers family's source until #358 (2026-12-15) went first-party — the store list from the SDE mirror (`npcCorporations.lpOfferTables`), the offers from ESI's public loyalty route. |
 | **images.evetech.net** | Community image proxy — attribution review pending under #196 | The app renders type icons from this proxy (#196 records it for the notices review). |
 | **CCP hf / EVE Online** — ESI, EVE SSO, the SDE, and all game names, data, icons, and marks | CCP Developer License Agreement; "EVE", "EVE Online", "CCP", and all related logos and images are trademarks or registered trademarks of CCP hf. *This app is an independent third-party application and is not affiliated with, endorsed, or sponsored by CCP hf.* | ESI, SSO, and SDE usage falls under CCP's Developer License Agreement; anyone self-hosting with their own SSO client ID accepts that agreement themselves on the EVE Developers Portal. The full CCP notice work (UI footer, LICENSE preamble alignment, privacy policy) is #196's scope; this row anchors the essentials. |
 

@@ -24,8 +24,8 @@ planner itself is under active development.
   guards the Corporation section: corp assets, blueprints, and industry
   jobs, with rented offices surfaced as the corporate inventory locations.
 - **SDE recipe mirror.** Blueprint recipes come from the EVE static data
-  export, not ESI: a verbatim mirror of the fuzzwork SQLite dump, checked
-  and re-imported automatically when a release changes.
+  export, not ESI: CCP's SDE-over-HTTP API (`sde.evetech.net`) mirrors
+  locally, checked and selectively re-imported when the release changes.
 - **Location naming everywhere.** Stations, structures, and office
   containers resolve to real names at sync time; structures your
   characters can't dock in park as `Structure #<id>` without burning

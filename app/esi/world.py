@@ -64,12 +64,13 @@ All the band's families have landed (live-verified endpoints,
   structure nobody can access parks as an error and retries at the
   slow STRUCTURE_PARK_RETRY_MINUTES cadence (403s burn the
   error-limit budget, the scope-gate discipline).
-- LP store offers — the band's one non-ESI source: fuzzwork's
-  lpstore dataset (lpOffers + lpOfferRequirements CSVs) into
-  lp_offers / lp_offer_requirements, snapshot-replaced weekly
-  through the shared ETag-cached client at absolute URLs (an empty
-  dump never replaces the tables). The plans side reads the synced
-  tables where M6's curated LP_OFFERS pin stood.
+- LP store offers (#358's first-party pair): the store corporations
+  from the SDE mirror (npcCorporations.lpOfferTables), each store's
+  offers from ESI's public loyalty route into lp_offers /
+  lp_offer_requirements, snapshot-replaced weekly through the shared
+  ETag-cached client (an empty aggregate never replaces the tables).
+  The plans side reads the synced tables where M6's curated LP_OFFERS
+  pin stood.
 
 Per-family cadence: the tick consults FAMILY_CADENCE_MINUTES against
 each kind's data_syncs.synced_at and skips families not yet due —
@@ -87,7 +88,7 @@ fail any other way.
 """
 
 import asyncio
-import csv
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
@@ -95,6 +96,7 @@ from typing import Any
 
 from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ..config import Settings, maintenance_mode
@@ -141,16 +143,13 @@ KIND_HISTORY = "history"
 KIND_STRUCTURE_MARKETS = "structure-markets"
 OWNER_STRUCTURE = "structure"
 
-# The band's one non-ESI source (M15's LP family): fuzzwork's lpstore
-# dataset — lpOffers + lpOfferRequirements CSVs (31,952 offers across
-# 181 store corporations as of 2026-12-01, keyed by corporation_id,
-# the same key character_loyalty carries). Outside the ESI rate
-# budget; ETag/Last-Modified revalidated through the shared client.
+# The LP family's source pair (#358): the STORE LIST lives in the SDE
+# mirror — npcCorporations.lpOfferTables, non-empty exactly on store
+# corporations — and each store's offers pull from ESI's public
+# loyalty route (the Loyalty category's one unauthenticated route,
+# edge-cached ~5 minutes). First-party end to end: fuzzwork's lpstore
+# CSVs retired with this, the app's last non-CCP data dependency.
 KIND_LP_OFFERS = "lp-offers"
-LPSTORE_OFFERS_URL = "https://www.fuzzwork.co.uk/lpstore/data/lpOffers.csv"
-LPSTORE_REQUIREMENTS_URL = (
-    "https://www.fuzzwork.co.uk/lpstore/data/lpOfferRequirements.csv"
-)
 
 # The candidate pre-filter before any items call: contract type
 # item_exchange plus a tight volume band. A BPC contract is ≈ 0.1 m³
@@ -946,43 +945,75 @@ async def sync_structure_markets(
 
 
 async def sync_lp_offers(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
-    """The LP family: fuzzwork's lpstore dataset (the band's one
-    non-ESI source) — both CSVs fetched through the shared ETag-cached
-    client at their absolute URLs, parsed, and snapshot-replaced
-    wholesale. An empty offers dump never replaces the tables (a
-    truncated fetch is a transient failure, not an empty store)."""
+    """The LP family (#358's first-party pair): the store corporations
+    from the SDE mirror (npcCorporations.lpOfferTables — 182 stores
+    live-verified identical to the retired fuzzwork dataset's), each
+    store's offers from ESI's public loyalty route, snapshot-replaced
+    wholesale. The offers and their required items land in the same
+    two tables the consuming surfaces have always read — the offer_id
+    is now the game's real id (the CSVs carried a synthetic row
+    counter). An empty aggregate never replaces the tables (a
+    truncated pull is a transient failure, not an empty store), and a
+    mirror with no store corporations fails loudly naming the
+    prerequisite — the SDE import is the family's bootstrap."""
 
     async def fetch() -> int:
-        offers_csv = await esi.get_public_text(LPSTORE_OFFERS_URL)
-        requirements_csv = await esi.get_public_text(LPSTORE_REQUIREMENTS_URL)
-        offers = list(csv.DictReader(offers_csv.splitlines()))
-        requirements = list(csv.DictReader(requirements_csv.splitlines()))
-        if not offers:
+        try:
+            mirror_rows = (
+                await db.execute(
+                    text(
+                        "SELECT corporationID, lpOfferTables"
+                        " FROM sde_npcCorporations"
+                        " ORDER BY corporationID"
+                    )
+                )
+            ).all()
+        except OperationalError:
+            # The mirror table is absent — the SDE import never ran.
+            mirror_rows = []
+        store_corps = [
+            row[0] for row in mirror_rows if json.loads(row[1] or "[]")
+        ]
+        if not store_corps:
             raise ESIError(
-                "fuzzwork lpstore offers dataset came back empty — "
+                "the SDE mirror lists no loyalty-store corporations — "
+                "run the SDE import (python -m app.sde import)"
+            )
+        offer_values: list[dict] = []
+        requirement_values: list[dict] = []
+        for corporation_id in store_corps:
+            offers = await esi.get_public(
+                f"/loyalty/stores/{corporation_id}/offers/"
+            )
+            for offer in offers:
+                offer_values.append(
+                    {
+                        "offer_id": offer["offer_id"],
+                        "corporation_id": corporation_id,
+                        "type_id": offer["type_id"],
+                        "quantity": offer["quantity"],
+                        "lp_cost": offer["lp_cost"],
+                        "ak_cost": offer["ak_cost"],
+                        "isk_cost": offer["isk_cost"],
+                    }
+                )
+                for item in offer.get("required_items") or ():
+                    requirement_values.append(
+                        {
+                            # The store pair keys the join — the offer
+                            # id alone is shared across stores.
+                            "corporation_id": corporation_id,
+                            "offer_id": offer["offer_id"],
+                            "type_id": item["type_id"],
+                            "quantity": item["quantity"],
+                        }
+                    )
+        if not offer_values:
+            raise ESIError(
+                "every loyalty store came back empty — "
                 "refusing to replace the tables"
             )
-        offer_values = [
-            {
-                "offer_id": int(row["offerID"]),
-                "corporation_id": int(row["corporationID"]),
-                "type_id": int(row["typeID"]),
-                "quantity": int(row["quantity"]),
-                "lp_cost": int(row["lpCost"]),
-                "ak_cost": int(row["akCost"]),
-                "isk_cost": int(row["iskCost"]),
-            }
-            for row in offers
-        ]
-        requirement_values = [
-            {
-                "offer_id": int(row["offerID"]),
-                "type_id": int(row["typeID"]),
-                "quantity": int(row["quantity"]),
-            }
-            for row in requirements
-        ]
-        # Snapshot replace, both tables, strictly after the fetches.
+        # Snapshot replace, both tables, strictly after the pulls.
         await db.execute(delete(LpOfferRequirement))
         await db.execute(delete(LpOffer))
         for start in range(0, len(offer_values), 1000):

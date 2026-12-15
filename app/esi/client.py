@@ -147,21 +147,6 @@ class ESIClient:
         )
         return body
 
-    async def get_public_text(self, path: str) -> str:
-        """GET an unauthenticated endpoint as raw text — the CSV form
-        (the fuzzwork lpstore dataset). Same ETag cache and back-off;
-        an absolute URL rides the same machinery (the one non-ESI
-        source). The emptiness guard is the caller's: a full-dump
-        snapshot replace must never run on an empty body."""
-        body, _ = await self._get_core(
-            path,
-            None,
-            owner_id=PUBLIC_OWNER_ID,
-            character=None,
-            raw=True,
-        )
-        return body
-
     async def post_public(self, path: str, *, json_body: Any) -> Any:
         """POST an unauthenticated ESI endpoint (universe name resolution).
         Single attempt, no ETag cache (POSTs aren't cacheable), but the
@@ -375,10 +360,9 @@ class ESIClient:
     ) -> tuple[Any, dict[str, str]]:
         """Shared GET machinery: ETag cache, token when authenticated,
         retry/back-off. Returns (parsed body, persisted headers). A path
-        starting with http(s):// is fetched at its absolute URL (the
-        band's one non-ESI source, fuzzwork's lpstore) and keys the
-        cache under that full URL; `raw` returns the body as text
-        (CSV) instead of parsed JSON — unparseable-body validation
+        starting with http(s):// is fetched at its absolute URL and
+        keys the cache under that full URL; `raw` returns the body as
+        text instead of parsed JSON — unparseable-body validation
         only applies to the JSON form."""
         url = (
             path

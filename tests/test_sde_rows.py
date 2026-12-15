@@ -331,6 +331,28 @@ def test_industry_activities_mirror_the_reference_side():
     assert rows["sde_ramActivities"] == [(9, "Reactions")]
 
 
+def test_npc_corporations_carry_the_store_list():
+    """The store-corporation slice (#358): the LP offer-table ids as
+    compact JSON text — sorted, "[]" on a non-store corp (the field
+    is absent), never NULL."""
+    rows = adapt_record(
+        "npcCorporations",
+        {"corporationID": 1000002, "lpOfferTables": [6, 9, 58, 62]},
+    )
+    assert rows["sde_npcCorporations"] == [(1000002, "[6,9,58,62]")]
+
+    rows = adapt_record("npcCorporations", {"corporationID": 1000001})
+    assert rows["sde_npcCorporations"] == [(1000001, "[]")]
+
+    # Order-normalized: the ids arrive sorted whatever the record
+    # carries (a stable mirror row for the same store).
+    rows = adapt_record(
+        "npcCorporations",
+        {"corporationID": 1000003, "lpOfferTables": [62, 6, 9, 58]},
+    )
+    assert rows["sde_npcCorporations"] == [(1000003, "[6,9,58,62]")]
+
+
 def test_activity_ids_pin_the_serving_contract():
     """The ids the app's queries filter on (SDE_ACTIVITY_KEYS,
     CATALOG_ACTIVITIES): reaction stays 11 whatever the reference
