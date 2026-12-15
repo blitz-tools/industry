@@ -251,12 +251,14 @@ async def structures_page(
 
 
 @router.get("/structures/systems/search")
-async def structures_systems_search(
-    request: Request, db: DbDep, esi: EsiDep, q: str = ""
-):
+async def structures_systems_search(request: Request, db: DbDep, q: str = ""):
+    """The type-ahead fetch target — DB-pure (#330's slice): the
+    suggestions read the resolved locations and the SDE mirror, never
+    live ESI, so a cold-cache keystroke costs one local query instead
+    of up to 25 serial ESI calls."""
     if not is_authenticated(request):
         return JSONResponse({"systems": []}, status_code=403)
-    return JSONResponse({"systems": await system_suggestions(db, esi, q)})
+    return JSONResponse({"systems": await system_suggestions(db, q)})
 
 
 @router.post("/structures")
