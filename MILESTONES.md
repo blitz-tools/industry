@@ -302,10 +302,13 @@ Two consequences worth stating outright:
 
 ### Decisions already made
 
-- **SDE source**: managed import command — downloads the fuzzwork SQLite
-  dump for the current EVE release and mirrors it verbatim (see M2's
-  landed-as notes). Re-run per release; nothing checked into git.
-  Landed 2026-11-16 with the admin self-update.
+- **SDE source**: managed import command — CCP's SDE-over-HTTP API
+  (sde.evetech.net, #294: the `/latest/` manifest pins the exact
+  release with per-table sha256 versions; changed tables stream as
+  JSON Lines through the adapter layer into the same mirror tables —
+  unchanged tables skip download entirely). Re-run per release;
+  nothing checked into git. Landed 2026-11-16 with the admin
+  self-update; re-sourced 2026-12-15.
 - **V1 chain scope** (revised 2026-11-16): T1 manufacturing **and
   reactions** — even the Typhoon validation chain carries two reaction
   layers, so reactions resolve with the initial chain (M5) rather than

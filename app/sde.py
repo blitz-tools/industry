@@ -1,93 +1,79 @@
-"""SDE import: mirror the EVE static data export into sde_* tables.
+"""SDE import: mirror EVE's static data from sde.evetech.net into
+sde_* tables.
 
 The recipe data the planner needs (what blueprints build from and
-produce, their skills and durations) is not served by ESI — it lives in
-the SDE. This module is the managed import from MILESTONES.md M2:
+produce, their skills and durations) is not served by ESI — it lives
+in the SDE. This module is the managed import from MILESTONES.md M2,
+re-sourced 2026-12-15 (#294) to CCP's SDE-over-HTTP API after CCP
+retired the download-zip pipeline:
 
     podman compose -f compose.dev.yml run --rm dev python -m app.sde import
     podman compose -f compose.dev.yml run --rm dev python -m app.sde info
 
-The sde_* namespace is a **verbatim mirror** of the dump's tables:
-same columns, same rows — duplicates included — created by the import
-itself (`DROP` + `CREATE TABLE AS SELECT`), so a dump schema change can
-never break the import and nothing in the app schema (alembic) knows
-about it. Interpreting the data (blueprint→product mappings, skill
-dedup, activity labels) belongs to the consuming query layer, never
-here.
+The new source speaks per-table JSON Lines at a stable base URL
+(`sde_base_url`): `{base}/latest/` is a MANIFEST pinning the exact
+release — build number, release date, and one entry per table, each
+carrying a sha256 `version` that changes only when that table's data
+changes. The import runs in four steps:
 
-`import` checks the published dump MD5 first (one tiny request) and
-exits without downloading when the release is unchanged; otherwise it
-fetches fuzzwork's gzipped SQLite dump and replaces the mirror in one
-transaction. A local file can be loaded with --file. Provenance
-(release date from Last-Modified, source URL, content hash, import
-timestamp) lands in sde_meta.
+1. FETCH the manifest (one small request; the `latest` URL redirects
+   to the concrete release, so a release landing mid-import cannot
+   mix versions — the manifest's URLs are release-pinned).
+2. COMPARE each consumed table's manifest version against the stored
+   import (`sde_meta.table_versions`, keyed by source table, stamped
+   with the release): unchanged tables SKIP DOWNLOAD ENTIRELY — map
+   data rarely changes, where the old pipeline re-fetched a 141 MiB
+   monolith per release to rebuild everything.
+3. STAGE each changed table into a temp SQLite database: stream its
+   jsonl (gzip transfer; no auth) through the table's adapter
+   (app/sde_rows.py — the reshape layer; the mirror's serving
+   contract stays the fuzzwork vocabulary the queries read), batching
+   inserts. Staging holds no lock on the live database; a stop
+   request lands between lines and between tables, and the previous
+   mirror stays intact.
+4. SWAP atomically: one transaction drops and recreates each changed
+   mirror table from its staged twin and stamps provenance (release,
+   per-table versions, base URL, imported timestamp) onto sde_meta.
+   Unchanged mirror tables are untouched.
 
-Synchronous by design: a batch job, not request-path code. It writes to
-the same SQLite database the app uses; run it while the app is stopped
-or quiet (SQLite locks per write transaction, and the import's single
-transaction is short compared to the download).
+The sde_* namespace stays outside the app schema (alembic knows
+nothing about it — the import owns its tables); interpreting the data
+(blueprint→product mappings, skill dedup, activity labels) belongs to
+the consuming query layer, never here.
+
+`import`/Check now compare the manifest first and exit without
+downloading when the release is unchanged; Import now (`--force`)
+re-imports everything — the initial-import and manual-refresh path.
+Synchronous by design: a batch job, not request-path code. It writes
+to the same SQLite database the app uses; the staging keeps the live
+write transaction to the short swap at the end (SQLite locks per
+write transaction).
 """
 
 import argparse
 import asyncio
-import gzip
-import hashlib
+import json
 import logging
-import shutil
 import sqlite3
 import tempfile
 import threading
+from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 import httpx
 
 from .config import get_settings, maintenance_mode
+from .sde_rows import (
+    MIRROR_COLUMNS,
+    MIRROR_TABLES,
+    SOURCE_MIRRORS,
+    SOURCE_TABLES,
+    adapt_record,
+    system_region_map,
+)
 
 logger = logging.getLogger(__name__)
-
-# The dump tables mirrored into sde_<name>. The list is the only static
-# part — each mirror's shape comes from the dump itself.
-MIRROR_TABLES: tuple[str, ...] = (
-    "invTypes",
-    "invGroups",
-    "invCategories",
-    # The market-group tree (the blueprints pages' type > sub-type
-    # filter, 2026-12-06): blueprint types carry a marketGroupID into
-    # the real "Ship Blueprints > Destroyer Blueprints" hierarchy.
-    "invMarketGroups",
-    # The meta tables (the blueprints pages' tech-level filter):
-    # blueprint types carry no meta rows themselves, so the bucket
-    # derives from the PRODUCT's metaGroup (2 = T2, 3 = T3, the
-    # storyline/faction/pirate groups = faction).
-    "invMetaTypes",
-    "invMetaGroups",
-    # The reprocessing-yield table (#188's ore purchase calculator): ore
-    # → mineral base amounts per 100-unit portion, keyed on raw and
-    # compressed type ids alike — same numbers both sides, since one
-    # portion is 100 units either way (cross-verified against the
-    # prior-art constants 2026-12-09; prior art and credit recorded in
-    # THIRD_PARTY_NOTICES.md).
-    "invTypeMaterials",
-    "industryBlueprints",
-    "ramActivities",
-    "industryActivity",
-    "industryActivityMaterials",
-    "industryActivityProducts",
-    "industryActivitySkills",
-    "industryActivityProbabilities",
-    # The dogma attribute table (M13's prerequisite tree): skill
-    # prerequisites live as RequiredSkillN/RequiredSkillNLevel
-    # attribute pairs on the skill types.
-    "dgmTypeAttributes",
-    # The map tables (M9's remote-install range math): systems and
-    # their gate connections, for BFS distances between a facility's
-    # system and a character's synced location. mapSolarSystemJumps
-    # (not mapJumps — that one pairs stargates, not systems).
-    "mapSolarSystems",
-    "mapSolarSystemJumps",
-)
 
 META_TABLE = "sde_meta"
 
@@ -95,11 +81,15 @@ META_TABLE = "sde_meta"
 # whether a check is due (the interval itself lives in settings).
 CHECK_POLL_SECONDS = 3600
 
+# Staging insert batch: one executemany per batch keeps a 660k-row
+# table's memory bounded without per-row statement overhead.
+STAGE_BATCH = 2000
+
 # One check/import at a time (loop vs admin button).
 _import_lock = threading.Lock()
 _import_running = threading.Event()
-# Cooperative cancellation for the admin Stop button: checked at phase
-# boundaries and between download chunks.
+# Cooperative cancellation for the admin Stop button: checked between
+# manifest fetch and table, and between jsonl lines.
 _cancel_requested = threading.Event()
 
 
@@ -130,137 +120,250 @@ def resolve_db_path(database_url: str) -> Path:
     return Path(rest.lstrip("/"))
 
 
-def fetch_upstream_md5(dump_url: str, *, user_agent: str) -> str | None:
-    """The published MD5 of the dump archive (dump_url + '.md5sum'), for
-    change detection without a download. None when the sidecar file is
-    unavailable — the import then just proceeds."""
-    try:
-        response = httpx.get(
-            f"{dump_url}.md5sum",
-            headers={"User-Agent": user_agent},
-            follow_redirects=True,
-            timeout=30.0,
-        )
-        response.raise_for_status()
-    except httpx.HTTPError:
-        return None
-    token = response.text.split()[0] if response.text.split() else None
-    return token if token and len(token) == 32 else None
+# --- The manifest: release identity and per-table versions -------------------------
 
 
-def is_current(db_path: Path, upstream_md5: str | None) -> bool:
-    """True when the stored import already matches the published MD5 —
-    nothing new upstream, no download needed."""
-    if upstream_md5 is None or not db_path.exists():
-        return False
+def fetch_manifest(base_url: str, *, user_agent: str) -> dict:
+    """The `/latest/` manifest, following its redirect to the concrete
+    release: `release`, `buildNumber`, `releaseDate`, and `tables`
+    (name → {version, jsonl.url, …}). The release-pinned table URLs
+    inside make a mid-import release landing harmless — every stream
+    this import opens belongs to the release the manifest named."""
+    response = httpx.get(
+        f"{base_url.rstrip('/')}/latest/",
+        headers={"User-Agent": user_agent},
+        follow_redirects=True,
+        timeout=30.0,
+    )
+    response.raise_for_status()
+    manifest = response.json()
+    if not isinstance(manifest, dict) or not manifest.get("release") or not isinstance(
+        manifest.get("tables"), dict
+    ):
+        raise RuntimeError("the SDE manifest is missing its release or tables")
+    return manifest
+
+
+def _table_versions(manifest: dict) -> dict[str, str]:
+    """{source table → sha256 version} for the tables the mirror
+    consumes (absent tables read as missing — a renamed source never
+    breaks the check)."""
+    return {
+        name: entry.get("version") if isinstance(entry, dict) else None
+        for name, entry in manifest["tables"].items()
+        if name in SOURCE_MIRRORS
+    }
+
+
+def _stored_import(db_path: Path) -> tuple[str | None, dict[str, str]]:
+    """(release, {source table → version}) from the stored import —
+    (None, {}) when nothing is imported yet or the meta predates the
+    new columns (the first new-source check then re-imports
+    everything, which is required anyway: the old zip-era mirror must
+    be rebuilt from the new source as one set)."""
+    if not db_path.exists():
+        return None, {}
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         try:
             row = con.execute(
-                f"SELECT upstream_md5 FROM {META_TABLE} WHERE id = 1"
+                f"SELECT release, table_versions FROM {META_TABLE} WHERE id = 1"
             ).fetchone()
         except sqlite3.OperationalError:
-            return False
-        return row is not None and row[0] == upstream_md5
+            return None, {}
     finally:
         con.close()
+    if row is None or row[0] is None:
+        return None, {}
+    try:
+        versions = json.loads(row[1]) if row[1] else {}
+    except ValueError:
+        versions = {}
+    return row[0], versions if isinstance(versions, dict) else {}
 
 
-def download_dump(
-    url: str,
-    dest_dir: Path,
+def changed_sources(db_path: Path, manifest: dict) -> set[str]:
+    """The source tables the manifest would (re)build: those never
+    imported, those whose version changed, or — when the release
+    itself moved — every consumed table (a new release re-derives the
+    whole set together; the mirror never mixes releases)."""
+    release, stored = _stored_import(db_path)
+    if release != manifest["release"]:
+        return {
+            name for name in SOURCE_TABLES if name in _table_versions(manifest)
+        }
+    return {
+        name
+        for name, version in _table_versions(manifest).items()
+        if stored.get(name) != version
+    }
+
+
+# --- Staging: stream the changed tables through their adapters ----------------------
+
+
+def _iter_jsonl(url: str, *, user_agent: str, cancel_check=None):
+    """One parsed JSON record at a time from a table's jsonl stream
+    (gzip transfer decoded transparently). The cancel check lands
+    between lines — a stop request never waits out a table."""
+    with httpx.Client(follow_redirects=True, timeout=60.0) as client:
+        with client.stream(
+            "GET", url, headers={"User-Agent": user_agent}
+        ) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if cancel_check and cancel_check():
+                    raise ImportCancelled
+                line = line.strip()
+                if line:
+                    yield json.loads(line)
+
+
+def _flush(stage: sqlite3.Connection, pending: dict[str, list[tuple]]) -> None:
+    for mirror, rows in pending.items():
+        if not rows:
+            continue
+        marks = ",".join("?" * len(MIRROR_COLUMNS[mirror]))
+        stage.executemany(
+            f"INSERT INTO {mirror} VALUES ({marks})", rows
+        )
+
+
+def _live_system_regions(db_path: Path) -> dict[int, tuple[int, int]]:
+    """solarSystemID → (regionID, constellationID) from the live
+    mirror — the jumps fill when mapSolarSystems itself is unchanged
+    this pass. Empty when nothing is imported yet (the first import
+    always streams the systems table with the stargates)."""
+    if not db_path.exists():
+        return {}
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        try:
+            rows = con.execute(
+                "SELECT solarSystemID, regionID, constellationID"
+                " FROM sde_mapSolarSystems"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            return {}
+    finally:
+        con.close()
+    return {row[0]: (row[1], row[2]) for row in rows if row[0] is not None}
+
+
+def import_release(
+    db_path: Path,
     *,
+    base_url: str,
+    manifest: dict,
+    sources,
     user_agent: str,
     cancel_check=None,
-) -> tuple[Path, str, str, str | None]:
-    """Stream the gzipped dump to dest_dir; returns (path, sha256, md5,
-    Last-Modified). The md5 is verified against the published .md5sum by
-    the caller; the hashes and date together identify what was imported
-    (the URL itself is stable across releases). `cancel_check` is polled
-    between chunks so a stop request lands within seconds."""
-    dest = dest_dir / "sde-dump.db.gz"
-    sha256 = hashlib.sha256()
-    md5 = hashlib.md5()
-    with httpx.Client(follow_redirects=True, timeout=60.0) as client:
-        with client.stream("GET", url, headers={"User-Agent": user_agent}) as response:
-            response.raise_for_status()
-            last_modified = response.headers.get("Last-Modified")
-            with open(dest, "wb") as fh:
-                for chunk in response.iter_bytes(chunk_size=1 << 20):
-                    if cancel_check and cancel_check():
-                        raise ImportCancelled
-                    fh.write(chunk)
-                    sha256.update(chunk)
-                    md5.update(chunk)
-    return dest, sha256.hexdigest(), md5.hexdigest(), last_modified
-
-
-def _release_date(last_modified: str | None) -> str | None:
-    """The dump's Last-Modified as an ISO date — the release identity for
-    a stable-URL source."""
-    if not last_modified:
-        return None
-    try:
-        return parsedate_to_datetime(last_modified).date().isoformat()
-    except (TypeError, ValueError):
-        return None
-
-
-def _decompress(gz_path: Path, dest_dir: Path) -> Path:
-    """The dump arrives gzip-compressed; SQLite needs a plain file."""
-    dest = dest_dir / "sde-dump.sqlite"
-    with gzip.open(gz_path, "rb") as src, open(dest, "wb") as out:
-        shutil.copyfileobj(src, out, length=1 << 20)
-    return dest
-
-
-def load_dump(
-    db_path: Path,
-    dump_path: Path,
-    *,
-    source_url: str | None = None,
-    dump_sha256: str | None = None,
-    upstream_md5: str | None = None,
-    version: str | None = None,
 ) -> dict[str, int]:
-    """Replace the sde_* mirror from an SDE SQLite dump, atomically: each
-    table is dropped and recreated as a verbatim structural copy
-    (`CREATE TABLE AS SELECT`), so the mirror's columns and rows are
-    exactly what the dump provides. One transaction — a failure leaves
-    the previous mirror intact."""
+    """Stage each changed source table (streamed through its adapter
+    into a temp database — no lock on the live file), then swap the
+    mirror tables and stamp provenance in one transaction. `sources`
+    is the set of source-table names to (re)build. Returns the
+    swapped mirror tables' row counts."""
+    sources = set(sources)
+    # The jumps fill needs the systems map: built while the systems
+    # table streams (it orders first), read from the live mirror when
+    # the table itself is unchanged this pass.
+    system_regions: dict[int, tuple[int, int]] = {}
+    if "mapStargates" in sources and "mapSolarSystems" not in sources:
+        system_regions = _live_system_regions(db_path)
+        if not system_regions:
+            sources.add("mapSolarSystems")  # never imported: stream it too
+    versions = _table_versions(manifest)
+    swapped: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="sde-import-") as tmp:
+        stage = sqlite3.connect(Path(tmp) / "staged.sqlite")
+        try:
+            for source in SOURCE_TABLES:
+                if source not in sources:
+                    continue
+                entry = manifest["tables"].get(source) or {}
+                url = (entry.get("jsonl") or {}).get("url")
+                if not url:
+                    raise RuntimeError(f"the manifest carries no URL for {source}")
+                mirrors = SOURCE_MIRRORS[source]
+                for mirror in mirrors:
+                    columns = ", ".join(MIRROR_COLUMNS[mirror])
+                    stage.execute(f"CREATE TABLE {mirror} ({columns})")
+                    swapped.append(mirror)
+                pending: dict[str, list[tuple]] = defaultdict(list)
+                for record in _iter_jsonl(
+                    url, user_agent=user_agent, cancel_check=cancel_check
+                ):
+                    for mirror, rows in adapt_record(
+                        source, record, system_regions=system_regions
+                    ).items():
+                        pending[mirror].extend(rows)
+                    if source == "mapSolarSystems":
+                        system_id, regions = system_region_map(record)
+                        system_regions[system_id] = regions
+                    if sum(len(rows) for rows in pending.values()) >= STAGE_BATCH:
+                        _flush(stage, pending)
+                        pending = defaultdict(list)
+                _flush(stage, pending)
+                stage.commit()
+                if cancel_check and cancel_check():
+                    raise ImportCancelled
+            stage.close()
+            counts = _swap(
+                db_path,
+                Path(tmp) / "staged.sqlite",
+                swapped,
+                base_url=base_url,
+                manifest=manifest,
+                versions=versions,
+            )
+        finally:
+            stage.close()
+    return counts
+
+
+def _swap(
+    db_path: Path,
+    stage_path: Path,
+    swapped: list[str],
+    *,
+    base_url: str,
+    manifest: dict,
+    versions: dict[str, str],
+) -> dict[str, int]:
+    """The atomic finish: one live transaction replaces each changed
+    mirror table from its staged twin and stamps sde_meta. A failure
+    rolls back to the previous mirror; unchanged tables are never
+    touched. sde_meta is UPDATED in place (never dropped), so the
+    check history and pause flag survive imports."""
+    # The meta columns must exist before the transactional update;
+    # this call is a pure read when they already do (the
+    # admin-page-normalization pattern).
+    ensure_sde_meta(db_path)
     con = sqlite3.connect(db_path, isolation_level=None)
     try:
-        con.execute("ATTACH DATABASE ? AS sdedump", (str(dump_path),))
+        con.execute("ATTACH DATABASE ? AS staged", (str(stage_path),))
         try:
             con.execute("BEGIN")
-            for table in MIRROR_TABLES:
-                mirror = f"sde_{table}"
-                con.execute(f"DROP TABLE IF EXISTS {mirror}")
-                con.execute(f"CREATE TABLE {mirror} AS SELECT * FROM sdedump.{table}")
-            # The pause flag is administrator state, not import data —
-            # carry it across the wholesale meta replacement.
-            paused = _read_paused(con)
-            con.execute(f"DROP TABLE IF EXISTS {META_TABLE}")
+            for mirror in swapped:
+                # Schema-QUALIFIED drop, always: this SQLite's
+                # unqualified DROP TABLE IF EXISTS resolves into the
+                # attached database when main lacks the table — it
+                # deletes the staged twin mid-swap (3.51.2, found the
+                # hard way). main.<table> pins the drop to the
+                # database being replaced.
+                con.execute(f"DROP TABLE IF EXISTS main.{mirror}")
+                con.execute(f"CREATE TABLE {mirror} AS SELECT * FROM staged.{mirror}")
             con.execute(
-                f"CREATE TABLE {META_TABLE} ("
-                "id INTEGER PRIMARY KEY, version TEXT, source_url TEXT, "
-                "dump_sha256 TEXT, upstream_md5 TEXT, imported_at TEXT, "
-                "last_checked_at TEXT, check_status TEXT, check_detail TEXT, "
-                "paused INTEGER DEFAULT 0)"
-            )
-            con.execute(
-                f"INSERT INTO {META_TABLE} "
-                "(id, version, source_url, dump_sha256, upstream_md5, "
-                "imported_at, paused) VALUES (1, ?, ?, ?, ?, ?, ?)",
+                f"UPDATE {META_TABLE} SET release = ?, source_url = ?, "
+                "imported_at = ?, table_versions = ? WHERE id = 1",
                 (
-                    version,
-                    source_url,
-                    dump_sha256,
-                    upstream_md5,
+                    manifest["release"],
+                    base_url,
                     datetime.now(UTC)
                     .replace(tzinfo=None)
                     .isoformat(sep=" ", timespec="seconds"),
-                    1 if paused else 0,
+                    json.dumps(versions),
                 ),
             )
             con.execute("COMMIT")
@@ -268,8 +371,11 @@ def load_dump(
             con.execute("ROLLBACK")
             raise
         finally:
-            con.execute("DETACH DATABASE sdedump")
-        return {f"sde_{t}": _count(con, f"sde_{t}") for t in MIRROR_TABLES}
+            con.execute("DETACH DATABASE staged")
+        return {
+            mirror: _count(con, mirror)
+            for mirror in swapped
+        }
     finally:
         con.close()
 
@@ -281,21 +387,28 @@ def _count(con: sqlite3.Connection, table: str) -> int:
         return -1  # not imported yet
 
 
+# --- The meta read/write surface ------------------------------------------------------
+
+
 def sde_info(db_path: Path) -> tuple[dict[str, str | None] | None, dict[str, int]]:
-    """(sde_meta row as a dict, per-table counts) for the info and admin
-    pages. Tolerates an older sde_meta schema (check fields read as
-    None until the first background check normalizes it)."""
+    """(sde_meta row as a dict, per-table counts) for the info and
+    admin pages. Tolerates an older sde_meta schema (new fields read
+    as None until the first new-source import normalizes them; the
+    zip-era `version` reads as the release so an old import still
+    names its date)."""
     if not db_path.exists():
-        return None, {f"sde_{t}": -1 for t in MIRROR_TABLES}
+        return None, {mirror: -1 for mirror in MIRROR_TABLES}
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         meta_row = None
         for columns in (
-            "version, source_url, dump_sha256, imported_at, "
+            "release, version, source_url, imported_at, "
             "last_checked_at, check_status, check_detail, paused",
-            "version, source_url, dump_sha256, imported_at, "
+            "version, source_url, imported_at, "
+            "last_checked_at, check_status, check_detail, paused",
+            "version, source_url, imported_at, "
             "last_checked_at, check_status, check_detail",  # pre-pause schema
-            "version, source_url, dump_sha256, imported_at",  # pre-check schema
+            "version, source_url, imported_at",  # pre-check schema
         ):
             try:
                 meta_row = con.execute(
@@ -307,16 +420,15 @@ def sde_info(db_path: Path) -> tuple[dict[str, str | None] | None, dict[str, int
         meta = None
         if meta_row is not None:
             meta = {
-                "version": meta_row[0],
-                "source_url": meta_row[1],
-                "dump_sha256": meta_row[2],
+                "release": meta_row[0] if meta_row[0] is not None else meta_row[1],
+                "source_url": meta_row[2],
                 "imported_at": meta_row[3],
                 "last_checked_at": meta_row[4] if len(meta_row) > 4 else None,
                 "check_status": meta_row[5] if len(meta_row) > 5 else None,
                 "check_detail": meta_row[6] if len(meta_row) > 6 else None,
                 "paused": bool(meta_row[7]) if len(meta_row) > 7 else False,
             }
-        counts = {f"sde_{t}": _count(con, f"sde_{t}") for t in MIRROR_TABLES}
+        counts = {mirror: _count(con, mirror) for mirror in MIRROR_TABLES}
         return meta, counts
     finally:
         con.close()
@@ -336,9 +448,9 @@ def _read_paused(con: sqlite3.Connection) -> bool:
 
 def ensure_sde_meta(db_path: Path) -> None:
     """Normalize an existing sde_meta to the current shape (adds the
-    check and pause columns, creates the row). The import creates the
-    table fresh each run; this covers databases whose last import
-    predates the newer fields.
+    check, pause, release, and table-versions columns, creates the
+    row). The import updates the row in place; this covers databases
+    whose last import predates the newer fields.
 
     Reads first (2026-12-12: the SDE admin page 500ed whenever the
     write lock was held — a once-per-view INSERT OR IGNORE made every
@@ -348,10 +460,17 @@ def ensure_sde_meta(db_path: Path) -> None:
     transactions. Callers still treat a lock failure as a degradation
     (the info read tolerates the older shapes), never a crash."""
     META_COLUMNS = {
-        "id", "version", "source_url", "dump_sha256", "upstream_md5",
-        "imported_at", "last_checked_at", "check_status", "check_detail",
-        "paused",
+        "id", "version", "source_url", "imported_at", "last_checked_at",
+        "check_status", "check_detail", "paused", "release", "table_versions",
     }
+    ADD_COLUMNS = (
+        ("last_checked_at", "TEXT"),
+        ("check_status", "TEXT"),
+        ("check_detail", "TEXT"),
+        ("paused", "INTEGER DEFAULT 0"),
+        ("release", "TEXT"),
+        ("table_versions", "TEXT"),
+    )
     if not db_path.exists():
         has_row = False  # the write path below creates the database file
     else:
@@ -384,18 +503,16 @@ def ensure_sde_meta(db_path: Path) -> None:
             con.execute(
                 f"CREATE TABLE IF NOT EXISTS {META_TABLE} ("
                 "id INTEGER PRIMARY KEY, version TEXT, source_url TEXT, "
-                "dump_sha256 TEXT, upstream_md5 TEXT, imported_at TEXT, "
-                "last_checked_at TEXT, check_status TEXT, check_detail TEXT, "
-                "paused INTEGER DEFAULT 0)"
+                "imported_at TEXT, last_checked_at TEXT, check_status TEXT, "
+                "check_detail TEXT, paused INTEGER DEFAULT 0, release TEXT, "
+                "table_versions TEXT)"
             )
         else:
-            for column in ("last_checked_at", "check_status", "check_detail"):
+            for column, kind in ADD_COLUMNS:
                 if column not in columns:
-                    con.execute(f"ALTER TABLE {META_TABLE} ADD COLUMN {column} TEXT")
-            if "paused" not in columns:
-                con.execute(
-                    f"ALTER TABLE {META_TABLE} ADD COLUMN paused INTEGER DEFAULT 0"
-                )
+                    con.execute(
+                        f"ALTER TABLE {META_TABLE} ADD COLUMN {column} {kind}"
+                    )
         con.execute(f"INSERT OR IGNORE INTO {META_TABLE} (id) VALUES (1)")
     finally:
         con.close()
@@ -495,22 +612,26 @@ def import_in_progress() -> bool:
     return _import_running.is_set()
 
 
+# --- The check: manifest compare → selective import -----------------------------------
+
+
 def check_and_import(
     db_path: Path,
     *,
-    dump_url: str,
+    base_url: str,
     user_agent: str,
     force: bool = False,
 ) -> str:
-    """The admin-section check: fetch the published MD5, compare with the
-    stored import, and on change drop-and-reimport the whole mirror (no
-    diffing — the mirror is cheap to rebuild). The MD5 comparison is
-    honored unless `force` (the Import now button — for the initial
-    import or a manual refresh); only the background loop's interval
-    gate decides WHEN to check automatically. Returns "up-to-date",
-    "completed", "cancelled", "failed", or "in-progress" when another
-    check holds the lock. The check timestamp is stamped at the START of
-    the attempt, so a killed attempt still backs off for the interval."""
+    """The admin-section check: fetch the manifest, compare per-table
+    versions with the stored import, and (re)build the changed tables
+    — unchanged tables skip download entirely. The comparison is
+    honored unless `force` (the Import now button — the initial
+    import on a fresh deployment, or a manual refresh, re-imports
+    everything); only the background loop's interval gate decides
+    WHEN to check automatically. Returns "up-to-date", "completed",
+    "cancelled", "failed", or "in-progress" when another check holds
+    the lock. The check timestamp is stamped at the START of the
+    attempt, so a killed attempt still backs off for the interval."""
     if not _import_lock.acquire(blocking=False):
         return "in-progress"
     _import_running.set()
@@ -520,39 +641,28 @@ def check_and_import(
         if _cancel_pending():
             record_check(db_path, status="cancelled")
             return "cancelled"
-        md5 = fetch_upstream_md5(dump_url, user_agent=user_agent)
+        try:
+            manifest = fetch_manifest(base_url, user_agent=user_agent)
+        except (httpx.HTTPError, RuntimeError) as exc:
+            record_check(
+                db_path, status="failed", detail=f"Manifest unavailable: {exc}"
+            )
+            return "failed"
         if _cancel_pending():
             record_check(db_path, status="cancelled")
             return "cancelled"
-        if md5 is None:
-            record_check(db_path, status="failed", detail="Published MD5 unavailable")
-            return "failed"
-        if not force and is_current(db_path, md5):
+        changed = changed_sources(db_path, manifest)
+        if not changed and not force:
             record_check(db_path, status="up-to-date")
             return "up-to-date"
-        with tempfile.TemporaryDirectory(prefix="sde-check-") as tmp:
-            tmp_dir = Path(tmp)
-            gz_path, sha256, downloaded_md5, last_modified = download_dump(
-                dump_url,
-                tmp_dir,
-                user_agent=user_agent,
-                cancel_check=_cancel_pending,
-            )
-            if downloaded_md5 != md5:
-                raise RuntimeError(
-                    "downloaded dump failed its MD5 check (release changed mid-download?)"
-                )
-            if _cancel_pending():
-                raise ImportCancelled
-            dump_path = _decompress(gz_path, tmp_dir)
-            load_dump(
-                db_path,
-                dump_path,
-                source_url=dump_url,
-                dump_sha256=sha256,
-                upstream_md5=md5,
-                version=_release_date(last_modified),
-            )
+        import_release(
+            db_path,
+            base_url=base_url,
+            manifest=manifest,
+            sources=changed if not force else import_all_sources(manifest),
+            user_agent=user_agent,
+            cancel_check=_cancel_pending,
+        )
         record_check(db_path, status="completed")
         return "completed"
     except ImportCancelled:
@@ -564,6 +674,13 @@ def check_and_import(
     finally:
         _import_running.clear()
         _import_lock.release()
+
+
+def import_all_sources(manifest: dict) -> set[str] | None:
+    """`force`'s source set: every consumed table the manifest lists.
+    None-handling stays with the caller (check_and_import passes the
+    set explicitly)."""
+    return {name for name in SOURCE_TABLES if name in manifest.get("tables", {})}
 
 
 def clear_stale_check(db_path: Path) -> None:
@@ -596,9 +713,9 @@ async def sde_check_loop(settings) -> None:
     configured interval (persisted gate — restarts don't reset it). The
     loop only MAINTAINS an existing mirror: a fresh deployment waits for
     the administrator's initial import (Import now or the CLI), and a
-    paused system skips checks entirely. A changed MD5 triggers the full
-    drop-and-reimport in a worker thread so the event loop never blocks
-    on the download."""
+    paused system skips checks entirely. A changed manifest version
+    streams only the changed tables — in a worker thread so the event
+    loop never blocks on the download."""
     db_path = resolve_db_path(settings.database_url)
     clear_stale_check(db_path)
     while True:
@@ -612,7 +729,7 @@ async def sde_check_loop(settings) -> None:
                 status = await asyncio.to_thread(
                     check_and_import,
                     db_path,
-                    dump_url=settings.sde_dump_url,
+                    base_url=settings.sde_base_url,
                     user_agent=settings.esi_user_agent,
                 )
                 logger.info("SDE check: %s", status)
@@ -621,60 +738,47 @@ async def sde_check_loop(settings) -> None:
         await asyncio.sleep(CHECK_POLL_SECONDS)
 
 
+# --- The CLI ---------------------------------------------------------------------------
+
+
 def _run_import(args: argparse.Namespace) -> int:
     settings = get_settings()
     db_path = resolve_db_path(settings.database_url)
+    base_url = args.base_url or settings.sde_base_url
 
-    with tempfile.TemporaryDirectory(prefix="sde-import-") as tmp:
-        tmp_dir = Path(tmp)
-        version = None
-        if args.file:
-            dump_path = Path(args.file)
-            source_url, sha256, upstream_md5 = str(dump_path), None, None
-            if not dump_path.exists():
-                raise SystemExit(f"No such dump file: {dump_path}")
-        else:
-            url = args.url or settings.sde_dump_url
-            # Change detection first: the published .md5sum costs one tiny
-            # request; an unchanged hash means the latest release is
-            # already loaded.
-            upstream_md5 = fetch_upstream_md5(url, user_agent=settings.esi_user_agent)
-            if not args.force and is_current(db_path, upstream_md5):
-                meta, _ = sde_info(db_path)
-                print(
-                    f"Already up to date (release {meta['version'] or 'unknown'}, "
-                    "imported "
-                    f"{meta['imported_at']}) — use --force to re-import."
-                )
-                return 0
-            print(f"downloading {url} …")
-            gz_path, sha256, md5, last_modified = download_dump(
-                url, tmp_dir, user_agent=settings.esi_user_agent
-            )
-            if upstream_md5 is not None and md5 != upstream_md5:
-                raise SystemExit(
-                    "Downloaded dump failed its MD5 check — the release "
-                    "may have changed mid-download. Try again."
-                )
-            version = _release_date(last_modified)
-            print(
-                f"downloaded ({gz_path.stat().st_size >> 20} MiB, "
-                f"release {version or 'unknown date'}) — decompressing …"
-            )
-            dump_path = _decompress(gz_path, tmp_dir)
-            source_url = url
-
-        print(f"loading into {db_path} …")
-        counts = load_dump(
-            db_path,
-            dump_path,
-            source_url=source_url,
-            dump_sha256=sha256,
-            upstream_md5=upstream_md5,
-            version=version,
+    # Change detection first: the manifest costs one small request;
+    # unchanged versions mean the latest release is already loaded.
+    try:
+        manifest = fetch_manifest(base_url, user_agent=settings.esi_user_agent)
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise SystemExit(f"Manifest unavailable: {exc}") from exc
+    changed = changed_sources(db_path, manifest)
+    if not args.force and not changed:
+        meta, _ = sde_info(db_path)
+        print(
+            f"Already up to date (release {meta['release'] or 'unknown'}, "
+            f"imported {meta['imported_at']}) — use --force to re-import."
         )
-    for table, count in counts.items():
-        print(f"  {table}: {count:,}")
+        return 0
+    if args.force:
+        sources = import_all_sources(manifest)
+        print(f"forced re-import of every table (release {manifest['release']}) …")
+    else:
+        sources = changed
+        print(
+            f"release {manifest['release']}: "
+            f"{len(sources)} changed table(s) — {', '.join(sorted(sources))}"
+        )
+    print(f"staging into {db_path} …")
+    counts = import_release(
+        db_path,
+        base_url=base_url,
+        manifest=manifest,
+        sources=sources,
+        user_agent=settings.esi_user_agent,
+    )
+    for mirror in sorted(counts):
+        print(f"  {mirror}: {counts[mirror]:,}")
     print("done.")
     return 0
 
@@ -685,12 +789,11 @@ def _run_info(_args: argparse.Namespace) -> int:
     if meta is None:
         print("No SDE data imported yet — run `python -m app.sde import`.")
         return 1
-    print(f"version:    {meta['version'] or 'unknown'}")
+    print(f"release:    {meta['release'] or 'unknown'}")
     print(f"source:     {meta['source_url']}")
-    print(f"sha256:     {meta['dump_sha256'] or 'n/a (local file)'}")
     print(f"imported:   {meta['imported_at']}")
-    for table, count in counts.items():
-        print(f"  {table}: {count:,}")
+    for mirror, count in counts.items():
+        print(f"  {mirror}: {count:,}")
     return 0
 
 
@@ -702,15 +805,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p_import = sub.add_parser("import", help="download and load the SDE")
     p_import.add_argument(
-        "--url", default=None, help="dump URL (default: settings.sde_dump_url)"
-    )
-    p_import.add_argument(
-        "--file", default=None, help="load a local SDE SQLite file instead"
+        "--base-url",
+        default=None,
+        help="SDE API base URL (default: settings.sde_base_url)",
     )
     p_import.add_argument(
         "--force",
         action="store_true",
-        help="re-import even when the published MD5 is unchanged",
+        help="re-import every table even when the manifest is unchanged",
     )
     sub.add_parser("info", help="show the loaded SDE set")
     args = parser.parse_args(argv)

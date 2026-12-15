@@ -70,7 +70,7 @@
     <div class="meta-list">
       <p class="meta">Last checked: {{ meta.last_checked_at or 'never' }}</p>
       <p class="meta">Last imported: {{ meta.imported_at or 'never' }}</p>
-      <p class="meta">Release: {{ meta.version or 'unknown' }}</p>
+      <p class="meta">Release: {{ meta.release or 'unknown' }}</p>
       <p class="meta">Check outcome:
         {%- if meta.check_status == 'completed' %} <span class="job-status ok">import completed</span>
         {%- elif meta.check_status == 'up-to-date' %} <span class="job-status done">up to date — no change upstream</span>

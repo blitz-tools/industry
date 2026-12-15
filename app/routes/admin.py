@@ -1,13 +1,13 @@
 """Admin section: SDE data status and controls, Observability.
 
-The SDE mirror is administrator-controlled: a background loop checks the
-published dump MD5 at most once per configured interval and
-drop-and-reimports on change — but only once an initial import exists
-and while imports are not paused (see app/sde.py). This page is the
-control surface: the initial Import now, the interval-bypassing Check
-now, pause/resume of the automation, and a stop for a running
-import. Single-user app today: the session gate is the only access
-control (local accounts are a TODO platform item).
+The SDE mirror is administrator-controlled: a background loop checks
+the sde.evetech.net manifest at most once per configured interval and
+rebuilds the changed tables on change — but only once an initial
+import exists and while imports are not paused (see app/sde.py). This
+page is the control surface: the initial Import now, the
+interval-bypassing Check now, pause/resume of the automation, and a
+stop for a running import. Single-user app today: the session gate is
+the only access control (local accounts are a TODO platform item).
 
 Admin > Observability (M15) is the central view of the one stored
 telemetry dataset: every sync kind's latest run — public, character,
@@ -122,7 +122,7 @@ def _spawn(request: Request, force: bool) -> None:
         await asyncio.to_thread(
             check_and_import,
             db_path,
-            dump_url=settings.sde_dump_url,
+            base_url=settings.sde_base_url,
             user_agent=settings.esi_user_agent,
             force=force,
         )
@@ -166,7 +166,7 @@ async def admin_sde_page(request: Request):
 @router.post("/admin/sde/check")
 async def admin_sde_check(request: Request):
     """Check now: same engine as the background loop, bypassing only the
-    interval gate (the MD5 comparison still applies — an unchanged
+    interval gate (the manifest comparison still applies — an unchanged
     release reports up-to-date, it does not re-import)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
@@ -177,8 +177,8 @@ async def admin_sde_check(request: Request):
 @router.post("/admin/sde/import")
 async def admin_sde_import(request: Request):
     """Import now: a full download and re-import regardless of the stored
-    MD5 — the administrator's trigger for the initial import on a fresh
-    deployment, or a manual refresh."""
+    manifest versions — the administrator's trigger for the initial
+    import on a fresh deployment, or a manual refresh."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     if import_in_progress():

@@ -1,201 +1,284 @@
-"""SDE import tests: the load path against a fabricated dump shaped like
-the fuzzwork SQLite export. The sde_* namespace must be a VERBATIM
-mirror — same columns, same rows, duplicates included — so these tests
-pin copy fidelity, atomic replacement, and provenance stamping. The
-network download stays thin and untested; `--file` exercises everything
-it feeds."""
+"""SDE import tests: the SDE-over-HTTP pipeline (#294) — manifest
+change detection (release + per-table versions), the selective staging
+and the atomic swap, provenance stamping, and the info read's
+tolerance — against the source fixture (tests/sde_source.py) served
+over mocked HTTP: the same path the background loop and the CLI
+take."""
 
 import sqlite3
 from pathlib import Path
 
 import pytest
+import respx
 
-from app.sde import is_current, load_dump, resolve_db_path, sde_info
-
-# A minimal-but-real slice of the SDE in its own column names: a
-# Typhoon-ish blueprint with manufacturing materials/products/skills and
-# an invention probability — including the duplicate skill row the
-# published dump actually carries.
-DUMP_ROWS = {
-    "invTypes": [
-        (998, "Typhoon Blueprint", 0.01, 0.01, 176, 1),
-        (644, "Typhoon", 245000.0, 245000.0, 26, 1),
-        (34, "Tritanium", 0.01, 0.01, 18, 1),
-    ],
-    "invGroups": [(176, "Blueprint", 9), (26, "Battleship", 6)],
-    "invCategories": [(9, "Blueprint"), (6, "Ship")],
-    "industryBlueprints": [(998, 10)],
-    "ramActivities": [(1, "Manufacturing"), (8, "Invention")],
-    "industryActivity": [(998, 1, 18000), (998, 8, 12000)],
-    "industryActivityMaterials": [(998, 1, 34, 8000000), (998, 8, 20410, 4)],
-    "industryActivityProducts": [(998, 1, 644, 1)],
-    "industryActivitySkills": [
-        (998, 1, 3380, 1),
-        (998, 1, 3380, 1),  # the real dump carries exact duplicates
-        (998, 8, 11433, 1),
-    ],
-    "industryActivityProbabilities": [(998, 8, 644, 0.34)],
-    # The blueprints pages' facet tables (2026-12-06): the market-group
-    # tree and the meta tables.
-    "invMarketGroups": [(2, None, "Blueprints & Reactions"), (204, 2, "Ships")],
-    "invMetaTypes": [(644, 644, 1)],
-    "invMetaGroups": [(1, "Tech I")],
-    # The reprocessing-yield table (#188's ore calculator): raw and
-    # compressed rows share the portion basis — 400 Tritanium either
-    # way (the #188 golden).
-    "invTypeMaterials": [(1230, 34, 400), (62516, 34, 400), (62572, 34, 48000)],
-    # The dogma attribute table (M13's prerequisite tree): the
-    # requiredSkill1 pair — a skill ref and its level.
-    "dgmTypeAttributes": [(3388, 182, None, 3380.0), (3388, 277, None, 5.0)],
-    # The map tables (M9's remote-range math): Amamake-ish systems with
-    # one gate between them and an island.
-    "mapSolarSystems": [
-        (30000001, "Facility"),
-        (30000002, "One Jump"),
-        (30000004, "Island"),
-    ],
-    "mapSolarSystemJumps": [
-        (10000001, 20000001, 30000001, 30000002, 20000001, 10000001),
-        (10000001, 20000001, 30000002, 30000001, 20000001, 10000001),
-    ],
-}
-
-SOURCE_COLUMNS = {
-    "invTypes": ["typeID", "typeName", "volume", "packagedVolume", "groupID",
-                 "published"],
-    "invGroups": ["groupID", "groupName", "categoryID"],
-    "invCategories": ["categoryID", "categoryName"],
-    "industryBlueprints": ["typeID", "maxProductionLimit"],
-    "ramActivities": ["activityID", "activityName"],
-    "industryActivity": ["typeID", "activityID", "time"],
-    "industryActivityMaterials": ["typeID", "activityID", "materialTypeID",
-                                  "quantity"],
-    "industryActivityProducts": ["typeID", "activityID", "productTypeID",
-                                 "quantity"],
-    "industryActivitySkills": ["typeID", "activityID", "skillID", "level"],
-    "industryActivityProbabilities": ["typeID", "activityID", "productTypeID",
-                                      "probability"],
-    "invMarketGroups": ["marketGroupID", "parentGroupID", "marketGroupName"],
-    "invMetaTypes": ["typeID", "parentTypeID", "metaGroupID"],
-    "invMetaGroups": ["metaGroupID", "metaGroupName"],
-    "invTypeMaterials": ["typeID", "materialTypeID", "quantity"],
-    "dgmTypeAttributes": ["typeID", "attributeID", "valueInt", "valueFloat"],
-    "mapSolarSystems": ["solarSystemID", "solarSystemName"],
-    "mapSolarSystemJumps": ["fromRegionID", "fromConstellationID",
-                             "fromSolarSystemID", "toSolarSystemID",
-                             "toConstellationID", "toRegionID"],
-}
+from app.sde import (
+    changed_sources,
+    check_and_import,
+    resolve_db_path,
+    sde_info,
+)
+from app.sde_rows import SOURCE_TABLES
+from tests import sde_source
 
 
-def _make_dump(path: Path) -> None:
-    con = sqlite3.connect(path)
-    try:
-        for table, columns in SOURCE_COLUMNS.items():
-            con.execute(
-                f"CREATE TABLE {table} ({', '.join(columns)})"
-            )
-            con.executemany(
-                f"INSERT INTO {table} VALUES ({','.join('?' * len(columns))})",
-                DUMP_ROWS[table],
-            )
-        con.commit()
-    finally:
-        con.close()
-
-
-@pytest.fixture
-def dump_file(tmp_path) -> Path:
-    dump_path = tmp_path / "dump.sqlite"
-    _make_dump(dump_path)
-    return dump_path
-
-
-def test_load_dump_mirrors_verbatim(tmp_path, dump_file):
-    """The mirror carries the dump's own column names and every row —
-    duplicates included. No reshaping happens in the import."""
-    db_path = tmp_path / "target.db"
-    counts = load_dump(
-        db_path, dump_file, source_url="https://example/dump",
-        dump_sha256="abc123", version="2026-11-13",
+def _import_all(db_path: Path) -> str:
+    """The initial import through the public engine: nothing stored →
+    every consumed table changes."""
+    return check_and_import(
+        db_path, base_url=sde_source.BASE_URL, user_agent="test"
     )
 
-    con = sqlite3.connect(db_path)
-    try:
-        for table, columns in SOURCE_COLUMNS.items():
-            mirror = f"sde_{table}"
-            got_columns = [c[1] for c in con.execute(f"PRAGMA table_info({mirror})")]
-            assert got_columns == columns, mirror
-            assert counts[mirror] == len(DUMP_ROWS[table])
-        # Verbatim rows, dump column names and all.
-        row = con.execute(
-            "SELECT typeID, typeName, volume FROM sde_invTypes WHERE typeID = 644"
-        ).fetchone()
-        assert row == (644, "Typhoon", 245000.0)
-        # The duplicate skill row survives — dedup belongs to consumers.
-        assert con.execute(
-            "SELECT COUNT(*) FROM sde_industryActivitySkills "
-            "WHERE typeID = 998 AND activityID = 1 AND skillID = 3380"
-        ).fetchone()[0] == 2
-        # Provenance stamped.
-        meta = con.execute(
-            "SELECT version, source_url, dump_sha256 FROM sde_meta WHERE id = 1"
-        ).fetchone()
-        assert meta == ("2026-11-13", "https://example/dump", "abc123")
-    finally:
-        con.close()
 
-
-def test_load_dump_replaces_atomically(tmp_path, dump_file):
-    """Re-loading swaps the mirror in place, and a failure mid-load (a
-    source table missing from a new dump) leaves the previous mirror
-    intact."""
+@respx.mock
+def test_first_import_builds_the_mirror(tmp_path):
+    """Nothing stored: every consumed table changes, the manifest's
+    adapters run end to end, and provenance (release, base URL,
+    per-table versions) lands on sde_meta."""
     db_path = tmp_path / "target.db"
-    load_dump(db_path, dump_file, source_url="first")
-    counts = load_dump(db_path, dump_file, source_url="second")
-    assert counts["sde_invTypes"] == 3  # not 6
+    routes = sde_source.serve(sde_source.manifest())
 
-    broken = dump_file.with_name("broken.sqlite")
-    _make_dump(broken)
-    con = sqlite3.connect(broken)
-    con.execute("DROP TABLE industryActivityProducts")
-    con.commit()
-    con.close()
-    with pytest.raises(sqlite3.OperationalError):
-        load_dump(db_path, broken, source_url="broken")
+    status = _import_all(db_path)
 
+    assert status == "completed"
     con = sqlite3.connect(db_path)
     try:
-        assert con.execute("SELECT COUNT(*) FROM sde_invTypes").fetchone()[0] == 3
+        # The mirror carries the adapter output at fixture scale:
+        # types derive their meta rows, blueprints denormalize into
+        # the six industry tables (reaction → 11), stargates derive
+        # the jump edges with the regions filled from the systems
+        # stream.
         assert con.execute(
-            "SELECT source_url FROM sde_meta WHERE id = 1"
-        ).fetchone()[0] == "second"
+            "SELECT COUNT(*) FROM sde_invTypes"
+        ).fetchone()[0] == 3
+        assert con.execute(
+            "SELECT COUNT(*) FROM sde_invMetaTypes"
+        ).fetchone()[0] == 2  # the meta-less Tritanium derives nothing
+        assert con.execute(
+            "SELECT typeID, maxProductionLimit FROM sde_industryBlueprints"
+            " ORDER BY typeID"
+        ).fetchall() == [(100, 1), (683, 30)]
+        assert con.execute(
+            "SELECT typeID, activityID, time FROM sde_industryActivity"
+            " WHERE typeID = 100"
+        ).fetchall() == [(100, 11, 600)]
+        assert con.execute(
+            "SELECT typeID, activityID, productTypeID, probability"
+            " FROM sde_industryActivityProbabilities"
+        ).fetchall() == [(683, 8, 39581, 0.3)]
+        assert con.execute(
+            "SELECT fromRegionID, fromConstellationID, fromSolarSystemID,"
+            " toSolarSystemID, toConstellationID, toRegionID"
+            " FROM sde_mapSolarSystemJumps"
+        ).fetchall() == [(10000002, 20000002, 30000777, 30000778, 20000003, 10000002)]
+        # Provenance: the release and the per-table versions.
+        release, versions_json = con.execute(
+            "SELECT release, table_versions FROM sde_meta WHERE id = 1"
+        ).fetchone()
+    finally:
+        con.close()
+    assert release == sde_source.RELEASE
+    assert versions_json  # the stamped manifest versions (json)
+    assert routes["types"].called
+
+
+@respx.mock
+def test_unchanged_release_reports_up_to_date(tmp_path):
+    """A matching manifest is one small request: no table stream
+    opens, the mirror is untouched, and the check records
+    itself."""
+    db_path = tmp_path / "target.db"
+    manifest = sde_source.manifest()
+    routes = sde_source.serve(manifest)
+    _import_all(db_path)
+    calls_after_import = routes["types"].call_count
+
+    status = check_and_import(
+        db_path, base_url=sde_source.BASE_URL, user_agent="test"
+    )
+
+    assert status == "up-to-date"
+    assert routes["types"].call_count == calls_after_import
+    meta, counts = sde_info(db_path)
+    assert meta["check_status"] == "up-to-date"
+    assert counts["sde_invTypes"] == 3
+
+
+@respx.mock
+def test_changed_table_streams_selectively(tmp_path):
+    """One table's version moves: only that table downloads and only
+    its mirror tables rebuild — the rest keep their rows (map data
+    rarely changes; the old pipeline re-fetched a 141 MiB monolith)."""
+    db_path = tmp_path / "target.db"
+    routes = sde_source.serve(sde_source.manifest())
+    _import_all(db_path)
+    calls_after_import = {
+        table: routes[table].call_count for table in SOURCE_TABLES
+    }
+
+    # Upstream ships a new types version with one extra type.
+    manifest = sde_source.manifest(versions={"types": "v2-types"})
+    routes["manifest"].respond(json=manifest)
+    extra_type = (
+        '{"typeID": 99, "name": {"en": "New Type"}, "published": true}\n'
+    )
+    routes["types"].respond(
+        text=sde_source.jsonl_text("types") + extra_type
+    )
+    status = check_and_import(
+        db_path, base_url=sde_source.BASE_URL, user_agent="test"
+    )
+
+    assert status == "completed"
+    con = sqlite3.connect(db_path)
+    try:
+        assert con.execute(
+            "SELECT COUNT(*) FROM sde_invTypes"
+        ).fetchone()[0] == 4
+        assert con.execute(
+            "SELECT COUNT(*) FROM sde_invGroups"
+        ).fetchone()[0] == 1  # untouched
+    finally:
+        con.close()
+    assert routes["types"].call_count == calls_after_import["types"] + 1
+    for table in SOURCE_TABLES:
+        if table != "types":
+            assert routes[table].call_count == calls_after_import[table]
+
+
+@respx.mock
+def test_changed_release_rebuilds_everything(tmp_path):
+    """A new release re-derives the whole set together — the mirror
+    never mixes releases (a mid-flight release landing can't strand
+    half-old rows; the manifest's URLs are release-pinned)."""
+    db_path = tmp_path / "target.db"
+    sde_source.serve(sde_source.manifest())
+    _import_all(db_path)
+
+    manifest = sde_source.manifest(versions={"types": "v2-types"})
+    manifest["release"] = "20270101T000000Z"
+    sde_source.serve(manifest)
+
+    assert changed_sources(db_path, manifest) == set(SOURCE_TABLES)
+
+
+@respx.mock
+def test_failed_table_leaves_the_previous_mirror(tmp_path):
+    """Staging holds no live lock and the swap is one transaction: a
+    table that 404s mid-run fails the check, and the previous mirror
+    and its provenance stay intact."""
+    db_path = tmp_path / "target.db"
+    routes = sde_source.serve(sde_source.manifest())
+    _import_all(db_path)
+
+    manifest = sde_source.manifest(versions={"types": "v2-types", "groups": "v2-groups"})
+    routes["manifest"].respond(json=manifest)
+    routes["types"].respond(text=sde_source.jsonl_text("types"))
+    routes["groups"].respond(status_code=404)
+
+    status = check_and_import(
+        db_path, base_url=sde_source.BASE_URL, user_agent="test"
+    )
+
+    assert status == "failed"
+    con = sqlite3.connect(db_path)
+    try:
+        assert con.execute(
+            "SELECT COUNT(*) FROM sde_invTypes"
+        ).fetchone()[0] == 3  # the staged replacement never swapped in
+        assert con.execute(
+            "SELECT release FROM sde_meta WHERE id = 1"
+        ).fetchone()[0] == sde_source.RELEASE
     finally:
         con.close()
 
 
-def test_sde_info(tmp_path, dump_file):
+@respx.mock
+def test_jump_regions_fill_from_the_live_mirror(tmp_path):
+    """mapStargates changes while mapSolarSystems doesn't: the region
+    fill reads the live mirror instead of re-streaming the systems
+    table — the selective-import half of the jumps derivation."""
+    db_path = tmp_path / "target.db"
+    routes = sde_source.serve(sde_source.manifest())
+    _import_all(db_path)
+    systems_calls = routes["mapSolarSystems"].call_count
+
+    manifest = sde_source.manifest(versions={"mapStargates": "v2-mapStargates"})
+    routes["manifest"].respond(json=manifest)
+    routes["mapStargates"].respond(text=sde_source.jsonl_text("mapStargates") + (
+        '{"stargateID":50000099,'
+        '"destination":{"solarSystemID":30000001,"stargateID":50000056},'
+        '"solarSystemID":30000777,"typeID":29633}\n'
+    ))
+    status = check_and_import(
+        db_path, base_url=sde_source.BASE_URL, user_agent="test"
+    )
+
+    assert status == "completed"
+    assert routes["mapSolarSystems"].call_count == systems_calls
+    con = sqlite3.connect(db_path)
+    try:
+        jumps = con.execute(
+            "SELECT fromRegionID, fromSolarSystemID, toRegionID, toSolarSystemID"
+            " FROM sde_mapSolarSystemJumps ORDER BY toSolarSystemID"
+        ).fetchall()
+    finally:
+        con.close()
+    assert jumps == [
+        # The new gate — regions filled from the live mirror.
+        (10000002, 30000777, 10000001, 30000001),
+        # The first import's gate, untouched by the selective pass.
+        (10000002, 30000777, 10000002, 30000778),
+    ]
+
+
+@respx.mock
+def test_sde_info_reads_release_and_counts(tmp_path):
     db_path = tmp_path / "target.db"
     meta, counts = sde_info(db_path)
     assert meta is None
     assert counts["sde_invTypes"] == -1  # not imported yet
 
-    load_dump(db_path, dump_file, source_url="https://example/dump",
-              dump_sha256="abc123")
+    sde_source.serve(sde_source.manifest())
+    _import_all(db_path)
     meta, counts = sde_info(db_path)
-    assert meta["source_url"] == "https://example/dump"
-    assert counts["sde_industryActivitySkills"] == 3  # duplicate included
+    assert meta["release"] == sde_source.RELEASE
+    assert meta["source_url"] == sde_source.BASE_URL
+    assert meta["imported_at"] is not None
+    assert counts["sde_industryActivitySkills"] == 2  # one per activity
+    assert counts["sde_ramActivities"] == 2
 
 
-def test_is_current_change_detection(tmp_path, dump_file):
-    """The published-MD5 check: no import yet → not current; matching
-    hash → current; changed hash → not current."""
+@respx.mock
+def test_force_reimports_every_table(tmp_path):
+    """Import now bypasses the version comparison: even a matching
+    manifest re-streams everything (the initial-import and
+    manual-refresh path)."""
     db_path = tmp_path / "target.db"
-    assert not is_current(db_path, "d41d8cd98f00b204e9800998ecf8427e")
+    routes = sde_source.serve(sde_source.manifest())
+    _import_all(db_path)
+    calls_after_import = {
+        table: routes[table].call_count for table in SOURCE_TABLES
+    }
 
-    load_dump(db_path, dump_file, source_url="url", upstream_md5="a" * 32)
-    assert is_current(db_path, "a" * 32)
-    assert not is_current(db_path, "b" * 32)  # upstream changed
-    assert not is_current(db_path, None)  # sidecar unavailable
+    status = check_and_import(
+        db_path, base_url=sde_source.BASE_URL, user_agent="test", force=True
+    )
+
+    assert status == "completed"
+    for table in SOURCE_TABLES:
+        assert routes[table].call_count == calls_after_import[table] + 1
+
+
+def test_changed_sources_on_a_fresh_database(tmp_path):
+    """Nothing stored: every consumed table the manifest lists is
+    changed; a manifest missing a table (renamed upstream) never
+    errors the check — it just isn't in the set."""
+    manifest = sde_source.manifest()
+    assert changed_sources(tmp_path / "missing.db", manifest) == set(SOURCE_TABLES)
+    del manifest["tables"]["metaGroups"]
+    assert changed_sources(tmp_path / "missing.db", manifest) == set(SOURCE_TABLES) - {
+        "metaGroups"
+    }
 
 
 def test_resolve_db_path():
