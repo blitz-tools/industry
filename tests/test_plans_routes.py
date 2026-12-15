@@ -8,6 +8,7 @@ soak workflow's one click)."""
 
 import asyncio
 import json
+import re
 from dataclasses import asdict
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
@@ -3463,3 +3464,31 @@ async def test_export_surfaces_dropped_claims(client, chain_db):  # noqa: F811
     second_id = int(location.rsplit("/", 1)[1].split("?")[0])
     second_plan = await chain_db.get(BuildPlan, second_id)
     assert second_plan.owned_containers_json is None
+
+
+@respx.mock
+async def test_plans_list_carries_the_ladder_flag(client, chain_db):  # noqa: F811
+    """#203: the list flags a plan whose chain has a days-saved rung —
+    the badge beside the name carries the top rung's days at the
+    plan's own count and links the capability report. A NULL flag (no
+    rung saves anything) renders nothing."""
+    await _login(client)
+    plan_id = await _export(client)
+    response = await client.get("/plans")
+    assert response.status_code == 200
+    # The chain_db golden: the CPG rung tops the ladder at ×10 —
+    # 2.556 days reads as 2.6 d.
+    assert re.search(r'class="badge ladder"[^>]*>▲ 2\.6 d</a>', response.text)
+    assert f'href="/capability/report/{TYPHOON}"' in response.text
+    assert "saves ~2.6 days of wall time" in response.text
+
+    # A NULL flag renders nothing (the plan stays listed, no badge).
+    from app.models import BuildPlan
+
+    row = await chain_db.get(BuildPlan, plan_id)
+    row.ladder_days_saved = None
+    row.ladder_blueprint_type_id = None
+    await chain_db.commit()
+    response = await client.get("/plans")
+    assert 'class="badge ladder"' not in response.text
+    assert f'href="/plans/{plan_id}"' in response.text

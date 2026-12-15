@@ -59,7 +59,7 @@
     {% set pct = (100 * row.delivered / row.build) | round | int if row.build else 0 %}
     <tr>
       <td class="bulk-col"><input type="checkbox" name="plan_id" value="{{ plan.id }}" aria-label="Select {{ plan.name }}"></td>
-      <td><img class="type-icon" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""><a href="/plans/{{ plan.id }}">{{ plan.name }}</a></td>
+      <td><img class="type-icon" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""><a href="/plans/{{ plan.id }}">{{ plan.name }}</a>{% if plan.ladder_days_saved %} <a class="badge ladder" href="/capability/report/{{ plan.target_type_id }}" title="Ladder — one more {{ row.ladder_name or 'blueprint' }} saves ~{{ '%.1f'|format(plan.ladder_days_saved) }} days of wall time at this plan's count. The capability report carries the full obtainment ladder; the refresh keeps the flag honest against the current pool.">▲ {{ '%.1f'|format(plan.ladder_days_saved) }} d</a>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(plan.units) }}</td>
       <td><span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan, Branch, or Copy.">{{ pool_badge(plan) }}</span></td>
       <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span></td>

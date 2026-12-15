@@ -26,6 +26,7 @@ from app.bpo_ladder import (
     bpo_ladder,
     bpo_ladder_for_target,
     default_target_count,
+    ladder_summary,
 )
 from app.planner import ChainCatalog, resolve_chain
 from tests.test_planner_plan import (  # noqa: F401  (fixture)
@@ -574,3 +575,33 @@ def test_total_cost_sums_priced_rungs():
     )
     assert empty.total_cost is None
     assert empty.priced_rungs == 0
+
+
+# --- The plans list's pricing-free summary (#203) ------------------------------------
+
+
+async def test_ladder_summary_is_pricing_free(planner_db):  # noqa: F811
+    """The flag's summary: the max-days-saved rung at the plan's own
+    count, without the market reads — the same rung the priced report
+    ranks (prices feed the priority badge, never the days-saved
+    order)."""
+    summary = await ladder_summary(planner_db, 644, count=10)
+    assert summary is not None
+    days, blueprint_type_id = summary
+    assert blueprint_type_id == 998
+    # The golden: 40h of copying at 10 runs across 2 BPOs vs 1.
+    assert days == pytest.approx(20 / 24, abs=1e-3)
+
+    # The priced ladder's top rung is the same rung.
+    ladder = await bpo_ladder_for_target(planner_db, 644, count=10)
+    top = ladder.rungs[0]
+    assert (top.days_saved, top.blueprint_type_id) == (
+        pytest.approx(days),
+        998,
+    )
+
+
+async def test_ladder_summary_degrades_without_a_product(planner_db):  # noqa: F811
+    """None when the target is not a catalog product — the refresh
+    stamps NULL, the flag renders nowhere, never errors."""
+    assert await ladder_summary(planner_db, 34, count=10) is None

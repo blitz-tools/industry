@@ -117,7 +117,10 @@ context.
 - [#202](https://github.com/blitz-tools/industry/issues/202) —
   Corporation filter on the Character Roster
 - [#203](https://github.com/blitz-tools/industry/issues/203) —
-  Proactive ladder surfacing on the plans list
+  Proactive ladder surfacing on the plans list (**landed 2026-12-15**:
+  the ▲ N d badge beside a plan's name — the BPO ladder's top rung at
+  the plan's own count, pricing-free, maintained by the refresh
+  against the current pool, linking the capability report)
 - [#211](https://github.com/blitz-tools/industry/issues/211) —
   Buy-verdict bulk chips on the calculated plan page (pre-render
   sourcing) (**landed 2026-12-15**: the Market panel's verdict rows

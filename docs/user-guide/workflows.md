@@ -136,6 +136,11 @@ active plans, **Abandon** the drafts and active plans (confirm
 dialog), or **Delete** the abandoned plans (permanent — confirm
 dialog; the snapshot rows go with the plan). Each action applies to
 the applicable part of the selection, so mixed selections are safe.
+A **▲ N d** badge beside a plan's name flags a discovered efficiency
+gain — one more of the named blueprint saves about that many days of
+wall time at the plan's count (the BPO ladder's top rung). The badge
+links the target's capability report for the full obtainment ladder,
+and the background refresh keeps it honest against the current pool.
 The detail page is the read-only plan of record.
 
 Two buttons change the plan's shape, and they answer different
