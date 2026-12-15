@@ -28,7 +28,7 @@ from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 from urllib.parse import urlencode
 
-from sqlalchemy import bindparam, delete, func, inspect, select, text
+from sqlalchemy import and_, bindparam, func, inspect, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
@@ -3034,8 +3034,10 @@ _claims_lock = asyncio.Lock()
 async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
     """One global correlation pass: load every non-terminal plan's
     nodes (their pinned facilities resolved to sighting locations) and
-    every synced industry job, run the pure matcher, and rewrite
-    build_plan_jobs wholesale. The pass is global so the one-claim rule
+    every synced industry job, run the pure matcher, and write the
+    DELTA against the stored claims (#329's diff rewrite — the old
+    wholesale delete+reinsert churned the WAL every 5 minutes
+    regardless of change). The pass is global so the one-claim rule
     holds across concurrent plans. The refresh tick (M6 PR 7) owns the
     cadence; nothing here mutates plans or nodes. The caller commits."""
     async with _claims_lock:
@@ -3121,17 +3123,47 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
     jobs = (await db.execute(select(IndustryJob))).scalars().all()
     claims = correlate_jobs(refs, jobs)
 
-    await db.execute(delete(BuildPlanJob))
+    # The diff rewrite (#329): the wholesale DELETE-all + reinsert ran
+    # every 5 minutes regardless of change — WAL churn the render path
+    # shares. Only the DELTA writes: claims that appeared insert, rows
+    # no longer claimed delete, the unchanged majority stays put. The
+    # global lock keeps the read-compare-write atomic against the
+    # request-path refresh.
+    existing = {
+        (row.plan_id, row.node_id, row.owner_type, row.owner_id, row.job_id): row
+        for row in (
+            await db.execute(select(BuildPlanJob))
+        ).scalars()
+    }
+    fresh = {
+        (claim.plan_id, claim.node_id, claim.owner_type, claim.owner_id, claim.job_id)
+        for claim in claims
+    }
+    for key, row in existing.items():
+        if key not in fresh:
+            await db.delete(row)
+    # The deletes land BEFORE the inserts (the one-claim rule can MOVE
+    # a job between plans in one pass — the old row must be gone
+    # before the new one satisfies the unique key).
+    await db.flush()
     for claim in claims:
-        db.add(
-            BuildPlanJob(
-                plan_id=claim.plan_id,
-                node_id=claim.node_id,
-                owner_type=claim.owner_type,
-                owner_id=claim.owner_id,
-                job_id=claim.job_id,
-            )
+        key = (
+            claim.plan_id,
+            claim.node_id,
+            claim.owner_type,
+            claim.owner_id,
+            claim.job_id,
         )
+        if key not in existing:
+            db.add(
+                BuildPlanJob(
+                    plan_id=claim.plan_id,
+                    node_id=claim.node_id,
+                    owner_type=claim.owner_type,
+                    owner_id=claim.owner_id,
+                    job_id=claim.job_id,
+                )
+            )
     return claims
 
 
@@ -3446,11 +3478,32 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
         .scalars()
         .all()
     )
+    # One IN query for every claim's job (#329's batch — the per-claim
+    # db.get loop was an N+1 over the plan's claims; the claims join
+    # guarantees the rows exist unless the sync window dropped them).
     jobs_by_node: dict[int, list[IndustryJob]] = {}
-    for claim in claims:
-        job = await db.get(IndustryJob, (claim.owner_type, claim.owner_id, claim.job_id))
-        if job is not None:
-            jobs_by_node.setdefault(claim.node_id, []).append(job)
+    if claims:
+        claimed_jobs = {
+            (job.owner_type, job.owner_id, job.job_id): job
+            for job in (
+                await db.execute(
+                    select(IndustryJob).where(
+                        or_(
+                            and_(
+                                IndustryJob.owner_type == claim.owner_type,
+                                IndustryJob.owner_id == claim.owner_id,
+                                IndustryJob.job_id == claim.job_id,
+                            )
+                            for claim in claims
+                        )
+                    )
+                )
+            ).scalars()
+        }
+        for claim in claims:
+            job = claimed_jobs.get((claim.owner_type, claim.owner_id, claim.job_id))
+            if job is not None:
+                jobs_by_node.setdefault(claim.node_id, []).append(job)
     participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
     owned = await owned_blueprints_for_types(
         db, list({node.blueprint_type_id for node in nodes})
