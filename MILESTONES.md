@@ -308,7 +308,10 @@ Two consequences worth stating outright:
   JSON Lines through the adapter layer into the same mirror tables —
   unchanged tables skip download entirely). Re-run per release;
   nothing checked into git. Landed 2026-11-16 with the admin
-  self-update; re-sourced 2026-12-15.
+  self-update; re-sourced 2026-12-15. The LP offers family followed
+  the same day (#358: the store list from
+  `npcCorporations.lpOfferTables`, the offers from ESI's public
+  loyalty route) — the app's data is now first-party end to end.
 - **V1 chain scope** (revised 2026-11-16): T1 manufacturing **and
   reactions** — even the Typhoon validation chain carries two reaction
   layers, so reactions resolve with the initial chain (M5) rather than
