@@ -243,7 +243,13 @@ context.
   Orders-sync write-phase contention spikes page renders 3-7×
   (open, design-first, size M — measured across a full cadence:
   0.4s baseline, 2.8-3.7s in the write window; the timeline lives
-  on #305, and #306's overlay names the wait meanwhile)
+  on #305, and #306's overlay names the wait meanwhile.
+  **Diagnosis landed 2026-12-15, PR #341**: the stall is the open
+  region transaction (~40s holds, reproduced live — 3.3-3.4s
+  fetches against a 0.54s baseline), not the WAL's idle residue;
+  the chunked in-place replace (per-chunk commits, the settled
+  trade: a mid-region failure leaves a partially-updated book,
+  self-healing next cadence) plus pre/post-family WAL checkpoints)
 - [#310](https://github.com/blitz.tools/industry/issues/310) —
   Haul planning (open, design-first, size L — the buy bill's total
   m³ plus a computed ship suggestion from the characters' synced

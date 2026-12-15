@@ -3,6 +3,7 @@ ETag revalidation, error preservation, the never-raising tick, and the
 admin status surface. ESI is respx-mocked; the ETag mechanics reuse the
 hardening suite's Past/Future-Expires pattern."""
 
+from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -15,20 +16,24 @@ from app.esi.world import (
     KIND_COST_INDICES,
     KIND_FW_SYSTEMS,
     KIND_MARKET_PRICES,
+    KIND_ORDERS,
     PUBLIC_OWNER_ID,
     PUBLIC_OWNER_TYPE,
     sync_cost_indices,
     sync_fw_systems,
+    sync_market_orders,
     sync_market_prices,
     world_sync_tick,
 )
-from app.models import CostIndex, DataSync, FwSystem, MarketPrice
+from app.models import CostIndex, DataSync, FwSystem, MarketOrder, MarketPrice
 from tests.conftest import TEST_SETTINGS, token_response
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 SYSTEMS_URL = "https://esi.test/latest/industry/systems/"
 PRICES_URL = "https://esi.test/latest/markets/prices/"
 FW_URL = "https://esi.test/latest/fw/systems/"
+ORDERS_URL = "https://esi.test/latest/markets/10000002/orders/"
+FORGE = 10000002  # the one enabled seed hub
 
 PAST_EXPIRES = "Thu, 01 Jan 2026 00:00:00 GMT"
 FUTURE_EXPIRES = "Wed, 01 Jan 2031 00:00:00 GMT"
@@ -279,3 +284,163 @@ def test_family_cadence_targets():
         KIND_PUBLIC_CONTRACTS,
     ):
         assert FAMILY_CADENCE_MINUTES[light] is None
+
+
+# --- #309: the chunked orders replace and its checkpoint discipline ----------------
+
+
+def _order_body(order_id: int, price: float) -> dict:
+    """One ESI orders row: the /markets/{region}/orders/ payload."""
+    return {
+        "order_id": order_id,
+        "type_id": 34,
+        "system_id": 30000142,
+        "location_id": 60003743,
+        "is_buy_order": False,
+        "price": price,
+        "volume_remain": 5,
+        "volume_total": 5,
+        "min_volume": 1,
+        "range": "region",
+        "issued": "2026-12-14T12:00:00Z",
+        "duration": 90,
+    }
+
+
+async def _seed_order(db_session, order_id: int, price: float) -> None:
+    db_session.add(
+        MarketOrder(
+            order_id=order_id,
+            region_id=FORGE,
+            type_id=34,
+            system_id=30000142,
+            location_id=60003743,
+            is_buy_order=False,
+            price=price,
+            volume_remain=5,
+            volume_total=5,
+            min_volume=1,
+            range="region",
+            issued=datetime(2026, 12, 14, 12, 0),
+            duration=90,
+        )
+    )
+    await db_session.commit()
+
+
+async def _price(db_session, order_id: int) -> float | None:
+    row = await db_session.get(MarketOrder, order_id)
+    return row.price if row is not None else None
+
+
+@respx.mock
+async def test_orders_replace_flips_chunks_and_sweeps_vanished(
+    app, db_session, monkeypatch
+):
+    """#309's chunked replace: every chunk flips its orders in place —
+    delete the stale rows, insert the fresh ones, COMMIT per chunk —
+    and the vanish sweep removes orders that left the book. The end
+    state matches the old whole-region replace; the holds are the
+    per-chunk seconds (ORDERS_REPLACE_CHUNK pinned to 1 forces a
+    commit per row)."""
+    from app.esi import world
+
+    monkeypatch.setattr(world, "ORDERS_REPLACE_CHUNK", 1)
+    await _seed_order(db_session, 1, 10.0)  # will update
+    await _seed_order(db_session, 2, 20.0)  # will vanish
+
+    respx.get(ORDERS_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, json=[_order_body(1, 11.0)], headers={"X-Pages": "2"}
+            ),
+            httpx.Response(
+                200, json=[_order_body(3, 30.0)], headers={"X-Pages": "2"}
+            ),
+        ]
+    )
+
+    outcome = await sync_market_orders(db_session, _make_esi(app, db_session))
+
+    assert outcome.status == "synced"
+    assert outcome.item_count == 2
+    assert await _price(db_session, 1) == 11.0  # flipped in place
+    assert await _price(db_session, 2) is None  # the vanish sweep
+    assert await _price(db_session, 3) == 30.0  # the new order
+
+
+@respx.mock
+async def test_orders_replace_partial_book_on_mid_region_failure(
+    app, db_session, monkeypatch
+):
+    """The settled trade (the issue's design call, 2026-12-14): a
+    mid-replace failure leaves the committed chunks flipped and the
+    failing chunk rolled back WHOLE — a partially-updated book until
+    the next cadence, never a half-flipped chunk. The previous
+    intact-book rule dropped by design."""
+    from app.esi import world
+
+    monkeypatch.setattr(world, "ORDERS_REPLACE_CHUNK", 1)
+    await _seed_order(db_session, 1, 10.0)
+    await _seed_order(db_session, 2, 20.0)
+
+    fresh = [
+        {"order_id": 1, "region_id": FORGE, "type_id": 34, "system_id": 30000142,
+         "location_id": 60003743, "is_buy_order": False, "price": 11.0,
+         "volume_remain": 5, "volume_total": 5, "min_volume": 1,
+         "range": "region", "issued": datetime(2026, 12, 14, 12, 0), "duration": 90},
+        # The malformed second chunk: an unknown column breaks its
+        # insert after its delete already ran — the chunk rolls back.
+        {"order_id": 2, "region_id": FORGE, "type_id": 34, "system_id": 30000142,
+         "location_id": 60003743, "is_buy_order": False, "price": 21.0,
+         "volume_remain": 5, "volume_total": 5, "min_volume": 1,
+         "range": "region", "issued": datetime(2026, 12, 14, 12, 0),
+         "duration": 90, "bogus": 1},
+    ]
+    with pytest.raises(Exception):  # noqa: B017 — SQLAlchemy wraps the compile
+        await world._replace_region_book(db_session, FORGE, fresh)
+    await db_session.rollback()
+
+    # The committed chunk stands; the failing chunk's delete rolled
+    # back with its transaction.
+    assert await _price(db_session, 1) == 11.0
+    assert await _price(db_session, 2) == 20.0
+
+
+@respx.mock
+async def test_world_tick_checkpoints_around_the_orders_family(
+    app, monkeypatch
+):
+    """The #309 checkpoint discipline: the heavyweight book family
+    starts against a clean log and its WAL residue never outlives it
+    — checkpoint_wal fires before AND after the orders family, beside
+    the tick-tail net. The other families add none."""
+    from app.esi import world
+
+    calls = []
+
+    async def counted_checkpoint(session_factory, **kwargs):
+        calls.append("checkpoint")
+
+    async def orders_stub(db, esi):
+        return world.SyncOutcome(PUBLIC_OWNER_ID, "public", "synced")
+
+    async def structures_stub(db, esi, force=False):
+        return []
+
+    async def due_only_orders(db, kind):
+        return kind == KIND_ORDERS
+
+    monkeypatch.setattr(world, "checkpoint_wal", counted_checkpoint)
+    monkeypatch.setattr(world, "_family_due", due_only_orders)
+    monkeypatch.setattr(world, "sync_structure_markets", structures_stub)
+    world._TICK_SYNC[KIND_ORDERS] = orders_stub
+    try:
+        await world_sync_tick(
+            app.state.session_factory, app.state.http, TEST_SETTINGS
+        )
+    finally:
+        world._TICK_SYNC[KIND_ORDERS] = sync_market_orders
+
+    # pre-family + post-family + the tick tail.
+    assert calls.count("checkpoint") == 3

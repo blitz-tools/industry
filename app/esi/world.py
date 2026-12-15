@@ -93,7 +93,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, select, text
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -171,6 +171,24 @@ CONTRACT_CANDIDATE_MAX_VOLUME = 1.0
 # pass — 15 minutes keeps the book at most ~20 minutes old for a
 # third of that.
 ORDERS_CADENCE_MINUTES = 15
+
+# The #309 chunk: rows per replace transaction. Each chunk is one
+# committed transaction — delete its stale rows, insert its fresh
+# ones — so the write-lock holds stay ~1-2 seconds instead of the
+# ~40-second whole-region transaction that stalled page renders
+# 3-7× (measured 2026-12-14, the issue's reproduced timeline: the
+# stall tracks the open region transaction, not the WAL's idle
+# residue). Sized so a ~944k-row book needs only dozens of commits.
+ORDERS_REPLACE_CHUNK = 25_000
+
+# The #309 checkpoint discipline: the orders family is the
+# heavyweight writer — start it against a clean log (the replace
+# runs faster, and the reader's WAL exposure is the pass's own
+# growth) and truncate its residue the moment the family ends. The
+# tick-tail checkpoint alone left the ~100MB high-water alive
+# through the history family's whole run (measured 2026-12-14) —
+# the residue never outlives the family now.
+HEAVY_BOOK_KINDS = frozenset({KIND_ORDERS})
 
 # The history family's batch shape: every pass fetches at most this
 # many due types per region (oldest marker first, never-synced ahead
@@ -551,18 +569,94 @@ def _order_row(region_id: int | None, row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+async def _replace_region_book(
+    db: AsyncSession, region_id: int, values: list[dict[str, Any]]
+) -> int:
+    """One region's book, replaced in chunked committed transactions
+    (#309's lever, the settled trade of 2026-12-14): every chunk
+    flips its orders atomically — delete the stale rows, insert the
+    fresh ones, COMMIT — so no write-lock hold outlasts a couple of
+    seconds and mid-pass readers always see a dense, current-ish book
+    (each chunk's orders flip in place; the transaction never rides
+    the next region's fetch, the #328 scoping). The vanish sweep —
+    orders that left the book — deletes the same way after the
+    chunks. A mid-region failure now leaves a partially-updated book
+    (the committed chunks stand, the failing one rolls back whole):
+    the previous intact-book rule drops, the accepted trade — the
+    15-minute cadence self-heals it. The region-scoped deletes keep
+    the structure-market rows out of this family's reach, and the
+    insert stays conflict-tolerant (a synced structure inside a
+    synced region delivers the same order to both families; first
+    writer wins)."""
+
+    fresh_ids = {row["order_id"] for row in values}
+    old_ids = set(
+        (
+            await db.execute(
+                select(MarketOrder.order_id).where(
+                    MarketOrder.region_id == region_id
+                )
+            )
+        ).scalars()
+    )
+    vanished = sorted(old_ids - fresh_ids)
+    ordered = sorted(values, key=lambda row: row["order_id"])
+    for start in range(0, len(ordered), ORDERS_REPLACE_CHUNK):
+        chunk = ordered[start : start + ORDERS_REPLACE_CHUNK]
+        stale = [row["order_id"] for row in chunk if row["order_id"] in old_ids]
+        if stale:
+            await db.execute(
+                delete(MarketOrder).where(
+                    MarketOrder.region_id == region_id,
+                    MarketOrder.order_id.in_(stale),
+                )
+            )
+        # Statement batches stay at the proven 1000-row shape (~15k
+        # bind parameters — SQLite's variable ceiling is 32,766, and
+        # the chunk as one statement blows it: the live 2026-12-15
+        # pass failed on exactly that). The TRANSACTION is still one
+        # per chunk — the statements inside it are the batch detail.
+        for offset in range(0, len(chunk), 1000):
+            await db.execute(
+                sqlite_insert(MarketOrder)
+                .on_conflict_do_nothing()
+                .values(chunk[offset : offset + 1000])
+            )
+        await db.commit()
+        # Pacing (lever 4, measured necessary 2026-12-15): the
+        # passive checkpoint copies this chunk's frames into the main
+        # DB before the next chunk appends — the live WAL stays at
+        # one chunk's depth and the post-family TRUNCATE copies only
+        # the tail. Without it the chunk commits became an ~80s
+        # firehose that outran the autocheckpoint, left a ~400MB log,
+        # and the deferred copy owned seven minutes of 2-5s render
+        # stalls after the write phase (the after-measurement on the
+        # issue).
+        await db.execute(text("PRAGMA wal_checkpoint(PASSIVE)"))
+    for start in range(0, len(vanished), ORDERS_REPLACE_CHUNK):
+        await db.execute(
+            delete(MarketOrder).where(
+                MarketOrder.region_id == region_id,
+                MarketOrder.order_id.in_(
+                    vanished[start : start + ORDERS_REPLACE_CHUNK]
+                ),
+            )
+        )
+        await db.commit()
+    return len(values)
+
+
 async def sync_market_orders(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
     """The orders family: the regional order book, snapshot-replaced
-    per enabled region. Pages stream and convert to insert tuples as
-    they land (the ~418k-row book is never held as JSON); the replace
-    — delete the region, insert the new set — stays strictly after the
-    region's fetch, so a failed pass leaves the previous book intact
-    per the light-family ordering rule. ESI's pagination over a live
-    book is not snapshot-consistent — an order can appear on two
-    pages when the list re-sorts mid-walk — so rows dedupe by order
-    id, and the insert is conflict-tolerant: ESI order ids are
-    game-global, and a synced structure sitting in a synced region
-    delivers the same order to both this family and the
+    per enabled region in chunked committed transactions (the #309
+    rework; see _replace_region_book). Pages stream and convert to
+    insert tuples as they land (the ~944k-row book is never held as
+    JSON); the replace stays strictly after the region's fetch. ESI's
+    pagination over a live book is not snapshot-consistent — an order
+    can appear on two pages when the list re-sorts mid-walk — so rows
+    dedupe by order id, and the insert is conflict-tolerant: ESI order
+    ids are game-global, and a synced structure sitting in a synced
+    region delivers the same order to both this family and the
     structure-markets family (first writer wins; each family's own
     replace still cleans its rows)."""
 
@@ -575,17 +669,7 @@ async def sync_market_orders(db: AsyncSession, esi: ESIClient) -> SyncOutcome:
                 for row in page:
                     converted = _order_row(region_id, row)
                     by_id[converted["order_id"]] = converted
-            values = list(by_id.values())
-            await db.execute(
-                delete(MarketOrder).where(MarketOrder.region_id == region_id)
-            )
-            for start in range(0, len(values), 1000):
-                await db.execute(
-                    sqlite_insert(MarketOrder)
-                    .on_conflict_do_nothing()
-                    .values(values[start : start + 1000])
-                )
-            total += len(values)
+            total += await _replace_region_book(db, region_id, list(by_id.values()))
         # Regions that left the enabled set drop entirely.
         if regions:
             await db.execute(
@@ -960,7 +1044,10 @@ async def world_sync_tick(
     resets never ran (the 100MB WAL that stretched the orders replace
     past the busy timeout and 500'd exports). Family-scoped sessions
     bound each pin to one fetch; the tick-tail checkpoint resets the
-    log every tick by construction, all tick sessions closed."""
+    log every tick by construction, all tick sessions closed. #309
+    adds the heavy-book discipline: the orders family checkpoints
+    before and after itself (the ~100MB high-water never outlives the
+    family), beside this tail net."""
     if maintenance_mode() or await schema_pending(session_factory):
         return
     try:
@@ -973,9 +1060,16 @@ async def world_sync_tick(
         async with _sync_lock:
             outcomes = []
             for kind in due:
+                # The #309 checkpoint discipline: the heavyweight book
+                # starts against a clean log and its WAL residue never
+                # outlives the family.
+                if kind in HEAVY_BOOK_KINDS:
+                    await checkpoint_wal(session_factory)
                 async with session_factory() as db:
                     esi = ESIClient(http, settings, db)
                     outcomes.append(await _TICK_SYNC[kind](db, esi))
+                if kind in HEAVY_BOOK_KINDS:
+                    await checkpoint_wal(session_factory)
             # The band's one character-scoped source in its own session
             # too, under its own per-structure owners (the parked retry
             # cadence inside honors force the same way).
