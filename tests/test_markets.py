@@ -753,3 +753,40 @@ async def test_buy_market_state_no_sell_market(db_session):
     _rows, chosen, _default = await market_state(db_session, {})
     assert chosen is None
     assert await buy_market_state(db_session, {"bmkt": "1"}, chosen) is None
+
+
+async def test_startup_seed_pass_seeds_before_any_render(app, db_session):
+    """#326's anomaly resolution (the owner's 2026-12-15 call): the
+    startup seed pass plants the five hub rows before any render —
+    `ensure_seed_hubs` inside GETs stays a no-op select, and the
+    render-purity convention holds without exception."""
+    from app.main import seed_startup_state
+
+    await seed_startup_state(app.state.session_factory)
+
+    hubs = await _hubs(db_session)
+    assert len(hubs) == 5
+    by_region = {hub.region_id: hub for hub in hubs}
+    for region_id, name, _, enabled in SEED_HUBS:
+        hub = by_region[region_id]
+        assert hub.name == name
+        assert hub.is_seed
+        assert hub.enabled is enabled
+    # Idempotent: a second startup pass writes nothing.
+    await seed_startup_state(app.state.session_factory)
+    assert len(await _hubs(db_session)) == 5
+
+
+async def test_startup_seed_pass_skips_in_maintenance_mode(app, db_session, monkeypatch):
+    """Read-only maintenance mode holds the database: the startup seed
+    skips, and the first sync pass (or the next unheld startup)
+    seeds."""
+    from app import main as app_main
+    from app.main import seed_startup_state
+
+    async def held():
+        return True
+
+    monkeypatch.setattr(app_main, "maintenance_mode", held)
+    await seed_startup_state(app.state.session_factory)
+    assert await _hubs(db_session) == []

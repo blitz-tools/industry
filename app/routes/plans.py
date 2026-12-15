@@ -98,6 +98,7 @@ from ..plans import (
     pool_badge,
     refresh_job_claims,
     refresh_plan,
+    remember_homes,
     snapshot_plan,
     stage_text,
     state_qs,
@@ -509,6 +510,27 @@ async def _plan_detail_response(
     corp_sync_issue = (
         SYNC_STATE_TEXT.get(corp_sync.status) if corp_sync is not None else None
     )
+    # The claim outcome notice (#316's surfaced save): the count when
+    # claims persisted, the guard's refusals when they dropped — the
+    # save never again silently saved a claim-less plan. Garbage and
+    # stale links render nothing (the one-shot convention). A
+    # drop-only save (every claim refused) renders the drops alone.
+    claims_notice = None
+    drop_reasons = {
+        "owned": "held by another plan",
+        "unlisted": "not in the measured sources",
+    }
+    parsed_drops = []
+    for raw in request.query_params.getlist("claims_drop"):
+        kind, _, reason = (raw or "").partition(":")
+        if kind in HOME_KIND_LABELS and reason in drop_reasons:
+            parsed_drops.append((HOME_KIND_LABELS[kind], drop_reasons[reason]))
+    claims_state = (request.query_params.get("claims") or "").strip()
+    if claims_state.isdigit() or parsed_drops:
+        claims_notice = {
+            "count": int(claims_state) if claims_state.isdigit() else 0,
+            "drops": parsed_drops,
+        }
     # The acquisition toggle lives on the materials tab, so its link
     # carries the tab (the land-where-you-acted rule's tab half).
     toggle_params = [("tab", "materials")]
@@ -1036,6 +1058,7 @@ async def _plan_detail_response(
             "delivered_nodes": delivered_nodes,
             "assets_synced": await assets_synced_at(db),
             "sync_notice": sync_notice,
+            "claims_notice": claims_notice,
             "corp_sync_issue": corp_sync_issue,
             "totals": {
                 "runs": sum(node.runs for node in nodes),
@@ -1101,12 +1124,21 @@ async def plans_export(request: Request, db: DbDep):
     assignment_mode, exclusions = parse_assignment_state(form)
     window_hours = parse_window_hours(form)
     # The staging-home claims (issues #212/#244): same parse as the
-    # pages; the snapshot's own guard re-checks each entry against the
-    # resolved chain and the other live plans' claims (never a
-    # double-claim).
-    owned_containers = parse_owned_containers(form)
+    # pages, session-remembered (#316's autosave — a wiped form saves
+    # the remembered claims instead of silently saving none). The
+    # snapshot's own guard re-checks each entry against the resolved
+    # chain and the other live plans' claims (never a double-claim).
+    raw_homes = parse_owned_containers(form)
+    owned_containers = remember_homes(
+        request, raw_homes, present=bool(form.getlist("home"))
+    )
     from_plan_id = _int_field(form, "from_plan")
     claims = await container_claims(db, exclude_plan_id=from_plan_id)
+    dropped_homes = [
+        (kind, item_id, "owned")
+        for kind, item_id in owned_containers.items()
+        if item_id in claims
+    ]
     owned_containers = {
         kind: item_id
         for kind, item_id in owned_containers.items()
@@ -1134,6 +1166,25 @@ async def plans_export(request: Request, db: DbDep):
     name = (form.get("name", "") or "").strip()
     if not name:
         name = f"{resolved.chain.target_node.name} ×{qty:,}"
+    # The second guard class (#316's surfaced save): a claim naming a
+    # container the resolved chain doesn't list reads as a visible
+    # drop, never the silent degradation the live run hit. The
+    # snapshot's own in-list guard becomes the no-op re-check.
+    listed_containers = {
+        source.container_item_id
+        for source in resolved.source_stock
+        if source.kind == "container"
+    }
+    dropped_homes += [
+        (kind, item_id, "unlisted")
+        for kind, item_id in owned_containers.items()
+        if item_id not in listed_containers
+    ]
+    owned_containers = {
+        kind: item_id
+        for kind, item_id in owned_containers.items()
+        if item_id in listed_containers
+    }
     plan = await snapshot_plan(
         db,
         resolved=resolved,
@@ -1179,7 +1230,19 @@ async def plans_export(request: Request, db: DbDep):
     # availability the detail page's running estimate reads.
     await record_calculation_reading(db, plan=plan)
     await db.commit()
-    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+    # The claim outcome rides the redirect (#316's surfaced save): the
+    # count when any claim persisted, one drop param per guard refusal
+    # — the detail renders them as the one-shot notice, so a claim
+    # that silently vanished (the live-run loss) can never happen
+    # without the save saying so.
+    export_pairs = []
+    if owned_containers:
+        export_pairs.append(("claims", str(len(owned_containers))))
+    export_pairs.extend(
+        ("claims_drop", f"{kind}:{reason}") for kind, _item, reason in dropped_homes
+    )
+    target_qs = ("?" + urlencode(export_pairs)) if export_pairs else ""
+    return RedirectResponse(f"/plans/{plan.id}{target_qs}", status_code=303)
 
 
 @router.post("/plans/{plan_id}/activate")

@@ -38,6 +38,36 @@ def seed_system(db_session, location_id=30004482, name="Amamake"):
     )
 
 
+async def _ensure_map_table(db_session):
+    """The SDE import's mapSolarSystems shape, created on demand like
+    the jump-graph fixtures — the mirror join's security source
+    (#330's slice)."""
+    from sqlalchemy import text
+
+    await db_session.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS sde_mapSolarSystems"
+            " (solarSystemID INTEGER PRIMARY KEY, solarSystemName TEXT,"
+            " security REAL)"
+        )
+    )
+
+
+async def seed_map_system(db_session, system_id, name, security):
+    """One sde_mapSolarSystems row."""
+    from sqlalchemy import text
+
+    await _ensure_map_table(db_session)
+    await db_session.execute(
+        text(
+            "INSERT OR REPLACE INTO sde_mapSolarSystems"
+            " VALUES (:sid, :name, :security)"
+        ),
+        {"sid": system_id, "name": name, "security": security},
+    )
+    await db_session.commit()
+
+
 async def seed_structure(db_session, **overrides) -> Structure:
     structure = Structure(
         name=overrides.pop("name", "Test Azbel"),
@@ -340,18 +370,17 @@ async def test_unknown_system_rejected(app, client):
 
 
 @respx.mock
+@respx.mock
 async def test_system_typeahead_local_only(app, client, db_session):
-    """Local suggestions carry the system's security (ESI per candidate,
-    ETag-cached) so the form can select the matching chip on pick."""
+    """Local suggestions carry the system's security from the SDE
+    mirror (#330's slice: the join replaced the per-candidate ESI
+    fetch — zero live calls, proven by the absence of ESI mocks), so
+    the form can select the matching chip on pick."""
     seed_system(db_session, 30004482, "Amamake")
     seed_system(db_session, 30002053, "Hek")
-    await db_session.commit()
-    respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
-        json={"name": "Amamake", "security_status": 0.3}
-    )
-    respx.get("https://esi.test/latest/universe/systems/30002053/").respond(
-        json={"name": "Hek", "security_status": 0.7}
-    )
+    # The mirror's security: Amamake lowsec, Hek highsec.
+    await seed_map_system(db_session, 30004482, "Amamake", 0.3)
+    await seed_map_system(db_session, 30002053, "Hek", 0.7)
     response = await (await _login(client)).get(
         "/structures/systems/search", params={"q": "am"}
     )
@@ -363,16 +392,16 @@ async def test_system_typeahead_local_only(app, client, db_session):
 
 
 @respx.mock
-async def test_system_typeahead_esi_down_leaves_security_unknown(
+async def test_system_typeahead_mirror_gap_leaves_security_unknown(
     app, client, db_session
 ):
-    """ESI unreachable: suggestions still name systems; security reads
-    None so the chips stay in the user's hand."""
+    """A system the mirror doesn't carry (never imported) still
+    suggests; its security reads None so the chips stay in the user's
+    hand — the degrade path the ESI-down case used to exercise, now
+    local by construction (no ESI mocks at all)."""
     seed_system(db_session, 30004482, "Amamake")
+    await _ensure_map_table(db_session)  # populated, but this system absent
     await db_session.commit()
-    respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
-        status_code=500
-    )
     response = await (await _login(client)).get(
         "/structures/systems/search", params={"q": "amam"}
     )
