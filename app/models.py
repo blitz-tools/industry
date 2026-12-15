@@ -221,6 +221,12 @@ class IndustryJob(Base, TimestampMixin):
     owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
     owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     job_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    __table_args__ = (
+        # #329's occupancy index: slot_occupancy filters installer_id IN +
+        # status IN, and the PK is the owner triple — every slot read (each
+        # schedule_plan, each tick) full-scanned the sync table otherwise.
+        Index("ix_industry_jobs_installer_status", "installer_id", "status"),
+    )
     installer_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     activity_id: Mapped[int] = mapped_column(nullable=False)
     blueprint_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
