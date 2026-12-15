@@ -22,9 +22,9 @@ Two evidence blocks, mirroring the recorded proof:
    behavior, and dump-state canaries (duplicate rows) whose failure
    means the recipe read needs a new interpretation rule.
 
-The catalog-proof workflow runs this against a freshly downloaded
-fuzzwork dump; pointing SDE_PROOF_DB at the dev deployment's database
-runs the same proof against live data.
+The catalog-proof workflow runs this against a freshly streamed
+sde.evetech.net mirror (#294); pointing SDE_PROOF_DB at the dev
+deployment's database runs the same proof against live data.
 """
 
 import importlib.util

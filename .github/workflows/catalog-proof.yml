@@ -1,22 +1,24 @@
 name: Catalog proof
 
 # Functional proof of the catalog query layer (M2) and the chain
-# resolver (M5) against the live fuzzwork SDE dump: golden-source parity
-# with reference/chain_expand.py on the ten chain anchors (recipes and
+# resolver (M5) against the live SDE (#294: sde.evetech.net — the
+# manifest-gated streaming import): golden-source parity with
+# reference/chain_expand.py on the ten chain anchors (recipes and
 # full resolved chains), the edge-case invariants recorded in
-# MILESTONES.md, and the whole-catalog census parity. Runs when the catalog layer or its golden source
-# change, on demand, and weekly on main so SDE-release quirks (new test
+# MILESTONES.md, and the whole-catalog census parity. Runs when the
+# catalog layer, its golden source, or the import itself change, on
+# demand, and weekly on main so SDE-release quirks (new test
 # artifacts, orphan rows, duplicate rows) surface as failures instead
 # of silent behavior changes.
 #
-# The dump is cached, not fetched per run: each run reads only the
-# published .md5sum sidecar (~200 bytes) and downloads the 145 MiB
-# archive only when the release changed. PR runs restore the cache the
-# weekly main run keeps warm; when fuzzwork is unreachable the restore
-# keys fall back to the most recent cached dump (a stale-release proof
-# beats a failed run — the weekly run surfaces the outage). LFS and
-# release assets were considered and rejected: quota/history cost, and
-# the dump stays internal to Actions storage this way.
+# The loaded mirror is cached by release: each run reads the manifest
+# (one small request) and imports only when the release moved — the
+# selective streaming import takes seconds against the CDN, where the
+# old pipeline's 145 MiB archive needed cache discipline. A restored
+# stale mirror self-heals: the import's own gate sees the release
+# mismatch and re-streams. An unreachable manifest fails the run —
+# the CloudFront-fronted API is the proof's source of truth, and the
+# weekly run surfaces the outage.
 
 # Least privilege for the GITHUB_TOKEN this workflow gets.
 permissions:
@@ -31,6 +33,8 @@ on:
     paths:
       - app/industry.py
       - app/planner.py
+      - app/sde.py
+      - app/sde_rows.py
       - reference/chain_expand.py
       - tests/functional/**
       - .github/workflows/catalog-proof.yml
@@ -54,47 +58,44 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Read published dump checksum
-        id: md5
-        # The sidecar is the only per-run fuzzwork traffic. An
-        # unreachable sidecar degrades to a cache-prefix restore.
+      - name: Read the SDE release
+        id: release
+        # The manifest is the only per-run probe. An unreachable
+        # manifest means no import below — the cached mirror (if any)
+        # still restores for the proof, and the weekly run surfaces
+        # the outage.
         run: |
-          md5=$(curl -sSfL --retry 3 \
-            "https://www.fuzzwork.co.uk/dump/latest-sqlite.db.gz.md5sum" \
-            | awk '{print $1}' || true)
-          echo "md5=${md5:-unreachable}" >> "$GITHUB_OUTPUT"
+          release=$(curl -sSfL --retry 3 \
+            "https://sde.evetech.net/tranquility/latest/" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['release'])" \
+            || true)
+          echo "release=${release:-unreachable}" >> "$GITHUB_OUTPUT"
 
-      - name: Restore cached SDE dump
+      - name: Restore cached SDE mirror
         id: cache
         uses: actions/cache@v4
         with:
-          path: dump.db
-          key: sde-dump-${{ steps.md5.outputs.md5 }}
-          # Exact hit = current release already cached. Prefix restore
-          # = fuzzwork unreachable (or release changed and the download
-          # below replaces the stale copy).
-          restore-keys: sde-dump-
-
-      - name: Download SDE dump
-        # Skipped when the exact key hit (current release cached) or the
-        # sidecar was unreachable (prefix restore supplied a stale dump;
-        # a stale-release proof beats a failed run).
-        if: steps.cache.outputs.cache-hit != 'true'
-          && steps.md5.outputs.md5 != 'unreachable'
-        run: |
-          curl -sSfL --retry 3 -o dump.db.gz \
-            "https://www.fuzzwork.co.uk/dump/latest-sqlite.db.gz"
-          # -c + redirect overwrites: a prefix-restore can leave a stale
-          # dump.db here, and plain `gzip -d` refuses to replace it.
-          gzip -dc dump.db.gz > dump.db
+          path: industry.db
+          # Exact hit = this release's mirror already loaded. Prefix
+          # restore = an older release (the import's own gate
+          # re-streams everything) or an unreachable manifest (the
+          # stale mirror serves the proof — better than no run).
+          key: sde-mirror-${{ steps.release.outputs.release }}
+          restore-keys: sde-mirror-
 
       - name: Load SDE mirror
+        # Skipped when this release's mirror is already cached; the
+        # selective import streams only what changed otherwise (the
+        # manifest gate reads the release — the whole set on a
+        # release move, nothing on an exact match).
+        if: steps.cache.outputs.cache-hit != 'true'
+          && steps.release.outputs.release != 'unreachable'
         env:
           # Settings requires these; values are unused by the import.
           ESI_CLIENT_ID: ci-placeholder
           ESI_CLIENT_SECRET: ci-placeholder
           SECRET_KEY: ci-placeholder-secret-key
-        run: uv run python -m app.sde import --file dump.db
+        run: uv run python -m app.sde import
 
       - name: Run catalog proof
         env:
