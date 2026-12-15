@@ -611,9 +611,17 @@ async def _replace_region_book(
                     MarketOrder.order_id.in_(stale),
                 )
             )
-        await db.execute(
-            sqlite_insert(MarketOrder).on_conflict_do_nothing().values(chunk)
-        )
+        # Statement batches stay at the proven 1000-row shape (~15k
+        # bind parameters — SQLite's variable ceiling is 32,766, and
+        # the chunk as one statement blows it: the live 2026-12-15
+        # pass failed on exactly that). The TRANSACTION is still one
+        # per chunk — the statements inside it are the batch detail.
+        for offset in range(0, len(chunk), 1000):
+            await db.execute(
+                sqlite_insert(MarketOrder)
+                .on_conflict_do_nothing()
+                .values(chunk[offset : offset + 1000])
+            )
         await db.commit()
     for start in range(0, len(vanished), ORDERS_REPLACE_CHUNK):
         await db.execute(
