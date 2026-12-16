@@ -796,6 +796,13 @@ async def test_plans_list_renders_the_management_surfaces(client, chain_db):  # 
     assert 'value="delete"' in html and 'data-confirm="delete"' in html
     assert 'id="bulk-abandon-dialog"' in html
     assert 'id="bulk-delete-dialog"' in html
+    # The complete/archive lifecycle (owner direction 2026-12-15):
+    # Complete confirms (terminal); Archive and Unarchive are
+    # reversible and never confirm.
+    assert 'value="complete"' in html and 'data-confirm="complete"' in html
+    assert 'id="bulk-complete-dialog"' in html
+    assert 'value="archive"' in html and 'data-confirm="archive"' not in html
+    assert 'value="unarchive"' in html and 'data-confirm="unarchive"' not in html
 
 
 @respx.mock
@@ -976,6 +983,181 @@ async def test_plans_bulk_validates(client, chain_db):  # noqa: F811
         assert response.status_code == 303
         assert response.headers["location"] == "/plans"
     assert (await _reload_plan(chain_db, plan_id)).status == "draft"
+
+
+# --- The complete/archive lifecycle (owner direction 2026-12-15) -----------------
+
+
+def _claim_job_ids(rows) -> list[int]:
+    return sorted(row.job_id for row in rows)
+
+
+@respx.mock
+async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
+    """Mark complete is the owner's close-out for work the pool
+    observation missed: terminal, stamps completed_at, and fires the
+    same complete notification the tick would — and unlike Abandon the
+    job claims SURVIVE (the fee→plan association is the ledger's
+    automatic half; abandon deletes the rows). Terminal states are a
+    no-op."""
+    from app.models import BuildPlanJob, BuildPlanNotification
+    from app.plans import refresh_job_claims
+    from tests.test_plans_correlation import _job
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    chain_db.add(_job())
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    claims_before = _claim_job_ids(await _plan_rows(chain_db, plan_id, BuildPlanJob))
+    assert claims_before  # the plan claims its job
+
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/complete"' in html
+    assert 'id="complete-dialog"' in html
+
+    response = await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}"
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "complete" and plan.completed_at is not None
+
+    # Abandon deletes the claims; complete keeps them.
+    assert _claim_job_ids(
+        await _plan_rows(chain_db, plan_id, BuildPlanJob)
+    ) == claims_before
+
+    notifications = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id,
+                    BuildPlanNotification.kind == "complete",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(notifications) == 1
+
+    # Terminal: a second POST changes nothing.
+    completed_at = plan.completed_at
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "complete" and plan.completed_at == completed_at
+
+    # The completed detail offers Archive; Mark complete is gone.
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/archive"' in html
+    assert f'action="/plans/{plan_id}/complete"' not in html
+
+
+@respx.mock
+async def test_archive_retires_the_completed_record(client, chain_db):  # noqa: F811
+    """Archive is the ledger's retirement: complete-only, the plan
+    leaves the working list (the toggle reaches it) and the tag
+    picker, the record stays readable, and Unarchive reverses it —
+    a premature archive never dead-ends the tagging workflow."""
+    from app.wallet import taggable_plans
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "complete"
+    assert plan_id in [row[0] for row in await taggable_plans(chain_db)]
+
+    response = await client.post(f"/plans/{plan_id}/archive", follow_redirects=False)
+    assert response.status_code == 303
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "archived" and plan.archived_at is not None
+
+    # Hidden from the working list; the toggle reaches it.
+    html = (await client.get("/plans")).text
+    assert f'href="/plans/{plan_id}"' not in html
+    assert "Show archived" in html
+    archived_view = (await client.get("/plans?show=archived")).text
+    assert f'href="/plans/{plan_id}"' in archived_view
+    assert "Hide archived" in archived_view
+    # Out of the tag picker.
+    assert plan_id not in [row[0] for row in await taggable_plans(chain_db)]
+    # The detail still renders the record, with Unarchive — and offers
+    # no NEW tags (the picker exclusion's twin on this surface; the
+    # escape hatch is Unarchive).
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/unarchive"' in detail
+    assert "Tag an entry against this plan" not in detail
+
+    # Unarchive reverses: back to complete, archived_at cleared.
+    await client.post(f"/plans/{plan_id}/unarchive", follow_redirects=False)
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "complete" and plan.archived_at is None
+    assert plan_id in [row[0] for row in await taggable_plans(chain_db)]
+
+    # Archive is complete-only: a draft is a no-op.
+    draft_id = await _export(client)
+    await client.post(f"/plans/{draft_id}/archive", follow_redirects=False)
+    assert (await _reload_plan(chain_db, draft_id)).status == "draft"
+
+
+@respx.mock
+async def test_bulk_complete_archive_round_trip(client, chain_db):  # noqa: F811
+    """The bulk bar's Complete applies to draft and active plans (the
+    lifecycle pass included — the notification fires for an active
+    plan), Archive to the completed result, Unarchive back; every
+    other state in the selection is untouched."""
+    from app.models import BuildPlanNotification
+
+    await _login(client)
+    first_id = await _export(client)
+    second_id = await _export(client)
+    abandoned_id = await _export(client)
+    await client.post(f"/plans/{first_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{abandoned_id}/abandon", follow_redirects=False)
+
+    response = await client.post(
+        "/plans/bulk",
+        data={
+            "plan_id": [str(first_id), str(abandoned_id), "999999"],
+            "action": "complete",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (await _reload_plan(chain_db, first_id)).status == "complete"
+    assert (await _reload_plan(chain_db, abandoned_id)).status == "abandoned"
+    assert (await _reload_plan(chain_db, second_id)).status == "draft"
+    notifications = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == first_id,
+                    BuildPlanNotification.kind == "complete",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(notifications) == 1
+
+    # Archive applies to the completed plan only.
+    await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(first_id), str(second_id)], "action": "archive"},
+        follow_redirects=False,
+    )
+    assert (await _reload_plan(chain_db, first_id)).status == "archived"
+    assert (await _reload_plan(chain_db, second_id)).status == "draft"
+
+    # Unarchive brings it back to complete.
+    await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(first_id)], "action": "unarchive"},
+        follow_redirects=False,
+    )
+    assert (await _reload_plan(chain_db, first_id)).status == "complete"
 
 
 def test_format_isk_compact():

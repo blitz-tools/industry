@@ -19,12 +19,15 @@
     element.closest(".plan-section, .plan-tab-panel");
 
   // Remember on toggle. The toggle event doesn't bubble — capture it.
+  // Keyed on data-section (not the plan-section class) so sections
+  // without that styling — the market tab's tag-offers block — join
+  // the same per-browser memory.
   document.addEventListener(
     "toggle",
     (event) => {
       const target = event.target;
       if (!(target instanceof HTMLDetailsElement)) return;
-      if (!target.classList.contains("plan-section")) return;
+      if (!target.dataset.section) return;
       try {
         localStorage.setItem(keyFor(target), String(target.open));
       } catch (error) {
@@ -76,9 +79,12 @@
   // Apply remembered state over the server-rendered defaults. The tab
   // panels carry no remembered state of their own (the tab is URL
   // state), but their bulk chips sync here so a swap that restores
-  // collapsed phase rows never leaves the label stale.
+  // collapsed phase rows never leaves the label stale. data-section
+  // (not the plan-section class) drives the selector — the same
+  // memory serves unstyled sections like the tag-offers block, so a
+  // tag post's round trip re-opens it where the reader left off.
   window.applyPlanSectionStates = () => {
-    document.querySelectorAll("details.plan-section").forEach((section) => {
+    document.querySelectorAll("details[data-section]").forEach((section) => {
       let saved = null;
       try {
         saved = localStorage.getItem(keyFor(section));

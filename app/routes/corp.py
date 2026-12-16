@@ -484,15 +484,17 @@ async def corp_jobs_page(
 
 # The grammar of back targets the wallet surfaces themselves generate
 # (corp_wallets.html's back_url and plan_detail.html's market tab): the
-# wallets page's filter query, the plan detail's tab, and the two
-# post-action anchors.
+# wallets page's filter query, the plan detail's tab, and the
+# post-action anchors — the journal rows, the realized ledger, and the
+# tag-offers block (the 2026-12-15 owner find: a tag from the offers
+# list lands BACK on the offers list, not the market panel's top).
 _WALLET_BACK_QUERY: dict[str, tuple[str, ...]] = {
     "dir": ("expense", "revenue", "asc", "desc"),
     "assoc": ("job", "unlinked"),
     "sort": ("date", "division", "ref", "amount", "balance"),
     "tab": ("market",),
 }
-_WALLET_BACK_ANCHORS = ("journal", "realized-ledger")
+_WALLET_BACK_ANCHORS = ("journal", "realized-ledger", "tag-offers")
 
 
 def _wallet_back(value: str | None) -> str:

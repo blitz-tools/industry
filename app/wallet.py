@@ -1211,13 +1211,18 @@ async def recent_unassociated_entries(
 
 
 async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:
-    """The tag form's plan picker: every non-abandoned plan (id, name,
-    status), newest first — a draft is taggable too (its ledger reads
-    what lands as it activates)."""
+    """The tag form's plan picker: every plan that can still receive
+    tags (id, name, status), newest first — a draft is taggable too
+    (its ledger reads what lands as it activates), and so is a
+    completed plan (owner direction 2026-12-15: market taxes, fees,
+    and sale income keep landing after the work ends — the realized
+    ledger's revenue side). Abandoned plans never resurface (their
+    claims are gone); archived plans are retired by design — the
+    tagging finished before the archive."""
     rows = (
         await db.execute(
             select(BuildPlan.id, BuildPlan.name, BuildPlan.status)
-            .where(BuildPlan.status != "abandoned")
+            .where(BuildPlan.status.not_in(("abandoned", "archived")))
             .order_by(BuildPlan.created_at.desc(), BuildPlan.id.desc())
         )
     ).all()

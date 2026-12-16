@@ -18,7 +18,7 @@
 <div class="page-header">
   <h1><img class="type-icon" style="width:32px;height:32px;" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""> {{ plan.name }}</h1>
   <div class="actions">
-    <span class="badge {{ status_badge }}" title="A plan activates when its first job installs and completes when every node is delivered.">{{ plan.status | capitalize }}</span>
+    <span class="badge {{ status_badge }}" title="A plan activates when its first job installs, completes when every node is delivered — or by the owner's manual close-out when the pool observation misses the finished work.">{{ plan.status | capitalize }}</span>
     <span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan or Copy.">{{ pool_badge }}</span>
     {# The staging-home claim is the container's item id, so renaming it
        in-game only changes the label; the claim holds while the plan is
@@ -49,8 +49,25 @@
       {{ view_fields() }}
       <button type="submit" title="Refresh — sync the corporation's assets now and re-measure this plan's sources, without waiting for the background tick.">Refresh</button>
     </form>
+    {# The manual close-out (owner direction 2026-12-15): the work is
+       done even though the tick's pool observation missed it — the
+       product left the container between syncs. Terminal, so it
+       confirms through the dialog below (the abandon pattern). #}
+    <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
+      <button type="button" id="complete-open" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal.">Mark complete</button>
+    </form>
     <form method="post" action="/plans/{{ plan.id }}/abandon" id="abandon-form" class="inline-form">
       <button type="button" class="danger" id="abandon-open" title="Abandon — close this plan. Terminal: its jobs free up for other plans, and markings are rejected.">Abandon</button>
+    </form>
+    {% endif %}
+    {% if plan.status == 'complete' %}
+    {# The ledger's retirement: tagging finished, the record stays. #}
+    <form method="post" action="/plans/{{ plan.id }}/archive" class="inline-form">
+      <button type="submit" title="Archive — the ledger's retirement. The plan leaves the list and the tag picker; every row stays. Reversible (Unarchive).">Archive</button>
+    </form>
+    {% elif plan.status == 'archived' %}
+    <form method="post" action="/plans/{{ plan.id }}/unarchive" class="inline-form">
+      <button type="submit" title="Unarchive — back to complete: the plan rejoins the list and the tag picker.">Unarchive</button>
     </form>
     {% endif %}
     <a class="icon-button copy" href="/plans/{{ plan.id }}/copy" title="Copy plan — the same chain back on the calculated page; adjust the material sources and save as a new, concurrent plan (this plan is untouched)" aria-label="Copy plan">⧉</a>
@@ -123,6 +140,18 @@
 {% endif %}
 
 {% if plan.status in ('draft', 'active') %}
+<!-- Mark-complete confirmation (the abandon pattern: terminal actions
+     confirm through an in-app dialog; the confirm submits the form
+     natively) -->
+<dialog id="complete-dialog" class="app-dialog" aria-labelledby="complete-dialog-title">
+  <h3 id="complete-dialog-title">Mark plan complete</h3>
+  <p>Mark <b>{{ plan.name }}</b> complete?</p>
+  <p class="field-hint">For work the pool observation missed — the product left the container between syncs. Keeps the record and its job tags (the ledger's fee half), frees the plan's containers, and the plan keeps accepting wallet tags. Terminal.</p>
+  <div class="form-actions">
+    <button type="button" id="complete-cancel">Cancel</button>
+    <button type="submit" form="complete-form" class="primary" id="complete-confirm">Mark complete</button>
+  </div>
+</dialog>
 <!-- Abandon confirmation (the structures delete-dialog pattern: an
      in-app dialog, never the browser popup; the confirm submits the
      form natively — action POSTs never swap in place) -->
@@ -988,7 +1017,12 @@
   </table>
   {% endif %}
   {% if untagged %}
-  <details class="tag-offers">
+  {# The offers block carries its own anchor + section memory: a tag
+     post's round trip lands HERE (not the market panel's top — the
+     2026-12-15 owner find, the #317 scroll-reset pattern's sibling),
+     and the details re-opens where the reader left off (the
+     plan-sections localStorage rule rides data-section). #}
+  <details class="tag-offers" id="tag-offers" data-section="tag-offers">
     <summary>Tag an entry against this plan ({{ untagged|length }} offered)</summary>
     <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.</p>
     <table class="asset-table">
@@ -1020,7 +1054,7 @@
               <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
               <input type="hidden" name="plan_id" value="{{ plan.id }}">
               <input type="hidden" name="note" value="{{ row.reason or '' }}">
-              <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
+              <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#tag-offers">
               <button class="icon-button" type="submit" title="Tag this entry to {{ plan.name }}" aria-label="Tag this entry to {{ plan.name }}">
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
               </button>

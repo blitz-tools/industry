@@ -267,6 +267,20 @@ window.initPlanPage = () => {
     });
   }
 
+  // Mark-complete confirmation: the same terminal-action shape as
+  // Abandon (owner direction 2026-12-15 — the manual close-out for
+  // work the pool observation missed).
+  const completeOpen = document.getElementById("complete-open");
+  const completeDialog = document.getElementById("complete-dialog");
+  if (completeOpen && completeDialog) {
+    completeOpen.addEventListener("click", () => completeDialog.showModal());
+    completeDialog.addEventListener("click", (event) => {
+      if (event.target.id === "complete-cancel" || event.target === completeDialog) {
+        completeDialog.close();
+      }
+    });
+  }
+
   // Export dialogs (↗ the acquisition list, ⚒ the ore bill, ⚗ the
   // invention inputs): each shopping list in an on-page dialog — a
   // large fixed-width text box to copy from. The ↗ link stays the
@@ -490,16 +504,19 @@ function guardUnsavedPlanLeave(destination, onLeave, onStay) {
 }
 
 window.initPlansPage = () => {
-  // Plans list: bulk management (Activate / Abandon / Delete over the
-  // checkbox selection). Abandon and Delete confirm through on-page
-  // dialogs (the structures pattern); their bar buttons are real
-  // submits carrying data-confirm, so the no-script path still works —
-  // and the dialog confirms submit the same form WITHOUT data-confirm,
-  // which is how the interception lets them through (no loop).
+  // Plans list: bulk management (Activate / Complete / Abandon /
+  // Archive / Delete over the checkbox selection). Abandon, Complete,
+  // and Delete confirm through on-page dialogs (the structures
+  // pattern); their bar buttons are real submits carrying
+  // data-confirm, so the no-script path still works — and the dialog
+  // confirms submit the same form WITHOUT data-confirm, which is how
+  // the interception lets them through (no loop). Archive and
+  // Unarchive are reversible and never confirm.
   const form = document.getElementById("plans-bulk-form");
   if (!form) return;
   const dialogs = {
     abandon: document.getElementById("bulk-abandon-dialog"),
+    complete: document.getElementById("bulk-complete-dialog"),
     delete: document.getElementById("bulk-delete-dialog"),
   };
 

@@ -747,7 +747,13 @@ class BuildPlan(Base, TimestampMixin):
     # Denormalized so the plans list renders without SDE joins.
     target_name: Mapped[str] = mapped_column(String(200), nullable=False)
     units: Mapped[int] = mapped_column(nullable=False)
-    # "draft" | "active" | "complete" | "abandoned"
+    # "draft" | "active" | "complete" | "abandoned" | "archived" —
+    # complete is the tick's pool-observed terminal state or the
+    # owner's manual close-out (owner direction 2026-12-15: the product
+    # can leave the container between ticks, so the observation can
+    # miss it); archived is the ledger's retirement (complete, every
+    # entry tagged — the record stays, the plan leaves the list and
+    # the tag picker, reversible by unarchive).
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     # The main's corporation at export — the office-pool key.
     corporation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -829,6 +835,9 @@ class BuildPlan(Base, TimestampMixin):
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     abandoned_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    # When the plan entered the archived retirement (cleared on
+    # unarchive — it stamps the CURRENT archived state, not history).
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
 
 
 class BuildPlanNode(Base, TimestampMixin):
