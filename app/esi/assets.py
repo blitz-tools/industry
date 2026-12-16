@@ -34,6 +34,7 @@ from ..models import (
     Blueprint,
     Character,
     CharacterLoyalty,
+    CorpMarketOrder,
     DataSync,
     HangarDivision,
     IndustryJob,
@@ -61,6 +62,9 @@ CORP_ASSETS_SCOPE = "esi-assets.read_corporation_assets.v1"
 CORP_BLUEPRINTS_SCOPE = "esi-corporations.read_blueprints.v1"
 CORP_JOBS_SCOPE = "esi-industry.read_corporation_jobs.v1"
 CORP_WALLETS_SCOPE = "esi-wallet.read_corporation_wallets.v1"
+# The corporation's own live market orders (#365's listed half):
+# registered on the portal from the start, first synced 2026-12-15.
+CORP_MARKET_ORDERS_SCOPE = "esi-markets.read_corporation_orders.v1"
 # Division NAMES are optional enrichment: the balances and journal key
 # by division number alone. Registered on the portal 2026-12-06; older
 # grants lack it and the wallet surfaces render fallback labels until
@@ -80,6 +84,7 @@ KIND_CORP_JOBS = "corp-jobs"
 KIND_CORP_WALLETS = "corp-wallets"
 KIND_CORP_WALLET_JOURNAL = "corp-wallet-journal"
 KIND_CORP_WALLET_TRANSACTIONS = "corp-wallet-transactions"
+KIND_CORP_MARKET_ORDERS = "corp-market-orders"
 KIND_CHAR_BLUEPRINTS = "char-blueprints"
 KIND_CHAR_SKILLS = "char-skills"
 KIND_CHAR_SKILL_QUEUE = "char-skill-queue"
@@ -104,6 +109,7 @@ CORP_KINDS = (
     KIND_CORP_WALLETS,
     KIND_CORP_WALLET_JOURNAL,
     KIND_CORP_WALLET_TRANSACTIONS,
+    KIND_CORP_MARKET_ORDERS,
 )
 
 # ESI's marker item for a rented office (corporation assets only): each
@@ -1299,6 +1305,9 @@ async def _sync_corporation_locked(
         KIND_CORP_WALLET_TRANSACTIONS: lambda: _sync_corp_wallet_transactions(
             db, esi, main, main_cs, corp_id, label
         ),
+        KIND_CORP_MARKET_ORDERS: lambda: _sync_corp_market_orders(
+            db, esi, resolver, main, main_cs, corp_id, label
+        ),
     }
     return [await runners[kind]() for kind in selected]
 
@@ -1858,6 +1867,106 @@ async def _sync_corp_wallet_transactions(
         scope=CORP_WALLETS_SCOPE,
         replace=replace,
     )
+
+
+def _corp_order_values(
+    owner_type: str, owner_id: int, rows: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """ESI corp-order rows to owner-keyed table values (#365's listed
+    half). SELL rows omit `is_buy_order`, `escrow`, and `min_volume`
+    entirely (live-verified 2026-12-15: the buy-only fields drop out
+    server-side), so a missing `is_buy_order` key IS the sell answer
+    and the buy-only columns read NULL. Rows without an order id or a
+    parseable issued date are skipped (a malformed row never poisons
+    the snapshot)."""
+    values = []
+    for row in rows:
+        order_id = row.get("order_id")
+        issued = _parse_esi_datetime(row.get("issued"))
+        if order_id is None or issued is None:
+            continue
+        values.append(
+            {
+                "owner_type": owner_type,
+                "owner_id": owner_id,
+                "order_id": order_id,
+                "region_id": row.get("region_id") or 0,
+                "type_id": row.get("type_id") or 0,
+                "location_id": row.get("location_id") or 0,
+                "is_buy_order": bool(row.get("is_buy_order", False)),
+                "price": row.get("price") or 0.0,
+                "volume_remain": row.get("volume_remain") or 0,
+                "volume_total": row.get("volume_total") or 0,
+                "min_volume": row.get("min_volume"),
+                "escrow": row.get("escrow"),
+                "range": row.get("range") or "",
+                "issued": issued,
+                "duration": row.get("duration") or 0,
+                "issued_by": row.get("issued_by"),
+                "wallet_division": row.get("wallet_division"),
+            }
+        )
+    return values
+
+
+async def _sync_corp_market_orders(
+    db: AsyncSession,
+    esi: ESIClient,
+    resolver: UniverseResolver,
+    main: Character,
+    main_cs: CharacterSync,
+    corp_id: int,
+    label: str,
+) -> SyncOutcome:
+    """The corporation's own live market orders (#365's listed half,
+    role gate already passed): the corp-scoped twin of the public book
+    — ownership attribution the public orders family can't give.
+    Snapshot-replaced per sync; the route returns only OPEN orders, so
+    expired and cancelled orders drop out (the SOLD half's history
+    lives in wallet_transactions — a future orders-history route can
+    extend the record if a surface ever needs cancelled listings)."""
+    fetched: list[dict[str, Any]] = []
+
+    async def replace() -> int:
+        rows = await esi.get_paginated(main, f"/corporations/{corp_id}/orders/")
+        fetched.extend(rows)
+        values = _corp_order_values(OWNER_CORPORATION, corp_id, rows)
+        await db.execute(
+            delete(CorpMarketOrder).where(
+                CorpMarketOrder.owner_type == OWNER_CORPORATION,
+                CorpMarketOrder.owner_id == corp_id,
+            )
+        )
+        if values:
+            await db.execute(insert(CorpMarketOrder), values)
+        return len(rows)
+
+    outcome = await _sync_data_kind(
+        db,
+        kind=KIND_CORP_MARKET_ORDERS,
+        holder=main_cs,
+        owner_type=OWNER_CORPORATION,
+        owner_id=corp_id,
+        owner_name=label,
+        scope=CORP_MARKET_ORDERS_SCOPE,
+        replace=replace,
+    )
+    if outcome.status == "synced":
+        # Order type names and station/structure names for the surfaces,
+        # best-effort and outside the outcome (a failing name lookup
+        # must not lose a good snapshot; the resolver never raises).
+        await resolver.ensure_types({row.get("type_id") for row in fetched} - {None})
+        await resolver.resolve_location_ids(
+            {row.get("location_id") for row in fetched} - {None},
+            characters=(
+                (
+                    await db.execute(select(Character).order_by(Character.name))
+                )
+                .scalars()
+                .all()
+            ),
+        )
+    return outcome
 
 
 async def _resolve_journal_parties(

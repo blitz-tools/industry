@@ -98,7 +98,8 @@ ALL_CORP_SCOPES = (
     "esi-corporations.read_blueprints.v1 "
     "esi-industry.read_corporation_jobs.v1 "
     "esi-wallet.read_corporation_wallets.v1 "
-    "esi-corporations.read_divisions.v1"
+    "esi-corporations.read_divisions.v1 "
+    "esi-markets.read_corporation_orders.v1"
 )
 
 
@@ -402,6 +403,9 @@ async def test_every_sync_kind_writes_sync_runs(app, db_session):
     respx.get(
         f"{base}/corporations/{CORP_ID}/wallets/1/transactions/"
     ).respond(json=[], headers={"X-Pages": "1"})
+    respx.get(f"{base}/corporations/{CORP_ID}/orders/").respond(
+        json=[], headers={"X-Pages": "1"}
+    )
     respx.get(f"{base}/corporations/{CORP_ID}/divisions/").respond(
         json={"wallet": []}
     )
@@ -435,6 +439,7 @@ async def test_every_sync_kind_writes_sync_runs(app, db_session):
         "corp-wallets",
         "corp-wallet-journal",
         "corp-wallet-transactions",
+        "corp-market-orders",
     ):
         run = by_key.get((kind, "corporation", CORP_ID))
         assert run is not None, kind

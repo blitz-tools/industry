@@ -219,10 +219,12 @@ async def test_sync_corporation_assets(app, db_session):
     )
 
     # The grant holds the roles + corp-assets scopes only, so the
-    # blueprints, jobs and wallet kinds trip their own scope gates
-    # (their endpoints are unmocked — calling one would fail the test).
+    # blueprints, jobs, wallet and orders kinds trip their own scope
+    # gates (their endpoints are unmocked — calling one would fail the
+    # test).
     assert [outcome.status for outcome in outcomes] == [
         "synced", "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
+        "no-scope",
     ]
     assert outcomes[0].item_count == 3
     assert corp_route.call_count == 2  # both pages walked
@@ -368,7 +370,7 @@ async def test_sync_corporation_missing_assets_scope(app, db_session):
 
     assert [outcome.status for outcome in outcomes] == [
         "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
-        "no-scope",
+        "no-scope", "no-scope",
     ]
     assert "read_corporation_assets" in outcomes[0].detail
     assert corp_route.call_count == 0

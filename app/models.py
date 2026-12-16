@@ -689,6 +689,56 @@ class MarketOrder(Base, TimestampMixin):
     duration: Mapped[int] = mapped_column(nullable=False)
 
 
+class CorpMarketOrder(Base, TimestampMixin):
+    """One of the corporation's OWN live market orders, verbatim from
+    /corporations/{id}/orders/ (#365's listed half) — the corp-scoped
+    twin of the public book: the same game-global order ids, but with
+    ownership attribution the public family can't give. Snapshot-
+    replaced per owner per sync; the route returns only OPEN orders, so
+    the table is the current presence, never history (the sold half's
+    history lives in wallet_transactions).
+
+    Live-verified 2026-12-15 (5 live rows): SELL rows omit
+    `is_buy_order`, `escrow`, and `min_volume` entirely — the buy-only
+    fields drop out server-side, so a missing `is_buy_order` key IS
+    the sell answer and the buy-only columns read NULL. No `expires`
+    column — expiry = issued + duration, derived in query layers (the
+    mirror philosophy, market_orders' rule)."""
+
+    __tablename__ = "corp_market_orders"
+    __table_args__ = (
+        Index(
+            "ix_corp_market_orders_owner_type",
+            "owner_type",
+            "owner_id",
+            "type_id",
+        ),
+    )
+
+    owner_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    order_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    region_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    location_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    is_buy_order: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    price: Mapped[float] = mapped_column(Float, nullable=False)
+    volume_remain: Mapped[int] = mapped_column(nullable=False)
+    volume_total: Mapped[int] = mapped_column(nullable=False)
+    # Buy-only fields (sell rows omit them — live-verified 2026-12-15).
+    min_volume: Mapped[int | None] = mapped_column(nullable=True)
+    escrow: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # ESI's own range enum ("region", "station", "solarsystem", "1".."40").
+    range: Mapped[str] = mapped_column(String(16), nullable=False)
+    issued: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    # Days; expires = issued + duration (query-layer derivation).
+    duration: Mapped[int] = mapped_column(nullable=False)
+    # The corp-route-only fields: the placing character and the wallet
+    # the order escrows/proceeds against.
+    issued_by: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    wallet_division: Mapped[int | None] = mapped_column(nullable=True)
+
+
 class MarketHistory(Base, TimestampMixin):
     """One region × type × day candle, verbatim from ESI's
     /markets/{region_id}/history/ payload (M15's history family).
