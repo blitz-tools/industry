@@ -16,6 +16,7 @@ from app.models import (
     Asset,
     Blueprint,
     Character,
+    CorpMarketOrder,
     DataSync,
     IndustryJob,
     UniverseLocation,
@@ -28,6 +29,7 @@ SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 ROLES_URL = "https://esi.test/latest/characters/1234/roles/"
 CORP_BLUEPRINTS_URL = "https://esi.test/latest/corporations/98000001/blueprints/"
 CORP_JOBS_URL = "https://esi.test/latest/corporations/98000001/industry/jobs/"
+CORP_ORDERS_URL = "https://esi.test/latest/corporations/98000001/orders/"
 
 ALPHA = 1234
 CORP_ID = 98000001
@@ -40,7 +42,8 @@ OFFICE_ITEM = 1055568775746
 FULL_GRANT = (
     "publicData esi-characters.read_corporation_roles.v1 "
     "esi-corporations.read_blueprints.v1 "
-    "esi-industry.read_corporation_jobs.v1"
+    "esi-industry.read_corporation_jobs.v1 "
+    "esi-markets.read_corporation_orders.v1"
 )
 
 STATION_NAME = "Jita IV - Moon 4 - Caldari Navy Assembly Plant"
@@ -139,6 +142,71 @@ def _mock_corp_endpoints():
     respx.get(CORP_JOBS_URL).respond(
         json=_jobs_payload(), headers={"X-Pages": "1"}
     )
+    respx.get(CORP_ORDERS_URL).respond(
+        json=_orders_payload(), headers={"X-Pages": "1"}
+    )
+
+
+def _orders_payload() -> list[dict]:
+    # The corporation endpoint's live shape (verified 2026-12-15): the
+    # corp-route-only issued_by and wallet_division fields, and SELL
+    # rows omitting is_buy_order/escrow/min_volume entirely (the
+    # buy-only fields drop out server-side) — the quirk the values
+    # helper must read as a sell.
+    return [
+        {
+            "order_id": 7365992410,
+            "type_id": 10152,
+            "location_id": 1022167642188,
+            "is_buy_order": False,
+            "price": 21900000.0,
+            "volume_remain": 24,
+            "volume_total": 25,
+            "range": "region",
+            "region_id": 10000030,
+            "duration": 90,
+            "issued": "2026-12-15T04:32:06Z",
+            "issued_by": 1234,
+            "wallet_division": 1,
+        },
+        {
+            "order_id": 7445002103,
+            "type_id": 625,
+            "location_id": 60005686,
+            "is_buy_order": True,
+            "escrow": 30690903.0,
+            "min_volume": 1,
+            "price": 18.1,
+            "volume_remain": 1695630,
+            "volume_total": 21618898,
+            "range": "station",
+            "region_id": 10000042,
+            "duration": 90,
+            "issued": "2026-12-12T18:44:15Z",
+            "issued_by": 1234,
+            "wallet_division": 5,
+        },
+    ]
+
+
+def _sell_row_quirk_payload() -> list[dict]:
+    # The verbatim live sell row: no is_buy_order key at all.
+    return [
+        {
+            "order_id": 7365992410,
+            "type_id": 10152,
+            "location_id": 1022167642188,
+            "price": 21900000.0,
+            "volume_remain": 24,
+            "volume_total": 25,
+            "range": "region",
+            "region_id": 10000030,
+            "duration": 90,
+            "issued": "2026-12-15T04:32:06Z",
+            "issued_by": 1234,
+            "wallet_division": 1,
+        }
+    ]
 
 
 # --- Sync ----------------------------------------------------------------------
@@ -163,6 +231,22 @@ async def test_sync_corp_blueprints_and_jobs(app, db_session):
     db_session.add(
         UniverseLocation(location_id=STATION, kind="station", name=STATION_NAME)
     )
+    # The orders' types and locations, pre-resolved likewise: the kind's
+    # best-effort name enrichment makes no universe-endpoint call.
+    db_session.add_all(
+        [
+            UniverseType(type_id=10152, name="Hammerhead II"),
+            UniverseType(type_id=625, name="Test Missile"),
+            UniverseLocation(
+                location_id=60005686, kind="station", name=STATION_NAME
+            ),
+            UniverseLocation(
+                location_id=1022167642188,
+                kind="structure",
+                name="5 Times Nearly Winners",
+            ),
+        ]
+    )
     await db_session.commit()
     _mock_roles(["Director"])
     _mock_corp_endpoints()
@@ -176,16 +260,18 @@ async def test_sync_corp_blueprints_and_jobs(app, db_session):
     outcomes = await sync_corporation(db_session, esi, resolver=resolver)
 
     # Assets kind reports no-scope (the grant holds no character-assets
-    # scope and the corp-assets endpoint is not mocked); blueprints and
-    # jobs sync. The unmocked corp-assets endpoint would fail the test if
-    # called — the implicit scope-gate assertion. The wallet kinds share
-    # the grant's missing wallet scope (their endpoints are unmocked
-    # too).
+    # scope and the corp-assets endpoint is not mocked); blueprints,
+    # jobs and orders sync. The unmocked corp-assets endpoint would
+    # fail the test if called — the implicit scope-gate assertion. The
+    # wallet kinds share the grant's missing wallet scope (their
+    # endpoints are unmocked too).
     assert [outcome.status for outcome in outcomes] == [
         "no-scope", "synced", "synced", "no-scope", "no-scope", "no-scope",
+        "synced",
     ]
     assert outcomes[1].item_count == 2
     assert outcomes[2].item_count == 2
+    assert outcomes[6].item_count == 2
 
     blueprints = {
         row.item_id: row
@@ -218,9 +304,33 @@ async def test_sync_corp_blueprints_and_jobs(app, db_session):
     assert jobs[1].station_id == STATION
     assert jobs[2].station_id == STATION
 
-    for kind in ("corp-blueprints", "corp-jobs"):
+    for kind in ("corp-blueprints", "corp-jobs", "corp-market-orders"):
         sync = await db_session.get(DataSync, (kind, "corporation", CORP_ID))
         assert sync.status == "ok"
+
+    # The corp orders snapshot: both rows landed with the corp-route
+    # facts, keyed to the corporation.
+    orders = {
+        row.order_id: row
+        for row in (
+            await db_session.execute(
+                select(CorpMarketOrder).where(
+                    CorpMarketOrder.owner_id == CORP_ID
+                )
+            )
+        ).scalars()
+    }
+    assert set(orders) == {7365992410, 7445002103}
+    sell = orders[7365992410]
+    assert sell.is_buy_order is False
+    assert sell.type_id == 10152
+    assert sell.region_id == 10000030
+    assert sell.volume_remain == 24 and sell.volume_total == 25
+    assert sell.issued_by == ALPHA and sell.wallet_division == 1
+    assert sell.issued is not None and sell.issued.year == 2026
+    buy = orders[7445002103]
+    assert buy.is_buy_order is True
+    assert buy.escrow == 30690903.0 and buy.min_volume == 1
 
 
 @respx.mock
@@ -255,12 +365,84 @@ async def test_sync_blueprints_jobs_missing_scope(app, db_session):
 
     assert [outcome.status for outcome in outcomes] == [
         "no-scope", "no-scope", "no-scope", "no-scope", "no-scope",
-        "no-scope",
+        "no-scope", "no-scope",
     ]
     assert bp_route.call_count == 0
     assert jobs_route.call_count == 0
     sync = await db_session.get(DataSync, ("corp-blueprints", "corporation", CORP_ID))
     assert "read_blueprints" in sync.detail
+
+
+@respx.mock
+async def test_sync_corp_market_orders_sell_row_quirk(app, db_session):
+    """#365's listed half: the live sell row omits `is_buy_order`
+    entirely (verified live 2026-12-15 — the buy-only fields drop out
+    server-side), so the missing key IS the sell answer; the buy-only
+    columns read NULL. The snapshot replaces: an order that left the
+    book drops out on the next pass."""
+    from app.esi.assets import sync_corporation
+    from app.esi.client import ESIClient
+    from app.esi.universe import UniverseResolver
+    from tests.conftest import TEST_SETTINGS
+
+    main = Character(
+        character_id=ALPHA, name="Alpha Pilot", owner_hash="owner-alpha",
+        scopes=FULL_GRANT, access_token="tok",
+        access_token_expires_at=utc_now() + timedelta(minutes=30),
+        refresh_token="R", is_main=True, corporation_id=CORP_ID,
+    )
+    db_session.add(main)
+    db_session.add_all(
+        [
+            UniverseType(type_id=10152, name="Hammerhead II"),
+            UniverseLocation(
+                location_id=1022167642188,
+                kind="structure",
+                name="5 Times Nearly Winners",
+            ),
+        ]
+    )
+    await db_session.commit()
+    _mock_roles(["Director"])
+    respx.get(CORP_ORDERS_URL).respond(
+        json=_sell_row_quirk_payload(), headers={"X-Pages": "1"}
+    )
+
+    esi = ESIClient(
+        app.state.http, TEST_SETTINGS, db_session,
+        clock=app.state.esi_clock, limiter=app.state.esi_limiter,
+        jitter=lambda: 0.0,
+    )
+    resolver = UniverseResolver(db_session, esi, settings=TEST_SETTINGS)
+    outcomes = await sync_corporation(
+        db_session, esi, resolver=resolver, kinds=("corp-market-orders",)
+    )
+
+    assert [outcome.status for outcome in outcomes] == ["synced"]
+    assert outcomes[0].item_count == 1
+    rows = (
+        await db_session.execute(select(CorpMarketOrder))
+    ).scalars().all()
+    assert len(rows) == 1
+    row = rows[0]
+    # The missing is_buy_order key read as a sell; the buy-only columns
+    # stayed NULL instead of fabricating zeros.
+    assert row.is_buy_order is False
+    assert row.escrow is None and row.min_volume is None
+    assert row.volume_remain == 24 and row.volume_total == 25
+    assert row.wallet_division == 1
+
+    # The snapshot replaces: the order leaves the book, the next pass
+    # drops it.
+    respx.get(CORP_ORDERS_URL).respond(json=[], headers={"X-Pages": "1"})
+    outcomes = await sync_corporation(
+        db_session, esi, resolver=resolver, kinds=("corp-market-orders",)
+    )
+    assert [outcome.status for outcome in outcomes] == ["synced"]
+    rows = (
+        await db_session.execute(select(CorpMarketOrder))
+    ).scalars().all()
+    assert rows == []
 
 
 @respx.mock

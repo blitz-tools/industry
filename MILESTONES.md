@@ -4600,6 +4600,24 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   issue #190's target-quantity recommendations (the owner's worked
   example: 20 sold in 5 hours → 4/hour → a 3-day target is
   24 × 3 × 4 = 288) and the aggregate page's sell-rate columns.
+  *The sync kind landed 2026-12-15 (first M17-remainder PR):
+  `corp-market-orders`, the `/corporations/{id}/orders/` route under
+  the registered `esi-markets.read_corporation_orders.v1` scope,
+  riding the corporation pass as its seventh kind — owner-keyed,
+  ETag-cached, snapshot-replaced (the route returns only open
+  orders, so the table is the current presence, never history; the
+  sold half's history lives in `wallet_transactions`). Live-verified
+  route facts (5 live rows): the corp route DOES carry `region_id`
+  (the structure-markets route doesn't), carries `issued_by` and
+  `wallet_division` (corp-route-only fields), and **SELL rows omit
+  `is_buy_order`, `escrow`, and `min_volume` entirely** — the
+  buy-only fields drop out server-side, so a missing `is_buy_order`
+  key IS the sell answer and the buy-only columns read NULL. Order
+  ids are game-global (the public book's id space); the table lives
+  beside `market_orders` as its owner-keyed, ownership-attributing
+  twin. The live validation case: the completed Hammerhead plan's
+  actual sell order (type 10152, 24 of 25 remaining) landed in the
+  table on the first pass — the burn-down block's listed half.*
 - **Per-item profitability** *(recorded as issue #363 — design-first)*:
   type-level gains/losses across plans — which items earn ISK and
   which burn it, feeding future build decisions. Needs an

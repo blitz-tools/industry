@@ -230,7 +230,7 @@ async def test_sync_wallet_balances_and_journal(app, db_session):
 
     outcomes = await _run_sync(app, db_session)
 
-    # The grant holds no blueprints/jobs/assets scopes and those
+    # The grant holds no blueprints/jobs/assets/orders scopes and those
     # endpoints are unmocked — no-scope without HTTP (the implicit
     # scope-gate assertion); the wallet kinds sync.
     assert [outcome.status for outcome in outcomes] == [
@@ -240,6 +240,7 @@ async def test_sync_wallet_balances_and_journal(app, db_session):
         "synced",
         "synced",
         "synced",
+        "no-scope",
     ]
     assert outcomes[3].item_count == 2
     assert outcomes[4].item_count == 4
