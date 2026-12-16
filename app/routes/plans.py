@@ -108,6 +108,7 @@ from ..plans import (
     type_facility_routes,
     unit_volumes,
 )
+from ..presence import market_presence_view
 from ..scheduler import invalidate_plan_schedule, schedule_plan
 from ..sync_now import spawn_sync
 from ..templates import templates
@@ -843,6 +844,9 @@ async def _plan_detail_response(
     # the plan's corporation (the Market panel's realized-ledger
     # block — one-click tagging with the plan fixed).
     realized = await realized_ledger(db, plan, nodes)
+    # The plan's market presence (#365): the listings + burn-down block
+    # beside the ledger — what the output actually did on the market.
+    presence = await market_presence_view(db, plan)
     # Archived is the ledger's retirement: the realized record renders
     # (the P&L), but no NEW associations are offered — tagging finished
     # before the archive, and the escape hatch is Unarchive (owner
@@ -1032,6 +1036,7 @@ async def _plan_detail_response(
             "phase_views": views,
             "market_panel": market_panel,
             "realized": realized,
+            "presence": presence,
             "untagged": untagged,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),

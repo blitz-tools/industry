@@ -4618,6 +4618,24 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   twin. The live validation case: the completed Hammerhead plan's
   actual sell order (type 10152, 24 of 25 remaining) landed in the
   table on the first pass — the burn-down block's listed half.*
+  *The Market tab's block landed with it (app/presence.py): the
+  **Listings & burn-down** section beside the realized ledger —
+  stat tiles (sold since the plan exported, listed now, the realized
+  sell rate, the clears-in projection), the burn-down curve
+  (cumulative sold over time against the plan's output count as the
+  flat reference line — the charts module's server-rendered SVG, no
+  client dependencies), and the live listings table (price,
+  remaining, location, age, the derived expiry). Association
+  discipline: sales join on the pinned target type only, bounded at
+  the plan's export (this campaign, never the type's whole history);
+  buys, materials, and incidental sales stay out. The rate divides
+  the sold total by the span between the first and last sale (the
+  owner's worked example's shape), and `sell_rate()` is deliberately
+  its own read — #190's target quantities and #362's dashboard
+  columns compose it next. Live validation of record: the Hammerhead
+  plan renders **20 of 20 sold in 4.1 h → 4.9/hour, 21.00M Ƶ
+  proceeds, sold out** — the owner's exact worked-example shape, the
+  first real campaign through the block.*
 - **Per-item profitability** *(recorded as issue #363 — design-first)*:
   type-level gains/losses across plans — which items earn ISK and
   which burn it, feeding future build decisions. Needs an
