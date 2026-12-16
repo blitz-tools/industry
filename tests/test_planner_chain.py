@@ -315,17 +315,18 @@ def test_adjusted_walk_applies_node_me_and_facility():
     )
     (adj_target,) = nodes_by_type(adjusted, 100)
     adj_demands = {d.type_id: d for d in adj_target.demands}
-    # Per-run rounding (issue #332): round(50 × 0.9 × 0.95) = 43/run
-    # → 430 (rounding once after the chain read 427.5 → 428); the
-    # base-2 material's discount vanishes at run granularity —
-    # round(2 × 0.9 × 0.95) = 2/run → 20, the unadjusted shape.
-    assert adj_demands[1].required_qty == 430
-    assert adj_demands[110].required_qty == 20
+    # Per-job rounding (the #332 supersession, 2026-12-16): the game
+    # ceilings once over the job's whole bill — ceil(10 × 50 × 0.9 ×
+    # 0.95) = ceil(427.5) = 428; the base-2 material's discount
+    # survives the job: ceil(20 × 0.855) = 18 (the #332-era per-run
+    # rounding read 430 and 20 — the discount vanished at run
+    # granularity).
+    assert adj_demands[1].required_qty == 428
+    assert adj_demands[110].required_qty == 18
     # The child's requirement (and so its runs) follows the adjusted
-    # demand: 20 at 3/run → 7 runs (same as unadjusted — the per-run
-    # floor absorbed the discount).
+    # demand: 18 at 3/run → 6 runs.
     (adj_component,) = nodes_by_type(adjusted, 110)
-    assert adj_component.qty == 20 and adj_component.runs == 7
+    assert adj_component.qty == 18 and adj_component.runs == 6
     (component,) = nodes_by_type(result, 110)
     assert component.qty == 20 and component.runs == 7
 
@@ -649,17 +650,18 @@ async def test_chain_plan_resolves_miniature_chain(chain_db):
     assert target.calc.has_original and target.calc.bpc_pool_runs is None
     demands = {m.type_id: m for m in target.calc.materials}
     # The M4 goldens: direct Tritanium and the CPG requirement
-    # (per-run rounding, issue #332: round(55 × 0.9 × 0.99 × 0.962) =
-    # 47/run × 10 = 470).
+    # (per-job rounding, the 2026-12-16 supersession: ceil(55 × 10 ×
+    # 0.9 × 0.99 × 0.962) = ceil(471.43) = 472).
     assert demands[TRITANIUM].required_qty == 68_571_360
-    assert demands[CPG].required_qty == 470
+    assert demands[CPG].required_qty == 472
 
-    # Phase 3: the CPG at 470 required → 157 runs; its own demand for
-    # the carbide is round(100 × 0.99 × 0.962) = 95/run × 157 = 14,915.
+    # Phase 3: the CPG at 472 required → 158 runs; its own demand for
+    # the carbide is ceil(100 × 158 × 0.99 × 0.962) = ceil(15,047.52)
+    # = 15,048.
     cpg = _node(chain, CPG, phase=3)
-    assert cpg.runs == 157
+    assert cpg.runs == 158
     carbide_demand = {m.type_id: m for m in cpg.calc.materials}[CARBIDE]
-    assert carbide_demand.required_qty == 14_915
+    assert carbide_demand.required_qty == 15_048
     assert carbide_demand.base_qty == 100
 
     # Phase 2: the carbide reaction — 14,952 at 10,000/run → 2 runs; its
@@ -700,10 +702,10 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
     # CPG: BPC-only — the best copy drives the calc, coverage short.
     cpg = _node(chain, CPG, phase=3)
     assert cpg.calc.selected is not None and not cpg.calc.selected.is_original
-    assert cpg.calc.bpc_pool_runs == 11  # 5 + 6 against a 157-run need
-    # Time: 3,000 s/run × 157 runs × Azbel 0.80 × rig 0.62 × 0.68.
-    assert cpg.calc.job_seconds == 158_859
-    assert cpg.calc.total_seconds == 158_859  # one job (max 600 runs)
+    assert cpg.calc.bpc_pool_runs == 11  # 5 + 6 against a 158-run need
+    # Time: 3,000 s/run × 158 runs × Azbel 0.80 × rig 0.62 × 0.68.
+    assert cpg.calc.job_seconds == 159_871
+    assert cpg.calc.total_seconds == 159_871  # one job (max 600 runs)
 
     # The carbide reaction: an original is owned, but the level-5 gate
     # fails for everybody → unskilled time at the Tatara's ×0.75.
@@ -730,18 +732,18 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
     # 216,055,000: gross × index × 0.96 = 954,098.88; taxes — the 0.5%
     # facility tax + the 4% SCC — read the EIV directly at 4.5% =
     # 9,722,475); the CPG node's bills the un-adjusted carbide base
-    # (100 × 157 × 20) at the Azbel: gross 1,386.624, taxes 14,130.
+    # (100 × 158 × 20) at the Azbel: gross 1,395.456, taxes 14,220.
     target = chain.target_node
     assert target.calc.install.total == pytest.approx(10_676_573.88, rel=1e-9)
     cpg_install = _node(chain, CPG, phase=3).calc.install.total
-    assert cpg_install == pytest.approx(15_516.624, rel=1e-9)
+    assert cpg_install == pytest.approx(15_615.456, rel=1e-9)
 
     # Chain totals roll up from the nodes.
-    assert chain.total_runs == 10 + 157 + 2 + 1
+    assert chain.total_runs == 10 + 158 + 2 + 1
     assert chain.total_jobs == 4
-    assert chain.total_seconds == 48_568 + 158_859 + 2_700 + 405
+    assert chain.total_seconds == 48_568 + 159_871 + 2_700 + 405
     assert chain.install_total == pytest.approx(
-        10_676_573.88 + 15_516.624 + 1_539.456 + 200.38188, rel=1e-9
+        10_676_573.88 + 15_615.456 + 1_539.456 + 200.38188, rel=1e-9
     )
     assert chain.install_missing_nodes == 0
 
@@ -761,7 +763,7 @@ async def test_chain_plan_stage_states_and_coverage(chain_db):
 
     # The target waits on its buildable input (the CPG, one phase below).
     assert fresh_node_state(chain.target_node) == ("missing", "waiting-upstream")
-    # The CPG: its pool's copies (5 + 6 runs) cannot cover its 157 runs —
+    # The CPG: its pool's copies (5 + 6 runs) cannot cover its 158 runs —
     # the runs-short supply gate (issue #219) outranks waiting-upstream,
     # the blueprint-missing family: the chain building never resolves
     # it, only acquisition does. The capacities thread from the
@@ -886,7 +888,7 @@ async def test_chain_plan_participants_and_copy_time(chain_db):
     # Gated onto the Typhoon, the CPG, and the fuel block — not the
     # level-5 reaction gate.
     assert main.nodes_gated == 3
-    assert main.gated_total_seconds == 48_568 + 158_859 + 405
+    assert main.gated_total_seconds == 48_568 + 159_871 + 405
     assert main.holds_target_gate  # the fixture's level-3 stand-in
 
     mate = by_name["Corp Mate"]
@@ -927,9 +929,10 @@ async def test_chain_plan_surfaces_self_reference_cycle(chain_db):
         (4200, 4200)
     ]
     # The self-reference never counts as a raw to acquire; the array's
-    # real input lands adjusted (100 × Azbel 0.99 × 0.962 = 95).
+    # real input lands adjusted (100 × Azbel 0.99 × 0.962 = 95.24 →
+    # 96, per-job ceil).
     totals = {row.type_id: row.qty for row in chain.raw_totals}
-    assert totals == {TRITANIUM: 95}
+    assert totals == {TRITANIUM: 96}
 
 
 # --- Invention overlays (M8: chain_plan over T2/T3 targets) ---------------------

@@ -447,8 +447,8 @@ async def test_job_split_shape_never_changes_material_requirements(chain_db):  #
     cpg_a, dealt_a, materials_a = await _facts(chain_db, plan_a.id)
 
     # The fixture pool: two copies (5 + 6 runs). The deal caps at the
-    # copies and carries the 146-run shortfall as a remainder job.
-    assert cpg_a.runs == 157
+    # copies and carries the 147-run shortfall as a remainder job.
+    assert cpg_a.runs == 158
     assert sum(row.jobs for row in dealt_a) == 3  # 5 + 6 + the remainder
 
     # One 11-run copy instead: a different deal — one copy-clamped job
@@ -504,4 +504,4 @@ async def test_runs_short_gates_the_copy_pool(chain_db):  # noqa: F811
     )
     assert cpg.state_reason == "runs-short"
     assert cpg.bpc_pool_runs == 11
-    assert gating_text(cpg, set()) == "pool BPCs hold 11 of 157 runs"
+    assert gating_text(cpg, set()) == "pool BPCs hold 11 of 158 runs"

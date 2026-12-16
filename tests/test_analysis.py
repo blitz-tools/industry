@@ -188,7 +188,7 @@ async def test_chain_economics_verdicts_and_profit(chain_db):  # noqa: F811 (fix
     )
     cpg_demand = next(d.required_qty for d in typhoon.demands if d.type_id == CPG)
     assert trit_demand == 68_571_360  # 8M × 10 × ME 10 × Azbel factors
-    assert cpg_demand == 470  # per-run rounding (issue #332): 47/run × 10
+    assert cpg_demand == 472  # per-job ceil (the #332 supersession): ceil(471.43)
 
     demands = {node.type_id: node.qty for node in plan.chain.buildable_nodes}
     for row in plan.chain.raw_totals:

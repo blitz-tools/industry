@@ -1577,7 +1577,20 @@ after this text was written)
 - Outputs per material: base quantity → adjusted for blueprint ME,
   facility/rig material bonuses, security multipliers (SDE math:
   rounding is round-half-up at the end of the multiplier chain — pin
-  exact formula behavior with tests against known values).
+  exact formula behavior with tests against known values.
+  **Superseded 2026-12-16, the material-rounding rule of record**: the
+  game rounds PER JOB — `max(job_runs, ceil(job_runs × base ×
+  (1−ME/100) × hull × (1−rig/100)))`, summed over the node's jobs —
+  pinned live on plan 2's PAU at the Sotiyo (the owner's twelve-point
+  series: CC 27/266/665/1329, Fullerides 10/95/236/472 at
+  1/10/25/50 runs, the base-1 fibers at the run count — every point
+  exact at the compound factor 6/7 = 0.9 × 0.99 × 0.962; live
+  re-verified: the calculated PAU ×50 reads 1,329/472/50). The
+  [#332-era](https://github.com/blitz-tools/industry/issues/332)
+  per-run rounding is retired — its 60-for-20-runs pin reproduces as
+  per-job ceil WITHOUT the rig's discount
+  (2 × ceil(10 × 3 × 0.98 × 0.99) = 60), the right number for the
+  wrong reason: the rig wasn't in that quote.)
 - Outputs overall: production time (activity duration × TE × rig time
   bonus × skill modifiers from the character running it — character
   selector feeds the skills table), install cost (base input value ×

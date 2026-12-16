@@ -148,11 +148,11 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     # (K/M/B/T units, never wraps the evenly sized tiles), exact in the
     # tooltip.
     assert "10.69 M Ƶ" in response.text
-    assert 'title="10,693,830.34 Ƶ"' in response.text
+    assert 'title="10,693,929.17 Ƶ"' in response.text
     # The draft-only sections: required blueprints and time.
     assert "Required blueprints" in response.text
     assert ">Runs short<" in response.text
-    assert "short of the 157-run need by 146" in response.text
+    assert "short of the 158-run need by 147" in response.text
     assert "Test Pilot" in response.text
     # The acquisition table: gaps-only default, export-time
     # measurement — rendered as its own tab (the 2026-12-05 layout).
