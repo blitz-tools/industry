@@ -85,17 +85,27 @@ context.
   Split market selections — a buy-side market beside the sell-side
 - [#190](https://github.com/blitz-tools/industry/issues/190) —
   Sell-rate prediction + recommended run count per market
+  *(complete — 2026-12-16, PR #371; the M12-ranking velocity feed
+  stays the named follow-on)*
 - [#191](https://github.com/blitz-tools/industry/issues/191) —
   Post-completion logistics workflow (depends on #189 + #190)
 - [#362](https://github.com/blitz.tools/industry/issues/362) —
   Market analytics dashboard — realized P&L over time and per plan
-  (M17's first analytics remainder)
+  *(the dashboard and its remainders complete — 2026-12-16, PRs
+  [366–368](https://github.com/blitz-tools/industry/pull/366),
+  [#372](https://github.com/blitz-tools/industry/pull/372) and
+  [#373](https://github.com/blitz-tools/industry/pull/373); the
+  markets-to-target suggestion stays the issue's one open
+  remainder)*
 - [#363](https://github.com/blitz.tools/industry/issues/363) —
   Per-item profitability — which items earn and burn ISK across plans
-  (design-first: the attribution rule)
+  *(complete — 2026-12-16, PR #372; the attribution rule settled at
+  pickup and recorded in the M17 section; the capability-report feed
+  stays the named follow-on)*
 - [#365](https://github.com/blitz-tools/industry/issues/365) —
-  Plan market listings — burn-down tracking on the Market tab (the
-  corp-orders sync + the realized sell rate feeding #190 and #362)
+  Plan market listings — burn-down tracking on the Market tab
+  *(complete — 2026-12-16, PRs #369/#370: the corp-orders sync kind,
+  the listings & burn-down block, the realized sell rate)*
 
 ### Platform / administration
 
