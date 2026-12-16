@@ -29,12 +29,18 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from markupsafe import Markup
-from sqlalchemy import func, select
+from sqlalchemy import bindparam, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .charts import DE_EMPHASIS, SERIES_HUES, line_chart
 from .db import utc_now
-from .markets import HubRow, hub_ask_volumes
+from .markets import (
+    HubRow,
+    history_percentile_range,
+    hub_ask_prices,
+    hub_ask_volumes,
+    hub_label,
+)
 from .models import (
     BuildPlan,
     CorpMarketOrder,
@@ -42,6 +48,7 @@ from .models import (
     UniverseLocation,
     WalletTransaction,
 )
+from .plans import resolve_pinned_market
 
 OWNER_CORPORATION = "corporation"
 
@@ -204,7 +211,15 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     """The Market tab's listings + burn-down block (#365): everything
     the plan's output actually did on the market — sold, listed, the
     rate between them. None when neither half holds anything (a draft
-    plan that has neither sold nor listed renders no block)."""
+    plan that has neither sold nor listed renders no block).
+
+    For a completed or archived plan the block also carries the
+    **relist suggestion** (#362's market-facing expansion, owner
+    direction 2026-12-15: "suggest sell prices for our commodities
+    after they are marked as completed"): the pricing facts at the
+    plan's pinned market — the current floor ask, the 30-day
+    5th–95th percentile range, and the realized average per unit —
+    fixed-template slots, the price stays the owner's."""
     rate = await sell_rate(
         db, plan.corporation_id, plan.target_type_id, since=plan.created_at
     )
@@ -213,6 +228,34 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         return None
     listed_qty = sum(row["volume_remain"] for row in listings)
     per_day = rate.per_day if rate is not None else None
+    relist = None
+    if plan.status in ("complete", "archived"):
+        hub = await resolve_pinned_market(db, plan.market_json)
+        if hub is not None:
+            if hub.kind == "structure":
+                floor_ask = (
+                    await hub_ask_prices(
+                        db, None, [plan.target_type_id], location_id=hub.location_id
+                    )
+                ).get(plan.target_type_id)
+                low = high = None  # history is region-keyed
+            else:
+                floor_ask = (
+                    await hub_ask_prices(db, hub.region_id, [plan.target_type_id])
+                ).get(plan.target_type_id)
+                bracket = await history_percentile_range(
+                    db, hub.region_id, plan.target_type_id
+                )
+                low, high = bracket if bracket else (None, None)
+            relist = {
+                "hub_label": hub_label(hub),
+                "floor_ask": floor_ask,
+                "range_low": low,
+                "range_high": high,
+                "realized_average": (
+                    rate.proceeds / rate.sold if rate is not None and rate.sold else None
+                ),
+            }
     return {
         "type_id": plan.target_type_id,
         "type_name": plan.target_name,
@@ -235,9 +278,83 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         "days_to_clear": (
             listed_qty / per_day if per_day and listed_qty else None
         ),
+        "relist": relist,
         "chart_svg": Markup(_burn_down_chart(rate, plan.units)) if rate else "",
         "now": utc_now(),
     }
+
+
+async def current_orders_view(
+    db: AsyncSession, corporation_id: int | None
+) -> list[dict]:
+    """The corporation's live orders (#362's order tracking, riding
+    #365's sync): buy and sell side by side — what's on the books right
+    now, with type names, location names, and the derived expiry.
+    Sells first (the burn-down's listed half), then buys, each by type
+    and price. Empty when the sync hasn't landed rows (the honest
+    absence, rendered as such)."""
+    if corporation_id is None:
+        return []
+    rows = (
+        await db.execute(
+            select(CorpMarketOrder)
+            .where(
+                CorpMarketOrder.owner_type == OWNER_CORPORATION,
+                CorpMarketOrder.owner_id == corporation_id,
+            )
+            .order_by(
+                CorpMarketOrder.is_buy_order,
+                CorpMarketOrder.type_id,
+                CorpMarketOrder.price,
+            )
+        )
+    ).scalars().all()
+    if not rows:
+        return []
+    names = dict(
+        (
+            await db.execute(
+                text(
+                    "SELECT typeID, typeName FROM sde_invTypes"
+                    " WHERE typeID IN :ids"
+                ).bindparams(
+                    bindparam(
+                        "ids", sorted({row.type_id for row in rows}), expanding=True
+                    )
+                )
+            )
+        ).all()
+    )
+    locations = dict(
+        (
+            await db.execute(
+                select(UniverseLocation.location_id, UniverseLocation.name).where(
+                    UniverseLocation.location_id.in_(
+                        {row.location_id for row in rows}
+                    )
+                )
+            )
+        ).all()
+    )
+    now = utc_now()
+    return [
+        {
+            "order_id": row.order_id,
+            "type_id": row.type_id,
+            "type_name": names.get(row.type_id, f"#{row.type_id}"),
+            "is_buy": row.is_buy_order,
+            "price": row.price,
+            "volume_remain": row.volume_remain,
+            "volume_total": row.volume_total,
+            "issued": row.issued,
+            "expires_in_days": (row.issued + timedelta(days=row.duration) - now).days,
+            "location_label": locations.get(
+                row.location_id, f"#{row.location_id}"
+            ),
+            "wallet_division": row.wallet_division,
+        }
+        for row in rows
+    ]
 
 
 async def sell_through_view(

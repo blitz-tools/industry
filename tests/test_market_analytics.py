@@ -8,11 +8,13 @@ along: the dense ledger line gave way to the tile row. The per-item
 view (#363) tests the attribution rule of record: transactions join →
 node tag → target-type fallback, expenses never falling back."""
 
+from datetime import timedelta
+
 import respx
 from sqlalchemy import select
 
 from app.db import utc_now
-from app.models import BuildPlanNode, WalletTransaction
+from app.models import BuildPlanNode, CorpMarketOrder, WalletTransaction
 from app.wallet import (
     dismiss_entry,
     per_item_view,
@@ -401,3 +403,192 @@ async def test_markets_analytics_renders_per_item(client, chain_db):  # noqa: F8
     assert "Test Fuel Block" in page.text
     assert "Unattributed costs" in page.text
     assert "50.00 M Ƶ" in page.text
+
+
+# --- #362's remainders: sortable rows, order tracking, relist suggestion ------
+
+
+@respx.mock
+async def test_markets_analytics_sortable_rows(client, chain_db):  # noqa: F811
+    """The per-plan rows sort server-side (the jobs/journal pattern):
+    whitelisted keys with natural first directions, the active column
+    flipping itself, unknown keys dropping silently back to the
+    newest-first default."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sale.entry_id, plan_id=plan.id
+    )
+    await chain_db.commit()
+
+    # Default: no sort state, newest-first, headers link their natural
+    # first directions.
+    page = await client.get("/markets/analytics")
+    assert page.status_code == 200
+    assert "sort=net&amp;dir=desc" in page.text
+    assert 'aria-sort' not in page.text
+
+    # Net descending (the links always carry dir — the journal pattern):
+    # the plan's net (250M − 110 fee) heads the table.
+    page = await client.get("/markets/analytics?sort=net&dir=desc")
+    assert page.status_code == 200
+    assert 'aria-sort="descending"' in page.text
+
+    # The active column flips itself on the second click.
+    page = await client.get("/markets/analytics?sort=net&dir=asc")
+    assert page.status_code == 200
+    assert 'aria-sort="ascending"' in page.text
+    assert "sort=net&amp;dir=desc" in page.text
+
+    # An unknown column drops silently back to the default order.
+    page = await client.get("/markets/analytics?sort=nope")
+    assert page.status_code == 200
+    assert 'aria-sort' not in page.text
+
+
+@respx.mock
+async def test_markets_analytics_current_orders(client, chain_db):  # noqa: F811
+    """#362's order tracking: the corp's live orders render from #365's
+    sync — sells first, the derived expiry, the honest absence when
+    the sync holds nothing."""
+    await _login_director(client)
+    _mock_director()
+    chain_db.add_all(
+        [
+            CorpMarketOrder(
+                owner_type="corporation",
+                owner_id=CORP,
+                order_id=7_200,
+                region_id=10000002,
+                type_id=TYPHOON,
+                location_id=6001,
+                is_buy_order=False,
+                price=73_900_000.0,
+                volume_remain=24,
+                volume_total=25,
+                min_volume=1,
+                escrow=None,
+                range="station",
+                issued=utc_now() - timedelta(days=2),
+                duration=90,
+                issued_by=1234,
+                wallet_division=1,
+            ),
+            CorpMarketOrder(
+                owner_type="corporation",
+                owner_id=CORP,
+                order_id=7_201,
+                region_id=10000002,
+                type_id=FUEL,
+                location_id=6001,
+                is_buy_order=True,
+                price=18.1,
+                volume_remain=1695,
+                volume_total=1695,
+                min_volume=1,
+                escrow=30_690_903.0,
+                range="station",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+                issued_by=1234,
+                wallet_division=5,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    page = await client.get("/markets/analytics")
+
+    assert page.status_code == 200
+    assert "Current orders" in page.text
+    assert "Typhoon" in page.text
+    assert "Test Fuel Block" in page.text
+    # Sells first, buys after.
+    assert page.text.index(">Sell<") < page.text.index(">Buy<")
+    assert "Div 5" in page.text
+    # Expiry = issued + duration, derived: 90 days from two days back.
+    assert "in 87 d" in page.text
+
+
+@respx.mock
+async def test_relist_suggestion_on_completed_plan(client, chain_db):  # noqa: F811
+    """#362's sell-price suggestion: a completed plan's presence block
+    carries the pricing facts at its pinned market — the floor ask,
+    the 30-day range, the realized average — fixed slots, the price
+    staying the owner's."""
+    from app.models import MarketHistory, MarketOrder
+
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    plan.status = "complete"
+    # The campaign window: the plan exported three days back, so the
+    # sale (two hours ago) falls inside it.
+    plan.created_at = utc_now() - timedelta(days=3)
+    now = utc_now()
+    chain_db.add_all(
+        [
+            # The sale: +1,050,000 with its transaction dangling through
+            # the fallback (division + timestamp + amount).
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_300,
+                journal_ref_id=None,
+                type_id=TYPHOON,
+                is_buy=False,
+                quantity=10,
+                unit_price=105_000.0,
+                client_id=None,
+                date=now - timedelta(hours=2),
+            ),
+            # The pinned market's book and candles (The Forge seeds
+            # enabled — the resolved default).
+            MarketOrder(
+                order_id=7_301,
+                region_id=10000002,
+                type_id=TYPHOON,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=75_000_000.0,
+                volume_remain=5,
+                volume_total=5,
+                min_volume=1,
+                range="region",
+                issued=now - timedelta(days=1),
+                duration=90,
+            ),
+            *[MarketHistory(
+                region_id=10000002,
+                type_id=TYPHOON,
+                date=now.date() - timedelta(days=i),
+                average=70_000_000.0 + i * 100_000.0,
+                highest=80_000_000.0,
+                lowest=60_000_000.0,
+                order_count=50,
+                volume=100,
+            ) for i in range(30)],
+        ]
+    )
+    sale.amount = 1_050_000.0
+    sale.ref_type = "market_transaction"
+    sale.date = now - timedelta(hours=2)
+    await chain_db.commit()
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sale.entry_id, plan_id=plan.id
+    )
+    await chain_db.commit()
+
+    page = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+
+    assert page.status_code == 200
+    assert "Relist suggestion at" in page.text
+    assert "The Forge" in page.text
+    # The floor ask and the realized average render.
+    assert "75,000,000.00 Ƶ" in page.text
+    assert "105,000.00 Ƶ per unit" in page.text
+    # The 30-day range renders beside them.
+    assert "30-day range" in page.text
