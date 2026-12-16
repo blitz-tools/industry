@@ -118,6 +118,47 @@
 <p class="stat-note">No realized data yet — a plan joins this page once its jobs claim or a wallet entry is tagged against it.</p>
 {% endif %}
 
+{% if per_item and per_item.rows %}
+<h2>Per-item realized</h2>
+{# Type-level gains and losses across plans (#363): which items the
+   corporation earns isk building and which burn it. The attribution
+   rule (owner decision 2026-12-16): revenue reads the transactions
+   join first (the market record names the sold type), a curated node
+   tag stands in where no transaction matches, and the plan's target
+   type catches the residue; expenses never fall back to the target —
+   unsignaled costs roll into the unattributed line below, never a
+   type's row. Earns-first order; the burns sit at the bottom. #}
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Item</th>
+      <th class="num">Sold</th>
+      <th class="num">Revenue</th>
+      <th class="num">Fees</th>
+      <th class="num">Expenses</th>
+      <th class="num">Net</th>
+      <th class="num">Plans</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in per_item.rows %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
+      <td class="num">{{ '{:,}'.format(row.sold) if row.sold else '—' }}</td>
+      <td class="num" title="{{ format_isk(row.revenue) }}">{{ format_isk_compact(row.revenue) }}</td>
+      <td class="num" title="{{ format_isk(row.fees) }}">{{ format_isk_compact(row.fees) }}</td>
+      <td class="num" title="{{ format_isk(row.expenses) }}">{{ format_isk_compact(row.expenses) }}</td>
+      <td class="num" style="{% if row.net < 0 %}color: var(--pink);{% elif row.net > 0 %}color: var(--green);{% endif %}" title="{{ format_isk(row.net) }}">{{ format_isk_compact(row.net) }}</td>
+      <td class="num">{{ '{:,}'.format(row.plans) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if per_item.unattributed.entries %}
+<p class="meta-line" style="margin: 0.5rem 0 0;">Unattributed costs — tagged expenses with no item record and no node pin — <b title="{{ format_isk(per_item.unattributed.expenses) }}">{{ format_isk_compact(per_item.unattributed.expenses) }}</b> across {{ per_item.unattributed.entries }} entr{{ 'y' if per_item.unattributed.entries == 1 else 'ies' }}: never rolled into a type's row.</p>
+{% endif %}
+{% endif %}
+
 {% if chart %}
 <h2>Wallet flow — every entry</h2>
 {{ flow_chart(

@@ -171,29 +171,28 @@ async def wallet_divisions_view(
     ]
 
 
-async def _entry_transactions(
+async def _entry_transaction_lines(
     db: AsyncSession,
     owner_type: str,
     owner_id: int,
     entries: list,
-) -> dict[tuple[int, int], list[tuple[str, int, float]]]:
-    """The market record joining wallet entries (owner direction
-    2026-12-14): per-entry item lines (name, quantity, unit price),
-    names resolved in one batch. The primary join keys the
-    transaction's journal_ref_id — buys land it on their escrow
-    release rows. The fallback (owner direction 2026-12-15) covers
-    the sell side: ESI points a SELL transaction's journal_ref_id at
-    a journal row that never exists in the corp journal (live
-    2026-12-15: 5 of 79 transactions dangle this way), so a
-    market_transaction row the primary join missed matches its
-    transaction on division + timestamp + amount instead (proceeds
-    are quantity × unit price, taxes ride separate rows), signed by
-    the buy/sell flag. A UNIQUE match attributes; an ambiguous one
-    stays out — never a guess. Entries without either match key
-    nothing — the caller reads None (fees, contracts, transfers).
-    The shared read behind the wallet journal's, the realized
-    ledger's, and the tag-offers' Item columns — one join, three
-    surfaces, no drift."""
+) -> dict[tuple[int, int], list[tuple[int, int, float]]]:
+    """The market record's core join (owner direction 2026-12-14):
+    per-entry item lines keyed (division, entry id) →
+    (type_id, quantity, unit_price) — the SOLD type the per-item
+    attribution reads (#363), names applied by _entry_transactions on
+    top. The primary join keys the transaction's journal_ref_id —
+    buys land it on their escrow release rows. The fallback (owner
+    direction 2026-12-15) covers the sell side: ESI points a SELL
+    transaction's journal_ref_id at a journal row that never exists
+    in the corp journal (live 2026-12-15: 5 of 79 transactions dangle
+    this way), so a market_transaction row the primary join missed
+    matches its transaction on division + timestamp + amount instead
+    (proceeds are quantity × unit_price, taxes ride separate rows),
+    signed by the buy/sell flag. A UNIQUE match attributes; an
+    ambiguous one stays out — never a guess. Entries without either
+    match key nothing — the caller reads nothing (fees, contracts,
+    transfers)."""
     if not entries:
         return {}
     tx_rows = (
@@ -271,6 +270,22 @@ async def _entry_transactions(
                 raw.setdefault((entry.division, entry.entry_id), []).append(
                     (type_id, quantity, unit_price)
                 )
+    return raw
+
+
+async def _entry_transactions(
+    db: AsyncSession,
+    owner_type: str,
+    owner_id: int,
+    entries: list,
+) -> dict[tuple[int, int], list[tuple[str, int, float]]]:
+    """The market record joining wallet entries (owner direction
+    2026-12-14): per-entry item lines (name, quantity, unit price),
+    names resolved in one batch — _entry_transaction_lines with the
+    names applied. The shared read behind the wallet journal's, the
+    realized ledger's, and the tag-offers' Item columns — one join,
+    three surfaces, no drift."""
+    raw = await _entry_transaction_lines(db, owner_type, owner_id, entries)
     if not raw:
         return {}
     type_ids = {type_id for lines in raw.values() for type_id, _, _ in lines}
@@ -293,6 +308,23 @@ async def _entry_transactions(
         ]
         for key, lines in raw.items()
     }
+
+
+def _line_share(
+    lines: list[tuple[int, int, float]], entry_amount: float
+) -> dict[int, float]:
+    """One entry's signed amount split across its transaction lines
+    (#363): proceeds allocate proportionally to each line's
+    quantity × unit price (a multi-item sale divides by value, never
+    by count). Types repeating across lines sum their shares."""
+    total = sum(quantity * unit_price for _type_id, quantity, unit_price in lines)
+    if total <= 0:
+        return {}
+    shares: dict[int, float] = {}
+    for type_id, quantity, unit_price in lines:
+        share = entry_amount * (quantity * unit_price) / total
+        shares[type_id] = shares.get(type_id, 0.0) + share
+    return shares
 
 
 def _journal_counterparty(
@@ -1501,3 +1533,197 @@ async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:
         )
     ).all()
     return [(row.id, row.name, row.status) for row in rows]
+
+
+async def per_item_view(db: AsyncSession, corporation_id: int) -> dict | None:
+    """Type-level gains and losses across plans (#363, owner decisions
+    of record 2026-12-16): which items the corporation EARNS isk
+    building and which BURN it, feeding future build decisions.
+
+    The attribution rule (the owner's settled combination):
+
+    - **Costs attribute through the claims join** — each fee entry's
+      job claims a plan node, and the node carries the type the job
+      builds; curated expenses attribute the same way when a signal
+      exists.
+    - **Revenue**: the transactions join first (the market record
+      names the SOLD type — the strongest signal, no tagging burden;
+      a multi-line entry splits by line value through _line_share);
+      a curated node tag stands in where no transaction matches; the
+      plan's target type catches the residue (contract sales of the
+      output).
+    - **Expenses never fall back to the target type** (the owner's
+      poison rule): without a transaction match or a node tag they
+      roll into the plan-level unattributed bucket — visible on the
+      table's footer, never in a type's row.
+
+    Archived and abandoned plans are the historical record (their
+    tagged entries and frozen claims still attribute); dismissed
+    entries never count (the read is state="tagged" only). None when
+    nothing attributes."""
+    fees = await job_fee_entries(db, corporation_id)
+    tagged = (
+        await db.execute(
+            select(
+                WalletEntryTag.plan_id,
+                WalletEntryTag.node_id,
+                WalletEntryTag.kind,
+                WalletEntryTag.division,
+                WalletEntryTag.entry_id,
+                WalletJournal.ref_type,
+                WalletJournal.date,
+                WalletJournal.amount,
+            )
+            .join(
+                WalletJournal,
+                (WalletJournal.owner_type == WalletEntryTag.owner_type)
+                & (WalletJournal.owner_id == WalletEntryTag.owner_id)
+                & (WalletJournal.division == WalletEntryTag.division)
+                & (WalletJournal.entry_id == WalletEntryTag.entry_id),
+            )
+            .where(
+                WalletEntryTag.owner_type == OWNER_CORPORATION,
+                WalletEntryTag.owner_id == corporation_id,
+                WalletEntryTag.state == "tagged",
+            )
+        )
+    ).all()
+    if not fees and not tagged:
+        return None
+
+    # The node → type map (the claims join's target) and the plan →
+    # target map (the revenue fallback).
+    node_rows = (
+        await db.execute(
+            select(
+                BuildPlanNode.plan_id,
+                BuildPlanNode.id,
+                BuildPlanNode.type_id,
+            )
+        )
+    ).all()
+    node_type = {
+        (row.plan_id, row.id): row.type_id for row in node_rows
+    }
+    plan_rows = (
+        await db.execute(
+            select(BuildPlan.id, BuildPlan.target_type_id)
+        )
+    ).all()
+    plan_target = {row.id: row.target_type_id for row in plan_rows}
+
+    # The transactions join over every tagged entry at once (one
+    # query, the shared core — same primary join, same fallback).
+    tx_lines = await _entry_transaction_lines(
+        db, OWNER_CORPORATION, corporation_id, tagged
+    )
+
+    types: dict[int, dict] = {}
+    unattributed = {"expenses": 0.0, "entries": 0}
+
+    def _type_row(type_id: int) -> dict:
+        return types.setdefault(
+            type_id,
+            {
+                "type_id": type_id,
+                "revenue": 0.0,
+                "fees": 0.0,
+                "expenses": 0.0,
+                "sold": 0,
+                "plans": set(),
+            },
+        )
+
+    # The fee half: each fee attributes to its claimed node's type.
+    for fee in fees:
+        type_id = node_type.get((fee.plan_id, fee.node_id))
+        if type_id is None:
+            continue  # a claim whose node left the snapshot
+        row = _type_row(type_id)
+        row["fees"] += -fee.amount
+        row["plans"].add(fee.plan_id)
+
+    # The tag half: attribution precedence per the owner's rule.
+    for (
+        plan_id,
+        node_id,
+        kind,
+        division,
+        entry_id,
+        _ref_type,
+        _date,
+        amount,
+    ) in tagged:
+        lines = tx_lines.get((division, entry_id))
+        if lines:
+            # The transactions join names the sold/bought types; the
+            # entry's amount splits across the lines by value.
+            for type_id, share in _line_share(lines, amount).items():
+                row = _type_row(type_id)
+                if kind == "revenue":
+                    row["revenue"] += share
+                    row["sold"] += sum(
+                        quantity
+                        for line_type, quantity, _price in lines
+                        if line_type == type_id
+                    )
+                else:
+                    row["expenses"] += -share
+                row["plans"].add(plan_id)
+            continue
+        type_id = node_type.get((plan_id, node_id)) if node_id else None
+        if type_id is None and kind == "revenue":
+            # The target-type fallback: a revenue entry with no other
+            # signal is most plausibly the output's sale.
+            type_id = plan_target.get(plan_id)
+        if type_id is None:
+            # An expense without a signal never poisons a type — the
+            # unattributed bucket (the owner's rule).
+            if kind != "revenue":
+                unattributed["expenses"] += -amount
+                unattributed["entries"] += 1
+            continue
+        row = _type_row(type_id)
+        if kind == "revenue":
+            row["revenue"] += amount
+        else:
+            row["expenses"] += -amount
+        row["plans"].add(plan_id)
+
+    if not types:
+        return (
+            {"rows": [], "unattributed": unattributed}
+            if unattributed["entries"]
+            else None
+        )
+    names = dict(
+        (
+            await db.execute(
+                text(
+                    "SELECT typeID, typeName FROM sde_invTypes"
+                    " WHERE typeID IN :ids"
+                ).bindparams(
+                    bindparam("ids", sorted(types), expanding=True)
+                )
+            )
+        ).all()
+    )
+    rows = []
+    for type_id, row in types.items():
+        net = row["revenue"] - row["fees"] - row["expenses"]
+        rows.append(
+            {
+                "type_id": type_id,
+                "name": names.get(type_id, f"#{type_id}"),
+                "revenue": row["revenue"],
+                "fees": row["fees"],
+                "expenses": row["expenses"],
+                "net": net,
+                "sold": row["sold"],
+                "plans": len(row["plans"]),
+            }
+        )
+    # The earns-first order (the burns sit at the bottom); sortable
+    # columns land with #362's pattern.
+    rows.sort(key=lambda row: (-row["net"], row["name"]))
+    return {"rows": rows, "unattributed": unattributed}

@@ -4660,7 +4660,32 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   which burn it, feeding future build decisions. Needs an
   attribution rule first (node-level tags: `WalletEntryTag.node_id`
   exists with no picker in v1 — M16's deferred item, now load-bearing
-  for this).
+  for this). *Settled at pickup (owner decisions 2026-12-15, the
+  design call the issue asked for) and landed the same day: revenue
+  attributes **transactions join → node tag → target-type fallback**
+  (the market record names the sold type — the strongest signal, no
+  tagging burden; a curated node pin stands in where no transaction
+  matches; the plan's target type catches the residue, e.g. contract
+  sales of the output), and **expenses never fall back to the target
+  type** (the poison rule: unsignaled costs roll into a plan-level
+  unattributed bucket on the table's footer, never a type's row).
+  Costs attribute through the claims join (each fee's job claims a
+  node; the node carries the type) — the automatic half was already
+  type-clean. A multi-line entry splits across its lines by value
+  (`_line_share`), never by count. The surface is the analytics
+  dashboard's **Per-item realized** table (earns-first order, the
+  burns at the bottom): Item · Sold · Revenue · Fees · Expenses ·
+  Net · Plans. The view reads type-level FLOWS — the target's revenue
+  row and its inputs' cost rows are separate lines; the per-plan rows
+  remain the product-level P&L. Live validation: the Hammerhead
+  campaign renders +21.00M on the Hammerhead II (20 sold) against
+  fourteen material/component rows carrying their attributed costs
+  (Dysprosium −5.39M, Robotics −4.32M, …) and a 950K unattributed
+  footer across 7 entries — the owner's "which items we gain and lose
+  isk from" reading exactly. The capability report's feed (#203's
+  ladder) is the named follow-on. `_entry_transactions` split into
+  `_entry_transaction_lines` (the type-id core) + a naming wrapper —
+  one join, four surfaces, still no drift.*
 
 **Owner decisions of record (2026-12-15)**: manual complete covers
 the tick-latency miss (both draft and active may be completed by
