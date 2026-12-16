@@ -83,6 +83,7 @@ from .facilities import effective_rig_percent
 from .industry import (
     active_skill_levels,
     character_slots,
+    necessary_nodes,
     recipe_headers,
     type_names,
 )
@@ -1339,10 +1340,12 @@ async def schedule_plan(
     mutating routes' eager invalidation are the freshness contract.
     Per-run times re-derive from the SDE mirror and the export's
     pinned facility facts (registry edits never move a plan);
-    purchased nodes drop out of the calendar — the plan page owns
-    that state. The login window is the plan's own pinned parameter
-    (migration 0026); the `window_hours` argument overrides it for
-    what-if reads, which bypass the cache."""
+    purchased nodes drop out of the calendar — and so do dead ones
+    (a later-phase purchase supplies their consumer, so their builds
+    never schedule) — the plan page owns that state. The login window
+    is the plan's own pinned parameter (migration 0026); the
+    `window_hours` argument overrides it for what-if reads, which
+    bypass the cache."""
 
     effective_window = (
         window_hours
@@ -1387,6 +1390,13 @@ async def _derive_plan_schedule(
         .scalars()
         .all()
     )
+    # Dead nodes drop out of the calendar with purchased ones (the
+    # owner's 2026-12-16 find: a purchase-marked consumer makes its
+    # whole upstream unnecessary — scheduling that build is work the
+    # plan will never need, gating on inputs that will never exist).
+    # The necessity walk is the same one the sourcing math owns.
+    needed = necessary_nodes(nodes)
+    nodes = [node for node in nodes if node.id in needed]
     assignments = (
         (
             await db.execute(

@@ -1328,7 +1328,13 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
         'title="prices say Buy — building costs more;'
         ' the marking follows the verdict"' in after.text
     )
-    assert 'class="verdict-chip build">Build' in after.text
+    # The dead upstream (carbide, fuel — only the purchased CPG
+    # consumed them) left the verdict table: their build-vs-buy
+    # decisions are moot once the purchase supplies their consumer
+    # (owner direction 2026-12-16). No build-verdict row remains —
+    # the target still builds in the tiles, and the purchased CPG row
+    # is the open decision.
+    assert 'class="verdict-chip build">Build' not in after.text
     # The chip flipped direction with the state.
     assert "Reset to Build" in after.text
     assert "Apply buy verdicts" not in after.text

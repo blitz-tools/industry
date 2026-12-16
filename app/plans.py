@@ -58,6 +58,7 @@ from .industry import (
     activity_skills,
     compressed_ore_catalog,
     material_source_stock,
+    necessary_nodes,
     owned_blueprints_for_types,
     select_material_sources,
     type_names,
@@ -1107,6 +1108,8 @@ def market_panel_view(
     economics: ChainEconomics,
     phase_names: dict[int, str],
     from_zero: bool = False,
+    *,
+    necessary_keys: set[tuple[int, int]] | None = None,
 ) -> dict:
     """The Market panel's view model (both the calculated page and the
     rendered plan render it): the four tiles' numbers, the verdict rows
@@ -1119,7 +1122,14 @@ def market_panel_view(
     decision, so its build economics are the readout's tiles and its
     cheaper-to-buy comparison renders as the labeled flag line — never
     a chip that reads as buy-and-flip advice. None costs render as
-    em-dashes — the degrade convention, never a guessed number."""
+    em-dashes — the degrade convention, never a guessed number.
+
+    `necessary_keys` (the (type, phase) set the sourcing math's
+    necessity walk still needs) drops DEAD nodes' verdict rows: a
+    later-phase purchase supplying their consumer makes their
+    build-vs-buy decision moot — the row was noise the owner had to
+    read past (owner direction 2026-12-16). None keeps every row (the
+    calculated page's all-build shape)."""
     node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
     by_phase: dict[int, list[dict]] = {}
     target_flag: dict | None = None
@@ -1132,6 +1142,11 @@ def market_panel_view(
                     "savings": verdict.savings_percent,
                 }
             continue
+        if (
+            necessary_keys is not None
+            and (verdict.type_id, verdict.phase) not in necessary_keys
+        ):
+            continue  # dead: a later-phase purchase supplies its consumer
         by_phase.setdefault(verdict.phase, []).append(
             {
                 "type_id": verdict.type_id,
@@ -1940,12 +1955,22 @@ async def plan_market_view(
     if computed is None:
         return None
     chain, economics, hub, buy_hub = computed
-    view = market_panel_view(chain, economics, phase_names)
+    # The necessity walk's (type, phase) keys: dead nodes' verdict rows
+    # drop (their decision is moot — a purchase supplies the consumer).
+    needed = necessary_nodes(nodes)
+    necessary_keys = {
+        (node.type_id, node.phase) for node in nodes if node.id in needed
+    }
+    view = market_panel_view(
+        chain, economics, phase_names, necessary_keys=necessary_keys
+    )
     # The bulk-apply chip's honest gate (the owner's 2026-12-08 review
     # catch): the count of still-Build, non-target nodes whose verdict
-    # says Buy — exactly what the action flips. The raw-gap rows' Buy
-    # chips are facts about the shortfall, never flippable nodes, so a
-    # plan with zero buy-verdict builds renders no dead button.
+    # says Buy — exactly what the action flips. Dead nodes never count
+    # (flipping a dead node's marking changes nothing), and the
+    # raw-gap rows' Buy chips are facts about the shortfall, never
+    # flippable nodes, so a plan with zero buy-verdict builds renders
+    # no dead button.
     buy_keys = {
         (verdict.type_id, verdict.phase)
         for verdict in economics.verdicts
@@ -1954,7 +1979,8 @@ async def plan_market_view(
     view["flippable_verdicts"] = sum(
         1
         for node in nodes
-        if (node.type_id, node.phase) in buy_keys
+        if node.id in needed
+        and (node.type_id, node.phase) in buy_keys
         and node.sourcing != "purchase"
         and not node.is_target
     )
@@ -1999,10 +2025,12 @@ async def plan_verdict_purchases(
         for verdict in economics.verdicts
         if verdict.verdict == "buy"
     }
+    needed = necessary_nodes(nodes)
     return [
         node
         for node in nodes
-        if (node.type_id, node.phase) in buy_keys
+        if node.id in needed
+        and (node.type_id, node.phase) in buy_keys
         and node.sourcing != "purchase"
         and not node.is_target
     ]
@@ -2336,41 +2364,6 @@ def status_badge(plan: BuildPlan) -> str:
 
 
 # --- Purchase marking + multibuy (M6 PR 8) ----------------------------------------
-
-
-def necessary_nodes(nodes: list[BuildPlanNode]) -> set[int]:
-    """The node ids the current markings still need — backward
-    reachability from the target through the build-marked nodes'
-    snapshotted demands. A purchase-marked node is acquired, not built,
-    so the walk does not continue through it: everything it would have
-    consumed is dead. The target itself purchase-marked means nothing
-    is built. Shared parents stay necessary in full while any necessary
-    consumer demands them — quantities never shrink in v1 (full
-    re-derivation around a local change is the M9 waves model's job),
-    but dead suppliers drop out entirely. A node without a target row
-    (defensive — exports always carry one) degrades to everything
-    necessary."""
-    target = next((node for node in nodes if node.is_target), None)
-    if target is None:
-        return {node.id for node in nodes}
-    if target.sourcing == "purchase":
-        return {target.id}
-    by_key = {(node.type_id, node.phase): node for node in nodes}
-    by_id = {node.id: node for node in nodes}
-    needed = {target.id}
-    stack = [target.id]
-    while stack:
-        node = by_id[stack.pop()]
-        for demand in json.loads(node.materials_json):
-            if not demand["buildable"]:
-                continue
-            child = by_key.get((demand["type_id"], node.phase - 1))
-            if child is None or child.id in needed:
-                continue
-            needed.add(child.id)
-            if child.sourcing != "purchase":
-                stack.append(child.id)
-    return needed
 
 
 async def apply_sourcing_math(
@@ -3427,9 +3420,14 @@ async def blueprint_roster_view(
     )
     views: list[dict] = []
     # Purchase-sourced products skip the build — their blueprints are
-    # not required by the plan.
+    # not required by the plan. Neither do dead nodes' (a later-phase
+    # purchase supplies their consumer — the necessity walk the
+    # sourcing math owns; owner direction 2026-12-16: the dead
+    # node's requirement was data to read past, never a blueprint to
+    # acquire).
+    needed = necessary_nodes(nodes)
     for node in nodes:
-        if node.sourcing != "build":
+        if node.sourcing != "build" or node.id not in needed:
             continue
         rows = owned.get(node.blueprint_type_id, [])
         need = node.bp_demand_runs if node.bp_demand_runs is not None else node.runs

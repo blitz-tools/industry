@@ -696,6 +696,19 @@ async def test_purchasing_a_later_phase_greys_upstream(client, chain_db):  # noq
     assert "unnecessary — a later-phase purchase supplies its consumer" in html
     assert "1 node · 0 runs · unnecessary" in html  # the dead phase summary
     assert html.count("unnecessary") >= 3  # node, phase, chain strip
+    # The dead row renders compact (owner direction 2026-12-16): its
+    # run/job data and chip are gone — the name and the why remain,
+    # the revival path riding the note's tooltip.
+    dead_start = html.index('class="node-row unnecessary"')
+    dead_row = html[dead_start : html.index("</div>", dead_start)]
+    assert "node-runs" not in dead_row
+    assert "stage-chip" not in dead_row and "verdict-chip" not in dead_row
+    # Its blueprint left the roster: a plan that never builds the fuel
+    # block does not require its formula.
+    roster = html[html.index('id="plan-tab-blueprints"') : html.index(
+        "</section>", html.index('id="plan-tab-blueprints"')
+    )]
+    assert "Test Fuel Block Blueprint" not in roster
 
     # Un-marking the carbide revives the whole upstream chain.
     await client.post(

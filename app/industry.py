@@ -5,6 +5,7 @@ jobs carry the activity ids that join the SDE, skills feed time math and
 slot ceilings.
 """
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -38,6 +39,7 @@ from .esi.assets import (
 from .models import (
     Asset,
     Blueprint,
+    BuildPlanNode,
     Character,
     CostIndex,
     DataSync,
@@ -782,6 +784,59 @@ async def corporation_blueprints(
         sort=sort,
         desc=desc,
     )
+
+
+# --- Purchase marking's necessity walk (M6 PR 8, shared) ------------------------
+
+
+def necessary_nodes(nodes: list[BuildPlanNode]) -> set[int]:
+    """The node ids the current markings still need — backward
+    reachability from the target through the build-marked nodes'
+    snapshotted demands. A purchase-marked node is acquired, not built,
+    so the walk does not continue through it: everything it would have
+    consumed is dead. The target itself purchase-marked means nothing
+    is built. Shared parents stay necessary in full while any necessary
+    consumer demands them — quantities never shrink in v1 (full
+    re-derivation around a local change is the M9 waves model's job),
+    but dead suppliers drop out entirely. A node without a target row
+    (defensive — exports always carry one) degrades to everything
+    necessary.
+
+    Shared by every surface that must respect the purchase collapse
+    (plans.py's sourcing math and tree, the scheduler's calendar, the
+    market verdicts, the blueprint roster): dead nodes contribute
+    nothing anywhere — their builds never schedule, their inputs never
+    bill, their decisions never render."""
+    target = next((node for node in nodes if node.is_target), None)
+    if target is None:
+        return {node.id for node in nodes}
+    if target.sourcing == "purchase":
+        return {target.id}
+    try:
+        target_demands = json.loads(target.materials_json or "[]")
+    except (TypeError, ValueError):
+        target_demands = []
+    if not any(demand.get("buildable") for demand in target_demands):
+        # No demand graph modeled (a raw-only target, or a hand-built
+        # snapshot without edges): necessity can't be judged, so
+        # nothing drops — the never-silently-drop-real-work direction.
+        return {node.id for node in nodes}
+    by_key = {(node.type_id, node.phase): node for node in nodes}
+    by_id = {node.id: node for node in nodes}
+    needed = {target.id}
+    stack = [target.id]
+    while stack:
+        node = by_id[stack.pop()]
+        for demand in json.loads(node.materials_json):
+            if not demand["buildable"]:
+                continue
+            child = by_key.get((demand["type_id"], node.phase - 1))
+            if child is None or child.id in needed:
+                continue
+            needed.add(child.id)
+            if child.sourcing != "purchase":
+                stack.append(child.id)
+    return needed
 
 
 def parse_sort_params(
