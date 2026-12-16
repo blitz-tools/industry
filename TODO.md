@@ -91,12 +91,10 @@ context.
   Post-completion logistics workflow (depends on #189 + #190)
 - [#362](https://github.com/blitz.tools/industry/issues/362) —
   Market analytics dashboard — realized P&L over time and per plan
-  *(the dashboard and its remainders complete — 2026-12-16, PRs
-  [366–368](https://github.com/blitz-tools/industry/pull/366),
-  [#372](https://github.com/blitz-tools/industry/pull/372) and
-  [#373](https://github.com/blitz-tools/industry/pull/373); the
-  markets-to-target suggestion stays the issue's one open
-  remainder)*
+  *(complete — 2026-12-16, PRs #366–#368, #372, #373 and the
+  markets-to-target comparison closing the issue: the dashboard's
+  Markets to target section, live listings plus completed outputs
+  compared across every enabled hub, best-paying first)*
 - [#363](https://github.com/blitz.tools/industry/issues/363) —
   Per-item profitability — which items earn and burn ISK across plans
   *(complete — 2026-12-16, PR #372; the attribution rule settled at

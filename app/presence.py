@@ -40,6 +40,7 @@ from .markets import (
     hub_ask_prices,
     hub_ask_volumes,
     hub_label,
+    hub_rows,
 )
 from .models import (
     BuildPlan,
@@ -357,6 +358,32 @@ async def current_orders_view(
     ]
 
 
+async def _candle_velocity(
+    db: AsyncSession, region_id: int, type_id: int, *, window_days: int
+) -> tuple[float | None, int]:
+    """The type's daily traded volume at a region, averaged over the
+    window's candles (candle count, not window width — a no-trade day
+    has no row). (None, 0) when the window holds nothing. The shared
+    velocity read behind #190's sell-through suggestion and #362's
+    markets-to-target comparison."""
+    candle_days, candle_volume = (
+        await db.execute(
+            select(
+                func.count(MarketHistory.date),
+                func.sum(MarketHistory.volume),
+            ).where(
+                MarketHistory.region_id == region_id,
+                MarketHistory.type_id == type_id,
+                MarketHistory.date >= (utc_now() - timedelta(days=window_days)).date(),
+            )
+        )
+    ).one()
+    days = int(candle_days or 0)
+    if not days:
+        return None, 0
+    return float(candle_volume or 0) / days, days
+
+
 async def sell_through_view(
     db: AsyncSession,
     corporation_id: int | None,
@@ -400,22 +427,9 @@ async def sell_through_view(
                 await hub_ask_volumes(db, None, [type_id], location_id=hub.location_id)
             ).get(type_id)
         else:
-            candle_days, candle_volume = (
-                await db.execute(
-                    select(
-                        func.count(MarketHistory.date),
-                        func.sum(MarketHistory.volume),
-                    ).where(
-                        MarketHistory.region_id == hub.region_id,
-                        MarketHistory.type_id == type_id,
-                        MarketHistory.date
-                        >= (utc_now() - timedelta(days=window_days)).date(),
-                    )
-                )
-            ).one()
-            market_days = int(candle_days or 0)
-            if market_days:
-                market_per_day = float(candle_volume or 0) / market_days
+            market_per_day, market_days = await _candle_velocity(
+                db, hub.region_id, type_id, window_days=window_days
+            )
             book_qty = (
                 await hub_ask_volumes(db, hub.region_id, [type_id])
             ).get(type_id)
@@ -446,3 +460,158 @@ async def sell_through_view(
         "horizon_days": horizon_days,
         "window_days": window_days,
     }
+
+
+# --- #362's named remainder: the markets-to-target comparison ------------------
+
+
+async def markets_to_target_view(
+    db: AsyncSession,
+    type_id: int,
+    *,
+    window_days: int = 30,
+) -> list[dict]:
+    """One type compared across every enabled hub (#362's last named
+    remainder, owner direction 2026-12-15: "markets to target for
+    sale"): where it PAYS best (the floor ask you'd list against),
+    where it MOVES (the 30-day traded volume), and how fast the book
+    clears (the outstanding sell volume against that pace — a full
+    book lengthens the horizon even where the ask is high). Best
+    paying first; hubs with no ask on the book read after (you'd set
+    the price there). Structure hubs read their books but not their
+    candles — history is region-keyed, so their velocity and range
+    degrade honestly (the #190 precedent). The sort IS the suggestion
+    — computed states, never editorial prose."""
+    rows: list[dict] = []
+    for hub in await hub_rows(db):
+        if not hub.enabled:
+            continue
+        if hub.kind == "structure":
+            asks = await hub_ask_prices(
+                db, None, [type_id], location_id=hub.location_id
+            )
+            volumes = await hub_ask_volumes(
+                db, None, [type_id], location_id=hub.location_id
+            )
+            per_day = None
+            candle_days = 0
+            low = high = None
+        else:
+            asks = await hub_ask_prices(db, hub.region_id, [type_id])
+            volumes = await hub_ask_volumes(db, hub.region_id, [type_id])
+            per_day, candle_days = await _candle_velocity(
+                db, hub.region_id, type_id, window_days=window_days
+            )
+            bracket = await history_percentile_range(db, hub.region_id, type_id)
+            low, high = bracket if bracket else (None, None)
+        book_qty = volumes.get(type_id)
+        rows.append(
+            {
+                "hub_label": hub_label(hub),
+                "floor_ask": asks.get(type_id),
+                "book_qty": book_qty,
+                "market_per_day": per_day,
+                "market_days": candle_days,
+                "book_days": (
+                    book_qty / per_day if book_qty and per_day else None
+                ),
+                "range_low": low,
+                "range_high": high,
+                "is_structure": hub.kind == "structure",
+            }
+        )
+    # Best paying first; unpriced books (no ask) last, name-ordered.
+    rows.sort(
+        key=lambda row: (
+            row["floor_ask"] is None,
+            -(row["floor_ask"] or 0.0),
+            row["hub_label"],
+        )
+    )
+    return rows
+
+
+async def markets_to_target_types(
+    db: AsyncSession, corporation_id: int | None
+) -> list[dict]:
+    """The commodities the corporation is positioned to sell — the
+    markets-to-target section's type list: the types with live sell
+    orders (relistable stock on the books) plus the complete/archived
+    plans' outputs (the built stock), deduped. Each entry carries the
+    display facts (name, the listing/plan context badges) and the
+    per-hub comparison rows. Empty when neither source holds a type —
+    the section renders nothing, the honest absence."""
+    if corporation_id is None:
+        return []
+    listed = (
+        await db.execute(
+            select(
+                CorpMarketOrder.type_id,
+                func.sum(CorpMarketOrder.volume_remain),
+                func.count(CorpMarketOrder.order_id),
+            )
+            .where(
+                CorpMarketOrder.owner_type == OWNER_CORPORATION,
+                CorpMarketOrder.owner_id == corporation_id,
+                CorpMarketOrder.is_buy_order.is_(False),
+            )
+            .group_by(CorpMarketOrder.type_id)
+        )
+    ).all()
+    plans = (
+        await db.execute(
+            select(
+                BuildPlan.target_type_id,
+                BuildPlan.target_name,
+                BuildPlan.name,
+                BuildPlan.units,
+                BuildPlan.status,
+            )
+            .where(
+                BuildPlan.status.in_(("complete", "archived")),
+                BuildPlan.target_type_id.is_not(None),
+            )
+            .order_by(BuildPlan.completed_at.desc().nulls_last(), BuildPlan.id)
+        )
+    ).all()
+    type_ids = {row.type_id for row in listed} | {
+        row.target_type_id for row in plans
+    }
+    if not type_ids:
+        return []
+    names = dict(
+        (
+            await db.execute(
+                text(
+                    "SELECT typeID, typeName FROM sde_invTypes"
+                    " WHERE typeID IN :ids"
+                ).bindparams(
+                    bindparam("ids", sorted(type_ids), expanding=True)
+                )
+            )
+        ).all()
+    )
+    listed_by_type = {row.type_id: row for row in listed}
+    plans_by_type: dict[int, list] = {}
+    for row in plans:
+        plans_by_type.setdefault(row.target_type_id, []).append(row)
+    entries = []
+    for type_id in sorted(type_ids, key=lambda t: names.get(t, f"#{t}")):
+        entry = {
+            "type_id": type_id,
+            "name": names.get(type_id, f"#{type_id}"),
+            "listed_qty": None,
+            "listed_orders": 0,
+            "plan_contexts": [],
+            "rows": await markets_to_target_view(db, type_id),
+        }
+        listing = listed_by_type.get(type_id)
+        if listing is not None:
+            entry["listed_qty"] = int(listing[1] or 0)
+            entry["listed_orders"] = int(listing[2] or 0)
+        for plan in plans_by_type.get(type_id, []):
+            entry["plan_contexts"].append(
+                {"name": plan.name, "units": plan.units, "status": plan.status}
+            )
+        entries.append(entry)
+    return entries
