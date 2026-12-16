@@ -175,20 +175,31 @@ async def _entry_transactions(
     db: AsyncSession,
     owner_type: str,
     owner_id: int,
-    entries: list[tuple[int, int]],
+    entries: list,
 ) -> dict[tuple[int, int], list[tuple[str, int, float]]]:
-    """The market record joining wallet entries via journal_ref_id
-    (owner direction 2026-12-14): (division, entry id) pairs →
-    per-entry item lines (name, quantity, unit price), names resolved
-    in one batch. Entries without a joining transaction key nothing —
-    the caller reads None (fees, contracts, transfers). The shared
-    read behind the wallet journal's, the realized ledger's, and the
-    tag-offers' Item columns — one join, three surfaces, no drift."""
+    """The market record joining wallet entries (owner direction
+    2026-12-14): per-entry item lines (name, quantity, unit price),
+    names resolved in one batch. The primary join keys the
+    transaction's journal_ref_id — buys land it on their escrow
+    release rows. The fallback (owner direction 2026-12-15) covers
+    the sell side: ESI points a SELL transaction's journal_ref_id at
+    a journal row that never exists in the corp journal (live
+    2026-12-15: 5 of 79 transactions dangle this way), so a
+    market_transaction row the primary join missed matches its
+    transaction on division + timestamp + amount instead (proceeds
+    are quantity × unit price, taxes ride separate rows), signed by
+    the buy/sell flag. A UNIQUE match attributes; an ambiguous one
+    stays out — never a guess. Entries without either match key
+    nothing — the caller reads None (fees, contracts, transfers).
+    The shared read behind the wallet journal's, the realized
+    ledger's, and the tag-offers' Item columns — one join, three
+    surfaces, no drift."""
     if not entries:
         return {}
     tx_rows = (
         await db.execute(
             select(
+                WalletTransaction.transaction_id,
                 WalletTransaction.division,
                 WalletTransaction.journal_ref_id,
                 WalletTransaction.type_id,
@@ -197,14 +208,73 @@ async def _entry_transactions(
             ).where(
                 WalletTransaction.owner_type == owner_type,
                 WalletTransaction.owner_id == owner_id,
-                WalletTransaction.journal_ref_id.in_([e for _, e in entries]),
+                WalletTransaction.journal_ref_id.in_(
+                    [e.entry_id for e in entries]
+                ),
             )
         )
     ).all()
-    if not tx_rows:
+    raw: dict[tuple[int, int], list[tuple[int, int, float]]] = {}
+    matched_tx: set[int] = set()
+    for tx_id, division, entry_id, type_id, quantity, unit_price in tx_rows:
+        matched_tx.add(tx_id)
+        raw.setdefault((division, int(entry_id or 0)), []).append(
+            (type_id, quantity, unit_price)
+        )
+    # The sell-side fallback: unmatched market_transaction rows
+    # only — taxes, fees, and escrow releases are not item-bearing
+    # trades, and anything the primary join already matched keeps
+    # its attribution.
+    fallback = [
+        entry
+        for entry in entries
+        if entry.ref_type == "market_transaction"
+        and (entry.division, entry.entry_id) not in raw
+    ]
+    if fallback:
+        query = select(
+            WalletTransaction.transaction_id,
+            WalletTransaction.division,
+            WalletTransaction.date,
+            WalletTransaction.type_id,
+            WalletTransaction.is_buy,
+            WalletTransaction.quantity,
+            WalletTransaction.unit_price,
+        ).where(
+            WalletTransaction.owner_type == owner_type,
+            WalletTransaction.owner_id == owner_id,
+            WalletTransaction.date.in_({entry.date for entry in fallback}),
+        )
+        if matched_tx:
+            query = query.where(
+                ~WalletTransaction.transaction_id.in_(matched_tx)
+            )
+        candidates = (await db.execute(query)).all()
+        for entry in fallback:
+            fits = [
+                candidate
+                for candidate in candidates
+                if candidate.division == entry.division
+                and candidate.date == entry.date
+                # Sell proceeds are positive, buy costs negative —
+                # the flag and the sign must agree.
+                and candidate.is_buy == (entry.amount < 0)
+                and math.isclose(
+                    abs(entry.amount),
+                    candidate.quantity * candidate.unit_price,
+                    abs_tol=0.005,
+                )
+            ]
+            if len(fits) == 1:
+                tx_id, _, _, type_id, _, quantity, unit_price = fits[0]
+                matched_tx.add(tx_id)
+                raw.setdefault((entry.division, entry.entry_id), []).append(
+                    (type_id, quantity, unit_price)
+                )
+    if not raw:
         return {}
+    type_ids = {type_id for lines in raw.values() for type_id, _, _ in lines}
     tx_names: dict[int, str] = {}
-    type_ids = {t[2] for t in tx_rows}
     if type_ids:
         tx_names = dict(
             (
@@ -216,12 +286,67 @@ async def _entry_transactions(
                 )
             ).all()
         )
-    items: dict[tuple[int, int], list[tuple[str, int, float]]] = {}
-    for division, entry_id, type_id, quantity, unit_price in tx_rows:
-        items.setdefault((division, int(entry_id or 0)), []).append(
+    return {
+        key: [
             (tx_names.get(type_id, f"#{type_id}"), quantity, unit_price)
-        )
-    return items
+            for type_id, quantity, unit_price in lines
+        ]
+        for key, lines in raw.items()
+    }
+
+
+def _journal_counterparty(
+    first: int | None,
+    second: int | None,
+    corporation_id: int,
+    known: dict[int, str],
+) -> str:
+    """The party that is not the corporation itself; "Internal" when
+    both sides are corp divisions — the counterparty rule the journal
+    browser and the realized ledger share."""
+    if first is not None and first != corporation_id:
+        return known.get(first, f"#{first}")
+    if second is not None and second != corporation_id:
+        return known.get(second, f"#{second}")
+    return "Internal"
+
+
+async def _party_labels(
+    db: AsyncSession, party_ids: set[int]
+) -> dict[int, str]:
+    """The counterparty label cache: rostered characters join through
+    the characters table, corporations through the universe cache the
+    journal sync fills; everything else degrades to #<id> at render
+    (the caller's fallback). Shared by the journal browser and the
+    realized ledger's rows."""
+    known: dict[int, str] = {}
+    if not party_ids:
+        return known
+    known.update(
+        {
+            character.character_id: character.name
+            for character in (
+                await db.execute(
+                    select(Character).where(
+                        Character.character_id.in_(party_ids)
+                    )
+                )
+            ).scalars()
+        }
+    )
+    known.update(
+        {
+            corp.corporation_id: corp.name
+            for corp in (
+                await db.execute(
+                    select(UniverseCorporation).where(
+                        UniverseCorporation.corporation_id.in_(party_ids)
+                    )
+                )
+            ).scalars()
+        }
+    )
+    return known
 
 
 async def wallet_journal_page(
@@ -328,42 +453,12 @@ async def wallet_journal_page(
         for party_id in (row.first_party_id, row.second_party_id):
             if party_id is not None and party_id != corporation_id:
                 party_ids.add(party_id)
-    known: dict[int, str] = {}
-    if party_ids:
-        known.update(
-            {
-                character.character_id: character.name
-                for character in (
-                    await db.execute(
-                        select(Character).where(
-                            Character.character_id.in_(party_ids)
-                        )
-                    )
-                ).scalars()
-            }
-        )
-        known.update(
-            {
-                corp.corporation_id: corp.name
-                for corp in (
-                    await db.execute(
-                        select(UniverseCorporation).where(
-                            UniverseCorporation.corporation_id.in_(party_ids)
-                        )
-                    )
-                ).scalars()
-            }
-        )
+    known = await _party_labels(db, party_ids)
 
     def _counterparty(row: WalletJournal) -> str:
-        first, second = row.first_party_id, row.second_party_id
-        if first is not None and first != corporation_id:
-            party_id = first
-        elif second is not None and second != corporation_id:
-            party_id = second
-        else:
-            return "Internal"
-        return known.get(party_id, f"#{party_id}")
+        return _journal_counterparty(
+            row.first_party_id, row.second_party_id, corporation_id, known
+        )
 
     # Job-context labels for this page: the context ids that join a
     # synced industry job, with the claiming plan's name when one
@@ -449,7 +544,7 @@ async def wallet_journal_page(
         db,
         OWNER_CORPORATION,
         corporation_id,
-        [(row.division, row.entry_id) for row in rows],
+        rows,
     )
 
     def _taggable(row) -> bool:
@@ -1020,9 +1115,11 @@ class TaggedEntryRow:
     entry_id: int
     division: int
     date: datetime
+    ref_type: str
     description: str
     reason: str | None
     amount: float
+    counterparty_label: str
     note: str | None
     node_id: int | None
     # The market record the journal lacks (owner direction 2026-12-14,
@@ -1045,9 +1142,12 @@ async def _tagged_entries(
                 WalletEntryTag.note,
                 WalletEntryTag.node_id,
                 WalletJournal.date,
+                WalletJournal.ref_type,
                 WalletJournal.description,
                 WalletJournal.reason,
                 WalletJournal.amount,
+                WalletJournal.first_party_id,
+                WalletJournal.second_party_id,
             )
             .join(
                 WalletJournal,
@@ -1066,25 +1166,38 @@ async def _tagged_entries(
     ).all()
     # The market record per tagged row (owner direction 2026-12-14):
     # the shared transactions join — the wallet page's Item column,
-    # twin surface.
+    # twin surface. The rows carry the full entry facts so the
+    # fallback's division + timestamp + amount match rides too.
     tx_items = (
         await _entry_transactions(
             db,
             rows[0].owner_type,
             rows[0].owner_id,
-            [(row.division, row.entry_id) for row in rows],
+            rows,
         )
         if rows
         else {}
     )
+    corporation_id = rows[0].owner_id if rows else 0
+    party_ids = set()
+    for row in rows:
+        for party_id in (row.first_party_id, row.second_party_id):
+            if party_id is not None and party_id != corporation_id:
+                party_ids.add(party_id)
+    known = await _party_labels(db, party_ids)
     return [
         TaggedEntryRow(
             entry_id=row.entry_id,
             division=row.division,
             date=row.date,
+            ref_type=row.ref_type,
             description=row.description,
             reason=row.reason,
             amount=row.amount,
+            counterparty_label=_journal_counterparty(
+                row.first_party_id, row.second_party_id,
+                corporation_id, known,
+            ),
             note=row.note,
             node_id=row.node_id,
             tx_items=tx_items.get((row.division, row.entry_id)),
@@ -1243,7 +1356,7 @@ async def recent_unassociated_entries(
         db,
         OWNER_CORPORATION,
         corporation_id,
-        [(row.division, row.entry_id) for row in rows],
+        rows,
     )
     return [
         JournalRow(

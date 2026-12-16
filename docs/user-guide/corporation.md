@@ -100,6 +100,20 @@ would double-count. The realized ledger composes both halves per plan:
 actual vs estimated install cost, tagged expenses and returns, and the
 net that has landed.
 
+The journal's and the ledger's **Item** column names what traded: the
+wallet transactions join their entries — by the transaction's journal
+reference on the buy side, and for sales (where ESI's reference points
+at a journal row that never exists) by matching the division,
+timestamp, and amount. Each line reads *quantity × item* with the unit
+price in its tooltip; taxes and fees carry no item of their own. The
+ledger's rows also carry the entry's **reference type** and its
+**counterparty** (rostered characters and synced corporations resolve
+by name; anyone else reads as `#<id>`).
+
+Once a plan is completed its record freezes: the refresh tick stops
+re-measuring it, and the staging containers it claimed — released at
+completion — no longer show as its associations.
+
 ## Loyalty
 
 The corporation's curated loyalty-point balances and the distribution

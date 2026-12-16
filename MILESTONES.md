@@ -4604,7 +4604,18 @@ hand); completed plans keep receiving tags (the realized ledger's
 revenue side is post-completion market activity — taxes, fees,
 income); archive is complete-only and reversible; abandoned plans
 keep Delete as their cleanup path (archive is not a second way to
-hide unfinished work); the analytics home is the Market nav group.
+hide unfinished work); the analytics home is the Market nav group;
+**a completed plan's record freezes** (the tick passes over it —
+nothing re-measures a finished plan against the drifting pool) and
+**its released containers never read as live associations** (the
+Home chips, the multibuy staging hint, and the chain meta-line's
+stage-per-facility clause render only while draft/active; the claims
+stay on the row as the snapshot record); the sell-side transactions
+join falls back to a division + timestamp + amount match (ESI points
+a sale's journal reference at a journal row that never exists —
+live-verified, 5 of 79 dangled; unique matches only, never a guess),
+and the ledger's rows carry the reference type and counterparty
+beside the item × quantity.
 
 **Validation of record (2026-12-15)**: the lifecycle landed against
 the live deployment — the flipped Hammerhead plan (the one-off data

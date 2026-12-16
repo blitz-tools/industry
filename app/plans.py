@@ -3666,9 +3666,13 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
 async def refresh_plans_tick(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """One progress pass over every non-abandoned plan. Never raises:
-    a plan the pass cannot refresh records refresh_error on its own
-    session and the pass moves on (the world_sync_tick guarantee).
+    """One progress pass over every draft and active plan — a
+    completed plan's materialization freezes at completion (owner
+    direction 2026-12-15: the finished record never re-measures
+    against the live pool, which drifts as products move out of the
+    staging containers). Never raises: a plan the pass cannot refresh
+    records refresh_error on its own session and the pass moves on
+    (the world_sync_tick guarantee).
     Each plan refreshes in its OWN session — a mid-plan failure rolls
     back cleanly without poisoning the others — and the lifecycle pass
     (M9's variant: boundary-event notifications and market readings)
@@ -3691,7 +3695,7 @@ async def refresh_plans_tick(
                 for (plan_id,) in (
                     await db.execute(
                         select(BuildPlan.id).where(
-                            BuildPlan.status.not_in(("abandoned", "archived"))
+                            BuildPlan.status.in_(("draft", "active"))
                         )
                     )
                 ).all()
@@ -3700,9 +3704,9 @@ async def refresh_plans_tick(
             try:
                 async with session_factory() as db:
                     plan = await db.get(BuildPlan, plan_id)
-                    if (
-                        plan is None
-                        or plan.status in ("abandoned", "archived")
+                    if plan is None or plan.status not in (
+                        "draft",
+                        "active",
                     ):
                         continue
                     # The status BEFORE this pass's refresh — the

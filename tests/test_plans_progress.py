@@ -356,6 +356,26 @@ async def test_refresh_tick_never_raises(app, chain_db):  # noqa: F811
     assert healthy.refreshed_at is not None
 
 
+async def test_refresh_tick_freezes_completed_plans(app, chain_db):  # noqa: F811
+    """A completed plan's materialization freezes at completion (owner
+    direction 2026-12-15): the tick passes over it — the finished
+    record never re-measures against the live pool, which drifts as
+    products move out of the staging containers. A draft beside it
+    still refreshes."""
+    finished = await _export(chain_db)
+    finished.status = "complete"
+    finished.completed_at = utc_now()
+    draft = await _export(chain_db)
+    await chain_db.commit()
+
+    await refresh_plans_tick(app.state.session_factory)
+
+    finished = await _reload(chain_db, finished.id)
+    draft = await _reload(chain_db, draft.id)
+    assert finished.refreshed_at is None  # never re-measured
+    assert draft.refreshed_at is not None
+
+
 @respx.mock
 async def test_activate_and_abandon_routes(client, chain_db):  # noqa: F811
     """Activate forces draft→active (the counterweight to heuristic

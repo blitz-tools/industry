@@ -21,6 +21,7 @@ from app.models import (
     WalletDivision,
     WalletEntryTag,
     WalletJournal,
+    WalletTransaction,
 )
 from app.plans import refresh_job_claims
 from app.wallet import (
@@ -477,6 +478,114 @@ async def test_corp_wallets_no_plans_hides_the_tag_glyph(client, chain_db):  # n
     detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
     assert "Tag an entry against this plan" in detail.text
     assert "250,000,000.00" in detail.text
+
+
+@respx.mock
+async def test_ledger_rows_carry_the_market_record(client, chain_db):  # noqa: F811
+    """The transactions join's sell-side fallback (owner direction
+    2026-12-15): ESI points a SELL transaction's journal_ref_id at a
+    journal row that never exists in the corp journal (live-verified
+    — 5 of 79 dangle), so the sale matches its transaction on
+    division + timestamp + amount instead. The ledger's revenue row
+    carries the item × quantity, the ref type, and the counterparty
+    beside it; buy-side escrow releases keep their primary-ref join;
+    an ambiguous match stays out — never a guess."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    when = utc_now() - timedelta(hours=2)
+    # The sale: proceeds +1,050,000, its transaction dangling.
+    sold = _row(901_000, 1_050_000.0)
+    sold.ref_type = "market_transaction"
+    sold.date = when
+    sold.second_party_id = 1234  # the rostered main — the counterparty
+    # The buy: an escrow release joined by journal_ref_id (primary).
+    bought = _row(901_001, -735_000.0)
+    bought.ref_type = "market_escrow"
+    bought.date = when
+    # A second sale whose two candidate transactions share the
+    # timestamp and total — ambiguous, so it never attributes.
+    ambiguous = _row(901_002, 210_000.0)
+    ambiguous.ref_type = "market_transaction"
+    ambiguous.date = when
+    chain_db.add_all(
+        [
+            sold,
+            bought,
+            ambiguous,
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_001,
+                journal_ref_id=999_999_999,  # never in the journal
+                type_id=FUEL,
+                is_buy=False,
+                quantity=10,
+                unit_price=105_000.0,
+                client_id=1234,
+                date=when,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_002,
+                journal_ref_id=bought.entry_id,
+                type_id=4102,  # Test Ice Product
+                is_buy=True,
+                quantity=98,
+                unit_price=7_500.0,
+                client_id=None,
+                date=when,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_003,
+                journal_ref_id=999_999_998,
+                type_id=FUEL,
+                is_buy=False,
+                quantity=210_000.0,
+                unit_price=1.0,
+                client_id=None,
+                date=when,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_004,
+                journal_ref_id=999_999_997,
+                type_id=4102,  # Test Ice Product — the ambiguity's other item
+                is_buy=False,
+                quantity=1_000,
+                unit_price=210.0,
+                client_id=None,
+                date=when,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sold.entry_id, plan_id=plan.id
+    )
+    await chain_db.commit()
+
+    # The wallets journal: the fallback's item line beside its sale
+    # row, the primary join beside the buy, nothing on the ambiguous.
+    page = await client.get("/corp/wallets")
+    assert page.status_code == 200
+    assert "10 × Test Fuel Block" in page.text  # the fallback match
+    assert "98 × Test Ice Product" in page.text  # the primary-ref join
+
+    # The ledger's revenue row: item, ref type, and counterparty.
+    detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
+    assert "10 × Test Fuel Block" in detail.text
+    assert "<td>Revenue</td>" in detail.text
+    assert "market_transaction" in detail.text
+    assert "Alpha Pilot" in detail.text
 
 
 def test_wallet_back_grammar():
