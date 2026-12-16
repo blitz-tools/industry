@@ -53,9 +53,16 @@
     {# The manual close-out (owner direction 2026-12-15): the work is
        done even though the tick's pool observation missed it — the
        product left the container between syncs. Terminal, so it
-       confirms through the dialog below (the abandon pattern). #}
+       confirms through the dialog below (the abandon pattern). The
+       owner's 2026-12-16 visual call: a green ✓ glyph instead of the
+       two-word label — the header's tightest row squeezed "Mark
+       complete" into a two-line spill, and the icon vocabulary
+       already lives here (⧉ ⎇ ⟳ ↗). Colored at rest so the state
+       action reads apart from the grey plan-shaping glyphs (the
+       assignment-toggle pattern); the tooltip keeps the full
+       statement, the dialog keeps the words. #}
     <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
-      <button type="button" id="complete-open" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal.">Mark complete</button>
+      <button type="button" id="complete-open" class="icon-button complete" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal." aria-label="Mark complete">✓</button>
     </form>
     <form method="post" action="/plans/{{ plan.id }}/abandon" id="abandon-form" class="inline-form">
       <button type="button" class="danger" id="abandon-open" title="Abandon — close this plan. Terminal: its jobs free up for other plans, and markings are rejected.">Abandon</button>

@@ -1099,6 +1099,12 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
     html = (await client.get(f"/plans/{plan_id}")).text
     assert f'action="/plans/{plan_id}/complete"' in html
     assert 'id="complete-dialog"' in html
+    # The owner's 2026-12-16 visual call: the header trigger is the
+    # green ✓ glyph, not a text label — pinned with its accessibility
+    # contract (the aria-label carries the words the glyph cannot).
+    assert 'id="complete-open" class="icon-button complete"' in html
+    assert 'aria-label="Mark complete"' in html
+    assert ">✓</button>" in html
 
     response = await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
     assert response.status_code == 303

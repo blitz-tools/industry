@@ -1112,6 +1112,23 @@ a:hover {
   color: var(--text);
 }
 
+/* The manual close-out's ✓ (owner direction 2026-12-16): green AT
+   REST — the assignment-toggle's colored-at-rest pattern — so the
+   state action reads apart from the grey plan-shaping glyphs without
+   spending text width (the two-word label spilled the fixed 2rem
+   button when the header crowded). Filled green on hover, the danger
+   pattern's shape with the done-color. */
+.icon-button.complete {
+  border-color: var(--faint);
+  color: var(--green);
+}
+
+.icon-button.complete:hover {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--text);
+}
+
 /* The roster's assignment toggle (M9, owner direction 2026-12-04,
    revised after seeing it live): the icon names the STATE — green
    check while available, red slash while excluded — colored at rest,
@@ -2354,8 +2371,18 @@ a.badge.home,
 /* Page-header action cluster + the primary (filled hover) button. */
 .page-header .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   align-items: center;
+}
+
+/* The boxed buttons are single-line by design (height: 2rem) — never
+   let a crowded cluster squeeze one into a two-line spill (the
+   2026-12-16 "Mark complete" find): the label stays one line and the
+   cluster wraps a row instead (its own flex-wrap above). The badges
+   already carry the same guarantee (white-space: nowrap). */
+.page-header .actions button {
+  white-space: nowrap;
 }
 
 /* Primary actions: the same size as every other boxed button (size
