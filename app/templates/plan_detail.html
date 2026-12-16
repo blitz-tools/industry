@@ -1152,6 +1152,12 @@
   {% elif presence.sold %}
   <p class="stat-note">Nothing of {{ presence.type_name }} is listed right now — the campaign's output either sold through or was never listed. New listings appear here as the corp-orders sync picks them up.</p>
   {% endif %}
+  {% if presence.relist %}
+  {# The relist suggestion (#362's market-facing expansion): the
+     pricing facts at the plan's pinned market for a completed
+     campaign — fixed-template slots, the price stays the owner's. #}
+  <p class="meta-line" style="margin: 0.5rem 0 0;">Relist suggestion at <b>{{ presence.relist.hub_label }}</b>: floor ask {% if presence.relist.floor_ask is not none %}{{ format_isk(presence.relist.floor_ask) }}{% else %}— no ask on the book{% endif %}{% if presence.relist.range_low is not none %} · 30-day range {{ format_isk_compact(presence.relist.range_low) }} to {{ format_isk_compact(presence.relist.range_high) }}{% endif %}{% if presence.relist.realized_average is not none %} · realized average {{ format_isk(presence.relist.realized_average) }} per unit{% endif %} — the facts compose a suggestion; the price stays yours.</p>
+  {% endif %}
   <p class="meta-line" style="margin: 0.5rem 0 0;">Sales read the synced wallet transactions of {{ presence.type_name }} — the burn-down's ground truth; listings read the corp-orders sync (live orders only). The rate divides the sold total by the span between the first and last sale, so a burst reads fast and a stall reads slow.</p>
 </div>
 {% endif %}

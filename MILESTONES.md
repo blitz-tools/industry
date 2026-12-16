@@ -74,26 +74,23 @@ paid contracts), or **pick a better target**.
 | M11+ | M12 **complete — 2026-12-03, six slices, PRs #131–#138** (slice 5 — the Est. margin ranking with the market + cost-basis pickers — merged as PR #138, closing the milestone; the settle decisions and golden values recorded in the M12 section). M9 **complete — 2026-12-05** (picked up 2026-12-03 after M12's completion; **9a complete 2026-12-04** — all three slices; **9b complete 2026-12-04** — PRs #143–#144 plus the #145/#146 retunes; **9c complete 2026-12-04** — PR #148 the scheduler core + the Reactions-skill correction, PR #149 the wave surfaces + the cleanup rounds; **the lifecycle variant complete 2026-12-04/05** — slice 1 the boundary events, notifications, sell re-checks, the settled-verdicts ledger landed as PR #150, slice 2 the invention retry-loop batch re-arm landed 2026-12-05 as PR #154; **9e the three-position slider landed 2026-12-05 as PR #157**, closing the milestone — see the 9e record and the deferred-items ledger). M13 **complete — 2026-12-06, PRs #163–#169** (the skill-queue sync family + the /training skill planner — queue-aware per-character plans, the efficiency ranking with the validation of record at both anchors, the Flat/Distributed model, the prerequisite train order with baseline training times, three review rounds; the completion record and deferred-items ledger live in the M13 section). M16 **complete — 2026-12-07, PRs #172–#182** (the wallet journal & realized cost accounting — corp wallet sync + browser, the derived job association with the opt-in per-division reconciliation and baseline dismissal, the flow chart, the curated tags + the realized ledger on the plan detail, the corp-LP curated balance + distribution, the notifications' webhook outbound; the completion record and deferred-validation note live in the M16 section). M11 free-floating; **the next fork is the owner's: M14 (capsuleer bidding — still blocked on the multi-user platform track) vs M11 (the chain DAG)** |
 | M15 — world-state syncs | ✅ **Complete — 2026-12-01, all families landed** — the framework slice + the two light families (cost indices, market prices) soaking hourly since 2026-11-23 (landed with M4, PR #88); **the observability telemetry slice landed 2026-11-25 (PR #110** — rate-limit observations + sync-run history persisted, the central Admin > Observability page, first real headroom read recorded in the M15 status note**)**; **sync_hubs + the market manager landed 2026-11-30 (PR #112)** — the five trade hubs seeded (The Forge enabled alone), custom region hubs + player-structure markets with CRUD, the "Market" nav group; **observability is admin-level (owner direction 2026-11-30, from review)**: the Markets page carries no observability panels and its user-facing wording states what is enabled/disabled, never why (the staged-rollout/headroom vocabulary stays internal) — Admin > Observability carried each family as a pending row until it landed and holds a **Market hubs** panel listing every registered hub with its enabled/scope state (the sync-side view; per-hub sync columns joined as the hub-riding families landed; owner direction: durable panels, not milestone-framed ones — the expansion-candidates framing was dropped); **the public-contracts family landed 2026-12-01** — the per-region listing sync over the enabled hub set with items-once contents, absence-based pruning, and the M6-deferred contract-match fallbacks riding along (the Tier-1 peek, the plan-time availability windows, the acquire-via pins for the relic/salvage families); live-verified endpoint facts recorded in the M15 section; **the orders & history family landed 2026-12-01** — the streamed snapshot-replace order book and the append-only batched history with per-family cadence (orders 6h to start, tuned against the panel), live-verified facts recorded in the M15 section; **the player-structure markets family landed 2026-12-01** — the band's one character-scoped source, per-structure owner rows with scope-holder rotation and 403/404 parking, orders into market_orders with region NULL; **the LP store offers family landed 2026-12-01** — the fuzzwork lpstore CSVs snapshot-replaced weekly into lp_offers / lp_offer_requirements with the plans-side consumption swapped off M6's curated LP_OFFERS pin (a store change is no longer a code edit; completion-plan item 4 closed) — the band's six families all soak on the dev deployment, The Forge alone enabled per the staged rollout |
 | Plan-display revisit | ✅ **Complete — 2026-12-08, PRs #228–#233** (the #216-soak follow-up + issue #225: hangar division names synced, the location-path resolver, the Blueprints-tab full roster with live status, per-division source selection with default-measure-nothing, source chips + stacked stock lines, and the wave/invention setup sheets — the decisions of record live in the plan-display revisit section) |
-| M17 — realized P&L analytics & the plan record lifecycle | 🚧 **In progress — 2026-12-15** (the lifecycle landed — manual Mark complete, the archived retirement, the wallet glyph/dialog consistency fix riding along — plus the analytics dashboard's **first slice** (PRs #364/#366): the shell under the Market nav, the totals tiles, the per-plan realized rows with drill-down, the migrated flow chart, and the one-implementation journal rows across the wallet browser, the ledger, and the offers; the remainders live as #362/#363/#365 — see the M17 section) |
+| M17 — realized P&L analytics & the plan record lifecycle | ✅ **Complete — 2026-12-16** (the lifecycle — manual Mark complete, the archived retirement, the wallet glyph/dialog consistency fix — plus the full analytics program: the dashboard's shell, totals tiles, per-plan realized rows with drill-down and server-side sorting, the plan-attributed P&L over-time chart, the one-implementation journal rows, the corp-orders sync kind with the Market tab's listings & burn-down block (#365), the sell-rate → target-quantity suggestion on the planner entry (#190), per-item profitability with the owner-settled attribution rule (#363), and the dashboard's current-orders table + relist suggestion (#362's remainders — the markets-to-target suggestion stays the named remainder on the issue); PRs #364/#366–#373) |
 
-**Pick up at**: **M17 — realized P&L analytics & the plan record
-lifecycle — in progress (2026-12-15)**: the lifecycle landed (manual
-Mark complete — the owner's close-out for work the pool observation
-missed — plus the archived retirement, the wallets glyph/dialog
-consistency fix, and the one-off flip of the live Hammerhead plan)
-and the analytics dashboard's first slice with it (PR #366): the
-Market nav shell, the totals tiles, the per-plan realized rows with
-drill-down, the migrated flow chart, and the one-implementation
-journal rows (PRs #364/#366; the M17 section holds the decisions and
-validation of record). The analytics remainders live as issues: the dashboard's
-growth (#362 — sortable per-plan rows and the market-facing
-expansions), the listings burn-down (#365), and per-item
-profitability (design-first, #363). Beside them,
-**the fork narrows to the owner's: M14 (capsuleer bidding &
-contracts — still blocked on the multi-user platform track) vs M11
-(the chain DAG, free-floating)** — the platform track (local
-accounts, admin menu) is the only unblock for M14; M11 needs
-nothing. M13 is
+**Pick up at**: **M17 complete — 2026-12-16**; the fork is the
+owner's: **M14 (capsuleer bidding & contracts — still blocked on the
+multi-user platform track) vs M11 (the chain DAG, free-floating)** —
+the platform track (local accounts, admin menu) is the only unblock
+for M14; M11 needs nothing. The M17 record: the lifecycle (manual
+complete, archived, the one-implementation journal rows) and the
+analytics program landed across PRs #364/#366–#373 — the dashboard
+(shell, tiles, sortable per-plan rows, the P&L chart, per-item
+realized, current orders), #365's corp-orders sync kind and the
+Market tab's listings & burn-down block, #190's sell-through
+suggestion beside the planner's target stepper, and #363's per-item
+attribution rule (transactions join → node tag → target fallback;
+expenses never fall back). The one named remainder: #362's
+markets-to-target suggestion. The M17 section holds the decisions
+and validation of record. M13 is
 complete — 2026-12-06, PRs #163–#169 (the
 skill-queue sync family, the /training skill planner with
 queue-aware per-character plans, the efficiency ranking, the
@@ -4591,6 +4588,24 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   balances, journal, and reconciliation — the flow chart's home
   moved with the analytics (the page's chart markup, its route
   compute, and its route test all migrated).
+  *#362's remainders landed 2026-12-15/16: the **per-plan rows sort
+  server-side** (the jobs/journal pattern — whitelisted keys, natural
+  first directions, unknown values dropping silently back to the
+  newest-first default; the composed-dict rows sort Python-side,
+  stable), the **current-orders table** rides #365's corp-orders sync
+  (buy and sell side by side, sells first, the derived expiry, the
+  wallet division), and the **relist suggestion** (#362's
+  sell-price-suggestion expansion) renders on a completed plan's
+  presence block — the pricing facts at the plan's pinned market
+  (floor ask, the 30-day 5th–95th percentile range where the hub is
+  a region, the realized average per unit), fixed-template slots, the
+  price staying the owner's. Live: the Hammerhead plan's block reads
+  "floor ask 1,065,000 Ƶ · realized average 1,050,000 Ƶ per unit" at
+  the pinned Amamake market; the dashboard reads the live books (the
+  booster sell at Amamake, four mineral buys at Hek). The
+  **markets-to-target** suggestion (which enabled hub pays best for
+  a type) stays #362's named remainder — a hub-comparison read,
+  filed on the issue.*
 - **Plan market listings & burn-down** *(recorded as issue #365)*:
   the plan's Market tab tracks the plan's actual market presence —
   our live listings (a new corp-orders sync kind; the scope is

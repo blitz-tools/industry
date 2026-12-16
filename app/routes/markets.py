@@ -19,6 +19,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.client import ESIError
+from ..industry import header_sort_links, parse_sort_params
 from ..markets import (
     KIND_LABELS,
     KIND_REGION,
@@ -31,6 +32,7 @@ from ..markets import (
 )
 from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
 from ..plans import status_badge
+from ..presence import current_orders_view
 from ..templates import templates
 from ..wallet import (
     per_item_view,
@@ -39,6 +41,30 @@ from ..wallet import (
     wallet_flow_chart,
     wallet_flow_series,
 )
+
+# The per-plan table's sortable columns in header order, with each
+# column's natural first direction (#362's remainder, the jobs/journal
+# pattern): names and statuses A→Z, counts and money biggest-first.
+ANALYTICS_SORT_KEYS: tuple[tuple[str, str], ...] = (
+    ("plan", "asc"),
+    ("status", "asc"),
+    ("units", "desc"),
+    ("returns", "desc"),
+    ("install", "desc"),
+    ("expenses", "desc"),
+    ("net", "desc"),
+    ("entries", "desc"),
+)
+_ANALYTICS_SORT_VALUE = {
+    "plan": lambda row: row["plan"].name.lower(),
+    "status": lambda row: (row["plan"].status, row["plan"].name.lower()),
+    "units": lambda row: row["plan"].units,
+    "returns": lambda row: row["tagged_revenue_total"],
+    "install": lambda row: row["install_actual"],
+    "expenses": lambda row: row["tagged_expense_total"],
+    "net": lambda row: row["net_realized"],
+    "entries": lambda row: row["entries"],
+}
 
 router = APIRouter()
 
@@ -125,7 +151,10 @@ async def markets_analytics_page(request: Request, db: DbDep):
     wallet flow chart migrated here from /corp/wallets (the wallets
     page keeps the balances, journal, and reconciliation; the
     analytics live under the Market nav). DB-pure — everything reads
-    the synced ledger tables."""
+    the synced ledger tables. The per-plan rows sort server-side (the
+    jobs/journal pattern: whitelisted keys, natural first directions,
+    unknown values dropping silently back to the newest-first
+    default)."""
     if not is_authenticated(request):
         return _login()
     main = (
@@ -133,11 +162,20 @@ async def markets_analytics_page(request: Request, db: DbDep):
     ).scalar_one_or_none()
     corporation_id = main.corporation_id if main is not None else None
     rows = await realized_plans_overview(db)
+    sort, sort_desc = parse_sort_params(request.query_params, ANALYTICS_SORT_KEYS)
+    if sort:
+        # The rows are composed dicts (the ledger read), so the sort is
+        # Python-side — stable, keeping the newest-first order as the
+        # tiebreak.
+        rows.sort(
+            key=_ANALYTICS_SORT_VALUE[sort], reverse=sort_desc
+        )
     series = await wallet_flow_series(db, corporation_id or 0)
     chart = wallet_flow_chart(series) if series else None
     pl_series = await realized_pl_series(db, corporation_id or 0)
     pl_chart = wallet_flow_chart(pl_series) if pl_series else None
     per_item = await per_item_view(db, corporation_id or 0)
+    orders = await current_orders_view(db, corporation_id)
     totals = {
         "net": sum(row["net_realized"] for row in rows),
         "revenue": sum(row["tagged_revenue_total"] for row in rows),
@@ -156,6 +194,12 @@ async def markets_analytics_page(request: Request, db: DbDep):
             "chart": chart,
             "pl_chart": pl_chart,
             "per_item": per_item,
+            "orders": orders,
+            "sort": sort,
+            "sort_desc": sort_desc,
+            "sort_links": header_sort_links(
+                "/markets/analytics", ANALYTICS_SORT_KEYS, sort, sort_desc, []
+            ),
             "status_badge": status_badge,
         },
     )

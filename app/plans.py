@@ -1070,7 +1070,7 @@ def _snapshot_chain(plan: BuildPlan, nodes: list[BuildPlanNode]) -> ChainResult:
     )
 
 
-async def _resolve_pinned_market(db: AsyncSession, pin_json: str | None):
+async def resolve_pinned_market(db: AsyncSession, pin_json: str | None):
     """The plan's market: the pinned hub when it still resolves in the
     registry (the _facility_pin rule), else the registry default —
     plans exported before the pin, or with nothing enabled, carry no
@@ -1618,7 +1618,7 @@ async def ore_panel_view(
             else "The mirror carries no ore catalog — an SDE re-import feeds this panel."
         )
 
-    hub = await _resolve_pinned_market(db, plan.market_json)
+    hub = await resolve_pinned_market(db, plan.market_json)
     buy_hub = await _resolve_buy_market(db, plan, hub)
     if buy_hub is None:
         return degrade(
@@ -1886,7 +1886,7 @@ async def _plan_economics(
     calculated page, the margins path) keeps the default refiner
     context in analysis.ore_path_unit_costs. None when no market
     resolves."""
-    hub = await _resolve_pinned_market(db, plan.market_json)
+    hub = await resolve_pinned_market(db, plan.market_json)
     if hub is None:
         return None
     buy_hub = await _resolve_buy_market(db, plan, hub)
