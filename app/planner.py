@@ -208,27 +208,63 @@ def adjusted_material_quantity(
     me_percent: int,
     hull_material: float,
     rig_me_percent: float,
+    max_production_limit: int | None = None,
 ) -> int:
-    """One material's required quantity: the per-run quantity —
-    base × (1−ME/100) × hull material × (1−rig/100), rounded half-up,
-    floored at one unit per run (ME never reduces a consumable below
-    the run count) — times the run count. The game rounds per run
-    (issue #332, pinned live on plan 1's Hammerhead II install: 3 ×
-    0.98 × 0.99 × 0.962 = 2.8 → 3 per run → 60 for 20 runs, where
-    rounding once after the whole chain reads 56), so a compound
-    discount never shaves whole units off a multi-run total; the
-    per-run shape also keeps node totals equal to the sum of any
-    per-job quotes."""
-    per_run = max(
-        1,
-        round_half_up(
-            Decimal(base_qty)
-            * (Decimal("1") - Decimal(me_percent) / 100)
-            * Decimal(str(hull_material))
-            * (Decimal("1") - Decimal(str(rig_me_percent)) / 100)
-        ),
+    """One material's required quantity across the node's jobs — the
+    game's rule, pinned live on plan 2's Particle Accelerator Unit
+    install quote (the owner's 2026-12-16 four-run-count series,
+    twelve points exact):
+
+        per job:  max(job_runs, ceil(job_runs × base × (1−ME/100)
+                                    × hull × (1−rig/100)))
+        per node: the sum over the node's jobs — the blueprint's max
+                  production limit splits full jobs plus a remainder
+
+    The game rounds PER JOB — once, ceiling, over the job's whole
+    bill — and never lets a material fall below one per run. The PAU
+    series at ME 10 on the Sotiyo (×0.99 hull, ×0.962 T1 rig lowsec —
+    factor exactly 6/7): Crystalline Carbonide (base 31) reads
+    27/266/665/1329 at 1/10/25/50 runs and Fullerides (base 11) reads
+    10/95/236/472 — every point ceil(runs × base × 6/7) — while the
+    base-1 Hypersynaptic Fibers read exactly the run count (the
+    one-per-run floor). The #332-era per-run rounding read
+    1350/450 — wrong in both directions across materials.
+
+    #332's Guidance Systems pin (60 for two 10-run jobs at ME 2) is
+    the SAME rule on a quote without the rig's discount:
+    2 × ceil(10 × 3 × 0.98 × 0.99) = 60 — the per-run "fix" that
+    reproduced it was the right number for the wrong reason (the
+    rig wasn't in that quote). The factor chain — ME × hull × rig —
+    is correct and re-confirmed by the twelve-point series.
+
+    The node-level bill assumes the export's even job split (full
+    max-production-limit jobs plus a remainder); the scheduler's
+    actual run sizes may redistribute runs across the same job
+    count, moving a one-unit rounding — the per-job shape, not the
+    split, is the contract."""
+    if runs <= 0 or base_qty <= 0:
+        return 0
+    factor = (
+        (Decimal("1") - Decimal(me_percent) / 100)
+        * Decimal(str(hull_material))
+        * (Decimal("1") - Decimal(str(rig_me_percent)) / 100)
     )
-    return per_run * runs
+
+    def _job(job_runs: int) -> int:
+        need = math.ceil(Decimal(base_qty) * job_runs * factor)
+        # One per run: ME never reduces a consumable below the run count.
+        return max(job_runs, need)
+
+    limit = (
+        max_production_limit
+        if max_production_limit and max_production_limit > 0
+        else runs
+    )
+    full_jobs, remainder = divmod(runs, limit)
+    total = full_jobs * _job(limit)
+    if remainder:
+        total += _job(remainder)
+    return total
 
 
 def job_time_seconds(
@@ -956,6 +992,7 @@ def resolve_chain(
                     me_percent=me,
                     hull_material=hull_material,
                     rig_me_percent=rig_me,
+                    max_production_limit=header.max_production_limit,
                 )
                 demands.append(NodeDemand(
                     type_id=material.type_id,

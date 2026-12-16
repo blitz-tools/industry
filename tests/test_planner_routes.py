@@ -241,7 +241,7 @@ async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
     # BPC-only CPG as the exception with its run-coverage shortfall.
     assert "4 / 4 blueprints owned" in response.text
     assert "Owned · BPC only" in response.text
-    assert "short of the 157-run need by 146" in response.text
+    assert "short of the 158-run need by 147" in response.text
     # The acquisition table: Tritanium's gap shows by default (offices
     # only — the participants' personal stock stays out of the
     # breakdown entirely: unselected sources are noise there, the
@@ -312,8 +312,9 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     assert "Phase 1 — Fuel Block" in response.text
     assert "Phase 4 — Battleship" in response.text
     assert "Phase 3 — Capital Component" in response.text
-    # 47/run (per-run round, issue #332) × 10 runs
-    assert "Capital Power Generator 470" in response.text
+    # ceil(55 × 10 × 0.9 × 0.99 × 0.962) per job (the 2026-12-16
+    # supersession of #332's per-run rounding)
+    assert "Capital Power Generator 472" in response.text
     # No runs column (the per-node quantity lists went with it).
     assert "<th>Runs</th>" not in response.text
     # Tier 3: full-chain terminators by category.
@@ -837,8 +838,9 @@ async def test_plan_page_t2_invention_section(client, invention_chain_db):  # no
     assert "224× Datacore - Minmatar Starship Engineering" in response.text
     assert "224× Datacore - Nanite Engineering" in response.text
     # The walk's demand at the projected base through the registry
-    # default Azbel (100,000 × ME 2 × hull 0.99 × rig 0.962 = 93,333).
-    assert "93,333" in response.text
+    # default Azbel (100,000 × ME 2 × hull 0.99 × rig 0.962 =
+    # 93,333.24 → 93,334, per-job ceil).
+    assert "93,334" in response.text
     # Node gating and the invented badge; the Invented blueprint group.
     assert "BPCs pending invention" in response.text
     assert "BPCs · invented · 1 run each" in response.text
@@ -884,7 +886,7 @@ async def test_plan_page_invalid_invention_params_degrade(client, invention_chai
         params={"target": 22440, "decryptor": "Bogus", "conf": 1.5},
     )
     assert response.status_code == 200
-    assert "93,333" in response.text  # the projected-base default again
+    assert "93,334" in response.text  # the projected-base default again
     assert "P(≥1) 82%" in response.text
 
 

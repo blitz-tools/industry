@@ -168,25 +168,68 @@ def test_material_chain_me_hull_rig():
         )
         == 68_571_360
     )
-    # A smaller input rounding per run (issue #332): 55 × 0.9 × 0.99 ×
-    # 0.962 = 47.14 → 47 per run → 470 for 10 runs (rounding once after
-    # the whole chain would read 471).
+    # A smaller input rounding per job (the #332 supersession): 55 × 10
+    # runs × 0.9 × 0.99 × 0.962 = 471.43 → 472 (per-job ceil; the
+    # #332-era per-run rounding read 470, round-once-per-node 471).
     assert (
         adjusted_material_quantity(
             55, 10, me_percent=10, hull_material=0.99, rig_me_percent=3.8
         )
-        == 470
+        == 472
     )
-    # The live pin: Hammerhead II's Guidance Systems at the Sotiyo —
-    # 3 × 0.98 (ME 2) × 0.99 (hull) × 0.962 (T1 rig lowsec) = 2.8 → 3
-    # per run → 60 for 20 runs, where round-once-per-node reads 56 (the
-    # game charged 60 for two 10-run jobs; the owner was 4 short).
+    # The #332 pin re-read (Guidance Systems, two 10-run jobs at ME 2
+    # on the same Sotiyo): per-job ceil at the full chain reads 56 —
+    # one 20-run job or two 10-run jobs (2 × ceil(30 × 0.9333324) =
+    # 2 × 28) — and the 60 the game charged reproduces as per-job ceil
+    # WITHOUT the rig's discount (2 × ceil(10 × 3 × 0.98 × 0.99) =
+    # 2 × 30 = 60). The per-run "fix" that landed 60 was the right
+    # number for the wrong reason: the rig wasn't in that quote.
     assert (
         adjusted_material_quantity(
             3, 20, me_percent=2, hull_material=0.99, rig_me_percent=3.8
         )
+        == 56
+    )
+    assert (
+        adjusted_material_quantity(
+            3, 20, me_percent=2, hull_material=0.99, rig_me_percent=3.8,
+            max_production_limit=10,
+        )
+        == 56
+    )
+    assert (
+        adjusted_material_quantity(
+            3, 20, me_percent=2, hull_material=0.99, rig_me_percent=0.0,
+            max_production_limit=10,
+        )
         == 60
     )
+
+
+def test_material_rounds_per_job_the_pau_series():
+    """The validation of record (the owner's 2026-12-16 series, plan
+    2's Particle Accelerator Unit at ME 10 on the Amamake Sotiyo —
+    ×0.99 hull, ×0.962 T1 rig lowsec, the compound factor exactly
+    6/7): the game rounds PER JOB — ceil once over the job's whole
+    bill — with a one-per-run floor. Twelve points, exact."""
+    kw = dict(me_percent=10, hull_material=0.99, rig_me_percent=3.8)
+    # Crystalline Carbonide (base 31): ceil(runs × 31 × 6/7).
+    assert adjusted_material_quantity(31, 1, **kw) == 27
+    assert adjusted_material_quantity(31, 10, **kw) == 266
+    assert adjusted_material_quantity(31, 25, **kw) == 665
+    assert adjusted_material_quantity(31, 50, **kw) == 1329
+    # Fullerides (base 11): ceil(runs × 11 × 6/7).
+    assert adjusted_material_quantity(11, 1, **kw) == 10
+    assert adjusted_material_quantity(11, 10, **kw) == 95
+    assert adjusted_material_quantity(11, 25, **kw) == 236
+    assert adjusted_material_quantity(11, 50, **kw) == 472
+    # Hypersynaptic Fibers (base 1): the one-per-run floor holds the
+    # run count — the discount never lands (the app's per-run
+    # rounding read the same 50 here and still does).
+    assert adjusted_material_quantity(1, 1, **kw) == 1
+    assert adjusted_material_quantity(1, 10, **kw) == 10
+    assert adjusted_material_quantity(1, 25, **kw) == 25
+    assert adjusted_material_quantity(1, 50, **kw) == 50
 
 
 def test_material_chain_rounds_half_up():
