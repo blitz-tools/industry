@@ -4636,6 +4636,25 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   plan renders **20 of 20 sold in 4.1 h → 4.9/hour, 21.00M Ƶ
   proceeds, sold out** — the owner's exact worked-example shape, the
   first real campaign through the block.*
+  *#190's target-count suggestion landed with it
+  (`sell_through_view`, the planner entry's Target build section):
+  the realized rate (a 30-day window — a year-old burst is not the
+  current pace) composed with the market's own velocity (the M15
+  history candles, averaged over the window's candle count) and the
+  book's saturation context (the outstanding sell volume at the
+  selected hub against the traded pace — "a full book lengthens the
+  sell horizon"). The suggestion follows the owner's worked example
+  exactly — realized 4.88/h → 117.6/day → a 3-day horizon suggests
+  353 — and is **advisory only, never auto-applied**: the count stays
+  the owner's input, rendered beside the stepper with the basis named
+  (the realized rate when sales history exists; the market's
+  full-pace ceiling, flagged as a ceiling to discount, when it
+  doesn't). History is region-keyed: a player market's book reads,
+  its candles can't. Live validation: the Hammerhead planner entry
+  reads realized 117.6/day · market 3,360/day at The Forge (28-day
+  avg) · book 8,533 (≈2.5 days at market pace) → 353 for 3 days. The
+  velocity read's M12-ranking feed (margin × velocity as the ranked
+  recs' second sort key) stays #190's named follow-on.*
 - **Per-item profitability** *(recorded as issue #363 — design-first)*:
   type-level gains/losses across plans — which items earn ISK and
   which burn it, feeding future build decisions. Needs an

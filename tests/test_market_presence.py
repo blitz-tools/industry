@@ -13,13 +13,16 @@ from datetime import timedelta
 import respx
 
 from app.db import utc_now
+from app.markets import HubRow
 from app.models import (
     BuildPlan,
     CorpMarketOrder,
+    MarketHistory,
+    MarketOrder,
     UniverseLocation,
     WalletTransaction,
 )
-from app.presence import market_presence_view, sell_rate
+from app.presence import market_presence_view, sell_rate, sell_through_view
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     CARBIDE,
     TYPHOON,
@@ -276,3 +279,208 @@ async def test_plan_market_tab_renders_the_block(client, chain_db):  # noqa: F81
     assert "Sold (cumulative)" in page.text
     assert "Jita IV - Moon 4" in page.text
     assert "Expires" in page.text
+
+
+# --- #190: the target-count suggestion (sell_through_view) ---------------------
+
+
+def _hub(region_id: int = 10000002) -> HubRow:
+    return HubRow(
+        id=1,
+        kind="region",
+        name="The Forge",
+        region_id=region_id,
+        location_id=None,
+        enabled=True,
+        is_seed=True,
+        hub_system="Jita",
+        system_name=None,
+    )
+
+
+def _candle(
+    type_id: int,
+    day,
+    volume: int,
+    *,
+    region_id: int = 10000002,
+) -> MarketHistory:
+    return MarketHistory(
+        region_id=region_id,
+        type_id=type_id,
+        date=day,
+        average=1.0,
+        highest=1.0,
+        lowest=1.0,
+        order_count=10,
+        volume=volume,
+    )
+
+
+def _book_order(
+    order_id: int,
+    *,
+    type_id: int = TYPHOON,
+    volume: int = 400,
+    price: float = 100.0,
+    region_id: int = 10000002,
+) -> MarketOrder:
+    return MarketOrder(
+        order_id=order_id,
+        region_id=region_id,
+        type_id=type_id,
+        location_id=STATION,
+        is_buy_order=False,
+        price=price,
+        volume_remain=volume,
+        volume_total=volume,
+        min_volume=1,
+        range="region",
+        issued=utc_now() - timedelta(days=1),
+        duration=90,
+    )
+
+
+async def test_sell_through_market_pace_without_sales(chain_db):  # noqa: F811
+    """No sales history: the suggestion follows the market's own
+    velocity — a ceiling to discount, flagged as such — with the book's
+    saturation context."""
+    today = utc_now().date()
+    chain_db.add_all(
+        [
+            _candle(TYPHOON, today - timedelta(days=i), 100)
+            for i in range(10)
+        ]
+        + [_book_order(7101)]
+    )
+    await chain_db.commit()
+
+    view = await sell_through_view(chain_db, CORP, _hub(), TYPHOON)
+
+    assert view is not None
+    assert view["at_market_pace"] is True
+    assert view["market_per_day"] == 100.0
+    assert view["market_days"] == 10
+    assert view["book_qty"] == 400
+    # The book clears in 4 days at the market's pace.
+    assert view["book_days"] == 4.0
+    # 3-day horizon at the market's full pace: 300.
+    assert view["suggested"] == 300
+
+
+async def test_sell_through_realized_wins_over_market(chain_db):  # noqa: F811
+    """With sales history the corporation's own pace drives the
+    suggestion (the owner's worked example: 20 sold in 5 hours →
+    4/hour → a 3-day target is 24 × 3 × 4 = 288), the market velocity
+    staying as context."""
+    today = utc_now().date()
+    now = utc_now()
+    chain_db.add_all(
+        [
+            _sale(TYPHOON, 8, 73_900_000.0, now - timedelta(hours=5)),
+            _sale(TYPHOON, 7, 73_900_000.0, now - timedelta(hours=3)),
+            _sale(TYPHOON, 5, 73_100_000.0, now),
+        ]
+        + [_candle(TYPHOON, today - timedelta(days=i), 100) for i in range(10)]
+        + [_book_order(7101)]
+    )
+    await chain_db.commit()
+
+    view = await sell_through_view(chain_db, CORP, _hub(), TYPHOON)
+
+    assert view is not None
+    assert view["at_market_pace"] is False
+    assert view["per_day"] == 96.0  # 20 over the 5-hour span → 4/hour
+    assert view["suggested"] == 288  # the owner's worked example
+    assert view["market_per_day"] == 100.0  # context stays
+
+
+async def test_sell_through_nothing_holds(chain_db):  # noqa: F811
+    """Neither a realized rate nor candles nor a book: no suggestion
+    renders (None), never a fabricated number."""
+    assert await sell_through_view(chain_db, CORP, _hub(), TYPHOON) is None
+    # No market selected either: the same honest None.
+    assert await sell_through_view(chain_db, CORP, None, TYPHOON) is None
+
+
+@respx.mock
+async def test_planner_target_stepper_carries_the_suggestion(
+    client, planner_db  # noqa: F811
+):
+    """The planner entry surfaces the suggestion beside the target
+    stepper (#190): the market-pace ceiling without sales history, the
+    realized rate with it — advisory only, never applied to the count."""
+    from tests.test_planner_routes import _login
+
+    today = utc_now().date()
+    planner_db.add_all(
+        [_candle(644, today - timedelta(days=i), 100) for i in range(10)]
+        + [_book_order(7102, type_id=644)]
+    )
+    await planner_db.commit()
+    await _login(client)
+
+    page = await client.get("/planner", params={"target": 644, "qty": 10})
+
+    assert page.status_code == 200
+    assert "Sell-through" in page.text
+    assert "market trades 100/day at The Forge — Jita" in page.text
+    assert "book 400 on the sell side" in page.text
+    # The suggestion: the market's full-pace ceiling, flagged as such.
+    assert "<b>300</b> — the 3-day horizon at the market's full pace" in page.text
+    assert "Advisory only" in page.text
+    # The stepper's count stays the owner's: 10, not 300.
+    assert 'value="10"' in page.text
+
+    # Sales history lands: the realized rate takes over (the owner's
+    # worked example: 20 sold across a 5-hour span → 4/hour → 96/day).
+    now = utc_now()
+    planner_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=98000001,
+                division=1,
+                transaction_id=710_001,
+                journal_ref_id=None,
+                type_id=644,
+                is_buy=False,
+                quantity=8,
+                unit_price=73_900_000.0,
+                client_id=None,
+                date=now - timedelta(hours=5),
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=98000001,
+                division=1,
+                transaction_id=710_002,
+                journal_ref_id=None,
+                type_id=644,
+                is_buy=False,
+                quantity=7,
+                unit_price=73_900_000.0,
+                client_id=None,
+                date=now - timedelta(hours=3),
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=98000001,
+                division=1,
+                transaction_id=710_003,
+                journal_ref_id=None,
+                type_id=644,
+                is_buy=False,
+                quantity=5,
+                unit_price=73_100_000.0,
+                client_id=None,
+                date=now,
+            ),
+        ]
+    )
+    await planner_db.commit()
+
+    page = await client.get("/planner", params={"target": 644, "qty": 10})
+
+    assert "realized 96.0/day (20 sold in 5 h)" in page.text
+    assert "<b>288</b> — the 3-day horizon at your realized rate" in page.text

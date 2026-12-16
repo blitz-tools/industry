@@ -58,6 +58,43 @@
         </div>
       </div>
     </div>
+
+    {% if sell_through %}
+    {# The target-count suggestion (#190): the realized sell rate
+       (#365) composed with the market's velocity and the book's
+       saturation — advisory beside the stepper, never auto-applied
+       (the owner's worked example: 20 sold in 5 hours → 4/hour → a
+       3-day target is 24 × 3 × 4 = 288). Fixed-template lines with
+       value slots, per the no-scenario-prose rule. #}
+    <div style="margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--line);">
+      <p class="meta-line" style="margin: 0 0 0.35rem;">
+        <b>Sell-through</b> —
+        {% if sell_through.per_day is not none %}
+        realized {{ '{:,.1f}'.format(sell_through.per_day) }}/day ({{ sell_through.realized.sold }} sold in {{ format_duration((sell_through.realized.span_hours * 3600)|int) }})
+        {% else %}
+        no sales history for {{ target.name }} in the last {{ sell_through.window_days }} days
+        {% endif %}
+        {% if sell_through.market_per_day is not none %}
+        · market trades {{ '{:,.0f}'.format(sell_through.market_per_day) }}/day at {{ market_chosen.label }} ({{ sell_through.market_days }}-day avg)
+        {% elif market_chosen %}
+        · no candle history for {{ target.name }} at {{ market_chosen.label }}
+        {% else %}
+        · no market selected — the market pace reads nothing
+        {% endif %}
+        {% if sell_through.book_qty %}
+        · book {{ '{:,}'.format(sell_through.book_qty) }} on the sell side{% if sell_through.book_days is not none %} (≈{{ '%.1f'|format(sell_through.book_days) }} days at market pace){% endif %}
+        {% endif %}
+      </p>
+      <p class="meta-line" style="margin: 0;">
+        {% if sell_through.suggested is not none %}
+        <b>{{ '{:,}'.format(sell_through.suggested) }}</b> — the {{ sell_through.horizon_days }}-day horizon at {% if sell_through.at_market_pace %}the market's full pace (a ceiling to discount, not your share — no sales history yet){% else %}your realized rate{% endif %}
+        {% else %}
+        No suggestion yet — neither a realized rate nor market candles for this type.
+        {% endif %}
+        <span class="muted">Advisory only; the count above stays yours.</span>
+      </p>
+    </div>
+    {% endif %}
   </div>
 </section>
 

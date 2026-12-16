@@ -19,19 +19,29 @@ The sell-rate readout is deliberately its own function — ``sell_rate``
 — because it feeds beyond this block: #190's target-quantity
 recommendations (the owner's worked example: 20 sold in 5 hours →
 4/hour → a 3-day target is 24 × 3 × 4 = 288) and the aggregate
-dashboard's sell-rate columns (#362).
+dashboard's sell-rate columns (#362). ``sell_through_view`` is that
+composition: the realized rate beside the market's own velocity (the
+M15 history candles, with the book's saturation context), shaped as
+the planner entry's suggestion against the target-count stepper.
 """
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from markupsafe import Markup
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .charts import DE_EMPHASIS, SERIES_HUES, line_chart
 from .db import utc_now
-from .models import BuildPlan, CorpMarketOrder, UniverseLocation, WalletTransaction
+from .markets import HubRow, hub_ask_volumes
+from .models import (
+    BuildPlan,
+    CorpMarketOrder,
+    MarketHistory,
+    UniverseLocation,
+    WalletTransaction,
+)
 
 OWNER_CORPORATION = "corporation"
 
@@ -227,4 +237,95 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         ),
         "chart_svg": Markup(_burn_down_chart(rate, plan.units)) if rate else "",
         "now": utc_now(),
+    }
+
+
+async def sell_through_view(
+    db: AsyncSession,
+    corporation_id: int | None,
+    hub: HubRow | None,
+    type_id: int,
+    *,
+    horizon_days: int = 3,
+    window_days: int = 30,
+) -> dict | None:
+    """The target-count suggestion (#190): the realized sell rate
+    (#365) composed with the market's own velocity (the M15 history
+    candles) and the book's saturation context — surfaced beside the
+    planner's target-count stepper, advisory only (the count stays the
+    owner's input, never auto-applied).
+
+    The suggestion follows the owner's worked example exactly: 20 sold
+    in 5 hours → 4/hour → a 3-day target is 24 × 3 × 4 = 288 — the
+    realized rate when the corporation has sales history, the market's
+    full-pace ceiling when it doesn't (a rate the reader can discount,
+    never a fabricated middle). None when neither signal holds
+    anything (no sales, no candles, no book at an unchosen market)."""
+    # The realized half: the corporation's own sales of the type over
+    # the recent window (a year-old burst is not the current pace).
+    realized = await sell_rate(
+        db,
+        corporation_id,
+        type_id,
+        since=utc_now() - timedelta(days=window_days),
+    )
+    # The market half: the type's daily traded volume at the selected
+    # hub, averaged over the window's candles (candle count, not
+    # window width — a no-trade day has no row), plus the sell book's
+    # outstanding volume as the saturation context. History is
+    # region-keyed: a player market's book reads, its candles can't.
+    market_per_day = None
+    market_days = 0
+    book_qty = None
+    if hub is not None:
+        if hub.kind == "structure":
+            book_qty = (
+                await hub_ask_volumes(db, None, [type_id], location_id=hub.location_id)
+            ).get(type_id)
+        else:
+            candle_days, candle_volume = (
+                await db.execute(
+                    select(
+                        func.count(MarketHistory.date),
+                        func.sum(MarketHistory.volume),
+                    ).where(
+                        MarketHistory.region_id == hub.region_id,
+                        MarketHistory.type_id == type_id,
+                        MarketHistory.date
+                        >= (utc_now() - timedelta(days=window_days)).date(),
+                    )
+                )
+            ).one()
+            market_days = int(candle_days or 0)
+            if market_days:
+                market_per_day = float(candle_volume or 0) / market_days
+            book_qty = (
+                await hub_ask_volumes(db, hub.region_id, [type_id])
+            ).get(type_id)
+    if realized is None and market_per_day is None and not book_qty:
+        return None
+    per_day = realized.per_day if realized is not None else None
+    # The saturation read: how long the current book takes to clear at
+    # the market's pace — a full book lengthens the sell horizon.
+    book_days = (
+        book_qty / market_per_day if book_qty and market_per_day else None
+    )
+    suggested = None
+    if per_day is not None:
+        suggested = int(round(per_day * horizon_days))
+    elif market_per_day is not None:
+        suggested = int(round(market_per_day * horizon_days))
+    return {
+        "realized": realized,
+        "per_day": per_day,
+        "suggested": suggested,
+        # Which signal drove the suggestion: the corporation's own
+        # pace, or the market's full-pace ceiling (no sales history).
+        "at_market_pace": realized is None,
+        "market_per_day": market_per_day,
+        "market_days": market_days,
+        "book_qty": book_qty,
+        "book_days": book_days,
+        "horizon_days": horizon_days,
+        "window_days": window_days,
     }
