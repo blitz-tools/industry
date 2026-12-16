@@ -481,6 +481,45 @@ async def test_corp_wallets_no_plans_hides_the_tag_glyph(client, chain_db):  # n
 
 
 @respx.mock
+async def test_fresh_activation_renders_the_ledger_and_offers(client, chain_db):  # noqa: F811
+    """The chicken-and-egg fix (the 2026-12-16 live find, plan 2's first
+    fresh activation since M16): a plan with NOTHING realized yet — no
+    claimed jobs, no tagged entries — still renders the realized
+    ledger (the zeroed-render convention realized_ledger's docstring
+    names) and with it the tag-offers picker. The offers used to sit
+    behind "has anything realized yet", so tagging could never start;
+    now the zeroed tiles anchor the estimate and the offers anchor the
+    first tag."""
+    await _login_director(client)
+    _mock_director()
+    plan_id = await _export_route(client)
+    # Divisions reconciled, an unassociated expense and sale offered —
+    # but no claimed job and no tags: the all-zero ledger.
+    await _seed_divisions(chain_db)
+    expense = _row(next(_entry_seq), -50_000_000.0, reason="Multibuy materials")
+    sale = _row(next(_entry_seq), 250_000_000.0)
+    chain_db.add_all([expense, sale])
+    await chain_db.commit()
+
+    detail = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert detail.status_code == 200
+    # The ledger renders zeroed — the tiles present, the empty state
+    # named, the estimate anchored.
+    assert 'id="realized-ledger"' in detail.text
+    assert "Realized ledger" in detail.text
+    assert "Nothing realized yet" in detail.text
+    assert "Install actual" in detail.text
+    # The offers are the tagging entry point — visible before anything
+    # is tagged, with the unassociated rows offered.
+    assert "Tag an entry against this plan" in detail.text
+    assert 'id="tag-offers"' in detail.text
+    assert f'back" value="/plans/{plan_id}?tab=market#tag-offers"' in detail.text
+    assert "Multibuy materials" in detail.text
+    # The tagged-entries table stays hidden until something is tagged.
+    assert "Untag" not in detail.text
+
+
+@respx.mock
 async def test_ledger_rows_carry_the_market_record(client, chain_db):  # noqa: F811
     """The transactions join's sell-side fallback (owner direction
     2026-12-15): ESI points a SELL transaction's journal_ref_id at a
