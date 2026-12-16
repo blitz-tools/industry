@@ -105,6 +105,81 @@ def test_round_half_up_at_chain_end():
     assert round_half_up(0.4) == 0
 
 
+def test_material_rule_invariants_across_the_shape_space():
+    """The systematic safeguard (owner direction 2026-12-16: "accurate
+    every time without me coming back"): the per-job rule's invariants
+    hold across the whole shape space — every base, run count, and
+    factor combination the catalog can produce — so a regression in
+    the rounding rule fails here even where no live pin exists. The
+    bases come from the SDE mirror (27,947 material rows over 5,057
+    blueprints, 4,788 of them the base-1 floor shape); the factors
+    are the synced ME × the dogma-pinned hull/rig chain; the RULE is
+    the twelve-point PAU series (the test of record above)."""
+    import math
+    from decimal import Decimal
+
+    def _factor(me: int, hull: float, rig: float) -> Decimal:
+        # The app's exact Decimal chain (float arithmetic drifts by
+        # ~1e-16 and breaks the closed-form oracle at large bases).
+        return (
+            (Decimal("1") - Decimal(me) / 100)
+            * Decimal(str(hull))
+            * (Decimal("1") - Decimal(str(rig)) / 100)
+        )
+
+    bases = [1, 2, 3, 4, 5, 10, 11, 27, 31, 55, 100, 8_000_000]
+    factors = [
+        (0, 1.0, 0.0),      # NPC station, ME 0: factor exactly 1
+        (0, 0.99, 0.0),     # EC hull only
+        (10, 0.99, 0.0),    # ME 10 + hull
+        (10, 0.99, 3.8),    # the Sotiyo pin: 6/7
+        (10, 0.99, 4.56),   # T2 rig lowsec
+        (2, 0.99, 3.8),     # the #332 shape
+    ]
+    for me, hull, rig in factors:
+        factor = _factor(me, hull, rig)
+        for base in bases:
+            prev = 0
+            for runs in (1, 2, 3, 7, 10, 25, 50, 157):
+                got = adjusted_material_quantity(
+                    base, runs, me_percent=me, hull_material=hull,
+                    rig_me_percent=rig,
+                )
+                # (a) The one-per-run floor.
+                assert got >= runs
+                # (b) Never above the undiscounted bill.
+                assert got <= base * runs
+                # (c) Monotone in runs.
+                assert got >= prev, (base, runs, me, hull, rig)
+                prev = got
+                # (d) At factor 1 the bill is exact.
+                if factor == Decimal("1"):
+                    assert got == base * runs
+                # (e) Single-job shape (an mpl that covers): the closed form.
+                single = adjusted_material_quantity(
+                    base, runs, me_percent=me, hull_material=hull,
+                    rig_me_percent=rig, max_production_limit=runs * 10,
+                )
+                closed = max(
+                    runs, math.ceil(Decimal(base) * runs * factor)
+                )
+                assert single == closed, (base, runs, me, hull, rig)
+            # (f) Splitting never reduces the bill: a ragged job split
+            # reads at or above the single-job ceil (more jobs, more
+            # per-job roundings) — the acquisition never under-covers
+            # a finer install shape.
+            for runs in (10, 50):
+                whole = adjusted_material_quantity(
+                    base, runs, me_percent=me, hull_material=hull,
+                    rig_me_percent=rig, max_production_limit=runs * 10,
+                )
+                ragged = adjusted_material_quantity(
+                    base, runs, me_percent=me, hull_material=hull,
+                    rig_me_percent=rig, max_production_limit=3,
+                )
+                assert ragged >= whole
+
+
 # --- Skill multipliers (dogma-pinned) ----------------------------------------
 
 
