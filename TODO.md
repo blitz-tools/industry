@@ -110,6 +110,11 @@ context.
   posture (the owner's free-parallelism + BPC caveat on the issue);
   the correctness bar: every input number 100% correct through a
   work plan
+  *(complete — 2026-12-16, PRs #381/#382: the shape-selection
+  calculator with the posture thresholds, the converge-at-export
+  billing, the Balanced position gone real, and the fresh-activation
+  ledger render the first live run hit — the record and the live
+  validation in MILESTONES' material-rounding entry)*
 
 ### Platform / administration
 
