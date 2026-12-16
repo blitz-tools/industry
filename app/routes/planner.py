@@ -133,6 +133,7 @@ from ..plans import (
     state_qs,
     unit_volumes,
 )
+from ..presence import sell_through_view
 from ..scheduler import schedule_chain
 from ..templates import templates
 from ..wave_views import (
@@ -851,6 +852,15 @@ async def planner_page(
         if plan is None:
             return RedirectResponse("/planner", status_code=302)
 
+    # The target-count suggestion (#190): the realized sell rate
+    # composed with the market's velocity — advisory beside the
+    # stepper, never auto-applied (the count stays the owner's input).
+    sell_through = (
+        await sell_through_view(db, corp_id, market_chosen, target)
+        if plan is not None and target is not None
+        else None
+    )
+
     state_query = state_qs(
         target,
         qty,
@@ -952,6 +962,7 @@ async def planner_page(
                 else None
             ),
             "market_default_id": market_default.id if market_default else "",
+            "sell_through": sell_through,
             "activities": ACTIVITIES,
             "activity_labels": ACTIVITY_LABELS,
             "structure_types": STRUCTURE_TYPES,
