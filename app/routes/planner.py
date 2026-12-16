@@ -135,6 +135,7 @@ from ..plans import (
 )
 from ..presence import sell_through_view
 from ..scheduler import schedule_chain
+from ..shapes import build_shape_inputs
 from ..templates import templates
 from ..wave_views import (
     WINDOW_CHOICES,
@@ -1030,6 +1031,8 @@ async def _allocation_view(
     exclusions: dict[tuple[int, int], set[int]],
     href_for,
     sourced_out: set[tuple[int, int]] | None = None,
+    shape_inputs: Mapping[tuple[int, int], object] | None = None,
+    profit: float | None = None,
 ) -> tuple[dict, ChainAllocation]:
     """The deal's render state (M9 9b, folded into the Reverse chain's
     node rows at the owner's 2026-12-04 direction): the engine's
@@ -1046,7 +1049,10 @@ async def _allocation_view(
     and the export form always agree with the deal shown.
     `sourced_out` (#211) drops the purchase-marked nodes from the
     deal — acquired, never installed — so the wall time and the
-    assignment rows match what the export snapshots."""
+    assignment rows match what the export snapshots. `shape_inputs` +
+    `profit` (#378) arm the posture calculator: the mode's threshold
+    governs each slot-bound node's shape, and each row carries the
+    choice's record (the profit-loss trade behind the jobs count)."""
     sourced_out = sourced_out or set()
     pool = [row.character_id for row in resolved.participants]
     names = {row.character_id: row.name for row in resolved.participants}
@@ -1064,6 +1070,8 @@ async def _allocation_view(
         mode=mode,
         corporation_id=corporation_id,
         exclusions=exclusions,
+        shape_inputs=shape_inputs,
+        profit=profit,
     )
     levels = await active_skill_levels(db, pool)
     # The flag vocabulary over the plan's facility systems (one BFS per
@@ -1136,6 +1144,35 @@ async def _allocation_view(
         if group is None:
             group = {"phase": node.phase, "rows": []}
             phases.append(group)
+        shape_note = None
+        shape_title = None
+        if getattr(split, "shape", None) is not None:
+            shape = split.shape
+            if shape.free:
+                shape_note = "free parallelism"
+                shape_title = (
+                    "Free parallelism — the shape's per-job roundings sum to "
+                    "the fewest-jobs bill and it needs no new copies, so any "
+                    "posture takes it."
+                )
+            elif shape.profit_loss is not None:
+                shape_note = f"+{shape.profit_loss:.1%} profit"
+                shape_title = (
+                    f"The parallel shape spends {shape.profit_loss:.1%} of the "
+                    "plan's profit on per-job rounding deltas"
+                    + (
+                        " and new BPCs"
+                        if shape.delta_copy_cost
+                        else ""
+                    )
+                    + " — the posture's threshold accepted it."
+                )
+            else:
+                shape_note = "max parallelism"
+                shape_title = (
+                    "Throughput — maximum parallelism regardless of upfront "
+                    "costs."
+                )
         group["rows"].append(
             {
                 "type_id": node.type_id,
@@ -1143,6 +1180,8 @@ async def _allocation_view(
                 "name": node.name,
                 "jobs": split.jobs,
                 "basis": split.basis,
+                "shape_note": shape_note,
+                "shape_title": shape_title,
                 "chips": chips,
                 "other_chips": other_chips,
                 "collapse_others": len(other_chips) > INLINE_OTHER_CHIPS,
@@ -1170,12 +1209,14 @@ async def _allocation_view(
     view = {
         "mode": mode,
         "total_jobs": sum(split.jobs for split in allocation.splits),
-        # The profit-vs-throughput slider (M9 9e): three positions, the
-        # two ends riding the engine's modes under their slider names
-        # (Profit IS the efficiency weighting), the balanced middle
-        # staged-disabled per the Est.-margin-chip precedent — farming
-        # at below-market rates is M14's capsuleer-bidding territory,
-        # never an assignment shape (the 9b-recorded rule).
+        # The profit-vs-throughput slider (M9 9e; the balanced middle
+        # went real with #378's computable threshold): three positions,
+        # each a working link — the chip picks the profit-loss
+        # threshold the shape calculator enforces per node (Profit:
+        # free parallelism only; Balanced: the settings-tunable 5%;
+        # Throughput: unconstrained), while the distribution half
+        # keeps the engine's modes (Profit IS the efficiency
+        # weighting; Balanced deals round-robin under its threshold).
         "mode_links": [
             {
                 "key": key,
@@ -1183,7 +1224,7 @@ async def _allocation_view(
                 "selected": mode == key,
                 "href": "/planner/plan" + href_for(key, exclusions),
             }
-            for key in ("efficiency", "throughput")
+            for key in ("efficiency", "balanced", "throughput")
         ],
         "rows": rows,
         "per_character": rollup,
@@ -1405,6 +1446,31 @@ async def planner_plan_page(
     # it and never touches siblings.
     state_query = _state(decryptor_name, confidence)
     fork_qs = f"{'&' if state_query else '?'}from_plan={fork_id}" if fork_id else ""
+    # The economics walk runs BEFORE the deal (#378): its profit is
+    # the shape calculator's threshold denominator and its quotes are
+    # the deltas' price basis — the same numbers the Market panel
+    # renders, so the posture's choices price exactly as the readout.
+    economics = await chain_plan_economics(
+        db,
+        plan,
+        market_chosen,
+        basis=cost_basis,
+        buy_hub=buy_market_chosen,
+        sourcing=sourcing,
+    )
+    main_corporation_id = (
+        await db.execute(
+            select(Character.corporation_id).where(Character.is_main)
+        )
+    ).scalar_one_or_none()
+    shape_inputs = await build_shape_inputs(
+        db,
+        chain=plan.chain,
+        facilities=chosen,
+        unit_prices=(economics.unit_prices if economics is not None else {}),
+        corporation_id=main_corporation_id,
+        participant_ids=[row.character_id for row in plan.participants],
+    )
     allocation_view, allocation = await _allocation_view(
         db,
         resolved=plan,
@@ -1413,6 +1479,8 @@ async def planner_plan_page(
         exclusions=exclusions,
         href_for=_href_for,
         sourced_out=marked,
+        shape_inputs=shape_inputs,
+        profit=(economics.profit if economics is not None else None),
     )
     base_href = "/planner/plan" + state_query + fork_qs
     toggle_href = (
@@ -1585,14 +1653,6 @@ async def planner_plan_page(
         views=views,
         window_hours=window_hours,
         href_for_window=_win_href,
-    )
-    economics = await chain_plan_economics(
-        db,
-        plan,
-        market_chosen,
-        basis=cost_basis,
-        buy_hub=buy_market_chosen,
-        sourcing=sourcing,
     )
 
     def _sourcing_href(new_sourcing: dict[tuple[int, int], str]) -> str:

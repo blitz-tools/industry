@@ -260,16 +260,26 @@ ACTIVITY_TIME_KEYS: dict[int, str] = {
     11: "reactions",
 }
 
-# The distribution modes (9e's slider ends; "balanced" is a market
-# concern, never an assignment shape).
-ASSIGNMENT_MODES = ("throughput", "efficiency")
+# The distribution modes (the three-position slider's positions, M9 9e
+# + #378): "throughput" (even-split round-robin, unconstrained
+# parallelism), "balanced" (the same round-robin dealing under a
+# profit-loss threshold — the settings-tunable 5% constant), and
+# "efficiency" (the Profit position: per-node skill weighting under
+# the free-parallelism-only threshold). The threshold the calculator
+# enforces per node lives in app/shapes.py (mode_threshold); the
+# distribution half stays mode-specific here.
+ASSIGNMENT_MODES = ("throughput", "balanced", "efficiency")
 
 # The slider vocabulary the surfaces render for those modes (M9 9e):
 # the profit position IS the efficiency weighting, the ends keep their
 # engine names at the pin (the assignment_mode precedent), and the
-# balanced middle is M14's capsuleer-bidding territory — staged-disabled
-# on the control, never an engine mode.
-MODE_LABELS = {"throughput": "Throughput", "efficiency": "Profit"}
+# balanced middle became real with #378's computable threshold (M14's
+# capsuleer bidding stays its own follow-on).
+MODE_LABELS = {
+    "throughput": "Throughput",
+    "balanced": "Balanced",
+    "efficiency": "Profit",
+}
 
 
 def mode_label(mode: str | None) -> str | None:
@@ -331,7 +341,10 @@ class NodeSplit:
     """One node's suggested split. `basis` names the concurrency
     basis — "slots" (pool-fill) or "blueprints" (the BPO-bound
     reaction pool) — or "unassigned" when no eligible candidate (or no
-    slot pool) exists; unassigned rows surface, never silently drop."""
+    slot pool) exists; unassigned rows surface, never silently drop.
+    `shape` carries the calculator's record (#378) when the slot-bound
+    deal ran one — the chosen sizes' cost trade, for the surfaces'
+    readout; None on the physics-bound bases and the legacy path."""
 
     type_id: int
     phase: int
@@ -347,6 +360,11 @@ class NodeSplit:
     # runs-short gating flags it), so the lock states the physical cap
     # separately (issue #219).
     lock: int | None = None
+    # The shape-selection calculator's record (app/shapes.ShapeChoice)
+    # — the posture-governed choice and its profit-loss trade. A
+    # string-annotated field: assignment cannot import shapes at module
+    # level (shapes reads this module's sizing rules).
+    shape: "object | None" = None
 
 
 @dataclass(frozen=True)
@@ -479,10 +497,16 @@ def _split_node(
     *,
     mode: str,
     cursor: int,
+    shape_inputs: Mapping[tuple[int, int], object] | None = None,
+    profit: float | None = None,
 ) -> tuple[NodeSplit, int]:
     """Split one node over its eligible candidates; returns the split
     and the advanced dealing cursor (throughput mode's round-robin
-    position, carried across nodes so remainders spread)."""
+    position, carried across nodes so remainders spread). Slot-bound
+    nodes with shape facts run the posture calculator (#378): the
+    threshold the mode picks governs how parallel the shape gets, and
+    the dealt sizes are the calculator's choice — the bill follows
+    them out of the deal."""
     pool_key = ACTIVITY_SLOT_POOLS.get(node.activity_id)
     if pool_key is None or not eligible or node.runs <= 0:
         return (
@@ -499,6 +523,7 @@ def _split_node(
             cursor,
         )
 
+    shape_record = None
     lock = None
     if pool_key == "reaction":
         # BPO-bound: formulas don't copy — concurrency is blueprints.
@@ -524,9 +549,52 @@ def _split_node(
         # extendable parallelism there; capping at held blueprints would
         # regress it).
         pool = sum(assignee.ceilings.get(pool_key, 0) for assignee in eligible)
-        jobs = sized_jobs(node.runs, node.max_production_limit, pool)
+        facts = (shape_inputs or {}).get((node.type_id, node.phase))
+        if facts is not None:
+            # The posture-governed shape (#378): the calculator
+            # enumerates the candidates (fewest jobs the mpl allows →
+            # the pool-fill parallelism) and the mode's threshold
+            # picks. Throughput's None threshold returns the pool-fill
+            # shape byte-identical to the legacy sizing rule.
+            from .shapes import mode_threshold, select_shape
+
+            time_key = ACTIVITY_TIME_KEYS.get(node.activity_id, "manufacturing")
+            best_multiplier = min(
+                (
+                    skill_time_multiplier(time_key, dict(assignee.levels))
+                    for assignee in eligible
+                ),
+                default=1.0,
+            )
+            choice = select_shape(
+                facts,
+                runs=node.runs,
+                pool=pool,
+                threshold=mode_threshold(mode),
+                profit=profit,
+                best_multiplier=best_multiplier,
+            )
+            jobs = choice.jobs
+            sizes = list(choice.sizes)
+            shape_record = choice if jobs > 0 else None
+        else:
+            jobs = sized_jobs(node.runs, node.max_production_limit, pool)
+            sizes = job_sizes(node.runs, jobs)
         basis = "slots"
-        sizes = job_sizes(node.runs, jobs)
+    if jobs <= 0:
+        return (
+            NodeSplit(
+                type_id=node.type_id,
+                phase=node.phase,
+                activity_id=node.activity_id,
+                name=node.name,
+                runs=node.runs,
+                jobs=0,
+                basis=basis,
+                assignments=(),
+            ),
+            cursor,
+        )
     dealt: dict[int, list[int]] = {assignee.character_id: [] for assignee in eligible}
     if mode == "efficiency":
         weights = {
@@ -571,6 +639,7 @@ def _split_node(
             basis=basis,
             assignments=assignments,
             lock=lock,
+            shape=shape_record,
         ),
         cursor,
     )
@@ -582,6 +651,8 @@ def allocate(
     *,
     mode: str = "throughput",
     exclusions: Mapping[tuple[int, int], AbstractSet[int]] | None = None,
+    shape_inputs: Mapping[tuple[int, int], object] | None = None,
+    profit: float | None = None,
 ) -> ChainAllocation:
     """The pure engine: size and split every node over the assignees
     it gates onto. Nodes sort stably by phase (input order within a
@@ -591,7 +662,11 @@ def allocate(
     (slice 2's never-silently-assigned rule). `exclusions` keys by
     (type_id, phase) — the surface's per-node character toggles; an
     excluded character leaves that node's dealing pool and the jobs
-    re-deal among the rest."""
+    re-deal among the rest. `shape_inputs` (app/shapes.build_shape_inputs)
+    + `profit` (the economics walk's profit readout) arm the posture
+    calculator on the slot-bound nodes (#378): the mode's threshold
+    governs how parallel each shape gets; without them the legacy
+    pool-fill sizing stands."""
     if mode not in ASSIGNMENT_MODES:
         raise ValueError(f"unknown assignment mode: {mode}")
 
@@ -606,7 +681,14 @@ def allocate(
             and assignee.character_id not in excluded
             and not skill_gaps(assignee.levels, list(node.requirements))
         ]
-        split, cursor = _split_node(node, eligible, mode=mode, cursor=cursor)
+        split, cursor = _split_node(
+            node,
+            eligible,
+            mode=mode,
+            cursor=cursor,
+            shape_inputs=shape_inputs,
+            profit=profit,
+        )
         splits.append(split)
 
     per_character: dict[int, dict[str, CharacterLoad]] = {
@@ -633,6 +715,8 @@ async def suggest_allocation(
     mode: str = "throughput",
     corporation_id: int | None = None,
     exclusions: Mapping[tuple[int, int], AbstractSet[int]] | None = None,
+    shape_inputs: Mapping[tuple[int, int], object] | None = None,
+    profit: float | None = None,
 ) -> ChainAllocation:
     """The orchestrator: read everything the pure engine needs from
     the synced tables — active skill levels (weights and gates), slot
@@ -640,7 +724,8 @@ async def suggest_allocation(
     for BPO-bound nodes (the plan corporation's and the participants'
     holdings; explicit counts on a node are honored as overrides).
     `exclusions` threads the surface's per-node toggles straight
-    through to the engine."""
+    through to the engine. `shape_inputs` + `profit` arm the posture
+    calculator (#378) exactly as `allocate` documents."""
     if mode not in ASSIGNMENT_MODES:
         raise ValueError(f"unknown assignment mode: {mode}")
     if not character_ids:
@@ -712,7 +797,14 @@ async def suggest_allocation(
         else replace(node, blueprint_count=counts.get(node.blueprint_type_id, 0))
         for node in nodes
     ]
-    return allocate(resolved, assignees, mode=mode, exclusions=exclusions)
+    return allocate(
+        resolved,
+        assignees,
+        mode=mode,
+        exclusions=exclusions,
+        shape_inputs=shape_inputs,
+        profit=profit,
+    )
 
 
 async def chain_assignment_nodes(db: AsyncSession, chain) -> list[AssignmentNode]:

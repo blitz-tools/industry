@@ -72,6 +72,10 @@ def test_parse_assignment_state():
     assert mode == "efficiency"
     assert exclusions == {(644, 4): {5678}, (20410, 3): {1234}}
 
+    # #378's three positions: the balanced middle is a real mode now.
+    mode, _ = parse_assignment_state(Params({"mode": "balanced"}))
+    assert mode == "balanced"
+
     mode, exclusions = parse_assignment_state(
         Params({"mode": "nonsense", "deal": ["644.4-5678", "bogus", "644-5678"]})
     )
@@ -213,36 +217,38 @@ async def test_mode_efficiency_serializes(client, chain_db):  # noqa: F811
 
 @respx.mock
 async def test_slider_renders_three_positions(client, chain_db):  # noqa: F811
-    """The profit-vs-throughput control (M9 9e): three positions in the
-    tools strip — Profit / Balanced / Throughput in that order, the two
-    ends as working links (the ends ARE the engine's modes under their
-    slider names), the balanced middle staged-disabled per the
-    Est.-margin-chip precedent with no href and a plain not-yet
-    title (farming at below-market rates is capsuleer-bidding
-    territory, never an assignment shape — the roadmap stub stays out
-    of the UI; the milestone tag lives in the template comment)."""
+    """The profit-vs-throughput control (M9 9e; the balanced middle went
+    real with #378's computable threshold): three positions in the tools
+    strip — Profit / Balanced / Throughput in that order, every position
+    a working native link (the chip picks the profit-loss threshold the
+    shape calculator enforces per node; the export form carries the
+    engine's mode value)."""
     await _login(client)
     response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert response.status_code == 200
     text = response.text
-    # The order: Profit, then the disabled Balanced, then Throughput
-    # (selected by default).
+    # The order: Profit, then Balanced, then Throughput (selected by
+    # default).
     profit = text.index('data-mode="efficiency"')
     balanced = text.index('data-mode="balanced"')
     throughput = text.index('data-mode="throughput"')
     assert profit < balanced < throughput
-    # The middle position is staged-disabled: no link, no badge, the
-    # not-yet-available title.
-    balanced_chip = re.search(
-        r'<span class="chip-button mode-chip" data-mode="balanced"[^>]*>.*?</span>',
-        text,
-        re.S,
-    )
-    assert balanced_chip, "no Balanced chip rendered"
-    assert "href=" not in balanced_chip.group(0)
-    assert 'aria-disabled="true"' in balanced_chip.group(0)
-    assert "badge" not in balanced_chip.group(0)
-    assert "Not yet available" in balanced_chip.group(0)
+    # Every position is a working link carrying the posture's semantics.
+    for key in ("efficiency", "balanced", "throughput"):
+        chip = re.search(
+            rf'<a class="chip-button mode-chip[^"]*" data-mode="{key}"[^>]*>.*?</a>',
+            text,
+            re.S,
+        )
+        assert chip, f"no {key} chip rendered"
+        assert "href=" in chip.group(0)
+        assert 'aria-disabled' not in chip.group(0)
+    assert "free parallelism" in text  # the Profit posture's title
+    assert "5% of the plan" in text  # the Balanced posture's title
+    assert "maximum parallelism" in text.lower()  # Throughput's title
+    # The export form serializes the selected mode (absence means
+    # throughput — the state-pairs rule).
+    assert '<input type="hidden" name="mode"' not in text
 
 
 @respx.mock
@@ -462,11 +468,13 @@ async def test_export_persists_assignments(client, chain_db, db_session):  # noq
     # (issues #219, #333): every copy installs one clamped job (6 and
     # 5) and the true shortfall rides one trailing job (157 − 11 =
     # 146 — the old even-split sizing consumed only the first copy and
-    # hid the 5-run one behind a bigger remainder), two more than the
-    # node's mpl-arithmetic jobs column (no limit row → one job).
+    # hid the 5-run one behind a bigger remainder). #378's convergence
+    # bills the dealt shape, so the node's jobs column now EQUALS the
+    # dealt count (the old test read one mpl-arithmetic job + 2 — the
+    # bill and the deal agree by construction now).
     assert cpg_rows
     assert {row.character_id for row in cpg_rows} == {MAIN}
-    assert sum(row.jobs for row in cpg_rows) == cpg_node.jobs + 2
+    assert sum(row.jobs for row in cpg_rows) == cpg_node.jobs == 3
     # The exclusion is per-node: the other nodes still snapshot (the
     # fuel block and the Typhoon gate onto Test Pilot alone in this
     # fixture — the mate's only shareable node was the CPG).

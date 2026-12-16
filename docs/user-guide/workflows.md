@@ -71,19 +71,30 @@ Start at **Industry → Planner**.
 The calculated page's Reverse chain section carries the deal: each
 node's row names who builds it, and the **Distribution** control in
 the chain's tools strip sets how the suggestion spreads the work.
+The position you pick is also the **job-shape posture**: each node's
+dealt shape — how its runs split into install jobs — follows it
+through a profit-loss threshold, and every surface (the acquisition
+table, the wave install sheets, the stock meters, the multibuy
+export) bills the shape the deal deals.
 
 - **Profit** concentrates work on the builders whose skills build
-  fastest — the efficiency-weighted deal, everything in-corp.
-- **Balanced** — farming chain portions out to friends at below-market
-  rates — arrives with capsuleer bidding (M14); the position reads
-  disabled until then.
+  fastest — the efficiency-weighted deal, everything in-corp — and
+  takes free parallelism only: job shapes whose per-job roundings sum
+  to the fewest-jobs bill and that need no new blueprint copies.
+- **Balanced** deals even across the pool under a profit-loss
+  threshold: parallel shapes may spend up to ~5% of the plan's
+  estimated profit on their extra per-job roundings and copy costs
+  (a settings-tunable constant). Unmeasurable costs or margins keep
+  the free shapes — the posture never spends blind.
 - **Throughput** fills every available build slot — even-split
-  round-robin across the pool.
+  round-robin at maximum parallelism, regardless of upfront costs.
 
 Clicking a character's chip on a node toggles them in or out of that
 node's split, and the wall-time readout beside the control shows the
 schedule consequence of every change. The deal pins at export with
-the plan.
+the plan, and the export re-resolves the chain billing the dealt
+shapes — so the plan of record's numbers match what the jobs quote
+in game.
 
 > **Figure — planner.deal** *(pending the screenshot pass)*: a node
 > row's character chips and the Distribution control highlighted.

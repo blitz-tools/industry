@@ -87,6 +87,14 @@ class Settings(BaseSettings):
     # Dev-only (set by compose.dev.yml): open browsers auto-refresh when
     # site files change. Never enable in production.
     dev_auto_reload: bool = False
+    # The Balanced posture's profit-loss threshold (#378, the owner's
+    # 2026-12-16 direction): the share of the plan's profit that
+    # parallelism's extra upfront costs (per-job rounding deltas plus
+    # new BPCs) may spend per node. Provisional at 5% — comfortably
+    # above typical sync-to-sync market drift so it doesn't chase
+    # noise, still a small slice of margin; validate against real
+    # plans before treating it as pinned.
+    balanced_profit_loss: float = 0.05
 
     @field_validator("esi_scopes", mode="before")
     @classmethod

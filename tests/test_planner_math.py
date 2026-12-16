@@ -7,6 +7,7 @@ dogma 2026-11-23) and the reference model's max-skills scenario
 
 import pytest
 
+from app.assignment import job_sizes
 from app.facilities import RegistrationRow
 from app.industry import BlueprintRow, copy_mpl_factor
 from app.planner import (
@@ -305,6 +306,78 @@ def test_material_rounds_per_job_the_pau_series():
     assert adjusted_material_quantity(1, 10, **kw) == 10
     assert adjusted_material_quantity(1, 25, **kw) == 25
     assert adjusted_material_quantity(1, 50, **kw) == 50
+
+
+def test_material_bills_the_dealt_job_sizes():
+    """The dealt-shape override (#378): the bill sums the per-job
+    roundings over exactly the jobs the deal deals — the plan 2 PAU
+    drift of record. The node (BPO ME 10/TE 20, mpl 4000, runs 50)
+    dealt ten 5-run jobs: the game bills 1,330 Crystalline Carbonide
+    and 480 Fullerides at install, while the even-split bill read
+    1,329/472 — the acquisition shorted CC by 1 and Fullerides by 8.
+    The in-game oracle: a 5-run PAU job at the Sotiyo quotes
+    133 CC / 48 F / 5 HSF; ten of them bill 1,330/480/50."""
+    kw = dict(me_percent=10, hull_material=0.99, rig_me_percent=3.8)
+    # The dealt shape bills its per-job sums.
+    assert adjusted_material_quantity(31, 50, job_sizes=[5] * 10, **kw) == 1330
+    assert adjusted_material_quantity(11, 50, job_sizes=[5] * 10, **kw) == 480
+    assert adjusted_material_quantity(1, 50, job_sizes=[5] * 10, **kw) == 50
+    # The even split (mpl 4000 → one 50-run job) still reads the
+    # single-job bill when no shape is given — the pre-deal fallback.
+    assert (
+        adjusted_material_quantity(31, 50, max_production_limit=4000, **kw) == 1329
+    )
+    assert (
+        adjusted_material_quantity(11, 50, max_production_limit=4000, **kw) == 472
+    )
+    # The FREE parallel shape of record: seven jobs (8,7,7,7,7,7,7)
+    # sum exactly the single-job bill — the 7-run jobs land on whole
+    # numbers (7 × 6/7 = 6) and the one 8-run job's +0.43 matches the
+    # single-job rounding's own +0.43. Efficiency without profit loss.
+    assert (
+        adjusted_material_quantity(31, 50, job_sizes=[8, 7, 7, 7, 7, 7, 7], **kw)
+        == 1329
+    )
+    assert (
+        adjusted_material_quantity(11, 50, job_sizes=[8, 7, 7, 7, 7, 7, 7], **kw)
+        == 472
+    )
+    # A ragged shape beyond the free point: eight jobs (7,7,6,6,6,6,6,6)
+    # bill +3 CC / +2 F over the single-job bill.
+    assert (
+        adjusted_material_quantity(31, 50, job_sizes=[7, 7, 6, 6, 6, 6, 6, 6], **kw)
+        == 1332
+    )
+    assert (
+        adjusted_material_quantity(11, 50, job_sizes=[7, 7, 6, 6, 6, 6, 6, 6], **kw)
+        == 474
+    )
+    # Sizes that trail the runs bill what they cover (the convergence
+    # loop re-deals over the re-resolved chain, so the stable pass
+    # never carries one; the guard keeps the arithmetic honest).
+    assert adjusted_material_quantity(31, 50, job_sizes=[5] * 9, **kw) == 1197
+
+
+def test_dealt_shape_never_reads_below_the_single_job_bill():
+    """The split-superadditivity invariant (PR #379's sweep) extended
+    to the explicit job_sizes path: whatever ragged shape the deal
+    deals, the per-job roundings never sum below the single-job
+    ceil — the acquisition never under-covers a finer install shape,
+    so billing the dealt shape is always safe to compute."""
+    kw = dict(me_percent=10, hull_material=0.99, rig_me_percent=3.8)
+    for base in (1, 3, 11, 31, 100):
+        for runs in (10, 50):
+            single = adjusted_material_quantity(
+                base, runs, max_production_limit=runs * 10, **kw
+            )
+            for jobs in range(2, 11):
+                sizes = job_sizes(runs, jobs)
+                ragged = adjusted_material_quantity(
+                    base, runs, job_sizes=sizes, **kw
+                )
+                assert ragged >= single, (base, runs, jobs)
+                # The floor survives the split too.
+                assert ragged >= runs
 
 
 def test_material_chain_rounds_half_up():

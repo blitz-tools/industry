@@ -15,7 +15,8 @@ from fastapi.responses import RedirectResponse, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..assignment import mode_label
+from ..analysis import chain_plan_economics
+from ..assignment import chain_assignment_nodes, mode_label, suggest_allocation
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
@@ -56,8 +57,9 @@ from ..models import (
     BuildPlanAssignment,
     BuildPlanJob,
     BuildPlanNotification,
+    Character,
 )
-from ..planner import chain_plan
+from ..planner import chain_plan, job_split_overrides
 from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
@@ -110,6 +112,12 @@ from ..plans import (
 )
 from ..presence import market_presence_view
 from ..scheduler import invalidate_plan_schedule, schedule_plan
+from ..shapes import (
+    CONVERGE_MAX_PASSES,
+    allocation_shapes,
+    billed_shapes_match,
+    build_shape_inputs,
+)
 from ..sync_now import spawn_sync
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
@@ -1207,6 +1215,78 @@ async def plans_export(request: Request, db: DbDep):
     if resolved is None:
         return RedirectResponse("/planner", status_code=303)
 
+    # The converge-at-export loop (#378): the deal is a scheduling
+    # decision and the bill follows it. The economics walk (over the
+    # pass-one even-split chain) pins the threshold's denominator and
+    # the deltas' price basis; then deal → re-resolve with the dealt
+    # shapes as the bill's per-node job-split overrides → re-deal,
+    # until the deal repeats the shapes the chain already bills (the
+    # ±1-unit circularity settles in one extra pass in practice; the
+    # pass cap freezes the last deal's shapes as pinned — the bill and
+    # the deal always agree, the node run counts may trail by a run in
+    # the never-stable pathological case).
+    economics = await chain_plan_economics(
+        db,
+        resolved,
+        market_chosen,
+        basis=parse_cost_basis(form),
+        buy_hub=buy_market_chosen,
+        sourcing=sourcing,
+    )
+    main_corporation_id = (
+        await db.execute(
+            select(Character.corporation_id).where(Character.is_main)
+        )
+    ).scalar_one_or_none()
+    shape_inputs = await build_shape_inputs(
+        db,
+        chain=resolved.chain,
+        facilities=chosen,
+        unit_prices=(economics.unit_prices if economics is not None else {}),
+        corporation_id=main_corporation_id,
+        participant_ids=[
+            row.character_id for row in resolved.participants
+        ],
+    )
+    participant_ids = [row.character_id for row in resolved.participants]
+    allocation = None
+    for _ in range(CONVERGE_MAX_PASSES):
+        assignment_nodes = await chain_assignment_nodes(db, resolved.chain)
+        assignment_nodes = [
+            node
+            for node in assignment_nodes
+            if (node.type_id, node.phase) not in sourcing
+        ]
+        allocation = await suggest_allocation(
+            db,
+            nodes=assignment_nodes,
+            character_ids=participant_ids,
+            mode=assignment_mode,
+            corporation_id=main_corporation_id,
+            exclusions=exclusions,
+            shape_inputs=shape_inputs,
+            profit=(economics.profit if economics is not None else None),
+        )
+        dealt_shapes = allocation_shapes(allocation)
+        if billed_shapes_match(resolved.chain, dealt_shapes):
+            break
+        resolved = await chain_plan(
+            db,
+            target_type_id=target,
+            units=qty,
+            participants=participants,
+            facilities=chosen,
+            me_override=me,
+            te_override=te,
+            material_sources=material_sources,
+            decryptor=decryptor,
+            invention_confidence=conf,
+            default_exclude_refs={f"container:{item}" for item in claims},
+            job_splits=job_split_overrides(resolved.chain.phases, dealt_shapes),
+        )
+        if resolved is None:
+            return RedirectResponse("/planner", status_code=303)
+
     name = (form.get("name", "") or "").strip()
     if not name:
         name = f"{resolved.chain.target_node.name} ×{qty:,}"
@@ -1265,6 +1345,7 @@ async def plans_export(request: Request, db: DbDep):
         window_hours=window_hours,
         owned_containers=owned_containers,
         sourcing=sourcing,
+        allocation=allocation,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays

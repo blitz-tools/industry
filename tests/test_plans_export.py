@@ -14,8 +14,10 @@ from sqlalchemy import select
 
 from app.models import (
     BuildPlan,
+    BuildPlanAssignment,
     BuildPlanMaterial,
     BuildPlanNode,
+    Skill,
     Structure,
     StructureRegistration,
 )
@@ -32,6 +34,43 @@ CARBIDE = 16672
 FUEL = 4100
 ICE = 4102
 TRITANIUM = 34
+CORP_MEMBER = 5678
+MASS_PRODUCTION = 3387
+ADV_MASS_PRODUCTION = 24625
+ADVANCED_INDUSTRY_SKILL = 22242
+
+
+async def _grant_full_pool(db_session):
+    """Make both in-corp participants full manufacturers: the Typhoon's
+    Advanced Industry 3 gate for Corp Mate, and the slot families
+    (base 1 + Mass Production 5 + Advanced Mass Production 4 = 10
+    manufacturing ceilings each) for both — so a ×100 Typhoon's
+    pool-fill sizing has twenty slots to fill."""
+    rows = []
+    for owner in (MAIN, CORP_MEMBER):
+        for skill_id, level in ((MASS_PRODUCTION, 5), (ADV_MASS_PRODUCTION, 4)):
+            rows.append(
+                Skill(
+                    owner_type="character",
+                    owner_id=owner,
+                    skill_id=skill_id,
+                    trained_skill_level=level,
+                    active_skill_level=level,
+                    skillpoints_in_skill=1000 * level,
+                )
+            )
+    rows.append(
+        Skill(
+            owner_type="character",
+            owner_id=CORP_MEMBER,
+            skill_id=ADVANCED_INDUSTRY_SKILL,
+            trained_skill_level=3,
+            active_skill_level=3,
+            skillpoints_in_skill=3000,
+        )
+    )
+    db_session.add_all(rows)
+    await db_session.commit()
 
 
 async def _login(client):
@@ -169,8 +208,19 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     cpg = nodes[CPG]
     assert cpg.phase == 3 and cpg.runs == 158
     assert not cpg.has_original and cpg.bpc_pool_runs == 11
+    # #378: the snapshot bills the DEALT copy-bound shape (two clamped
+    # copy jobs of 6 and 5 plus the 147-run shortfall remainder — three
+    # per-job roundings against the even split's one), and the jobs
+    # column equals the dealt count. Carbide (base 100, ME 0, the
+    # Azbel's ×0.99 hull × ×0.962 T1-rig-lowsec — factor 0.95238): the
+    # even split's one 158-run job (mpl 600 covers it) bills
+    # ceil(15,047.62) = 15,048; the dealt shape bills ceil(571.43) +
+    # ceil(476.19) + ceil(13,999.99) = 572 + 477 + 14,000 = 15,049 —
+    # one unit of per-job rounding drift the game bills at install,
+    # now covered.
+    assert cpg.jobs == 3
     cpg_demands = {m["type_id"]: m for m in json.loads(cpg.materials_json)}
-    assert cpg_demands[CARBIDE]["required_qty"] == 15_048
+    assert cpg_demands[CARBIDE]["required_qty"] == 15_049
 
     # Export-time stage states and availability (the same values the
     # planner page showed; the refresh tick owns them from here on).
@@ -192,6 +242,132 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     assert materials[TRITANIUM].is_purchase_line is False
     assert materials[ICE].required_qty == 10
     assert materials[ICE].available_qty == 10
+
+
+@respx.mock
+async def test_export_bills_the_dealt_job_shapes(client, chain_db, db_session):  # noqa: F811
+    """#378's acceptance bar, at the ×100 chain: the plan of record
+    bills the DEALT job shapes — every node's snapshot materials are
+    the game's per-job sum over exactly the sizes its assignment rows
+    deal, so the acquisition table, the stock meters, and the multibuy
+    all cover the shape the wave install sheets name. Setup: Corp Mate
+    gains the Typhoon's Advanced Industry 3 gate, so the ×100 Typhoon
+    (runs 100, mpl 10) pool-fills to twenty 5-run jobs against the
+    even split's ten 10-run jobs. The slot-bound trit bill happens to
+    be drift-free here (8M × 0.9 × 0.99 × 0.962 lands on whole
+    numbers at both shapes); the copy-bound CPG node carries the
+    drift: its dealt [1563, 6, 5] bills two more Carbide than the
+    even split's one 1574-run job."""
+    await _grant_full_pool(db_session)
+    await _login(client)
+    plan_id = await _export(client, target=TYPHOON, qty=100, src="office:8000")
+
+    nodes = await _nodes(chain_db, plan_id)
+    target = nodes[TYPHOON]
+    assert target.runs == 100 and target.jobs == 20
+
+    # The deal: twenty 5-run jobs split round-robin over the pool.
+    assignments = (
+        (
+            await db_session.execute(
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    target_rows = [
+        row for row in assignments if row.node_id == target.id
+    ]
+    assert sum(row.jobs for row in target_rows) == 20
+    dealt = sorted(
+        (size for row in target_rows for size in json.loads(row.run_sizes_json)),
+        reverse=True,
+    )
+    assert dealt == [5] * 20
+    demands = {m["type_id"]: m for m in json.loads(target.materials_json)}
+    assert demands[TRITANIUM]["required_qty"] == 685_713_600
+    assert demands[CPG]["required_qty"] == 4_720  # 20 × ceil(5 × 55 × 0.857142)
+
+    # The copy-bound CPG node's drift, covered: runs 1,574 against a
+    # 6+5 BPC pool deals [1563, 6, 5]; Carbide (base 100 × 0.95238)
+    # bills 148,857 + 572 + 477 = 149,906 — one above the even
+    # split's ceil(149,904.61) = 149,905.
+    cpg = nodes[CPG]
+    assert cpg.jobs == 3
+    cpg_rows = [row for row in assignments if row.node_id == cpg.id]
+    cpg_sizes = sorted(
+        (size for row in cpg_rows for size in json.loads(row.run_sizes_json)),
+        reverse=True,
+    )
+    assert cpg_sizes == [1563, 6, 5]
+    cpg_demands = {m["type_id"]: m for m in json.loads(cpg.materials_json)}
+    assert cpg_demands[CARBIDE]["required_qty"] == 149_906
+
+    # The acquisition rows total the same dealt-billed chain:
+    # Tritanium = the Typhoon's bill + the fuel block's (1 run,
+    # ceil(1500 × 0.95238) = 1,429) + the reaction's (15 runs × 5,000
+    # at factor 1 — the Tatara carries no material bonus).
+    materials = await _materials(chain_db, plan_id)
+    assert materials[TRITANIUM].required_qty == (
+        685_713_600 + 1_429 + 75_000
+    )
+    assert materials[ICE].required_qty == 10
+
+
+@respx.mock
+async def test_profit_posture_deals_the_free_shapes(client, chain_db, db_session):  # noqa: F811
+    """The Profit posture (threshold 0%): free parallelism only. The
+    same ×100 Typhoon keeps the even ten-job split — every
+    more-parallel shape needs copies beyond the single held BPO (the
+    owner's round-1 BPC caveat), and a threshold posture never accepts
+    an unmeasurable copy cost blind. Throughput takes the twenty."""
+    await _grant_full_pool(db_session)
+    await _login(client)
+    plan_id = await _export(
+        client, target=TYPHOON, qty=100, src="office:8000", mode="efficiency"
+    )
+
+    nodes = await _nodes(chain_db, plan_id)
+    target = nodes[TYPHOON]
+    assert target.jobs == 10
+    demands = {m["type_id"]: m for m in json.loads(target.materials_json)}
+    assert demands[TRITANIUM]["required_qty"] == 685_713_600
+    assignments = (
+        (
+            await db_session.execute(
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    target_rows = [row for row in assignments if row.node_id == target.id]
+    assert sum(row.jobs for row in target_rows) == 10
+    sizes = [size for row in target_rows for size in json.loads(row.run_sizes_json)]
+    assert sizes == [10] * 10
+
+
+@respx.mock
+async def test_balanced_posture_pins_and_degrades_to_free(client, chain_db, db_session):  # noqa: F811
+    """The Balanced posture pins as the plan's assignment_mode and —
+    with no market context to measure profit against (this fixture
+    carries no hub) — degrades to the Profit posture's free-parallelism
+    rule, never spending an unmeasurable margin. The threshold
+    arithmetic itself is pinned at the unit (tests/test_shapes.py)."""
+    await _grant_full_pool(db_session)
+    await _login(client)
+    plan_id = await _export(
+        client, target=TYPHOON, qty=100, src="office:8000", mode="balanced"
+    )
+    plan = await _plan_row(chain_db, plan_id)
+    assert plan.assignment_mode == "balanced"
+    nodes = await _nodes(chain_db, plan_id)
+    assert nodes[TYPHOON].jobs == 10  # the free shape, like Profit
 
 
 @respx.mock
