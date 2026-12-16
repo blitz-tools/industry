@@ -64,12 +64,10 @@ pager carries the active filters. Counterparties resolve through the
 tracked roster and the universe cache the journal sync fills — anything
 else reads as `#<id>`.
 
-**The flow chart** sits under the balance tiles: revenue and expenses
-as columns mirrored around the zero line, with the per-period net as a
-line over them. It covers the recent window — 90 days by default,
-measured back from the newest entry — bucketed daily; hover or
-keyboard-focus a column for that period's exact figures. The division
-filter scopes the chart together with the table.
+The journal's revenue/expense **flow chart moved to the Market
+analytics dashboard** (Market → Analytics): the wallets page stays the
+balances, journal, and reconciliation browser, while the P&L analytics
+live under the Market nav.
 
 The journal syncs append-only and incrementally: entries are kept even
 after ESI's own journal window prunes them (ESI serves a bounded recent
@@ -101,6 +99,25 @@ fees never offer a tag — they associate automatically, and tagging one
 would double-count. The realized ledger composes both halves per plan:
 actual vs estimated install cost, tagged expenses and returns, and the
 net that has landed.
+
+The journal's and the ledger's **Item** column names what traded: the
+wallet transactions join their entries — by the transaction's journal
+reference on the buy side, and for sales (where ESI's reference points
+at a journal row that never exists) by matching the division,
+timestamp, and amount. Each line reads *quantity × item* with the unit
+price in its tooltip; taxes and fees carry no item of their own.
+
+Every journal-row surface — the wallet browser, the plan detail's
+realized ledger, and its tagging offers — renders the same row facts
+through one shared implementation: the division (the corp's own
+names), the reference type, the description, the item line, and the
+counterparty (rostered characters and synced corporations resolve by
+name; anyone else reads as `#<id>`). A change to any of them lands
+everywhere at once.
+
+Once a plan is completed its record freezes: the refresh tick stops
+re-measuring it, and the staging containers it claimed — released at
+completion — no longer show as its associations.
 
 ## Loyalty
 

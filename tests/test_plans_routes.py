@@ -911,6 +911,76 @@ async def test_bulk_delete_removes_abandoned_plans_and_cascades(
 
 
 @respx.mock
+async def test_completion_drops_the_released_claim_views(client, chain_db):  # noqa: F811
+    """Completion releases the container exclusivity, so the plan view
+    never presents the claims as live associations (owner direction
+    2026-12-15): the header's Home chips, the multibuy staging hint,
+    and the chain meta-line's stage-per-facility clause all read
+    home_views, which a terminal plan builds empty. The claims
+    themselves stay on the row — the snapshot record."""
+    from app.esi.assets import OWNER_CORPORATION
+
+    # One named corp container in the office hangar (the #212 shape).
+    chain_db.add_all(
+        [
+            UniverseGroup(group_id=649, name="Cargo Container"),
+            UniverseType(type_id=24, name="Station Container", group_id=649),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                type_id=24,
+                quantity=1,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            AssetName(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9200,
+                name="__typhoon build",
+            ),
+        ]
+    )
+    await chain_db.commit()
+    await _login(client)
+    response = await client.post(
+        "/plans",
+        data={
+            "target": "644",
+            "qty": "10",
+            "src": "container:9200",
+            "home": "container:9200",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+    # The draft presents its claims: chips, the staging hint, the
+    # stage-per-facility clause.
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert "Home mfg: __typhoon build" in html
+    assert "Stage the purchase per facility" in html
+    assert "Materials stage per facility" in html
+
+    # Completion releases the containers — the claim-language
+    # surfaces go with them; the claims stay on the row.
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert "Home mfg:" not in html
+    assert "Stage the purchase per facility" not in html
+    assert "Materials stage per facility" not in html
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "complete"
+    assert json.loads(plan.owned_containers_json)
+
+
+@respx.mock
 async def test_deactivate_returns_active_plans_to_draft(client, chain_db):  # noqa: F811
     """Deactivate is the false-positive escape hatch: active→draft with
     activated_at preserved (it is the tick's never-activated marker, so
@@ -1337,6 +1407,19 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     assert 'value="container:9200" disabled' not in rerun.text
     assert '<a class="badge home"' in rerun.text
 
+    # The rename workflow (while the claim is live): a new synced name
+    # changes the label, never the association (the claim stays pinned
+    # to the item id).
+    name_row = (
+        await chain_db.execute(select(AssetName).where(AssetName.item_id == 9200))
+    ).scalar_one()
+    name_row.name = "__renamed home"
+    await chain_db.commit()
+    renamed = await client.get(f"/plans/{plan_id}")
+    assert renamed.status_code == 200
+    assert "Home mfg: __renamed home" in renamed.text
+    assert "Home rxn: __renamed home" in renamed.text
+
     # Completion releases the claim: the container returns to the
     # pool (selectable, chip offering the claim to the next plan).
     plan.status = "complete"
@@ -1355,18 +1438,11 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
         '<input type="radio" name="home-reactions" value="container:9200"'
         in released.text
     )
-
-    # The rename workflow: a new synced name changes the label, never
-    # the association (the claim stays pinned to the item id).
-    name_row = (
-        await chain_db.execute(select(AssetName).where(AssetName.item_id == 9200))
-    ).scalar_one()
-    name_row.name = "__renamed home"
-    await chain_db.commit()
-    renamed = await client.get(f"/plans/{plan_id}")
-    assert renamed.status_code == 200
-    assert "Home mfg: __renamed home" in renamed.text
-    assert "Home rxn: __renamed home" in renamed.text
+    # The completed plan's view drops the claim chips (owner direction
+    # 2026-12-15: released containers never read as live associations).
+    completed_detail = await client.get(f"/plans/{plan_id}")
+    assert "Home mfg:" not in completed_detail.text
+    assert "Stage the purchase per facility" not in completed_detail.text
 
 
 @respx.mock

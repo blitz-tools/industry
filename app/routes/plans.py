@@ -473,16 +473,30 @@ async def _plan_detail_response(
         for row in rows
         if show_all or row["meter"] != "full"
     )
-    home_views = [
-        {
-            "key": kind,
-            "kind_label": HOME_KIND_LABELS[kind],
-            "structure": facility_structures[kind],
-            "container": home_kind_labels[kind],
-        }
-        for kind in homes
-        if facility_structures.get(kind)
-    ]
+    # The released-claim views (owner direction 2026-12-15): a
+    # terminal plan never presents its containers as live
+    # associations — completion releases the exclusivity (the claims
+    # query holds draft/active only), and abandonment drops the
+    # claims outright. The header's Home chips, the multibuy
+    # staging hint, and the chain meta-line's stage-per-facility
+    # clause all read this list and stay empty off draft/active. The
+    # claims themselves stay on the row (the snapshot record);
+    # home_kind_paths below keeps naming them for the invention
+    # record's historical setup sheet.
+    home_views = (
+        [
+            {
+                "key": kind,
+                "kind_label": HOME_KIND_LABELS[kind],
+                "structure": facility_structures[kind],
+                "container": home_kind_labels[kind],
+            }
+            for kind in homes
+            if facility_structures.get(kind)
+        ]
+        if plan.status in ("draft", "active")
+        else []
+    )
     covered_count = sum(
         1 for _label, rows in groups for row in rows if row["meter"] == "full"
     )
@@ -1336,7 +1350,10 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     session_factory = request.app.state.session_factory
     http = request.app.state.http
 
-    if plan.status not in ("abandoned", "archived"):
+    # Only a draft or active plan re-measures (the button's own gate;
+    # a completed plan's record is frozen — the owner's 2026-12-15
+    # completion-freeze call).
+    if plan.status in ("draft", "active"):
         async def work() -> str | None:
             sync_state: str | None = None
             async with session_factory() as sync_db:
@@ -1353,12 +1370,11 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
                 # The re-measure reads the plan warm on the pass's own
                 # session (the sweep's re-load recipe — the sync's
                 # fetches roll sessions back mid-pass, #226's hazard
-                # class).
+                # class). Only a draft or active plan re-measures — a
+                # completed plan's record is frozen (the owner's
+                # 2026-12-15 completion-freeze call).
                 fresh = await sync_db.get(BuildPlan, plan_id)
-                if (
-                    fresh is not None
-                    and fresh.status not in ("abandoned", "archived")
-                ):
+                if fresh is not None and fresh.status in ("draft", "active"):
                     await refresh_plan(sync_db, fresh)
                 await sync_db.commit()
                 # The re-measure moved the plan's world (#329's
@@ -1374,7 +1390,7 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     view_pairs = cost_basis_pairs(basis)
     if tab is not None and tab != DETAIL_TAB_DEFAULT:
         view_pairs.append(("tab", tab))
-    if plan.status not in ("abandoned", "archived"):
+    if plan.status in ("draft", "active"):
         view_pairs.append(("syncing", "1"))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""

@@ -2,6 +2,7 @@
 {% block title %}soliton — {{ plan.name }}{% endblock %}
 {% import "_waves.html" as wave_macros %}
 {% import "_invention.html" as invention_macros %}
+{% import "_journal_cells.html" as jc %}
 {% import "_source_chip.html" as source_chips %}
 
 {# The viewed state rides every marking form, so the action's
@@ -950,15 +951,39 @@
 {% if realized and (realized.claimed_jobs or realized.expenses or realized.revenue) %}
 <div class="realized-ledger" id="realized-ledger">
   <h3>Realized ledger</h3>
-  <p class="meta-line" style="margin: 0 0 0.5rem;">Realized: install {{ format_isk_compact(realized.install_actual) }} actual of {{ format_isk_compact(realized.install_estimated) }} estimated · expenses {{ format_isk_compact(realized.tagged_expense_total) }} · returns {{ format_isk_compact(realized.tagged_revenue_total) }} · net {{ format_isk_compact(realized.net_realized) }}{% if realized.fee_jobs %} · {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded{% endif %}. Net counts what has landed — the sell estimate stands until revenue is tagged.</p>
+  {# The P&L tiles (owner direction 2026-12-15): the realized
+     figures up front — the one dense line kept them buried. Exact
+     figures ride the tooltips, the compact form the tiles. #}
+  <div class="stats">
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.net_realized) }}">{{ format_isk_compact(realized.net_realized) }}</p>
+      <p class="stat-label">Net realized</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.tagged_revenue_total) }}">{{ format_isk_compact(realized.tagged_revenue_total) }}</p>
+      <p class="stat-label">Returns tagged</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.install_actual) }}">{{ format_isk_compact(realized.install_actual) }}</p>
+      <p class="stat-label">Install actual <span class="muted">of {{ format_isk_compact(realized.install_estimated) }} est.</span></p>
+    </div>
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.tagged_expense_total) }}">{{ format_isk_compact(realized.tagged_expense_total) }}</p>
+      <p class="stat-label">Tagged expenses</p>
+    </div>
+  </div>
+  <p class="meta-line" style="margin: 0 0 0.5rem;">Net counts what has landed — the sell estimate stands until revenue is tagged.{% if realized.fee_jobs %} {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% endif %}</p>
   {% if realized.expenses or realized.revenue %}
   <table class="asset-table">
     <thead>
       <tr>
         <th>Date</th>
         <th>Kind</th>
+        <th>Division</th>
+        <th>Ref type</th>
         <th>Description</th>
         <th>Item</th>
+        <th>Counterparty</th>
         <th>Note</th>
         <th class="num">Amount</th>
         <th><span class="sr-only">Actions</span></th>
@@ -967,14 +992,13 @@
     <tbody>
       {% for row in realized.expenses %}
       <tr>
-        <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
+        {{ jc.date_cell(row.date) }}
         <td>Expense</td>
-        <td class="type-name">{{ row.description }}</td>
-        <td>
-          {% if row.tx_items %}
-          {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
-          {% else %}<span class="muted">—</span>{% endif %}
-        </td>
+        {{ jc.division_cell(row.division_label) }}
+        {{ jc.ref_type_cell(row.ref_type) }}
+        {{ jc.description_cell(row.description) }}
+        {{ jc.item_cell(row.tx_items) }}
+        {{ jc.counterparty_cell(row.counterparty_label) }}
         <td>{{ row.note or row.reason or '—' }}</td>
         <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
         <td>
@@ -991,14 +1015,13 @@
       {% endfor %}
       {% for row in realized.revenue %}
       <tr>
-        <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
+        {{ jc.date_cell(row.date) }}
         <td>Revenue</td>
-        <td class="type-name">{{ row.description }}</td>
-        <td>
-          {% if row.tx_items %}
-          {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
-          {% else %}<span class="muted">—</span>{% endif %}
-        </td>
+        {{ jc.division_cell(row.division_label) }}
+        {{ jc.ref_type_cell(row.ref_type) }}
+        {{ jc.description_cell(row.description) }}
+        {{ jc.item_cell(row.tx_items) }}
+        {{ jc.counterparty_cell(row.counterparty_label) }}
         <td>{{ row.note or row.reason or '—' }}</td>
         <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
         <td>
@@ -1029,8 +1052,11 @@
       <thead>
         <tr>
           <th>Date</th>
+          <th>Division</th>
+          <th>Ref type</th>
           <th>Description</th>
           <th>Item</th>
+          <th>Counterparty</th>
           <th>Reason</th>
           <th class="num">Amount</th>
           <th><span class="sr-only">Actions</span></th>
@@ -1039,13 +1065,12 @@
       <tbody>
         {% for row in untagged %}
         <tr>
-          <td>{{ row.date.strftime('%Y-%m-%d') }}</td>
-          <td class="type-name">{{ row.description }}</td>
-          <td>
-            {% if row.tx_items %}
-            {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
-            {% else %}<span class="muted">—</span>{% endif %}
-          </td>
+          {{ jc.date_cell(row.date) }}
+          {{ jc.division_cell(row.division_label) }}
+          {{ jc.ref_type_cell(row.ref_type) }}
+          {{ jc.description_cell(row.description) }}
+          {{ jc.item_cell(row.tx_items) }}
+          {{ jc.counterparty_cell(row.counterparty_label) }}
           <td>{{ row.reason or '—' }}</td>
           <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
           <td>

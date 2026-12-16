@@ -4561,21 +4561,27 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   to complete, so a premature archive never dead-ends the tagging
   workflow. `archived_at` stamps the current state (cleared on
   unarchive).
-- **Market analytics dashboard** *(recorded as issue #362 — not yet
-  scheduled)*: a dedicated surface under the Market nav group
-  (owner direction 2026-12-15: the Markets pages hold the market
-  definitions, so the market-facing analytics live beside them) —
-  realized P&L over time and per plan, built from the accumulated
-  ledger data (fees via the live claims join, curated tags, journal
-  entry dates as the time axis), with room to grow into the owner's
-  fuller dashboard vision: comparisons, current buy/sell order
-  tracking, markets-to-target suggestions, and sell-price
-  suggestions for completed commodities. The per-plan/aggregate
-  split settled 2026-12-15: **per-plan realized P&L lives in the
-  plan's own Market tab** (the realized ledger block already
-  renders there — the dashboard links, it never duplicates), and
-  the aggregate page lists each plan's realized numbers with
-  **drill-down into the plan** from its rows.
+- **Market analytics dashboard** *(first slice landed 2026-12-15 —
+  the shell, the totals tiles, the per-plan realized rows with
+  drill-down, and the wallet flow chart migrated from /corp/wallets;
+  growth continues as #362)*: a dedicated surface under the Market
+  nav group (owner direction 2026-12-15: the Markets pages hold the
+  market definitions, so the market-facing analytics live beside
+  them) — realized P&L over time and per plan, built from the
+  accumulated ledger data (fees via the live claims join, curated
+  tags, journal entry dates as the time axis), with room to grow
+  into the owner's fuller dashboard vision: comparisons, current
+  buy/sell order tracking, markets-to-target suggestions, and
+  sell-price suggestions for completed commodities. The per-plan/
+  aggregate split settled 2026-12-15: **per-plan realized P&L lives
+  in the plan's own Market tab** (the realized ledger's figures
+  promoted to stat tiles — the dense one-line readout gave way; the
+  dashboard links in, it never duplicates), and the aggregate page
+  lists each plan's realized numbers with **drill-down into the
+  plan** from its rows. The wallets page keeps balances, journal,
+  and reconciliation — the flow chart's home moved with the
+  analytics (the page's chart markup, its route compute, and its
+  route test all migrated).
 - **Plan market listings & burn-down** *(recorded as issue #365)*:
   the plan's Market tab tracks the plan's actual market presence —
   our live listings (a new corp-orders sync kind; the scope is
@@ -4598,7 +4604,24 @@ hand); completed plans keep receiving tags (the realized ledger's
 revenue side is post-completion market activity — taxes, fees,
 income); archive is complete-only and reversible; abandoned plans
 keep Delete as their cleanup path (archive is not a second way to
-hide unfinished work); the analytics home is the Market nav group.
+hide unfinished work); the analytics home is the Market nav group;
+**a completed plan's record freezes** (the tick passes over it —
+nothing re-measures a finished plan against the drifting pool) and
+**its released containers never read as live associations** (the
+Home chips, the multibuy staging hint, and the chain meta-line's
+stage-per-facility clause render only while draft/active; the claims
+stay on the row as the snapshot record); the sell-side transactions
+join falls back to a division + timestamp + amount match (ESI points
+a sale's journal reference at a journal row that never exists —
+live-verified, 5 of 79 dangled; unique matches only, never a guess),
+and the ledger's rows carry the reference type and counterparty
+beside the item × quantity; **every journal-row surface shares one
+implementation** (owner direction 2026-12-15): the wallet browser,
+the realized ledger, and the tagging offers render the same row
+facts — division labels (the corp's own names, resolving identically
+everywhere), ref type, description, item lines, counterparty —
+through shared query helpers and a shared Jinja cell-macro file, so
+a column or join change lands everywhere at once.
 
 **Validation of record (2026-12-15)**: the lifecycle landed against
 the live deployment — the flipped Hammerhead plan (the one-off data

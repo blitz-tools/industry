@@ -1,0 +1,38 @@
+{# The wallet journal's shared entry cells (owner direction 2026-12-15):
+   the journal browser, the plan detail's realized ledger, and its
+   tagging offers render the SAME row facts through these macros —
+   one implementation, three surfaces, no drift: a cell's content or
+   a join's presentation changes once and lands everywhere. The
+   surfaces keep their own columns around the shared core (the
+   journal's balance and tag state, the ledger's kind and note, the
+   offers' tag action). The row facts themselves flow from the shared
+   query layer — _entry_transactions, _party_labels, and the
+   division-label resolution in app/wallet.py. #}
+
+{% macro date_cell(date) %}
+<td>{{ date.strftime('%Y-%m-%d %H:%M') }}</td>
+{% endmacro %}
+
+{% macro division_cell(division_label) %}
+<td>{{ division_label }}</td>
+{% endmacro %}
+
+{% macro ref_type_cell(ref_type) %}
+<td class="muted">{{ ref_type }}</td>
+{% endmacro %}
+
+{% macro description_cell(description) %}
+<td class="type-name">{{ description }}</td>
+{% endmacro %}
+
+{% macro item_cell(tx_items) %}
+<td>
+  {% if tx_items %}
+  {% for name, qty, unit_price in tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
+  {% else %}<span class="muted">—</span>{% endif %}
+</td>
+{% endmacro %}
+
+{% macro counterparty_cell(counterparty_label) %}
+<td>{{ counterparty_label }}</td>
+{% endmacro %}
