@@ -4615,7 +4615,13 @@ join falls back to a division + timestamp + amount match (ESI points
 a sale's journal reference at a journal row that never exists —
 live-verified, 5 of 79 dangled; unique matches only, never a guess),
 and the ledger's rows carry the reference type and counterparty
-beside the item × quantity.
+beside the item × quantity; **every journal-row surface shares one
+implementation** (owner direction 2026-12-15): the wallet browser,
+the realized ledger, and the tagging offers render the same row
+facts — division labels (the corp's own names, resolving identically
+everywhere), ref type, description, item lines, counterparty —
+through shared query helpers and a shared Jinja cell-macro file, so
+a column or join change lands everywhere at once.
 
 **Validation of record (2026-12-15)**: the lifecycle landed against
 the live deployment — the flipped Hammerhead plan (the one-off data

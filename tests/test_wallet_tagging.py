@@ -587,6 +587,14 @@ async def test_ledger_rows_carry_the_market_record(client, chain_db):  # noqa: F
     assert "market_transaction" in detail.text
     assert "Alpha Pilot" in detail.text
 
+    # The offers share the same row facts (the macro-driven parity,
+    # owner direction 2026-12-15): the division label, the ref type,
+    # and the counterparty beside the item column — the bought row
+    # offers with its escrow ref type and division named.
+    assert "Division 1 — Master" in detail.text
+    assert "market_escrow" in detail.text
+    assert "98 × Test Ice Product" in detail.text
+
 
 def test_wallet_back_grammar():
     """_wallet_back rebuilds its target from validated parts — only the

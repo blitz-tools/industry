@@ -105,10 +105,15 @@ wallet transactions join their entries — by the transaction's journal
 reference on the buy side, and for sales (where ESI's reference points
 at a journal row that never exists) by matching the division,
 timestamp, and amount. Each line reads *quantity × item* with the unit
-price in its tooltip; taxes and fees carry no item of their own. The
-ledger's rows also carry the entry's **reference type** and its
-**counterparty** (rostered characters and synced corporations resolve
-by name; anyone else reads as `#<id>`).
+price in its tooltip; taxes and fees carry no item of their own.
+
+Every journal-row surface — the wallet browser, the plan detail's
+realized ledger, and its tagging offers — renders the same row facts
+through one shared implementation: the division (the corp's own
+names), the reference type, the description, the item line, and the
+counterparty (rostered characters and synced corporations resolve by
+name; anyone else reads as `#<id>`). A change to any of them lands
+everywhere at once.
 
 Once a plan is completed its record freezes: the refresh tick stops
 re-measuring it, and the staging containers it claimed — released at

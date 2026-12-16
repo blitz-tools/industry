@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_pagination.html" import pager as render_pager %}
+{% import "_journal_cells.html" as jc %}
 {% block title %}soliton — corporation wallets{% endblock %}
 {% block main_attrs %}data-swap-nav{% endblock %}
 {% block content %}
@@ -111,21 +112,12 @@
   <tbody>
     {% for row in rows %}
     <tr id="entry-{{ row.division }}-{{ row.entry_id }}">
-      <td>{{ row.date.strftime('%Y-%m-%d %H:%M') }}</td>
-      <td>{{ row.division_label }}</td>
-      <td>{{ row.ref_type }}</td>
-      <td class="type-name">{{ row.description }}</td>
-      <td>
-        {# The market record the journal lacks (owner direction
-           2026-12-14): the entry's transactions join via
-           journal_ref_id — item × count at unit price. A batched
-           release joins several; fees and transfers join none and
-           read the placeholder. #}
-        {% if row.tx_items %}
-        {% for name, qty, unit_price in row.tx_items %}<div title="Unit price {{ '{:,.2f}'.format(unit_price) }} ISK">{{ '{:,}'.format(qty) }} × {{ name }}</div>{% endfor %}
-        {% else %}<span class="muted">—</span>{% endif %}
-      </td>
-      <td>{{ row.counterparty_label }}</td>
+      {{ jc.date_cell(row.date) }}
+      {{ jc.division_cell(row.division_label) }}
+      {{ jc.ref_type_cell(row.ref_type) }}
+      {{ jc.description_cell(row.description) }}
+      {{ jc.item_cell(row.tx_items) }}
+      {{ jc.counterparty_cell(row.counterparty_label) }}
       <td>{{ row.reason or '—' }}</td>
       <td>{{ row.context_label or '—' }}</td>
       <td>

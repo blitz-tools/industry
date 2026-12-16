@@ -311,6 +311,37 @@ def _journal_counterparty(
     return "Internal"
 
 
+def _labels_from_configs(configs: dict[int, WalletDivision]) -> dict[int, str]:
+    """The per-division display labels over the config rows (the
+    corp-renamed names, the numbered fallback otherwise) — one
+    implementation shared by every journal-row surface, so a division
+    reads identically on the wallet browser, the ledger, and the tag
+    offers."""
+    return {
+        division: division_label(division, config.name)
+        for division, config in configs.items()
+    }
+
+
+async def _division_labels(
+    db: AsyncSession, owner_type: str, owner_id: int
+) -> dict[int, str]:
+    """The division labels for a ledger surface that has no other
+    need of the config rows (the realized ledger, the tag offers)."""
+    configs = {
+        row.division: row
+        for row in (
+            await db.execute(
+                select(WalletDivision).where(
+                    WalletDivision.owner_type == owner_type,
+                    WalletDivision.owner_id == owner_id,
+                )
+            )
+        ).scalars()
+    }
+    return _labels_from_configs(configs)
+
+
 async def _party_labels(
     db: AsyncSession, party_ids: set[int]
 ) -> dict[int, str]:
@@ -442,10 +473,7 @@ async def wallet_journal_page(
             )
         ).scalars()
     }
-    labels = {
-        division: division_label(division, config.name if config else None)
-        for division, config in configs.items()
-    }
+    labels = _labels_from_configs(configs)
 
     # Counterparty ids for this page: the party that is not the corp.
     party_ids = set()
@@ -1114,6 +1142,7 @@ class TaggedEntryRow:
 
     entry_id: int
     division: int
+    division_label: str
     date: datetime
     ref_type: str
     description: str
@@ -1164,31 +1193,35 @@ async def _tagged_entries(
             .order_by(WalletJournal.date.desc(), WalletEntryTag.entry_id)
         )
     ).all()
+    if not rows:
+        return []
     # The market record per tagged row (owner direction 2026-12-14):
     # the shared transactions join — the wallet page's Item column,
     # twin surface. The rows carry the full entry facts so the
     # fallback's division + timestamp + amount match rides too.
-    tx_items = (
-        await _entry_transactions(
-            db,
-            rows[0].owner_type,
-            rows[0].owner_id,
-            rows,
-        )
-        if rows
-        else {}
+    tx_items = await _entry_transactions(
+        db,
+        rows[0].owner_type,
+        rows[0].owner_id,
+        rows,
     )
-    corporation_id = rows[0].owner_id if rows else 0
+    corporation_id = rows[0].owner_id
     party_ids = set()
     for row in rows:
         for party_id in (row.first_party_id, row.second_party_id):
             if party_id is not None and party_id != corporation_id:
                 party_ids.add(party_id)
     known = await _party_labels(db, party_ids)
+    division_labels = await _division_labels(
+        db, rows[0].owner_type, corporation_id
+    )
     return [
         TaggedEntryRow(
             entry_id=row.entry_id,
             division=row.division,
+            division_label=division_labels.get(
+                row.division, division_label(row.division, None)
+            ),
             date=row.date,
             ref_type=row.ref_type,
             description=row.description,
@@ -1358,19 +1391,38 @@ async def recent_unassociated_entries(
         corporation_id,
         rows,
     )
+    # The division labels resolve through the same configs read the
+    # journal browser uses (owner direction 2026-12-15: the corp's
+    # renamed names, not the numbered fallback — every journal-row
+    # surface names a division identically), and the counterparty
+    # through the shared party-label cache.
+    labels = await _division_labels(db, OWNER_CORPORATION, corporation_id)
+    party_ids = set()
+    for row in rows:
+        for party_id in (row.first_party_id, row.second_party_id):
+            if party_id is not None and party_id != corporation_id:
+                party_ids.add(party_id)
+    known = await _party_labels(db, party_ids)
     return [
         JournalRow(
             entry_id=row.entry_id,
             date=row.date,
             division=row.division,
-            division_label=division_label(row.division, None),
+            division_label=labels.get(
+                row.division, division_label(row.division, None)
+            ),
             ref_type=row.ref_type,
             description=row.description,
             reason=row.reason,
             amount=row.amount,
             balance=row.balance,
             context_id=row.context_id,
-            counterparty_label="",
+            counterparty_label=_journal_counterparty(
+                row.first_party_id,
+                row.second_party_id,
+                corporation_id,
+                known,
+            ),
             context_label=None,
             tx_items=tx_items.get((row.division, row.entry_id)),
         )
