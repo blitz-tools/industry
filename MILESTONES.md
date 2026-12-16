@@ -85,10 +85,10 @@ and the analytics dashboard's first slice with it (PR #366): the
 Market nav shell, the totals tiles, the per-plan realized rows with
 drill-down, the migrated flow chart, and the one-implementation
 journal rows (PRs #364/#366; the M17 section holds the decisions and
-validation of record). The analytics remainders live as issues: the
-dashboard's growth (#362 — the plan-attributed over-time series,
-sortable rows, the market-facing expansions), the listings burn-down
-(#365), and per-item profitability (design-first, #363). Beside them,
+validation of record). The analytics remainders live as issues: the dashboard's
+growth (#362 — sortable per-plan rows and the market-facing
+expansions), the listings burn-down (#365), and per-item
+profitability (design-first, #363). Beside them,
 **the fork narrows to the owner's: M14 (capsuleer bidding &
 contracts — still blocked on the multi-user platform track) vs M11
 (the chain DAG, free-floating)** — the platform track (local
@@ -4568,24 +4568,29 @@ was a MANUAL path to it and a retirement state after tagging wraps.
 - **Market analytics dashboard** *(first slice landed 2026-12-15 —
   the shell, the totals tiles, the per-plan realized rows with
   drill-down, and the wallet flow chart migrated from /corp/wallets;
-  growth continues as #362)*: a dedicated surface under the Market
-  nav group (owner direction 2026-12-15: the Markets pages hold the
-  market definitions, so the market-facing analytics live beside
-  them) — realized P&L over time and per plan, built from the
-  accumulated ledger data (fees via the live claims join, curated
-  tags, journal entry dates as the time axis), with room to grow
-  into the owner's fuller dashboard vision: comparisons, current
-  buy/sell order tracking, markets-to-target suggestions, and
-  sell-price suggestions for completed commodities. The per-plan/
-  aggregate split settled 2026-12-15: **per-plan realized P&L lives
-  in the plan's own Market tab** (the realized ledger's figures
-  promoted to stat tiles — the dense one-line readout gave way; the
-  dashboard links in, it never duplicates), and the aggregate page
-  lists each plan's realized numbers with **drill-down into the
-  plan** from its rows. The wallets page keeps balances, journal,
-  and reconciliation — the flow chart's home moved with the
-  analytics (the page's chart markup, its route compute, and its
-  route test all migrated).
+  the second slice the same day: the **plan-attributed P&L
+  over-time chart** — `realized_pl_series`, the ledger's two halves
+  (claimed fees + tags, archived and abandoned records included,
+  dismissed never) bucketed through the shared `_flow_series`
+  windowing, rendering beside the wallet lens with the chart script
+  generalized to bind every chart block; growth continues as #362)*:
+  a dedicated surface under the Market nav group (owner direction
+  2026-12-15: the Markets pages hold the market definitions, so the
+  market-facing analytics live beside them) — realized P&L over time
+  and per plan, built from the accumulated ledger data (fees via the
+  live claims join, curated tags, journal entry dates as the time
+  axis), with room to grow into the owner's fuller dashboard vision:
+  comparisons, current buy/sell order tracking, markets-to-target
+  suggestions, and sell-price suggestions for completed commodities.
+  The per-plan/aggregate split settled 2026-12-15: **per-plan
+  realized P&L lives in the plan's own Market tab** (the realized
+  ledger's figures promoted to stat tiles — the dense one-line
+  readout gave way; the dashboard links in, it never duplicates),
+  and the aggregate page lists each plan's realized numbers with
+  **drill-down into the plan** from its rows. The wallets page keeps
+  balances, journal, and reconciliation — the flow chart's home
+  moved with the analytics (the page's chart markup, its route
+  compute, and its route test all migrated).
 - **Plan market listings & burn-down** *(recorded as issue #365)*:
   the plan's Market tab tracks the plan's actual market presence —
   our live listings (a new corp-orders sync kind; the scope is

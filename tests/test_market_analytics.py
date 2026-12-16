@@ -9,7 +9,11 @@ along: the dense ledger line gave way to the tile row."""
 import respx
 
 from app.db import utc_now
-from app.wallet import tag_entry
+from app.wallet import (
+    dismiss_entry,
+    realized_pl_series,
+    tag_entry,
+)
 from tests.test_corp_wallets import (  # noqa: F401
     _login_with_main,
     _mock_common,
@@ -19,8 +23,10 @@ from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import planner_db  # noqa: F401  (fixture)
 from tests.test_plans_correlation import CORP  # noqa: F401
 from tests.test_wallet_tagging import (  # noqa: F401
+    _entry_seq,
     _login_director,
     _mock_director,
+    _row,
     _seed_route_world,
 )
 
@@ -57,6 +63,12 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     # The totals tiles.
     assert "Net realized" in page.text
     assert "250.00 M" in page.text  # the tagged sale
+    # Both flow charts render (owner direction 2026-12-15): the
+    # plan-attributed P&L — the page's headline — and the wallet's
+    # total-movement lens for comparison.
+    assert page.text.count("data-wallet-chart") == 2
+    assert "Plan P&L over time" in page.text
+    assert "Wallet flow — every entry" in page.text
     # The per-plan row drills into the plan's Market tab.
     assert (
         f'href="/plans/{plan.id}?tab=market#realized-ledger"' in page.text
@@ -73,6 +85,49 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     # The wallets page keeps the balances and journal, not the chart.
     wallets = await client.get("/corp/wallets")
     assert "data-wallet-chart" not in wallets.text
+
+
+@respx.mock
+async def test_realized_pl_series_buckets_the_ledger(client, chain_db):  # noqa: F811
+    """The plan-attributed P&L over time (#362's slice): the fee
+    entries and the tagged wallet entries bucket by their journal
+    dates — the dismissed never count, and an archived plan's record
+    still does (the historical read; its claims freeze, its tags
+    stay)."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    noise = _row(next(_entry_seq), -777.0)
+    chain_db.add(noise)
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
+    )
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sale.entry_id, plan_id=plan.id
+    )
+    await dismiss_entry(chain_db, CORP, division=1, entry_id=noise.entry_id)
+    await chain_db.commit()
+
+    series = await realized_pl_series(chain_db, CORP)
+
+    assert series is not None
+    assert series["size"] == "day"
+    revenue = sum(bucket["revenue"] for bucket in series["buckets"])
+    expense_total = sum(bucket["expense"] for bucket in series["buckets"])
+    net = sum(bucket["net"] for bucket in series["buckets"])
+    # The tagged sale is the revenue; the tagged expense plus the
+    # claimed fee pair is the expense; the dismissed noise never
+    # counts.
+    assert revenue == 250_000_000.0
+    assert expense_total == 50_000_000.0 + 110.0
+    assert net == 250_000_000.0 - 50_000_000.0 - 110.0
+
+    # Archiving the plan changes nothing — the record still reads.
+    plan.status = "archived"
+    plan.archived_at = utc_now()
+    await chain_db.commit()
+    again = await realized_pl_series(chain_db, CORP)
+    assert sum(bucket["net"] for bucket in again["buckets"]) == net
 
 
 @respx.mock

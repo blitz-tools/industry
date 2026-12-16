@@ -813,34 +813,19 @@ def _flow_bucket_key(day: date, size: str) -> date:
     return day.replace(day=1)
 
 
-async def wallet_flow_series(
-    db: AsyncSession,
-    corporation_id: int,
-    *,
-    division: int | None = None,
-    window_days: int = 90,
+def _flow_series(
+    rows: list[tuple[datetime, float]], window_days: int
 ) -> dict | None:
-    """Revenue/expense/net bucketed over the journal's recent window
-    (90 days by default, measured back from the newest entry — the
-    chart is the wallet's raw cash-flow story, never gated by the
-    reconciliation opt-in). Daily buckets through a 120-day span,
-    weekly through 400, monthly beyond. None when no entries are
-    held."""
-    conditions = [
-        WalletJournal.owner_type == OWNER_CORPORATION,
-        WalletJournal.owner_id == corporation_id,
-    ]
-    if division is not None:
-        conditions.append(WalletJournal.division == division)
-    rows = (
-        await db.execute(
-            select(WalletJournal.date, WalletJournal.amount)
-            .where(*conditions)
-            .order_by(WalletJournal.date)
-        )
-    ).all()
+    """The shared windowing + bucketing behind the analytics page's
+    two charts (the wallet's total movement and the plan-attributed
+    P&L, owner direction 2026-12-15): (entry date, signed amount)
+    pairs → the recent window measured back from the newest entry,
+    adaptive granularity (daily through a 120-day span, weekly
+    through 400, monthly beyond), and per-bucket revenue/expense/net
+    from the signed amounts. None when the window holds nothing."""
     if not rows:
         return None
+    rows = sorted(rows, key=lambda row: row[0])
     window_start = rows[-1][0].date() - timedelta(days=window_days - 1)
     rows = [row for row in rows if row[0].date() >= window_start]
     if not rows:
@@ -870,6 +855,35 @@ async def wallet_flow_series(
             for key, cell in sorted(cells.items())
         ],
     }
+
+
+async def wallet_flow_series(
+    db: AsyncSession,
+    corporation_id: int,
+    *,
+    division: int | None = None,
+    window_days: int = 90,
+) -> dict | None:
+    """Revenue/expense/net bucketed over the journal's recent window
+    (90 days by default, measured back from the newest entry — the
+    chart is the wallet's raw cash-flow story, never gated by the
+    reconciliation opt-in). Daily buckets through a 120-day span,
+    weekly through 400, monthly beyond. None when no entries are
+    held."""
+    conditions = [
+        WalletJournal.owner_type == OWNER_CORPORATION,
+        WalletJournal.owner_id == corporation_id,
+    ]
+    if division is not None:
+        conditions.append(WalletJournal.division == division)
+    rows = (
+        await db.execute(
+            select(WalletJournal.date, WalletJournal.amount)
+            .where(*conditions)
+            .order_by(WalletJournal.date)
+        )
+    ).all()
+    return _flow_series([(row.date, row.amount) for row in rows], window_days)
 
 
 def _clean_step(value: float) -> float:
@@ -1332,6 +1346,46 @@ async def realized_plans_overview(db: AsyncSession) -> list[dict]:
             }
         )
     return rows
+
+
+async def realized_pl_series(
+    db: AsyncSession, corporation_id: int, *, window_days: int = 90
+) -> dict | None:
+    """The plan-attributed P&L bucketed over time (M17's #362 slice,
+    owner direction 2026-12-15): the realized ledger's two halves
+    across every plan — the automatic install fees (the live claims
+    join, `job_fee_entries`' read: reconcile-enabled divisions past
+    their baseline, exactly the per-plan ledger's fee half) and the
+    curated tags (expenses and revenue, whatever the plan's status —
+    archived and abandoned plans are the historical record this
+    reads) — bucketed by each entry's journal date through the shared
+    flow-series windowing. The wallet flow chart's total-movement
+    lens sits beside it on the analytics page; this is what the plans
+    EARNED and BURNED. Dismissed entries never count. None when
+    nothing is attributed."""
+    fees = await job_fee_entries(db, corporation_id)
+    rows: list[tuple[datetime, float]] = [
+        (fee.date, fee.amount) for fee in fees
+    ]
+    tagged = (
+        await db.execute(
+            select(WalletJournal.date, WalletJournal.amount)
+            .join(
+                WalletEntryTag,
+                (WalletEntryTag.owner_type == WalletJournal.owner_type)
+                & (WalletEntryTag.owner_id == WalletJournal.owner_id)
+                & (WalletEntryTag.division == WalletJournal.division)
+                & (WalletEntryTag.entry_id == WalletJournal.entry_id),
+            )
+            .where(
+                WalletEntryTag.owner_type == OWNER_CORPORATION,
+                WalletEntryTag.owner_id == corporation_id,
+                WalletEntryTag.state == "tagged",
+            )
+        )
+    ).all()
+    rows.extend((row.date, row.amount) for row in tagged)
+    return _flow_series(rows, window_days)
 
 
 async def recent_unassociated_entries(
