@@ -1518,13 +1518,16 @@ button.danger:hover {
 /* The observability page's periodic-redraw chip (2026-12-06): Live
    reads cyan (the selected-chip vocabulary), Paused stays muted, and a
    failed redraw turns the chip pink until the next one lands (the
-   last content stays on screen — the flag is the only change). */
-.obs-live[data-live="true"] {
+   last content stays on screen — the flag is the only change). The
+   live wave bar's chip (2026-12-16) rides the same states. */
+.obs-live[data-live="true"],
+.wave-live[data-live="true"] {
   border-color: var(--cyan);
   color: var(--cyan);
 }
 
-.obs-live[data-stale] {
+.obs-live[data-stale],
+.wave-live[data-stale] {
   border-color: var(--pink);
   color: var(--pink);
 }

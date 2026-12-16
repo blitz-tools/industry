@@ -7,11 +7,10 @@ and the plan-shaping redirects. Conventions follow the structures
 routes (one form, 303 redirects, the server validates everything)."""
 
 import json
-from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,7 +35,6 @@ from ..invention_loop import (
     invention_loop_view,
 )
 from ..lifecycle import (
-    landed_waves,
     market_drift,
     record_calculation_reading,
     settled_verdicts,
@@ -122,9 +120,9 @@ from ..sync_now import spawn_sync
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
 from ..wave_views import (
-    last_jobs_sync,
+    bar_surface,
     observed_wall,
-    wave_observation,
+    plan_observation,
     wave_surface_view,
 )
 
@@ -793,46 +791,11 @@ async def _plan_detail_response(
     # modeled end once they close. The observation clock's stamp (the
     # stalest jobs-sync row over the plan's sides) rides the wait
     # reads. Drafts and never-activated plans stay projection — day 0,
-    # nothing observed.
-    if plan.status == "draft" or plan.activated_at is None or not schedule.waves:
-        now_hours = 0.0
-        observation = None
-    else:
-        observed_nodes = [node for node in nodes if node.sourcing == "build"]
-        landed = landed_waves(
-            schedule,
-            {
-                (node.type_id, node.phase): node.delivered_qty
-                for node in observed_nodes
-            },
-            {
-                (node.type_id, node.phase): node.products_per_run
-                for node in observed_nodes
-            },
-            {(node.type_id, node.phase): node.qty for node in observed_nodes},
-        )
-        observation = replace(
-            wave_observation(
-                schedule,
-                jobs_by_key={
-                    (node.type_id, node.phase): job_views.get(node.id, {}).get(
-                        "jobs", []
-                    )
-                    for node in observed_nodes
-                },
-                landed=frozenset(landed),
-                now=utc_now(),
-            ),
-            synced_at=await last_jobs_sync(
-                db,
-                participant_ids=[
-                    row["character_id"]
-                    for row in json.loads(plan.participants_json)
-                ],
-                corporation_id=plan.corporation_id,
-            ),
-        )
-        now_hours = observation.line_hours
+    # nothing observed. Shared with the live bar fragment's endpoint
+    # (plan_observation) — one derivation, both surfaces.
+    now_hours, observation = await plan_observation(
+        db, plan=plan, nodes=nodes, job_views=job_views, schedule=schedule
+    )
     # The sell re-check's readout clauses (the lifecycle variant):
     # drift against the at-calculation pin and the next delivery
     # event to await — reading the SAME landed derivation the wave
@@ -1804,6 +1767,57 @@ async def plan_detail_page(
     a visit."""
     return await _plan_detail_response(
         request, db, plan_id, show_all=show_all, wave=wave, tab=tab
+    )
+
+
+@router.get("/plans/{plan_id}/waves/bar")
+async def plan_wave_bar_fragment(request: Request, db: DbDep, plan_id: int):
+    """The live wave bar's fragment (owner direction 2026-12-16): ONLY
+    the bar macro's markup at the observation's current read — fetched
+    on a timer by wave-live.js and swapped into the bar's container IN
+    PLACE, so the page never reloads: the scroll never moves, the
+    active tab stays, and anything the viewer is mid-interaction with
+    (a marking chip, an open dialog, the pager's wave) is untouched —
+    the swap is scoped to the bar's own DOM. The observation moves the
+    line (#325); the 30-second cadence is bounded by the syncs' own
+    anyway (jobs ~5 min, the refresh tick's materialization ~5 min).
+    Same reads as the page's wave surfaces — schedule_plan's per-tick
+    cache, the shared plan_observation — so the fragment is the normal
+    read-only render, cheap. The fetch-target contract (the admin
+    panels' rule): 401 HTML on auth failure and 404 on an unknown
+    plan, never a redirect the fetch would follow into the bar. A
+    schedule with no bar (nothing waves) returns 204 — nothing to
+    swap, the page's bar is absent too."""
+    if not is_authenticated(request):
+        return HTMLResponse(
+            "<p class='warn'>Not authorized — reload the page to sign in.</p>",
+            status_code=401,
+        )
+    read = await plan_read(db, plan_id)
+    if read is None:
+        return HTMLResponse("<p class='warn'>Unknown plan.</p>", status_code=404)
+    plan, nodes, _materials = read
+    homes = plan_homes(plan)
+    job_views = await plan_job_views(
+        db, plan_id, home_item_ids=node_home_map(nodes, homes)
+    )
+    schedule = await schedule_plan(db, plan=plan)
+    now_hours, observation = await plan_observation(
+        db, plan=plan, nodes=nodes, job_views=job_views, schedule=schedule
+    )
+    views = phase_views(nodes, necessary_nodes(nodes))
+    state = bar_surface(
+        schedule,
+        now_hours=now_hours,
+        phase_names={view["phase"]: view["name"] for view in views},
+        observation=observation,
+    )
+    if state["bar"] is None:
+        return Response(status_code=204)
+    return templates.TemplateResponse(
+        request,
+        "_wave_bar.html",
+        {"waves": state, "live": plan.status == "active"},
     )
 
 

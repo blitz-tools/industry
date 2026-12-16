@@ -243,7 +243,16 @@
 
 <p class="meta-line">Facilities pinned at export: {{ facilities_line or '— station baselines' }}</p>
 
-{{ wave_macros.bar(waves) }}
+{# The live wave bar (owner direction 2026-12-16): the container is the
+   swap region — wave-live.js fetches the /waves/bar fragment on a
+   timer and replaces its contents in place, so the page never
+   reloads: no scroll moves, no tab resets, nothing the viewer is
+   mid-interaction with is touched. The chip (and the timer) mount
+   only while the plan is ACTIVE — drafts and completed plans read
+   their static projection. #}
+<div id="wave-bar-live" data-plan="{{ plan.id }}">
+{{ wave_macros.bar(waves, live=(plan.status == 'active')) }}
+</div>
 
 <!-- The tab strip (the owner's 2026-12-05 layout call): the panels
      from Reverse chain down render as tabs under the wave bar — the
@@ -1219,4 +1228,5 @@
 {% block page_scripts %}
 <script src="/static/planner.js?v={{ static_version }}"></script>
 <script src="/static/plan-sections.js?v={{ static_version }}"></script>
+<script src="/static/wave-live.js?v={{ static_version }}"></script>
 {% endblock %}

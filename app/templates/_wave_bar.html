@@ -1,0 +1,7 @@
+{# The live wave bar's fragment (the periodic redraw's fetch target):
+   ONLY the bar macro's markup — swapped into the page's
+   #wave-bar-live container by wave-live.js, never a page of its own.
+   The same macro the page renders, the same view shape (bar_surface),
+   so the swapped bar is byte-identical to a full render's. #}
+{% import "_waves.html" as wave_macros %}
+{{ wave_macros.bar(waves, live=live) }}
