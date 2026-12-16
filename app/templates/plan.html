@@ -88,8 +88,8 @@
 
 <div class="phase-tools">
   <span class="meta-line">Distribution</span>
-  {# The profit-vs-throughput slider (M9 9e): three positions — the two ends are the engine's modes under their slider names, the balanced middle staged-disabled per the Est.-margin-chip precedent (farming at below-market rates is M14's capsuleer-bidding territory). #}
-  {% for chip in allocation.mode_links %}{% if chip.key == 'throughput' %}<span class="chip-button mode-chip" data-mode="balanced" aria-disabled="true" style="opacity: 0.5; cursor: not-allowed;" title="Farming — farm chain portions out to friends at below-market rates. Not yet available.">Balanced</span> {% endif %}<a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}" title="{{ 'Efficiency-weighted — the fastest builders get the work.' if chip.key == 'efficiency' else 'Even split across the pool — fill every available build slot.' }}">{{ chip.label }}</a> {% endfor %}
+  {# The profit-vs-throughput slider (M9 9e; the balanced middle went real with #378): three positions, each a working link — the chip picks the profit-loss threshold the shape calculator enforces per node, so the deal's job shapes follow the posture and the exported bill follows the deal. #}
+  {% for chip in allocation.mode_links %}<a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}" title="{{ 'Efficiency-weighted — the fastest builders get the work. Job shapes stay at free parallelism only: no extra per-job rounding costs, no new BPCs.' if chip.key == 'efficiency' else ('Job shapes may spend up to ~5% of the plan\u2019s estimated profit on parallelism\u2019s extra rounding and copy costs — dealt even across the pool.' if chip.key == 'balanced' else 'Even split across the pool — fill every available build slot, maximum parallelism regardless of upfront costs.') }}">{{ chip.label }}</a> {% endfor %}
   {% if waves and waves.pager %}<span class="wall-time-readout" title="Estimated wall time at the current deal — participants, distribution, and the login window all move it (login-window chips: wave bar above).">wall time {{ waves.end_label }}</span>{% endif %}
   <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
 </div>
@@ -112,7 +112,7 @@
       <img class="type-icon" src="{{ type_icon_url(node.type_id, 32) }}" alt="">
       <span class="node-name">{{ node.name }}</span>
       <span class="node-qty">×{{ '{:,}'.format(node.qty) }}</span>
-      <span class="node-runs">{{ '{:,}'.format(node.runs) }} run{{ 's' if node.runs != 1 }} · {{ node.jobs }} job{{ 's' if node.jobs != 1 }}</span>
+      <span class="node-runs">{{ '{:,}'.format(node.runs) }} run{{ 's' if node.runs != 1 }} · {{ node.jobs }} job{{ 's' if node.jobs != 1 }}{% if deal and deal.shape_note %} <span class="muted" title="{{ deal.shape_title }}">{{ deal.shape_note }}</span>{% endif %}</span>
       <span class="node-right">
         {% if entry.t1_root %}<span class="badge bpc" title="This build exists to feed the {{ entry.t1_root }} build, which consumes it as its T1 input.">T1 input — feeds the {{ entry.t1_root }} build</span>{% endif %}
         {% if node.calc.has_original %}<span class="badge owned">BPO{% if node.calc.selected.owner_name %} · {{ node.calc.selected.owner_name }}{% endif %}</span>

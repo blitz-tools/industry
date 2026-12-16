@@ -1164,8 +1164,13 @@ async def schedule_chain(
             main.corporation_id if main is not None else None,
             ids,
         )
+        # recipe_headers keys by PRODUCT type id — the blueprint-id
+        # read here returned an empty dict and silently dead-ended the
+        # calculated side's copy track (every candidate skipped on the
+        # None header; the persisted side reads node.type_id and
+        # worked). The product key is the fix.
         headers = await recipe_headers(
-            db, [node.blueprint_type_id for node in candidates]
+            db, sorted({node.type_id for node in candidates})
         )
         split_by_key = {
             (split.type_id, split.phase): split for split in allocation.splits
@@ -1177,7 +1182,7 @@ async def schedule_chain(
         )
         for node in candidates:
             split = split_by_key.get((node.type_id, node.phase))
-            header = headers.get(node.blueprint_type_id)
+            header = headers.get(node.type_id)
             if (
                 split is None
                 or split.basis == "unassigned"

@@ -1591,6 +1591,75 @@ after this text was written)
   per-job ceil WITHOUT the rig's discount
   (2 × ceil(10 × 3 × 0.98 × 0.99) = 60), the right number for the
   wrong reason: the rig wasn't in that quote.)
+  **Extended 2026-12-16 (#378) — the bill follows the dealt shape,
+  posture-governed**: the per-node bill sums the per-job roundings
+  over exactly the job sizes the DEAL deals (`job_sizes` overrides
+  the even max-production-limit split, threaded through
+  `resolve_chain` as per-node `ChainAdjustments.job_splits`), so the
+  acquisition rows, wave install sheets, stock meters, and multibuy
+  all bill the shape the install sheets name — the drift of record:
+  plan 2's PAU (mpl 4000, runs 50) dealt ten 5-run jobs, which the
+  game bills 1,330 CC / 480 Fullerides / 50 HSF while the even-split
+  bill read 1,329/472/50 (the acquisition shorted CC by 1 and
+  Fullerides by 8 at install). The DEALT shape follows the plan's
+  Profit/Balanced/Throughput posture through a computable
+  profit-loss threshold (`app/shapes.py`, the owner's two-round
+  direction of record on
+  [#378](https://github.com/blitz-tools/industry/issues/378)):
+  per slot-bound node (an original held — reactions are BPO-bound
+  and copy-pool nodes are physics-bound, neither has shape freedom),
+  enumerate the candidates from the fewest jobs the mpl allows to
+  the pool-fill parallelism and pick the most parallel whose extra
+  upfront costs (per-job rounding deltas priced at the buy-side
+  quotes the profit readout walked, plus new BPCs beyond the owned
+  originals at copy install cost — the blueprint's adjusted price
+  as the EIV basis, a modeled figure pending a live copy-job panel
+  check) stay within the threshold of the plan's profit — Profit 0%
+  (free parallelism only: no extra inputs AND no new copies),
+  Balanced ≤ 5% (settings-tunable, `balanced_profit_loss`;
+  comfortably above sync-to-sync market drift, still a small slice
+  of margin — validate against real plans before pinning),
+  Throughput unconstrained (the pool-fill shape, byte-identical to
+  the pre-#378 sizing). Unmeasurable costs or denominators degrade
+  to free-only, never a guess; the fewest-jobs baseline always
+  stands. The export CONVERGES (resolve → deal → re-resolve billing
+  the dealt shapes → re-deal, until the deal repeats the billed
+  shapes — the ±1-unit circularity settles in one extra pass in
+  practice, the cap `CONVERGE_MAX_PASSES` = 4 freezes the tail):
+  the calculated page keeps the even-split pre-deal bill (its deal
+  is a live suggestion), the plan of record bills the converged
+  shape, and the two never disagree at install. The invariant sweep
+  (`test_dealt_shape_never_reads_below_the_single_job_bill`)
+  extends split-superadditivity to the explicit ragged shapes, so
+  billing the dealt shape is always safe to compute. The Balanced
+  slider position went real with this (a threshold posture, dealt
+  round-robin; M14's capsuleer bidding stays its own follow-on) —
+  the M9 9e staged-disabled span retired.
+  **Live validation (2026-12-16, the dev deployment, plan 2's own
+  chain)**: two fresh exports of the Hammerhead II ×50 state (the
+  owner's plan 2 untouched — validation siblings, abandoned after
+  the read) converged in one extra pass each and passed the
+  bill/deal agreement check over every dealt node (0 mismatches,
+  20 dealt nodes). Under Profit the PAU dealt one 50-run job and
+  the snapshot bills 1,329 CC / 472 Fullerides / 50 HSF — exactly
+  the in-game 50-run install quote; under Throughput the live
+  roster's thirty slots dealt 25×2 and the snapshot bills
+  1,350/475/50 — 25 × the per-job quote (a 2-run job reads
+  54/19/2, the 5-run oracle 133/48/5 both reproduced by the rule);
+  the Hammerhead II node's copy-bound 5×10 matched its even split
+  on both, the aligned case. The Balanced threshold against the
+  REAL plan: the parallel shape's extra upfront ≈ 4.8k ISK against
+  the plan's 28.29M estimated profit ≈ 0.017% — accepted, so
+  Balanced equals Throughput here (the 5% constant is not the
+  binding constraint on a healthy-margin plan; the copy install
+  reads 0 ISK because CCP publishes adjusted_price 0 for the
+  blueprint's EIV — the modeled figure's live check stays open).
+  Riding fix: the scheduler's CALCULATED-side copy track read
+  `recipe_headers` with blueprint type ids against its
+  product-id-keyed CTE — an empty dict on every plan, so the
+  calculated page's copy layer never provisioned (the persisted
+  side read product ids and worked); now product-keyed, and
+  `build_shape_inputs`'s copy facts read the same way.
 - Outputs overall: production time (activity duration × TE × rig time
   bonus × skill modifiers from the character running it — character
   selector feeds the skills table), install cost (base input value ×
@@ -2649,7 +2718,10 @@ never-silently-assigned rule).
 
 **M9's deferred-items ledger (closing the milestone)**: the balanced
 position (M14's capsuleer bidding — the slider's middle is
-staged-disabled with the vocabulary ready); per-stage slider control
+staged-disabled with the vocabulary ready; **superseded 2026-12-16,
+#378**: the middle went real as a profit-loss threshold posture —
+see the M4 material-rounding entry's extension — while M14's
+capsuleer bidding stays its own follow-on); per-stage slider control
 (a possible later refinement — one slider for the whole chain in v1,
 the 2026-11-18 decision); pipelining (stays open — revisit with
 post-M9 evidence from a chain where wave boundaries, not BPO copy

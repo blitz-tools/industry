@@ -52,7 +52,7 @@ measured. The route layer owns the reads and the rendering.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -143,6 +143,12 @@ class ChainEconomics:
     margin_percent: float | None
     profit_low: float | None
     profit_high: float | None
+    # The walk's final buy-side quote basis (#378): type id → unit
+    # price, AFTER any cost-basis re-pricing — the same prices the
+    # profit readout priced the bill at, so the shape calculator's
+    # rounding deltas price consistently with the profit they divide.
+    # Empty when nothing priced.
+    unit_prices: dict[int, float] = field(default_factory=dict)
 
 
 def chain_economics(
@@ -381,6 +387,10 @@ def chain_economics(
         margin_percent=margin,
         profit_low=profit_low,
         profit_high=profit_high,
+        unit_prices={
+            type_id: quote.unit_price
+            for type_id, quote in quotes.items()
+        },
     )
 
 

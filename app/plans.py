@@ -32,7 +32,12 @@ from sqlalchemy import and_, bindparam, func, inspect, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from .analysis import ChainEconomics, economics_at_hub
-from .assignment import chain_assignment_nodes, suggest_allocation
+from .assignment import (
+    ASSIGNMENT_MODES,
+    ChainAllocation,
+    chain_assignment_nodes,
+    suggest_allocation,
+)
 from .config import maintenance_mode
 from .db import utc_now
 from .esi.world import (
@@ -428,19 +433,20 @@ async def container_label(db: AsyncSession, item_id: int) -> str:
 def parse_assignment_state(
     params,
 ) -> tuple[str, dict[tuple[int, int], set[int]]]:
-    """The assignment surface's state (M9 9b): `mode` names the
-    distribution mode (absence or anything unknown = the throughput
-    baseline) and each `deal` param is one per-node character
-    exclusion, `type_id.phase-character_id` — the per-node chips'
-    toggles. Malformed values drop silently (the server stays
-    authoritative over link construction); the exclusions key by the
-    node unit (type_id, phase) the way the engine does."""
-    mode = (
-        "efficiency" if params.get("mode", "").strip() == "efficiency" else "throughput"
-    )
+    """The assignment surface's state (M9 9b + #378's three-position
+    slider): `mode` names the distribution posture (absence or anything
+    unknown = the throughput baseline; efficiency = the Profit end;
+    balanced = the middle, real since #378's threshold) and each `deal`
+    param is one per-node character exclusion, `type_id.phase-
+    character_id` — the per-node chips' toggles. Malformed values drop
+    silently (the server stays authoritative over link construction);
+    the exclusions key by the node unit (type_id, phase) the way the
+    engine does."""
+    raw = params.get("mode", "").strip()
+    mode = raw if raw in ASSIGNMENT_MODES else "throughput"
     exclusions: dict[tuple[int, int], set[int]] = {}
-    for raw in params.getlist("deal"):
-        node, separator, character = raw.strip().partition("-")
+    for raw_deal in params.getlist("deal"):
+        node, separator, character = raw_deal.strip().partition("-")
         type_id, dot, phase = node.partition(".")
         if not separator or not dot:
             continue
@@ -586,8 +592,8 @@ def state_pairs(
         params.append(("decryptor", decryptor))
     if conf is not None and conf != INVENTION_CONFIDENCE_DEFAULT:
         params.append(("conf", str(conf)))
-    if assignment_mode == "efficiency":
-        params.append(("mode", "efficiency"))
+    if assignment_mode != "throughput":
+        params.append(("mode", assignment_mode))
     for (type_id, phase), characters in sorted((exclusions or {}).items()):
         for character_id in sorted(characters):
             params.append(("deal", f"{type_id}.{phase}-{character_id}"))
@@ -716,6 +722,7 @@ async def snapshot_plan(
     window_hours: int = WINDOW_HOURS,
     owned_containers: dict[str, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
+    allocation: ChainAllocation | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -734,7 +741,11 @@ async def snapshot_plan(
     alone — never a double-claim, never a 500). The tuned
     assignment suggestion rides along: the mode and the per-node
     splits (the calculated page's chips) snapshot into
-    build_plan_assignments. The pre-render purchase markings (#211)
+    build_plan_assignments — `allocation` (#378) passes the
+    converge-at-export deal in directly (the resolved chain must be
+    the pass that re-resolved with that deal's shapes, so the
+    snapshot's bill and its deal agree); None deals fresh over the
+    resolved chain here. The pre-render purchase markings (#211)
     pin onto their node rows (the detail owns the chips from here),
     reshape the acquisition rows exactly as the calculated page
     rendered them (dead subtrees dropped, purchase lines joined), and
@@ -873,20 +884,24 @@ async def snapshot_plan(
     # record says who builds what; 9c's install lists read these rows.
     # Purchase-marked nodes never join the deal (#211): they are
     # acquired, not installed — the persisted scheduler's own rule.
-    assignment_nodes = await chain_assignment_nodes(db, chain)
-    assignment_nodes = [
-        node
-        for node in assignment_nodes
-        if (node.type_id, node.phase) not in marked
-    ]
-    allocation = await suggest_allocation(
-        db,
-        nodes=assignment_nodes,
-        character_ids=[row.character_id for row in resolved.participants],
-        mode=assignment_mode,
-        corporation_id=plan.corporation_id,
-        exclusions=exclusions,
-    )
+    # `allocation` (#378) carries the converge-at-export deal: the
+    # resolved chain already bills that deal's shapes, so the deal and
+    # the snapshot agree by construction.
+    if allocation is None:
+        assignment_nodes = await chain_assignment_nodes(db, chain)
+        assignment_nodes = [
+            node
+            for node in assignment_nodes
+            if (node.type_id, node.phase) not in marked
+        ]
+        allocation = await suggest_allocation(
+            db,
+            nodes=assignment_nodes,
+            character_ids=[row.character_id for row in resolved.participants],
+            mode=assignment_mode,
+            corporation_id=plan.corporation_id,
+            exclusions=exclusions,
+        )
     node_ids = {
         (node.phase, node.type_id): node.id
         for node in (

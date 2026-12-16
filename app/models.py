@@ -861,9 +861,12 @@ class BuildPlan(Base, TimestampMixin):
     superseded_by_plan_id: Mapped[int | None] = mapped_column(
         ForeignKey("build_plans.id", ondelete="SET NULL"), nullable=True
     )
-    # The assignment engine's distribution mode at export (M9 9b):
-    # "throughput" | "efficiency" — the suggestion the per-node
-    # assignment rows below snapshot.
+    # The assignment engine's distribution posture at export (M9 9b,
+    # #378's three positions): "throughput" | "balanced" |
+    # "efficiency" (the slider's Throughput/Balanced/Profit names) —
+    # the suggestion the per-node assignment rows below snapshot, and
+    # the profit-loss threshold the shape calculator enforced
+    # (app/shapes.mode_threshold).
     assignment_mode: Mapped[str] = mapped_column(
         String(16), nullable=False, default="throughput"
     )

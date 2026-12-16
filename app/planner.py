@@ -50,7 +50,7 @@ pattern — a CCP balance pass is a table edit, never a code change):
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -209,6 +209,7 @@ def adjusted_material_quantity(
     hull_material: float,
     rig_me_percent: float,
     max_production_limit: int | None = None,
+    job_sizes: Sequence[int] | None = None,
 ) -> int:
     """One material's required quantity across the node's jobs — the
     game's rule, pinned live on plan 2's Particle Accelerator Unit
@@ -217,8 +218,11 @@ def adjusted_material_quantity(
 
         per job:  max(job_runs, ceil(job_runs × base × (1−ME/100)
                                     × hull × (1−rig/100)))
-        per node: the sum over the node's jobs — the blueprint's max
-                  production limit splits full jobs plus a remainder
+        per node: the sum over the node's jobs — the dealt run sizes
+                  when the caller knows them (#378: the deal is a
+                  scheduling decision and the bill follows it), else
+                  the blueprint's max production limit splitting full
+                  jobs plus a remainder
 
     The game rounds PER JOB — once, ceiling, over the job's whole
     bill — and never lets a material fall below one per run. The PAU
@@ -237,11 +241,17 @@ def adjusted_material_quantity(
     rig wasn't in that quote). The factor chain — ME × hull × rig —
     is correct and re-confirmed by the twelve-point series.
 
-    The node-level bill assumes the export's even job split (full
-    max-production-limit jobs plus a remainder); the scheduler's
-    actual run sizes may redistribute runs across the same job
-    count, moving a one-unit rounding — the per-job shape, not the
-    split, is the contract."""
+    `job_sizes` (the dealt shape — the scheduler's actual run sizes)
+    OVERRIDES the even split: the bill sums the per-job roundings
+    over exactly the jobs the deal deals, so the acquisition covers
+    the shape the install sheets name (the PAU drift of record: one
+    50-run job bills 1,329/472 while the dealt ten 5-run jobs bill
+    1,330/480 — the game's own numbers at both shapes). Sizes whose
+    sum trails `runs` bill what they cover (the convergence loop
+    re-deals over the re-resolved chain, so the stable pass never
+    carries a trailing shape); the split-superadditivity invariant
+    guarantees the ragged shape never reads below the single-job
+    bill."""
     if runs <= 0 or base_qty <= 0:
         return 0
     factor = (
@@ -255,6 +265,8 @@ def adjusted_material_quantity(
         # One per run: ME never reduces a consumable below the run count.
         return max(job_runs, need)
 
+    if job_sizes:
+        return sum(_job(size) for size in job_sizes if size > 0)
     limit = (
         max_production_limit
         if max_production_limit and max_production_limit > 0
@@ -525,10 +537,21 @@ class ChainAdjustments:
     the facility's (hull material multiplier, rig ME percent) — kept
     separate so the walk's arithmetic is identical to M4's material
     chain (one Decimal rounding at the end). Empty (the default) is the
-    unadjusted golden walk — ME 0, no facility."""
+    unadjusted golden walk — ME 0, no facility.
+
+    `job_splits` (#378) overrides a node's job shape for the BILL:
+    (type_id, level) → the dealt run sizes. The deal is a scheduling
+    decision and the bill follows it — the per-job roundings sum over
+    exactly the jobs the install sheets name. Absent keys keep the
+    even max-production-limit split (the pre-deal calculated page's
+    fallback); the level key is the phase key's mirror (phase =
+    depth−1−level), stable across the converge-at-export passes."""
 
     me_percent: dict[int, int] = field(default_factory=dict)
-    material_factors: dict[str, tuple[float, float]] = field(default_factory=dict)
+    material_factors: dict[str, tuple[float, float]] = field(
+        default_factory=dict
+    )
+    job_splits: Mapping[tuple[int, int], Sequence[int]] | None = None
 
 
 @dataclass
@@ -605,6 +628,12 @@ class ChainNode:
     group_name: str | None = None  # invGroups name (the phase display name)
     demands: list[NodeDemand] = field(default_factory=list)
     calc: NodeCalculation | None = None
+    # The billed job shape (#378): the dealt run sizes when the walk
+    # carried a job-split override for this node, else None — the even
+    # max-production-limit split (job_count's rule). The surfaces that
+    # bill materials read the demands; this field names the shape they
+    # were billed at (the deal's own sizes when convergence held).
+    job_sizes: tuple[int, ...] | None = None
 
     @property
     def buildable(self) -> bool:
@@ -927,7 +956,8 @@ def resolve_chain(
     level_idx = 0
 
     def _node(type_id: int, qty: int, *, runs: int | None, cycle: bool,
-              is_target: bool = False) -> ChainNode:
+              is_target: bool = False, jobs: int | None = None,
+              job_sizes: tuple[int, ...] | None = None) -> ChainNode:
         header = catalog.headers.get(type_id)
         return ChainNode(
             type_id=type_id,
@@ -935,7 +965,8 @@ def resolve_chain(
             phase=0,  # assigned by the reversal below
             qty=qty,
             runs=runs,
-            jobs=(job_count(runs, header.max_production_limit)
+            jobs=(jobs if jobs is not None else
+                  job_count(runs, header.max_production_limit)
                   if header and runs is not None else 0),
             activity_id=header.activity_id if header else None,
             blueprint_type_id=header.blueprint_type_id if header else None,
@@ -944,6 +975,7 @@ def resolve_chain(
             max_production_limit=header.max_production_limit if header else None,
             is_target=is_target,
             cycle=cycle,
+            job_sizes=job_sizes,
         )
 
     while reqs or pending_cuts:
@@ -965,8 +997,25 @@ def resolve_chain(
         row_by_type: dict[int, ChainNode] = {}
         for type_id, (qty, header) in sorted(buildable.items()):
             runs = runs_for_units(qty, header.products_per_run)
-            node = _node(type_id, qty, runs=runs, cycle=False,
-                         is_target=level_idx == 0)
+            # The dealt-shape override (#378): the bill's job split is
+            # the deal's, not the even max-production-limit split.
+            sizes = (
+                (adjustments.job_splits or {}).get((type_id, level_idx))
+            )
+            sizes = (
+                tuple(sizes)
+                if sizes and sum(sizes) > 0
+                else None
+            )
+            node = _node(
+                type_id,
+                qty,
+                runs=runs,
+                cycle=False,
+                is_target=level_idx == 0,
+                jobs=len(sizes) if sizes else None,
+                job_sizes=sizes,
+            )
             rows.append(node)
             row_by_type[type_id] = node
             expanded_at[type_id] = level_idx
@@ -984,6 +1033,7 @@ def resolve_chain(
             hull_material, rig_me = adjustments.material_factors.get(
                 activity_key, (1.0, 0.0)
             )
+            sizes = row_by_type[type_id].job_sizes
             demands: list[NodeDemand] = []
             for material in catalog.materials.get(type_id, []):
                 required = adjusted_material_quantity(
@@ -993,6 +1043,7 @@ def resolve_chain(
                     hull_material=hull_material,
                     rig_me_percent=rig_me,
                     max_production_limit=header.max_production_limit,
+                    job_sizes=sizes,
                 )
                 demands.append(NodeDemand(
                     type_id=material.type_id,
@@ -1039,6 +1090,24 @@ def resolve_chain(
         raw_totals=raw_totals,
         cycles=cycles,
     )
+
+
+def job_split_overrides(
+    phases: Sequence[ChainPhase],
+    shapes: Mapping[tuple[int, int], Sequence[int]],
+) -> dict[tuple[int, int], tuple[int, ...]]:
+    """Translate a deal's (type_id, phase)-keyed run sizes into the
+    walk's (type_id, level) override keys (#378): the deal speaks the
+    surfaces' node unit, the walk speaks levels (phase = depth−1−level
+    after the reversal). Sizes from a chain the structure no longer
+    matches drop silently — the node falls back to the even split,
+    never errors."""
+    depth = len(phases)
+    overrides: dict[tuple[int, int], tuple[int, ...]] = {}
+    for (type_id, phase), sizes in shapes.items():
+        if 0 <= phase < depth and sizes:
+            overrides[(type_id, depth - 1 - phase)] = tuple(sizes)
+    return overrides
 
 
 # --- Chain orchestrators (M5: bulk reads + enrichment) -------------------------
@@ -1278,6 +1347,7 @@ async def chain_plan(
     decryptor: str | None = None,
     invention_confidence: float = INVENTION_CONFIDENCE_DEFAULT,
     default_exclude_refs: set[str] | None = None,
+    job_splits: Mapping[tuple[int, int], Sequence[int]] | None = None,
 ) -> ChainPlan | None:
     """Resolve and calculate the full chain for one commodity: the pure
     walk over the bulk-read catalog, then per-node enrichment (selection
@@ -1308,7 +1378,13 @@ async def chain_plan(
     is selected (inventory is read, projections are computed; a mixed
     pool computes the whole bill at the owned values, a v1
     simplification). T3 grade ME/TE stays the open data-table entry:
-    T3 overlays carry runs only."""
+    T3 overlays carry runs only. `job_splits` (#378) overrides the
+    bill's per-node job shape: (type_id, LEVEL) → the dealt run sizes
+    (job_split_overrides translates a deal's phase-keyed shapes into
+    the level keys). The bill — every node's material demands, the
+    raw totals, the install basis — follows the dealt shape; absent
+    keys keep the even max-production-limit split (the calculated
+    page's pre-deal fallback)."""
     catalog = await build_chain_catalog(db, [target_type_id])
     if catalog is None or target_type_id not in catalog.headers:
         return None
@@ -1412,7 +1488,9 @@ async def chain_plan(
         units,
         catalog,
         adjustments=ChainAdjustments(
-            me_percent=me_percent, material_factors=material_factors
+            me_percent=me_percent,
+            material_factors=material_factors,
+            job_splits=job_splits,
         ),
     )
 
@@ -1651,6 +1729,26 @@ async def chain_plan(
             if header.duration_seconds
             else 0
         )
+        # The billed shape's serial total (#378): the sum of each dealt
+        # job's time when the walk carried an override (the ragged
+        # shape's honest serial span), else the even-split product the
+        # readouts always read.
+        if node.job_sizes:
+            total_seconds = sum(
+                job_time_seconds(
+                    header.duration_seconds,
+                    size,
+                    te_percent=te_percent.get(node.type_id, 0),
+                    structure_type=structure_type,
+                    activity_key=activity_key,
+                    rig_te_percent=rig_te,
+                    skill_multiplier=best_multiplier,
+                )
+                for size in node.job_sizes
+                if header.duration_seconds
+            )
+        else:
+            total_seconds = per_job * node.jobs
         # One run at the facility, no skill multiplier — the wave
         # scheduler's per-character duration basis (each assignee's
         # multiplier applies at their own jobs).
@@ -1684,7 +1782,7 @@ async def chain_plan(
             base_quantities=base_quantities,
             job_seconds=per_job,
             per_run_seconds=per_run,
-            total_seconds=per_job * node.jobs,
+            total_seconds=total_seconds,
             install=install_cost(
                 base_quantities,
                 prices,
