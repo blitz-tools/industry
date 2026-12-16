@@ -951,7 +951,15 @@
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_total_cost) }} (total; {{ format_isk_compact(market_panel.input_cost) }} remaining) + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
 
-{% if realized and (realized.claimed_jobs or realized.expenses or realized.revenue) %}
+{# The realized ledger (M16): the zeroed-render convention — absence
+   of data and absence of money read the same (realized_ledger's own
+   docstring), so a fresh activation shows the zeroed tiles and, with
+   them, the TAG-OFFERS picker. The picker used to sit behind "has
+   anything realized yet" — the chicken-and-egg the first fresh
+   activation since M16 hit: you could not start tagging until
+   something was already tagged. The tiles anchor the estimate
+   (install actual of est.); the offers anchor the first tag. #}
+{% if realized %}
 <div class="realized-ledger" id="realized-ledger">
   <h3>Realized ledger</h3>
   {# The P&L tiles (owner direction 2026-12-15): the realized
@@ -975,7 +983,7 @@
       <p class="stat-label">Tagged expenses</p>
     </div>
   </div>
-  <p class="meta-line" style="margin: 0 0 0.5rem;">Net counts what has landed — the sell estimate stands until revenue is tagged.{% if realized.fee_jobs %} {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% endif %}</p>
+  <p class="meta-line" style="margin: 0 0 0.5rem;">Net counts what has landed — the sell estimate stands until revenue is tagged.{% if realized.fee_jobs %} {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% elif not realized.expenses and not realized.revenue %} Nothing realized yet — job fees join automatically as installs land; tag an entry below to begin.{% endif %}</p>
   {% if realized.expenses or realized.revenue %}
   <table class="asset-table">
     <thead>
