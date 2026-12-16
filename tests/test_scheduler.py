@@ -31,6 +31,7 @@ from app.scheduler import (
 )
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
     CARBIDE,
+    CPG,
     FUEL,
     TYPHOON,
     chain_db,
@@ -597,3 +598,129 @@ async def test_schedule_plan_over_pinned_assignments(chain_db):  # noqa: F811
     assert result.install_lists[MAIN] and all(
         isinstance(entry, InstallEntry) for entry in result.install_lists[MAIN]
     )
+
+
+async def test_schedule_plan_drops_dead_upstream(chain_db):  # noqa: F811
+    """A purchase-marked consumer kills its whole upstream from the
+    calendar (owner direction 2026-12-16, the plan-2 find): the
+    necessity walk the sourcing math owns gates the scheduler — a
+    dead node's build is work the plan will never need, gating on
+    inputs that will never exist. The still-needed build nodes
+    schedule as before."""
+    facilities = {
+        "manufacturing": {
+            "structure_type": "azbel",
+            "te_rig": "none",
+            "security_class": "low",
+        },
+        "reactions": {
+            "structure_type": "tatara",
+            "te_rig": "none",
+            "security_class": "low",
+        },
+    }
+    plan = BuildPlan(
+        name="Dead upstream fixture",
+        target_type_id=TYPHOON,
+        target_name="Typhoon",
+        units=10,
+        status="draft",
+        corporation_id=98000001,
+        participants_json=json.dumps([]),
+        facilities_json=json.dumps(facilities),
+        sources_json=None,
+        source_query="",
+        copy_seconds_per_run=None,
+        copy_total_seconds=None,
+        copy_facility_json=None,
+        cycles_json="[]",
+    )
+    chain_db.add(plan)
+    await chain_db.flush()
+
+    def node(type_id, phase, activity_id, runs, jobs, name, demands):
+        row = BuildPlanNode(
+            plan_id=plan.id,
+            phase=phase,
+            type_id=type_id,
+            name=name,
+            group_name=None,
+            qty=runs,
+            runs=runs,
+            jobs=jobs,
+            activity_id=activity_id,
+            blueprint_type_id=type_id,
+            blueprint_name=f"{name} Blueprint",
+            products_per_run=1,
+            max_production_limit=None,
+            is_target=False,
+            me=0,
+            te=0,
+            has_original=True,
+            bpc_pool_runs=None,
+            blueprint_owner_name=None,
+            blueprint_location_name=None,
+            job_seconds=0,
+            total_seconds=0,
+            install_json="{}",
+            holds_gate=True,
+            skills_json="[]",
+            materials_json=json.dumps(demands),
+            sourcing="build",
+        )
+        chain_db.add(row)
+        return row
+
+    def demand(type_id, qty):
+        return {
+            "type_id": type_id,
+            "name": "fixture",
+            "base_qty": qty,
+            "required_qty": qty,
+            "buildable": True,
+            "category_name": None,
+            "group_name": None,
+        }
+
+    # target → CPG (buildable edge); CPG → carbide; carbide → fuel.
+    target = node(
+        TYPHOON, 3, 1, 10, 5, "Typhoon", [demand(CPG, 1)]
+    )
+    target.is_target = True
+    cpg = node(CPG, 2, 1, 1, 1, "Capital Power Generator", [demand(CARBIDE, 100)])
+    carbide = node(CARBIDE, 1, 11, 2, 2, "Tungsten Carbide", [demand(FUEL, 2)])
+    fuel = node(FUEL, 0, 11, 2, 2, "Test Fuel Block", [])
+    # The purchase that kills the upstream: the CPG is acquired, so
+    # the carbide and fuel builds (still build-marked!) are dead.
+    cpg.sourcing = "purchase"
+    await chain_db.flush()
+
+    def assignment(row, character_id, runs, sizes):
+        chain_db.add(
+            BuildPlanAssignment(
+                plan_id=plan.id,
+                node_id=row.id,
+                character_id=character_id,
+                jobs=len(sizes),
+                runs=runs,
+                run_sizes_json=json.dumps(sizes),
+            )
+        )
+
+    assignment(target, MAIN, 10, [2, 2, 2, 2, 2])
+    assignment(cpg, MAIN, 1, [1])
+    assignment(carbide, MAIN, 2, [1, 1])
+    assignment(fuel, MAIN, 2, [1, 1])
+    await chain_db.commit()
+
+    result = await schedule_plan(chain_db, plan=plan)
+
+    scheduled = [entry.type_id for wave in result.waves for entry in wave.jobs]
+    # The target still builds; the purchased CPG and its dead upstream
+    # (carbide, fuel — still build-marked) never schedule.
+    assert TYPHOON in scheduled
+    assert CPG not in scheduled
+    assert CARBIDE not in scheduled
+    assert FUEL not in scheduled
+    # And the phases: the dead upstream phases left the calendar.
+    assert [p.phase for p in result.phases] == [3]

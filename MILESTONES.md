@@ -534,6 +534,24 @@ Two consequences worth stating outright:
   whether to pay is the slider's job (the isk side needs M10). The
   waves carry the outcome — no dedicated UI, per the copy-vs-direct
   presentation decision above.
+  **The collapse reaches every derived surface (2026-12-16, the plan-2
+  find)**: the acquisition table and the tree's greyed rows always
+  followed `necessary_nodes`, but the scheduler still placed dead
+  nodes' jobs (gating on inputs that would never exist — "the waves
+  have me building carbon polymers"), the Market tab still priced
+  their moot build-vs-buy verdicts, and the Blueprints tab still
+  required their formulas. Now the one walk gates them all (owner
+  direction 2026-12-16: "anything that doesn't need to be purchased
+  because a later purchase will supersede it should be hidden"): dead
+  nodes never schedule, never render a verdict row, never require a
+  blueprint, and the tree renders them compact — name, quantity, and
+  the why (the revival path rides the tooltip) — with no run/job
+  data, meters, or chips; fully-dead phases drop their build/purchase
+  split and bulk toggle. `necessary_nodes` lives in app/industry.py
+  for the shared import (plans re-exports it), degrading to
+  everything-necessary when the target carries no buildable demand
+  edges — necessity can't be judged without a graph, and real work is
+  never silently dropped.
 - **Invention is a parallel branch, not a phase** (2026-11-19, from
   the Panther chain): the invented BPC gates only the final build
   node, so attempts install in wave 1 alongside the deepest-phase
