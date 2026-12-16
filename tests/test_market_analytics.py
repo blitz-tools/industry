@@ -4,13 +4,18 @@ the per-plan rows with drill-down into each plan's Market tab, and
 the wallet flow chart migrated from /corp/wallets (the wallets page
 keeps balances, journal, and reconciliation). The per-plan
 granularity's own surface (the Market tab's realized tiles) rides
-along: the dense ledger line gave way to the tile row."""
+along: the dense ledger line gave way to the tile row. The per-item
+view (#363) tests the attribution rule of record: transactions join →
+node tag → target-type fallback, expenses never falling back."""
 
 import respx
+from sqlalchemy import select
 
 from app.db import utc_now
+from app.models import BuildPlanNode, WalletTransaction
 from app.wallet import (
     dismiss_entry,
+    per_item_view,
     realized_pl_series,
     tag_entry,
 )
@@ -19,7 +24,12 @@ from tests.test_corp_wallets import (  # noqa: F401
     _mock_common,
     _seed_wallet_world,
 )
-from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
+from tests.test_planner_chain import (  # noqa: F401  (fixture)
+    CARBIDE,
+    FUEL,
+    TYPHOON,
+    chain_db,
+)
 from tests.test_planner_plan import planner_db  # noqa: F401  (fixture)
 from tests.test_plans_correlation import CORP  # noqa: F401
 from tests.test_wallet_tagging import (  # noqa: F401
@@ -198,3 +208,196 @@ async def test_markets_analytics_page_renders_the_flow_chart(
     wallets = await client.get("/corp/wallets")
     assert "data-wallet-chart" not in wallets.text
     assert "/static/wallet-chart.js" not in wallets.text
+
+
+# --- #363: the per-item attribution rule --------------------------------------
+
+
+async def _tagged_world(client, db):
+    """The attribution-rule world: a plan with its fee pair claimed
+    (the claims join), a tagged expense with no signal, a tagged sale
+    with no signal, and a node-pinned revenue entry. Returns the
+    pieces the assertions address."""
+    plan, fuel_job, expense, sale = await _seed_route_world(client, db)
+    nodes = (
+        (
+            await db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    fuel_node = next(node for node in nodes if node.type_id == FUEL)
+    node_pinned = _row(next(_entry_seq), 1_000_000.0)
+    db.add(node_pinned)
+    await db.commit()
+    await tag_entry(
+        db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
+    )
+    await tag_entry(db, CORP, division=1, entry_id=sale.entry_id, plan_id=plan.id)
+    await tag_entry(
+        db,
+        CORP,
+        division=1,
+        entry_id=node_pinned.entry_id,
+        plan_id=plan.id,
+        node_id=fuel_node.id,
+    )
+    await db.commit()
+    return plan, fuel_node, expense, sale, node_pinned
+
+
+@respx.mock
+async def test_per_item_attribution_rule(client, chain_db):  # noqa: F811
+    """The owner-settled rule end to end: the fee pair attributes
+    through the claims join; the node-pinned revenue attributes to the
+    node's type; the signal-less sale falls back to the plan's target;
+    the signal-less expense rolls into the unattributed bucket — never
+    a type's row. A matching transaction then OVERRIDES the sale's
+    fallback: the market record wins (the strongest signal)."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_node, expense, sale, node_pinned = await _tagged_world(
+        client, chain_db
+    )
+
+    view = await per_item_view(chain_db, CORP)
+
+    assert view is not None
+    rows = {row["type_id"]: row for row in view["rows"]}
+    # The sale (+250M, no signal) falls back to the plan's target type.
+    assert rows[TYPHOON]["revenue"] == 250_000_000.0
+    assert rows[TYPHOON]["fees"] == 0.0
+    assert rows[TYPHOON]["net"] == 250_000_000.0
+    # The node-pinned revenue (+1M) attributes to the fuel node's type,
+    # and the fee pair (110) rides the claims join onto the same type.
+    assert rows[FUEL]["revenue"] == 1_000_000.0
+    assert rows[FUEL]["fees"] == 110.0
+    assert rows[FUEL]["net"] == 1_000_000.0 - 110.0
+    # The expense with no signal: the unattributed bucket, never a row.
+    assert view["unattributed"]["expenses"] == 50_000_000.0
+    assert view["unattributed"]["entries"] == 1
+    assert not any(row["expenses"] for row in view["rows"])
+    # Both entries attribute against the one plan.
+    assert rows[TYPHOON]["plans"] == 1 and rows[FUEL]["plans"] == 1
+    # The earns-first order: the target's 250M heads the table.
+    assert view["rows"][0]["type_id"] == TYPHOON
+
+    # A matching transaction re-attributes the sale: the transactions
+    # join overrides the target-type fallback (the strongest signal).
+    chain_db.add(
+        WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=7_100,
+            journal_ref_id=sale.entry_id,
+            type_id=CARBIDE,
+            is_buy=False,
+            quantity=10,
+            unit_price=25_000_000.0,
+            client_id=None,
+            date=sale.date,
+        )
+    )
+    await chain_db.commit()
+
+    view = await per_item_view(chain_db, CORP)
+    rows = {row["type_id"]: row for row in view["rows"]}
+
+    assert rows[CARBIDE]["revenue"] == 250_000_000.0
+    assert rows[CARBIDE]["sold"] == 10
+    assert TYPHOON not in rows  # the fallback no longer applies
+    # The name reads through the SDE mirror (the world's real name).
+    assert rows[CARBIDE]["name"] == "Tungsten Carbide"
+
+
+@respx.mock
+async def test_per_item_multi_line_entry_splits_by_value(client, chain_db):  # noqa: F811
+    """A multi-item sale attributes proportionally to each line's
+    value — never by count."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_node, expense, sale, node_pinned = await _tagged_world(
+        client, chain_db
+    )
+    # The sale's transaction: two lines valued 25M and 75M — a 1:3
+    # split of the 250M proceeds.
+    chain_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_101,
+                journal_ref_id=sale.entry_id,
+                type_id=CARBIDE,
+                is_buy=False,
+                quantity=1,
+                unit_price=25_000_000.0,
+                client_id=None,
+                date=sale.date,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=7_102,
+                journal_ref_id=sale.entry_id,
+                type_id=FUEL,
+                is_buy=False,
+                quantity=2,
+                unit_price=37_500_000.0,
+                client_id=None,
+                date=sale.date,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    view = await per_item_view(chain_db, CORP)
+    rows = {row["type_id"]: row for row in view["rows"]}
+
+    # The 250M sale splits 1:3 across the two lines' values.
+    assert rows[CARBIDE]["revenue"] == 62_500_000.0
+    assert rows[FUEL]["revenue"] == 1_000_000.0 + 187_500_000.0
+
+
+@respx.mock
+async def test_per_item_dismissed_never_counts(client, chain_db):  # noqa: F811
+    """A dismissed entry is out of both the plan ledger and the
+    per-item view — the settled lifecycle rule."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_node, expense, sale, node_pinned = await _tagged_world(
+        client, chain_db
+    )
+    # Dismiss the sale: its 250M leaves the per-item view.
+    await dismiss_entry(chain_db, CORP, division=1, entry_id=sale.entry_id)
+    await chain_db.commit()
+
+    view = await per_item_view(chain_db, CORP)
+
+    rows = {row["type_id"]: row for row in view["rows"]}
+    assert TYPHOON not in rows  # the dismissed sale never attributes
+
+
+@respx.mock
+async def test_markets_analytics_renders_per_item(client, chain_db):  # noqa: F811
+    """The dashboard's per-item table: the earns-first rows, the
+    attribution's honest numbers, and the unattributed-costs footer."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_node, expense, sale, node_pinned = await _tagged_world(
+        client, chain_db
+    )
+
+    page = await client.get("/markets/analytics")
+
+    assert page.status_code == 200
+    assert "Per-item realized" in page.text
+    assert "Typhoon" in page.text
+    assert "Test Fuel Block" in page.text
+    assert "Unattributed costs" in page.text
+    assert "50.00 M Ƶ" in page.text
