@@ -32,7 +32,12 @@ from ..markets import (
 from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
 from ..plans import status_badge
 from ..templates import templates
-from ..wallet import realized_plans_overview, wallet_flow_chart, wallet_flow_series
+from ..wallet import (
+    realized_pl_series,
+    realized_plans_overview,
+    wallet_flow_chart,
+    wallet_flow_series,
+)
 
 router = APIRouter()
 
@@ -129,6 +134,8 @@ async def markets_analytics_page(request: Request, db: DbDep):
     rows = await realized_plans_overview(db)
     series = await wallet_flow_series(db, corporation_id or 0)
     chart = wallet_flow_chart(series) if series else None
+    pl_series = await realized_pl_series(db, corporation_id or 0)
+    pl_chart = wallet_flow_chart(pl_series) if pl_series else None
     totals = {
         "net": sum(row["net_realized"] for row in rows),
         "revenue": sum(row["tagged_revenue_total"] for row in rows),
@@ -145,6 +152,7 @@ async def markets_analytics_page(request: Request, db: DbDep):
             "rows": rows,
             "totals": totals if rows else None,
             "chart": chart,
+            "pl_chart": pl_chart,
             "status_badge": status_badge,
         },
     )

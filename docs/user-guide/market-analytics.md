@@ -11,17 +11,23 @@ install actual − tagged expenses), **returns tagged**, **install
 actual**, and **tagged expenses**. Exact figures ride the tiles'
 tooltips; the compact forms keep the tiles even.
 
-## The wallet flow chart
+## The two over-time lenses
 
-The corporation wallet's movement over time — every journal entry,
-plan-attributed or not — as revenue and expense columns mirrored
-around the zero line, with the per-period net as a line over them.
-It covers the recent window (90 days by default, measured back from
-the newest entry), bucketed daily; hover or keyboard-focus a column
-for that period's exact figures. The chart lives here rather than on
-the wallets page: the Corporation → Wallets page stays the balances,
-journal, and reconciliation browser, while the analytics live under
-the Market nav.
+**Plan P&L over time** is the headline chart: what the plans earned
+and burned — the job fees and the tagged wallet entries, bucketed by
+the day they landed. Only plan-attributed money counts here; a
+dismissed entry never does, and archived or abandoned plans keep
+their records in the curve.
+
+**Wallet flow — every entry** sits below for comparison: the
+corporation wallet's total movement, plan-attributed or not. Read the
+two side by side to see how much of the wallet's story the plans
+explain.
+
+Both charts cover the recent window (90 days by default, measured
+back from the newest entry), bucketed daily through shorter spans and
+weekly beyond; hover or keyboard-focus a column for that period's
+exact figures.
 
 ## The per-plan rows
 
