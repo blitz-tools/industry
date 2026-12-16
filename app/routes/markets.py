@@ -32,7 +32,7 @@ from ..markets import (
 )
 from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
 from ..plans import status_badge
-from ..presence import current_orders_view
+from ..presence import current_orders_view, markets_to_target_types
 from ..templates import templates
 from ..wallet import (
     per_item_view,
@@ -176,6 +176,7 @@ async def markets_analytics_page(request: Request, db: DbDep):
     pl_chart = wallet_flow_chart(pl_series) if pl_series else None
     per_item = await per_item_view(db, corporation_id or 0)
     orders = await current_orders_view(db, corporation_id)
+    markets_to_target = await markets_to_target_types(db, corporation_id)
     totals = {
         "net": sum(row["net_realized"] for row in rows),
         "revenue": sum(row["tagged_revenue_total"] for row in rows),
@@ -195,6 +196,7 @@ async def markets_analytics_page(request: Request, db: DbDep):
             "pl_chart": pl_chart,
             "per_item": per_item,
             "orders": orders,
+            "markets_to_target": markets_to_target,
             "sort": sort,
             "sort_desc": sort_desc,
             "sort_links": header_sort_links(

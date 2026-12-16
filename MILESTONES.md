@@ -4621,9 +4621,23 @@ was a MANUAL path to it and a retirement state after tagging wraps.
   "floor ask 1,065,000 Ƶ · realized average 1,050,000 Ƶ per unit" at
   the pinned Amamake market; the dashboard reads the live books (the
   booster sell at Amamake, four mineral buys at Hek). The
-  **markets-to-target** suggestion (which enabled hub pays best for
-  a type) stays #362's named remainder — a hub-comparison read,
-  filed on the issue.*
+  **markets-to-target suggestion** landed last (2026-12-16, closing
+  the issue): the dashboard's **Markets to target** section — the
+  commodities we're positioned to sell (live sell listings plus
+  complete/archived plans' outputs, deduped, the context badges
+  naming the stock) compared across every enabled hub: the floor ask
+  a listing prices against, the 30-day traded pace, the book's
+  saturation (days to clear), and the 5th–95th percentile range —
+  best-paying first, unpriced books last, the sort itself the
+  suggestion (computed states, never editorial prose). Structure
+  hubs read their books but not their candles (history is
+  region-keyed, the #190 precedent). Live read of record: the
+  Hammerhead II compares **Amamake 1.17M ask (no candles) · Rens
+  899K · Hek 859K (31.9-day book!) · Dodixie 835K · Jita 810K at
+  3,360/day (2.5-day book)** — margin vs velocity in one table; the
+  booster's own Amamake listing (21.9M) reads below Dodixie's 29.8M
+  and Amarr's 27.8M asks. The hub set had grown to all five seeds
+  plus Amamake, so the comparison carries six rows live.*
 - **Plan market listings & burn-down** *(recorded as issue #365)*:
   the plan's Market tab tracks the plan's actual market presence —
   our live listings (a new corp-orders sync kind; the scope is

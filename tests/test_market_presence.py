@@ -22,7 +22,12 @@ from app.models import (
     UniverseLocation,
     WalletTransaction,
 )
-from app.presence import market_presence_view, sell_rate, sell_through_view
+from app.presence import (
+    market_presence_view,
+    markets_to_target_types,
+    sell_rate,
+    sell_through_view,
+)
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     CARBIDE,
     TYPHOON,
@@ -484,3 +489,170 @@ async def test_planner_target_stepper_carries_the_suggestion(
 
     assert "realized 96.0/day (20 sold in 5 h)" in page.text
     assert "<b>288</b> — the 3-day horizon at your realized rate" in page.text
+
+
+# --- #362's last remainder: the markets-to-target comparison ------------------
+
+
+def _hub_row(hub_id: int, kind: str, name: str, *, region_id=None, location_id=None):
+    from app.markets import HubRow
+
+    return HubRow(
+        id=hub_id,
+        kind=kind,
+        name=name,
+        region_id=region_id,
+        location_id=location_id,
+        enabled=True,
+        is_seed=False,
+        hub_system=None,
+        system_name=None,
+    )
+
+
+@respx.mock
+async def test_markets_to_target_compares_hubs(chain_db, monkeypatch):  # noqa: F811
+    """The comparison (owner direction 2026-12-15: "markets to target
+    for sale"): one type across every enabled hub — the floor ask it
+    would list against, the traded pace, the book's saturation — best
+    paying first, unpriced books last. A structure hub reads its book
+    but not its candles (history is region-keyed); disabled hubs never
+    render."""
+    today = utc_now().date()
+    chain_db.add_all(
+        [
+            # Jita: cheap ask, deep book, fast pace.
+            MarketOrder(
+                order_id=7_300, region_id=10000002, type_id=TYPHOON,
+                location_id=STATION, is_buy_order=False, price=70_000_000.0,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=utc_now() - timedelta(days=1), duration=90,
+            ),
+            *[MarketHistory(
+                region_id=10000002, type_id=TYPHOON,
+                date=today - timedelta(days=i),
+                average=70_000_000.0, highest=75_000_000.0,
+                lowest=65_000_000.0, order_count=50, volume=100,
+            ) for i in range(10)],
+            # Amarr: the better ask, thin book, slower pace.
+            MarketOrder(
+                order_id=7_301, region_id=10000043, type_id=TYPHOON,
+                location_id=STATION, is_buy_order=False, price=80_000_000.0,
+                volume_remain=10, volume_total=10, min_volume=1,
+                range="region", issued=utc_now() - timedelta(days=1), duration=90,
+            ),
+            *[MarketHistory(
+                region_id=10000043, type_id=TYPHOON,
+                date=today - timedelta(days=i),
+                average=80_000_000.0, highest=85_000_000.0,
+                lowest=75_000_000.0, order_count=5, volume=20,
+            ) for i in range(10)],
+        ]
+    )
+    await chain_db.commit()
+
+    from app import presence
+
+    hubs = [
+        _hub_row(1, "region", "The Forge", region_id=10000002),
+        _hub_row(2, "region", "Domain", region_id=10000043),
+        _hub_row(3, "structure", "Amamake - Test", location_id=STATION),
+        _hub_row(4, "region", "Heimatar", region_id=10000030),  # no book
+        _hub_row(5, "region", "Metropolis", region_id=10000042),  # disabled
+    ]
+    hubs[4].enabled = False
+
+    async def _fake_hub_rows(db):
+        return hubs
+
+    monkeypatch.setattr(presence, "hub_rows", _fake_hub_rows)
+
+    rows = await presence.markets_to_target_view(chain_db, TYPHOON)
+
+    assert [row["hub_label"] for row in rows] == [
+        "Domain",  # the 80M ask pays best
+        "The Forge",  # then the 70M ask
+        "Amamake - Test",  # structure: unpriced book reads after... wait,
+        "Heimatar",  # Heimatar has no ask either — name order among unpriced
+    ]
+    priced = {row["hub_label"]: row for row in rows}
+    assert priced["Domain"]["floor_ask"] == 80_000_000.0
+    assert priced["Domain"]["book_qty"] == 10
+    assert priced["Domain"]["market_per_day"] == 20.0
+    assert priced["Domain"]["book_days"] == 0.5
+    assert priced["The Forge"]["market_per_day"] == 100.0
+    assert priced["The Forge"]["book_days"] == 1.0
+    assert priced["The Forge"]["range_low"] == 70_000_000.0
+    # The structure hub: book reads, candles can't.
+    assert priced["Amamake - Test"]["floor_ask"] is None
+    assert priced["Amamake - Test"]["market_per_day"] is None
+    assert priced["Amamake - Test"]["is_structure"] is True
+    # The disabled hub never rendered.
+    assert all(row["hub_label"] != "Metropolis" for row in rows)
+
+
+@respx.mock
+async def test_markets_to_target_types_union(client, chain_db):  # noqa: F811
+    """The section's type list: live sell listings plus completed
+    plans' outputs, deduped, with the listing/plan context badges."""
+    await _login_director(client)
+    _mock_director()
+    plan = await _aged_plan(chain_db)
+    plan.status = "complete"
+    await chain_db.commit()
+    chain_db.add_all(
+        [
+            _listing(7_400, type_id=TYPHOON, volume_remain=24, volume_total=25),
+            # The plan's target type IS the listed type — deduped to
+            # one entry carrying both contexts.
+            _listing(7_401, type_id=TYPHOON, volume_remain=6, volume_total=30,
+                     price=74_000_000.0),
+        ]
+    )
+    await chain_db.commit()
+
+    entries = await markets_to_target_types(chain_db, CORP)
+
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry["type_id"] == TYPHOON
+    assert entry["listed_qty"] == 30  # 24 + 6 across the two orders
+    assert entry["listed_orders"] == 2
+    assert entry["plan_contexts"] == [
+        {"name": plan.name, "units": plan.units, "status": "complete"}
+    ]
+    # Every enabled hub compared (the seeded The Forge at minimum).
+    assert entry["rows"]
+    assert any(row["hub_label"] for row in entry["rows"])
+
+
+@respx.mock
+async def test_markets_to_target_types_empty(chain_db):  # noqa: F811
+    """Nothing to sell — no listings, no finished plans — the section
+    renders nothing (the honest absence)."""
+    assert await markets_to_target_types(chain_db, CORP) == []
+    assert await markets_to_target_types(chain_db, None) == []
+
+
+@respx.mock
+async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F811
+    """The dashboard section: the type heading with its context
+    badges, the hub table best-paying first, and the honest
+    unpriced-book state."""
+    await _login_director(client)
+    _mock_director()
+    plan = await _aged_plan(chain_db)
+    plan.status = "complete"
+    await chain_db.commit()
+    chain_db.add(_listing(7_410, type_id=TYPHOON, volume_remain=24, volume_total=25))
+    await chain_db.commit()
+
+    page = await client.get("/markets/analytics")
+
+    assert page.status_code == 200
+    assert "Markets to target" in page.text
+    assert "Floor ask" in page.text
+    assert "Book clears in" in page.text
+    # The type heading carries the listing and plan context badges.
+    assert "24 listed across 1 order" in page.text
+    assert "complete" in page.text
