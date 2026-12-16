@@ -950,7 +950,28 @@
 {% if realized and (realized.claimed_jobs or realized.expenses or realized.revenue) %}
 <div class="realized-ledger" id="realized-ledger">
   <h3>Realized ledger</h3>
-  <p class="meta-line" style="margin: 0 0 0.5rem;">Realized: install {{ format_isk_compact(realized.install_actual) }} actual of {{ format_isk_compact(realized.install_estimated) }} estimated · expenses {{ format_isk_compact(realized.tagged_expense_total) }} · returns {{ format_isk_compact(realized.tagged_revenue_total) }} · net {{ format_isk_compact(realized.net_realized) }}{% if realized.fee_jobs %} · {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded{% endif %}. Net counts what has landed — the sell estimate stands until revenue is tagged.</p>
+  {# The P&L tiles (owner direction 2026-12-15): the realized
+     figures up front — the one dense line kept them buried. Exact
+     figures ride the tooltips, the compact form the tiles. #}
+  <div class="stats">
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.net_realized) }}">{{ format_isk_compact(realized.net_realized) }}</p>
+      <p class="stat-label">Net realized</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.tagged_revenue_total) }}">{{ format_isk_compact(realized.tagged_revenue_total) }}</p>
+      <p class="stat-label">Returns tagged</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.install_actual) }}">{{ format_isk_compact(realized.install_actual) }}</p>
+      <p class="stat-label">Install actual <span class="muted">of {{ format_isk_compact(realized.install_estimated) }} est.</span></p>
+    </div>
+    <div class="stat">
+      <p class="stat-value isk" title="{{ format_isk(realized.tagged_expense_total) }}">{{ format_isk_compact(realized.tagged_expense_total) }}</p>
+      <p class="stat-label">Tagged expenses</p>
+    </div>
+  </div>
+  <p class="meta-line" style="margin: 0 0 0.5rem;">Net counts what has landed — the sell estimate stands until revenue is tagged.{% if realized.fee_jobs %} {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% endif %}</p>
   {% if realized.expenses or realized.revenue %}
   <table class="asset-table">
     <thead>

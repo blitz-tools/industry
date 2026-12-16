@@ -994,11 +994,12 @@ def test_wallet_flow_chart_geometry():
 
 
 @respx.mock
-async def test_corp_wallets_page_renders_the_chart(client, db_session):
-    """The chart rides the page: the legend, the SVG with its hit
-    lanes (aria labels carrying every series' value — the keyboard/
-    screen-reader readout), and the division filter scoping it like
-    the table."""
+async def test_corp_wallets_page_keeps_the_wallet_surfaces(
+    client, db_session
+):
+    """The chart moved to the market analytics dashboard (owner
+    direction 2026-12-15); the wallets page keeps the balances,
+    journal, and reconciliation — no chart markup rides it."""
     await _login_with_main(client, db_session)
     await _seed_wallet_world(db_session)
     _mock_common()
@@ -1006,17 +1007,12 @@ async def test_corp_wallets_page_renders_the_chart(client, db_session):
     response = await client.get("/corp/wallets")
 
     assert response.status_code == 200
-    assert "data-wallet-chart" in response.text
-    assert ">Revenue</span>" in response.text
-    # The fee day: 57.6M + 4.1M expenses, no revenue.
-    assert "net -61.7M Ƶ" in response.text
-    # The contract day: +250M revenue, -50M donation.
-    assert "net +200.0M Ƶ" in response.text
-    assert "/static/wallet-chart.js" in response.text
+    assert "data-wallet-chart" not in response.text
+    assert "/static/wallet-chart.js" not in response.text
 
+    # The division filter still scopes the journal (the chart's old
+    # scoping rides the analytics page now, unfiltered).
     response = await client.get("/corp/wallets?division=2")
 
     assert response.status_code == 200
-    assert "data-wallet-chart" in response.text
-    assert "net +250.0M Ƶ" in response.text
-    assert "net -61.7M Ƶ" not in response.text
+    assert "data-wallet-chart" not in response.text

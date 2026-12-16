@@ -29,8 +29,10 @@ from ..markets import (
     structure_scope_held,
     structure_suggestions,
 )
-from ..models import SyncHub, UniverseLocation, UniverseRegion
+from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
+from ..plans import status_badge
 from ..templates import templates
+from ..wallet import realized_plans_overview, wallet_flow_chart, wallet_flow_series
 
 router = APIRouter()
 
@@ -106,6 +108,46 @@ async def markets_page(
     elif form == "add":
         context["show_form"] = True
     return templates.TemplateResponse(request, "markets.html", context)
+
+
+@router.get("/markets/analytics")
+async def markets_analytics_page(request: Request, db: DbDep):
+    """The market analytics dashboard (M17's aggregation layer, owner
+    direction 2026-12-15): realized P&L per plan with drill-down into
+    each plan's Market tab (the per-plan granularity's home — this
+    page links, it never duplicates), the totals tiles, and the
+    wallet flow chart migrated here from /corp/wallets (the wallets
+    page keeps the balances, journal, and reconciliation; the
+    analytics live under the Market nav). DB-pure — everything reads
+    the synced ledger tables."""
+    if not is_authenticated(request):
+        return _login()
+    main = (
+        await db.execute(select(Character).where(Character.is_main))
+    ).scalar_one_or_none()
+    corporation_id = main.corporation_id if main is not None else None
+    rows = await realized_plans_overview(db)
+    series = await wallet_flow_series(db, corporation_id or 0)
+    chart = wallet_flow_chart(series) if series else None
+    totals = {
+        "net": sum(row["net_realized"] for row in rows),
+        "revenue": sum(row["tagged_revenue_total"] for row in rows),
+        "install": sum(row["install_actual"] for row in rows),
+        "expenses": sum(row["tagged_expense_total"] for row in rows),
+        "plans": len(rows),
+    }
+    return templates.TemplateResponse(
+        request,
+        "market_analytics.html",
+        {
+            "authenticated": True,
+            "active": "market-analytics",
+            "rows": rows,
+            "totals": totals if rows else None,
+            "chart": chart,
+            "status_badge": status_badge,
+        },
+    )
 
 
 @router.get("/markets/regions/search")

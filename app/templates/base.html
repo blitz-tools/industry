@@ -33,7 +33,7 @@
           <a href="/training"{% if active == 'training' %} class="active" aria-current="page"{% endif %}>Training</a>
         </div>
       </div>
-      {% set market_active = active is defined and active == 'markets' %}
+      {% set market_active = active is defined and active in ('markets', 'market-analytics') %}
       <div class="nav-group" id="nav-market-group">
         <button class="nav-group-toggle" type="button" aria-controls="nav-market"
                 aria-expanded="{{ 'true' if market_active else 'false' }}">
@@ -41,6 +41,7 @@
         </button>
         <div class="nav-group-items" id="nav-market"{% if not market_active %} hidden{% endif %}>
           <a href="/markets"{% if active == 'markets' %} class="active" aria-current="page"{% endif %}>Markets</a>
+          <a href="/markets/analytics"{% if active == 'market-analytics' %} class="active" aria-current="page"{% endif %}>Analytics</a>
         </div>
       </div>
       {% set char_active = active is defined and active in ('characters', 'assets', 'blueprints', 'skills', 'jobs') %}

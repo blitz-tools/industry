@@ -1133,6 +1133,61 @@ async def realized_ledger(
     }
 
 
+async def realized_plans_overview(db: AsyncSession) -> list[dict]:
+    """The market analytics page's rows (M17): the ledger read
+    cross-plan — one row per plan with any realized composition
+    (claimed jobs, tagged expenses, or tagged revenue — the same
+    non-empty condition the plan detail renders its ledger on).
+    Archived and abandoned plans JOIN the table: their rows are the
+    historical record the dashboard exists to read (an archived plan
+    was tagged out by design; an abandoned plan's curated tags
+    survive its abandonment), while plans with nothing realized stay
+    off — nothing to compare. Newest first; the row's drill-down link
+    lands on the plan's own Market tab (the per-plan granularity's
+    home, owner direction 2026-12-15)."""
+    plans = (
+        (
+            await db.execute(
+                select(BuildPlan).order_by(
+                    BuildPlan.created_at.desc(), BuildPlan.id.desc()
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rows: list[dict] = []
+    for plan in plans:
+        nodes = (
+            (
+                await db.execute(
+                    select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        ledger = await realized_ledger(db, plan, nodes)
+        if not (
+            ledger["claimed_jobs"] or ledger["expenses"] or ledger["revenue"]
+        ):
+            continue
+        rows.append(
+            {
+                "plan": plan,
+                "install_actual": ledger["install_actual"],
+                "install_estimated": ledger["install_estimated"],
+                "fee_jobs": ledger["fee_jobs"],
+                "claimed_jobs": ledger["claimed_jobs"],
+                "tagged_expense_total": ledger["tagged_expense_total"],
+                "tagged_revenue_total": ledger["tagged_revenue_total"],
+                "net_realized": ledger["net_realized"],
+                "entries": len(ledger["expenses"]) + len(ledger["revenue"]),
+            }
+        )
+    return rows
+
+
 async def recent_unassociated_entries(
     db: AsyncSession,
     corporation_id: int,

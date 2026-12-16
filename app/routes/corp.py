@@ -84,8 +84,6 @@ from ..wallet import (
     taggable_plans,
     untag_entry,
     wallet_divisions_view,
-    wallet_flow_chart,
-    wallet_flow_series,
     wallet_journal_page,
 )
 from . import trusted_target
@@ -559,9 +557,14 @@ async def corp_wallets_page(
     request: Request, db: DbDep, esi: EsiDep, page: int = 1
 ):
     """The corporation's wallets (M16): per-division balance cards with
-    the reconciliation opt-in + baseline cutoffs, the flow chart, and
-    the journal table filtered by division, direction, and job
-    association. Pure DB reads apart from the render-time role gate —
+    the reconciliation opt-in + baseline cutoffs, and the filtered,
+    paginated journal table with counterparty labels (rostered
+    characters join through the characters table, corporations through
+    the universe cache the journal sync fills; everything else degrades
+    to #<id>). The flow chart moved to the market analytics dashboard
+    (owner direction 2026-12-15: the wallets page keeps balances,
+    journal, and reconciliation; the P&L analytics live under the
+    Market nav). Pure DB reads apart from the render-time role gate —
     the journal sync's universe cache names the counterparties, and
     job-context labels read the live claims. The tag dialog (the
     curated half's browser surface) renders once; the row buttons
@@ -599,8 +602,6 @@ async def corp_wallets_page(
     # fill the entry facts client-side).
     plans = await taggable_plans(db)
     divisions = await wallet_divisions_view(db, corporation_id or 0)
-    series = await wallet_flow_series(db, corporation_id or 0, division=division)
-    chart = wallet_flow_chart(series) if series else None
     page_size = request.app.state.settings.assets_page_size
     rows, total, used_page = await wallet_journal_page(
         db,
@@ -659,7 +660,6 @@ async def corp_wallets_page(
             "sort_links": header_sort_links(
                 "/corp/wallets", journal_sort_keys, sort, sort_desc, filter_pairs
             ),
-            "chart": chart,
             "plans": plans,
             "back_url": back_url,
             "sync_note": corp_sync_note(sync),

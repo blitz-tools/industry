@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}soliton — market analytics{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Market Analytics</h1>
+</div>
+<p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
+  Realized profit and loss across the plans — what actually landed,
+  composed from the job fee records and the wallet tags. Per-plan
+  granularity lives in each plan's Market tab; the rows below drill
+  into it.
+</p>
+
+{% if totals %}
+<!-- The totals: the aggregation over every realized plan. -->
+<div class="stats">
+  <div class="stat">
+    <p class="stat-value isk" title="{{ format_isk(totals.net) }}">{{ format_isk_compact(totals.net) }}</p>
+    <p class="stat-label">Net realized · {{ totals.plans }} plan{{ 's' if totals.plans != 1 }}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value isk" title="{{ format_isk(totals.revenue) }}">{{ format_isk_compact(totals.revenue) }}</p>
+    <p class="stat-label">Returns tagged</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value isk" title="{{ format_isk(totals.install) }}">{{ format_isk_compact(totals.install) }}</p>
+    <p class="stat-label">Install actual</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value isk" title="{{ format_isk(totals.expenses) }}">{{ format_isk_compact(totals.expenses) }}</p>
+    <p class="stat-label">Tagged expenses</p>
+  </div>
+</div>
+{% endif %}
+
+{# The wallet flow chart (migrated from /corp/wallets, owner
+   direction 2026-12-15): the corp wallet's total movement over
+   time — every entry, plan-attributed or not. The plan-attributed
+   series joins this surface as the ledger data accumulates (#362). #}
+{% if chart %}
+<div class="wallet-chart" data-wallet-chart>
+  <div class="chart-legend" aria-hidden="true">
+    <span class="legend-item"><span class="legend-key legend-bar" style="background: var(--chart-revenue);"></span>Revenue</span>
+    <span class="legend-item"><span class="legend-key legend-bar" style="background: var(--chart-expense);"></span>Expenses</span>
+    <span class="legend-item"><span class="legend-key legend-line" style="background: var(--chart-net);"></span>Net</span>
+  </div>
+  <p class="stat-note">The wallet's revenue and expenses as columns around the zero line; the line is the per-{{ chart.size }} net. Hover or focus a column for the exact figures.</p>
+  <div class="chart-frame">
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="Wallet revenue, expenses and net over time" font-size="11">
+      {% for tick in chart.y_ticks %}
+      <line class="chart-grid" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ '%.1f'|format(tick.y) }}" y2="{{ '%.1f'|format(tick.y) }}"></line>
+      <text class="chart-tick" x="{{ chart.left - 8 }}" y="{{ '%.1f'|format(tick.y) }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>
+      {% endfor %}
+      {% for bar in chart.bars %}
+      <path class="chart-bar {{ bar.kind }}" d="{{ bar.d }}"></path>
+      {% endfor %}
+      <path class="chart-net-line" d="{{ chart.line_d }}"></path>
+      <circle class="chart-net-dot" cx="{{ '%.1f'|format(chart.end_x) }}" cy="{{ '%.1f'|format(chart.end_y) }}" r="4"></circle>
+      <text class="chart-end-label" x="{{ '%.1f'|format(chart.end_x) }}" y="{{ '%.1f'|format(chart.end_y + chart.end_dy) }}" text-anchor="end">{{ chart.end_label }}</text>
+      {% for tick in chart.x_ticks %}
+      <text class="chart-tick" x="{{ '%.1f'|format(tick.x) }}" y="{{ chart.height - 8 }}" text-anchor="middle">{{ tick.label }}</text>
+      {% endfor %}
+      <line class="chart-crosshair" x1="0" x2="0" y1="{{ chart.top }}" y2="{{ chart.plot_bottom }}"></line>
+      {% for hit in chart.hits %}
+      <rect class="chart-hit" x="{{ '%.1f'|format(hit.x) }}" y="{{ chart.top }}" width="{{ '%.1f'|format(hit.w) }}" height="{{ chart.plot_bottom - chart.top }}" tabindex="0" role="img" data-bucket data-label="{{ hit.label }}" data-revenue="{{ hit.revenue }}" data-expense="{{ hit.expense }}" data-net="{{ hit.net }}" aria-label="{{ hit.label }}: revenue {{ hit.revenue }}, expenses {{ hit.expense }}, net {{ hit.net }}"></rect>
+      {% endfor %}
+    </svg>
+    <div class="chart-tooltip" hidden></div>
+  </div>
+</div>
+{% endif %}
+
+{% if rows %}
+{# The per-plan rows: drill-down lands on the plan's Market tab —
+   the per-plan granularity's home. #}
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Plan</th>
+      <th>Status</th>
+      <th class="num">Units</th>
+      <th class="num">Returns</th>
+      <th class="num">Install <span class="muted">(of est.)</span></th>
+      <th class="num">Expenses</th>
+      <th class="num">Net</th>
+      <th class="num">Entries</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    {% set plan = row.plan %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""><a href="/plans/{{ plan.id }}?tab=market#realized-ledger" title="Drill into {{ plan.name }}'s Market tab — its realized ledger and tagging offers.">{{ plan.name }}</a></td>
+      <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span></td>
+      <td class="num">{{ '{:,}'.format(plan.units) }}</td>
+      <td class="num" title="{{ format_isk(row.tagged_revenue_total) }}">{{ format_isk_compact(row.tagged_revenue_total) }}</td>
+      <td class="num" title="{{ format_isk(row.install_actual) }}">{{ format_isk_compact(row.install_actual) }} <span class="muted">({{ format_isk_compact(row.install_estimated) }})</span></td>
+      <td class="num" title="{{ format_isk(row.tagged_expense_total) }}">{{ format_isk_compact(row.tagged_expense_total) }}</td>
+      <td class="num" title="{{ format_isk(row.net_realized) }}">{{ format_isk_compact(row.net_realized) }}</td>
+      <td class="num">{{ '{:,}'.format(row.entries) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="stat-note">No realized data yet — a plan joins this page once its jobs claim or a wallet entry is tagged against it.</p>
+{% endif %}
+{% endblock %}
+
+{% block page_scripts %}
+{% if chart %}
+<script src="/static/wallet-chart.js?v={{ static_version }}"></script>
+{% endif %}
+{% endblock %}

@@ -64,12 +64,10 @@ pager carries the active filters. Counterparties resolve through the
 tracked roster and the universe cache the journal sync fills — anything
 else reads as `#<id>`.
 
-**The flow chart** sits under the balance tiles: revenue and expenses
-as columns mirrored around the zero line, with the per-period net as a
-line over them. It covers the recent window — 90 days by default,
-measured back from the newest entry — bucketed daily; hover or
-keyboard-focus a column for that period's exact figures. The division
-filter scopes the chart together with the table.
+The journal's revenue/expense **flow chart moved to the Market
+analytics dashboard** (Market → Analytics): the wallets page stays the
+balances, journal, and reconciliation browser, while the P&L analytics
+live under the Market nav.
 
 The journal syncs append-only and incrementally: entries are kept even
 after ESI's own journal window prunes them (ESI serves a bounded recent
