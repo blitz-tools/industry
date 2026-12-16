@@ -104,6 +104,12 @@ context.
   Plan market listings — burn-down tracking on the Market tab
   *(complete — 2026-12-16, PRs #369/#370: the corp-orders sync kind,
   the listings & burn-down block, the realized sell rate)*
+- [#378](https://github.com/blitz-tools/industry/issues/378) —
+  Bill materials per the dealt job sizes — the per-job rounding's
+  split dependency, governed by the Profit/Balanced/Throughput
+  posture (the owner's free-parallelism + BPC caveat on the issue);
+  the correctness bar: every input number 100% correct through a
+  work plan
 
 ### Platform / administration
 
