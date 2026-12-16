@@ -1209,6 +1209,77 @@ async def test_detail_renders_real_waves(client, chain_db):  # noqa: F811
 
 
 @respx.mock
+async def test_wave_bar_fragment_contract(client, chain_db, db_session):  # noqa: F811
+    """The live bar fragment endpoint (owner direction 2026-12-16): the
+    fetch-target rule (401 HTML on auth failure, 404 on an unknown
+    plan — never a redirect the fetch would follow into the bar), and
+    the fragment is ONLY the bar macro's markup — the same macro and
+    view shape the page renders, so the in-place swap is
+    byte-compatible. A DRAFT reads its static projection with no live
+    chip; an ACTIVE plan carries the chip (the toggle) and the
+    observation's wait read."""
+    from app.db import utc_now
+
+    plan_id = await _manual_plan(chain_db)
+
+    # The auth gate: 401 HTML, never a redirect the fetch would follow.
+    response = await client.get(f"/plans/{plan_id}/waves/bar")
+    assert response.status_code == 401
+    assert "Not authorized" in response.text
+
+    await _login(client)
+    # An unknown plan: 404 HTML.
+    response = await client.get("/plans/99999/waves/bar")
+    assert response.status_code == 404
+
+    # A draft: the bar markup alone — the projection, no live chip, no
+    # page chrome (the swap region's content, nothing else).
+    response = await client.get(f"/plans/{plan_id}/waves/bar")
+    assert response.status_code == 200
+    assert 'class="wave-track"' in response.text
+    assert 'class="chip-button wave-live"' not in response.text
+    assert "<main" not in response.text
+    assert "plan-tabs" not in response.text
+
+    # An active plan: the chip mounts and the observation's wait read
+    # rides the now-line (nothing installed — waiting on the owner).
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.status = "active"
+    plan.activated_at = utc_now()
+    await db_session.commit()
+    response = await client.get(f"/plans/{plan_id}/waves/bar")
+    assert response.status_code == 200
+    assert 'class="chip-button wave-live"' in response.text
+    assert "waiting" in response.text
+
+
+@respx.mock
+async def test_detail_mounts_the_live_bar_only_while_active(client, chain_db, db_session):  # noqa: F811
+    """The detail's live wiring: the swap container with the plan id,
+    the chip, and the script — mounted only while the plan is ACTIVE
+    (drafts and completed plans read their static projection; the
+    script's init no-ops without the chip)."""
+    from app.db import utc_now
+
+    await _login(client)
+    plan_id = await _manual_plan(chain_db)
+
+    # Draft: the container + script, no chip (nothing to poll).
+    text = (await client.get(f"/plans/{plan_id}")).text
+    assert f'id="wave-bar-live" data-plan="{plan_id}"' in text
+    assert "wave-live.js" in text
+    assert 'class="chip-button wave-live"' not in text
+
+    # Active: the chip mounts in the bar's header.
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.status = "active"
+    plan.activated_at = utc_now()
+    await db_session.commit()
+    text = (await client.get(f"/plans/{plan_id}")).text
+    assert 'class="chip-button wave-live"' in text
+
+
+@respx.mock
 async def test_detail_install_cards_carry_the_output_expectation(
     client, chain_db, db_session  # noqa: F811
 ):

@@ -10,7 +10,7 @@
    otherwise) and the per-character install cards. The view dict is
    app/wave_views.py's wave_surface_view output. #}
 
-{% macro bar(waves) %}
+{% macro bar(waves, live=False) %}
 {% if waves and waves.bar %}
 <div class="wave-bar">
   <div class="wave-header">
@@ -19,6 +19,17 @@
     <span class="win-chips">
       {% for chip in waves.window_chips %}<a class="chip-button win-chip{{ ' selected' if chip.selected }}" data-win="{{ chip.key }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a> {% endfor %}
     </span>
+    {% endif %}
+    {% if live %}
+    {# The live-refresh toggle (owner direction 2026-12-16, the
+       observability chip's pattern): the bar fragment re-reads the
+       observation on a timer and swaps in place — the page never
+       reloads, so nothing the viewer is doing moves. The chip lives
+       INSIDE the swapped region; its state is re-applied by the
+       script after every swap (the countdown repaints on the next
+       tick), and its click rides document-level delegation so the
+       swap never orphans the listener. #}
+    <button type="button" class="chip-button wave-live" data-live="true" title="Live — the bar re-reads the plan's observation every 30 seconds and redraws itself in place: the page never reloads, your place never moves. Click to pause.">Live · 30s</button>
     {% endif %}
   </div>
   <div class="wave-track">

@@ -48,14 +48,16 @@ observation read keeps the invariant by feeding the line's observed
 position through the same now.
 """
 
+import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import size_mix
+from .db import utc_now
 from .esi.assets import (
     KIND_CHAR_JOBS,
     KIND_CORP_JOBS,
@@ -656,6 +658,139 @@ def _bar_view(
     }
 
 
+def bar_surface(
+    schedule: WaveSchedule,
+    *,
+    now_hours: float,
+    phase_names: Mapping[int, str],
+    observation: "WaveObservation | None",
+) -> dict | None:
+    """The bar's own view state — the live-refresh fragment's surface
+    (the wave surfaces' bar half, one derivation for both): the
+    segments/ticks/now-line with #325's wait states, the work/dead
+    split, and the position label. None when the schedule has no bar.
+
+    The wall readout denominates on the BUILD timeline — the last
+    phase span's end, never schedule.end_hours: that value spans the
+    copy waves' tail too (copies never join a phase span; the bar is
+    the serial build timeline by the scheduler's own contract), and a
+    T2 chain's copy ladder — one copy per window past every build —
+    left the bar more than half blank (plan 5, the owner's
+    2026-12-10 catch). `bar` is None when the schedule has no phases
+    — the wall-tile keys still read (an unschedulable-only view
+    renders its list with no bar), and the live fragment reads the
+    None as its nothing-to-swap signal."""
+    end = max(
+        (span.end_hours for span in schedule.phases),
+        default=schedule.end_hours,
+    )
+    now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
+    bar = _bar_view(schedule, now_hours, phase_names)
+    if bar is not None and observation is not None:
+        # The wait reads (#325, slice 3's surfaces): the line's state
+        # rides its class (muted while waiting), the caption names the
+        # wait from the observed anchor, and the hover carries the
+        # sync stamp — static facts, never live drift math.
+        bar["now"]["state"] = observation.state
+        if observation.state == "waiting":
+            bar["now"]["caption"] = (
+                f"{bar['now']['caption']} · {_wait_label(observation.waiting_since)}"
+            )
+        bar["now"]["wait_title"] = _wait_title(
+            observation.waiting_since, observation.synced_at
+        )
+        bar["now"]["waiting_since"] = observation.waiting_since
+        bar["now"]["synced_at"] = observation.synced_at
+
+    # The work/dead split (the owner's 2026-12-04 direction): dead time
+    # is the gap between consecutive phases (window-boundary waiting —
+    # zero in the continuous mode), work is everything else. The
+    # wall-time tile carries it so the window choice shows its cost.
+    dead_hours = 0.0
+    for earlier, later in zip(
+        schedule.phases, schedule.phases[1:], strict=False
+    ):
+        if later.start_hours > earlier.end_hours:
+            dead_hours += later.start_hours - earlier.end_hours
+    work_hours = max(0.0, end - dead_hours)
+    return {
+        "bar": bar,
+        "window_hours": schedule.window_hours,
+        "window_label": window_label(schedule.window_hours),
+        "end_hours": end,
+        "end_label": f"{end / 24:.1f} d",
+        "work_hours": work_hours,
+        "work_label": format_duration(int(work_hours * 3600)),
+        "dead_hours": dead_hours,
+        "dead_label": format_duration(int(dead_hours * 3600)),
+        "progress_label": (
+            f"{day_label(now)} of {end / 24:.1f} d"
+            f" · {int(now / end * 100) if end > 0 else 0}%"
+        ),
+    }
+
+
+async def plan_observation(
+    db: AsyncSession,
+    *,
+    plan,
+    nodes,
+    job_views: Mapping[int, Mapping],
+    schedule: WaveSchedule,
+) -> "tuple[float, WaveObservation | None]":
+    """The observation read the detail's wave surfaces and the live bar
+    fragment share (#325 + the live refresh): the projection read
+    (day 0, nothing observed) for drafts and never-activated plans,
+    the observed line otherwise — the line never advances on wall
+    clock, it crosses waves only on the sync-confirmed delivered facts
+    and rides the open wave's observed job windows in between, holding
+    at its modeled end once they close. Returns (line_hours,
+    observation) — the surfaces' now_hours is the line's own
+    position."""
+
+    if plan.status == "draft" or plan.activated_at is None or not schedule.waves:
+        return 0.0, None
+    # The cycle break (lifecycle imports this module's day_label), the
+    # bpo_ladder pattern: the gate read is local to the one function
+    # that composes it.
+    from .lifecycle import landed_waves
+
+    observed_nodes = [node for node in nodes if node.sourcing == "build"]
+    landed = landed_waves(
+        schedule,
+        {
+            (node.type_id, node.phase): node.delivered_qty
+            for node in observed_nodes
+        },
+        {
+            (node.type_id, node.phase): node.products_per_run
+            for node in observed_nodes
+        },
+        {(node.type_id, node.phase): node.qty for node in observed_nodes},
+    )
+    observation = replace(
+        wave_observation(
+            schedule,
+            jobs_by_key={
+                (node.type_id, node.phase): job_views.get(node.id, {}).get(
+                    "jobs", []
+                )
+                for node in observed_nodes
+            },
+            landed=frozenset(landed),
+            now=utc_now(),
+        ),
+        synced_at=await last_jobs_sync(
+            db,
+            participant_ids=[
+                row["character_id"] for row in json.loads(plan.participants_json)
+            ],
+            corporation_id=plan.corporation_id,
+        ),
+    )
+    return observation.line_hours, observation
+
+
 async def wave_surface_view(
     db: AsyncSession,
     *,
@@ -715,45 +850,20 @@ async def wave_surface_view(
     if not schedule.waves and not schedule.unscheduled and not unassigned:
         return None
 
-    # The wall readout denominates on the BUILD timeline — the last
-    # phase span's end, the bar's rule, never schedule.end_hours —
-    # #266's Slice A: that value spans a trailing copy release too
-    # (ungated advisories land off-grid past every phase), which once
-    # stretched the wall tile and every isk-per-wall-hour division it
-    # fed. The copy program reads on the copy-plan table beside it.
-    end = max(
-        (span.end_hours for span in schedule.phases),
-        default=schedule.end_hours,
+    # The bar's own state (bar_surface — one derivation shared with the
+    # live-refresh fragment), the wall tile's split riding beside it.
+    # A schedule with no phases carries the tile keys with bar=None —
+    # the pager/cards/unscheduled below still render (the honest
+    # empty state's rule).
+    state = bar_surface(
+        schedule,
+        now_hours=now_hours,
+        phase_names=phase_names,
+        observation=observation,
     )
+    bar = state["bar"]
+    end = state["end_hours"]
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
-    bar = _bar_view(schedule, now_hours, phase_names)
-    if bar is not None and observation is not None:
-        # The wait reads (#325, slice 3's surfaces): the line's state
-        # rides its class (muted while waiting), the caption names the
-        # wait from the observed anchor, and the hover carries the
-        # sync stamp — static facts, never live drift math.
-        bar["now"]["state"] = observation.state
-        if observation.state == "waiting":
-            bar["now"]["caption"] = (
-                f"{bar['now']['caption']} · {_wait_label(observation.waiting_since)}"
-            )
-        bar["now"]["wait_title"] = _wait_title(
-            observation.waiting_since, observation.synced_at
-        )
-        bar["now"]["waiting_since"] = observation.waiting_since
-        bar["now"]["synced_at"] = observation.synced_at
-
-    # The work/dead split (the owner's 2026-12-04 direction): dead time
-    # is the gap between consecutive phases (window-boundary waiting —
-    # zero in the continuous mode), work is everything else. The
-    # wall-time tile carries it so the window choice shows its cost.
-    dead_hours = 0.0
-    for earlier, later in zip(
-        schedule.phases, schedule.phases[1:], strict=False
-    ):
-        if later.start_hours > earlier.end_hours:
-            dead_hours += later.start_hours - earlier.end_hours
-    work_hours = max(0.0, end - dead_hours)
 
     # Live slot budgets: the cards' header lines and the unscheduled
     # reasons both read them (one character_slots pass over everyone
@@ -1108,18 +1218,15 @@ async def wave_surface_view(
     }
 
     return {
-        "window_hours": schedule.window_hours,
-        "window_label": window_label(schedule.window_hours),
-        "end_hours": end,
-        "end_label": f"{end / 24:.1f} d",
-        "work_hours": work_hours,
-        "work_label": format_duration(int(work_hours * 3600)),
-        "dead_hours": dead_hours,
-        "dead_label": format_duration(int(dead_hours * 3600)),
-        "progress_label": (
-            f"{day_label(now)} of {end / 24:.1f} d"
-            f" · {int(now / end * 100) if end > 0 else 0}%"
-        ),
+        "window_hours": state["window_hours"],
+        "window_label": state["window_label"],
+        "end_hours": state["end_hours"],
+        "end_label": state["end_label"],
+        "work_hours": state["work_hours"],
+        "work_label": state["work_label"],
+        "dead_hours": state["dead_hours"],
+        "dead_label": state["dead_label"],
+        "progress_label": state["progress_label"],
         "bar": bar,
         "pager": pager,
         "cards": cards,

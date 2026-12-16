@@ -289,6 +289,15 @@ plan's wall tile adds the observed split against the modeled one —
 *Actual — work X + wait Y over Z wall* — the end-of-run accounting
 of every gap where nothing was running.
 
+While the plan is active, a **Live · 30s** chip rides the bar's
+header: the bar re-reads the plan's observation on a timer and
+redraws itself in place — the page never reloads, so your scroll,
+your tab, and anything you're mid-interaction with (a marking chip,
+an open dialog) stay exactly as they were. Click the chip to pause;
+clicking back to Live refreshes at once. The cadence is bounded by
+the syncs' own (jobs and the refresh tick run every ~5 minutes), so
+the bar moves as fast as the world it observes.
+
 > **Figure — plans.waveline** *(pending the screenshot pass)*: the
 > wave bar's muted waiting line with its caption, and the Wave
 > installs pager's open-wave default with the credited counts.
