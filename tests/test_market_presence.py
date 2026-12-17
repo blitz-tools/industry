@@ -598,7 +598,7 @@ async def test_markets_to_target_types_union(client, chain_db):  # noqa: F811
     await _login_director(client)
     _mock_director()
     plan = await _aged_plan(chain_db)
-    plan.status = "complete"
+    plan.status = "sales"
     await chain_db.commit()
     chain_db.add_all(
         [
@@ -619,7 +619,7 @@ async def test_markets_to_target_types_union(client, chain_db):  # noqa: F811
     assert entry["listed_qty"] == 30  # 24 + 6 across the two orders
     assert entry["listed_orders"] == 2
     assert entry["plan_contexts"] == [
-        {"name": plan.name, "units": plan.units, "status": "complete"}
+        {"name": plan.name, "units": plan.units, "status": "sales"}
     ]
     # Every enabled hub compared (the seeded The Forge at minimum).
     assert entry["rows"]
@@ -642,7 +642,7 @@ async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F
     await _login_director(client)
     _mock_director()
     plan = await _aged_plan(chain_db)
-    plan.status = "complete"
+    plan.status = "sales"
     await chain_db.commit()
     chain_db.add(_listing(7_410, type_id=TYPHOON, volume_remain=24, volume_total=25))
     await chain_db.commit()
@@ -655,4 +655,4 @@ async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F
     assert "Book clears in" in page.text
     # The type heading carries the listing and plan context badges.
     assert "24 listed across 1 order" in page.text
-    assert "complete" in page.text
+    assert f"{plan.name} · sales · {plan.units:,} units" in page.text

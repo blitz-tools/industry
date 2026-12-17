@@ -50,10 +50,10 @@
   <span class="bulk-hint">Select plans to activate, complete, abandon, archive, or delete them</span>
   <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts. Plans also activate automatically when their first job is detected.">Activate</button>
   <button type="submit" name="action" value="deactivate" title="Deactivate the selected active plans — back to draft.">Deactivate</button>
-  <button type="submit" name="action" value="complete" data-confirm="complete" title="Mark the selected draft and active plans complete — the manual close-out for work the pool observation missed. Keeps the record and its job tags; frees the plan's containers.">Complete</button>
-  <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft and active plans — terminal.">Abandon</button>
-  <button type="submit" name="action" value="archive" title="Archive the selected completed plans — the ledger's retirement. The record stays; the plan leaves the list and the tag picker. Reversible (Unarchive).">Archive</button>
-  <button type="submit" name="action" value="unarchive" title="Return the selected archived plans to complete — they rejoin the list and the tag picker.">Unarchive</button>
+  <button type="submit" name="action" value="complete" data-confirm="complete" title="Complete the selected active plans — the complete action: the build is done, the plan moves to sales and tracks its sell-down on the Market tab. Keeps the record and its job tags; frees the plan's containers.">Complete</button>
+  <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft, active, and sales plans — terminal. The tagged ledger entries release (free for re-tagging) with the P&L totals pinned on the record; the job claims drop. Never from finished — that plan sold out; archive it instead.">Abandon</button>
+  <button type="submit" name="action" value="archive" title="Archive the selected finished plans — the ledger's retirement. The record stays; the plan leaves the list and the tag picker. Reversible (Unarchive).">Archive</button>
+  <button type="submit" name="action" value="unarchive" title="Return the selected archived plans to finished — they rejoin the list and the tag picker for final tagging.">Unarchive</button>
   <button type="submit" name="action" value="delete" data-confirm="delete" class="danger" title="Delete the selected abandoned plans — permanent.">Delete</button>
 </div>
 {% endif %}
@@ -91,7 +91,7 @@
       <td class="num">{{ '{:,}'.format(row.nodes) }}</td>
       <td class="num">{{ row.phases }}</td>
       <td class="muted">{{ plan.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-      <td class="notify-col">{% if unread.get(plan.id) %}<a href="/plans/{{ plan.id }}" class="notify-dot" title="{{ unread.get(plan.id) }} unread notification{{ 's' if unread.get(plan.id) != 1 }} — a wave's deliveries landed or the plan completed. Open the plan to see them." aria-label="{{ unread.get(plan.id) }} unread notifications"></a>{% endif %}</td>
+      <td class="notify-col">{% if unread.get(plan.id) %}<a href="/plans/{{ plan.id }}" class="notify-dot" title="{{ unread.get(plan.id) }} unread notification{{ 's' if unread.get(plan.id) != 1 }} — a wave's deliveries landed, the build completed, or the sell-down sold out. Open the plan to see them." aria-label="{{ unread.get(plan.id) }} unread notifications"></a>{% endif %}</td>
     </tr>
     {% else %}
     <tr><td colspan="10" class="muted">No plans yet — calculate a chain on the <a href="/planner">planner</a> and render it.</td></tr>
@@ -104,18 +104,18 @@
      dialogs, never browser popups; the confirms submit the bulk form
      natively — action POSTs never swap in place) -->
 <dialog id="bulk-complete-dialog" class="app-dialog" aria-labelledby="bulk-complete-title">
-  <h3 id="bulk-complete-title">Mark plans complete</h3>
-  <p>Mark the selected plans complete?</p>
-  <p class="field-hint">The manual close-out for finished work the pool observation missed. The record and its job tags stay, the plan's containers free up, and wallet tags keep landing on its ledger. Terminal. Draft and active plans in the selection only.</p>
+  <h3 id="bulk-complete-title">Complete the selected builds</h3>
+  <p>Move the selected active plans to sales?</p>
+  <p class="field-hint">The complete action — the build's work is done. The record and its job tags stay, the plan's containers free up, and the sell-down tracks on each plan's Market tab (sold out finishes it; archive is the manual retirement after). Active plans in the selection only — a draft never built; its close-out is Abandon.</p>
   <div class="form-actions">
     <button type="button" data-cancel>Cancel</button>
-    <button type="submit" form="plans-bulk-form" name="action" value="complete" class="primary">Mark complete</button>
+    <button type="submit" form="plans-bulk-form" name="action" value="complete" class="primary">Complete the builds</button>
   </div>
 </dialog>
 <dialog id="bulk-abandon-dialog" class="app-dialog" aria-labelledby="bulk-abandon-title">
   <h3 id="bulk-abandon-title">Abandon plans</h3>
   <p>Abandon the selected plans?</p>
-  <p class="field-hint">Terminal — the plans stop tracking and their jobs free up for other plans. Draft and active plans in the selection only.</p>
+  <p class="field-hint">Terminal — the plans stop tracking and their jobs free up for other plans. Any tagged ledger entries release (free for re-tagging) with each record's P&amp;L totals pinned. Draft, active, and sales plans in the selection only — a finished plan sold out; archive it instead.</p>
   <div class="form-actions">
     <button type="button" data-cancel>Cancel</button>
     <button type="submit" form="plans-bulk-form" name="action" value="abandon" class="danger">Abandon</button>

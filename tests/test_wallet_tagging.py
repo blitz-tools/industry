@@ -187,6 +187,144 @@ async def test_realized_ledger_composes_both_halves(chain_db):  # noqa: F811
     assert ledger["net_realized"] == 250_000_000.0 - 110.0 - 50_000_000.0
 
 
+async def test_abandon_releases_the_tags_and_pins_the_pnl(chain_db):  # noqa: F811
+    """#387's abandon ledger half: the P&L snapshot pins FIRST (the
+    install actuals read the live job claims), then the curated tags
+    RELEASE — the abandoned record keeps its totals readable (total
+    expenses vs realized gains) while every freed entry can tag
+    against another plan."""
+    from app.wallet import realized_ledger, release_plan_ledger
+
+    plan = await _export(chain_db)
+    fuel_job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    chain_db.add(fuel_job)
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    expense = _row(next(_entry_seq), -50_000_000.0, reason="Multibuy materials")
+    sale = _row(next(_entry_seq), 250_000_000.0)
+    chain_db.add_all([_fee(fuel_job.job_id, -100.0), expense, sale])
+    await chain_db.commit()
+    await tag_entry(
+        chain_db,
+        CORP,
+        division=1,
+        entry_id=expense.entry_id,
+        plan_id=plan.id,
+        note="Multibuy materials",
+    )
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sale.entry_id, plan_id=plan.id
+    )
+    # The sell-down abandon case: past the build (the claims freeze in
+    # place — the correlation pass only rewrites draft/active).
+    plan.status = "sales"
+    await chain_db.commit()
+
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    before = await realized_ledger(chain_db, plan, nodes)
+    assert before["install_actual"] == 100.0
+    assert before["tagged_expense_total"] == 50_000_000.0
+    assert before["tagged_revenue_total"] == 250_000_000.0
+    assert before["net_realized"] == 250_000_000.0 - 100.0 - 50_000_000.0
+    assert before["abandoned"] is False
+
+    await release_plan_ledger(chain_db, plan)
+    await chain_db.commit()
+
+    # The tags are gone — the freed entries re-tag against another plan.
+    remaining = (
+        (
+            await chain_db.execute(
+                select(WalletEntryTag).where(WalletEntryTag.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert remaining == []
+    other = await _export(chain_db)
+    moved = await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=other.id
+    )
+    assert moved is not None and moved.plan_id == other.id
+
+    # The abandoned record reads the PINNED snapshot, not the (now
+    # empty) live composition: totals stay, the entry lists honestly
+    # gone.
+    after = await realized_ledger(chain_db, plan, nodes)
+    assert after["abandoned"] is True
+    assert after["install_actual"] == before["install_actual"]
+    assert after["install_estimated"] == before["install_estimated"]
+    assert after["tagged_expense_total"] == before["tagged_expense_total"]
+    assert after["tagged_revenue_total"] == before["tagged_revenue_total"]
+    assert after["net_realized"] == before["net_realized"]
+    assert after["expenses"] == [] and after["revenue"] == []
+
+    # A plan abandoned before the snapshot existed (the pre-#387
+    # abandoned rows) degrades to the live empty read.
+    legacy = await _export(chain_db)
+    legacy.status = "abandoned"
+    await chain_db.commit()
+    legacy_nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == legacy.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    legacy_ledger = await realized_ledger(chain_db, legacy, legacy_nodes)
+    assert legacy_ledger["abandoned"] is False
+    assert legacy_ledger["tagged_expense_total"] == 0.0
+
+
+async def test_tagging_rejects_retired_plans(chain_db):  # noqa: F811
+    """The retirement rule made server-side: abandoned plans (their
+    tags released at abandon, #387) and archived plans (tagging
+    finished before the archive) accept no NEW tags — the picker's
+    exclusion enforced at the write, never just the form."""
+    plan = await _export(chain_db)
+    entry = _row(next(_entry_seq), -50_000_000.0)
+    chain_db.add(entry)
+    await chain_db.commit()
+
+    # Taggable while open.
+    assert (
+        await tag_entry(
+            chain_db, CORP, division=1, entry_id=entry.entry_id, plan_id=plan.id
+        )
+        is not None
+    )
+
+    for status in ("abandoned", "archived"):
+        plan.status = status
+        await chain_db.commit()
+        assert (
+            await tag_entry(
+                chain_db, CORP, division=1, entry_id=entry.entry_id, plan_id=plan.id
+            )
+            is None
+        )
+
+    # An unknown plan id is equally refused.
+    assert (
+        await tag_entry(
+            chain_db, CORP, division=1, entry_id=entry.entry_id, plan_id=999_999
+        )
+        is None
+    )
+
+
 async def test_tagging_offers_exclude_the_associated(chain_db):  # noqa: F811
     """The offers list only what needs a human: no review row, from
     reconciled divisions past their baseline, and never a job-linked
@@ -447,19 +585,25 @@ async def test_corp_wallets_no_plans_hides_the_tag_glyph(client, chain_db):  # n
     """The zero-plans state (the 2026-12-15 live find): the dialog
     renders only when a plan can receive tags, so the glyph rides the
     same condition — a rendered glyph with no dialog behind it is a
-    dead button that reads as broken. Tagged rows keep their label and
-    untag form (both post directly, no dialog), the note names the
-    state, and the abandoned plan's own page still accepts tags from
-    its Market tab's offers."""
+    dead button that reads as broken. The #387 abandon rule: the only
+    plan abandoned means its tags RELEASED at abandon (the entries
+    free for re-tagging once a new plan exists) — no tagged rows
+    render, and the abandoned plan's own page offers no NEW tags (the
+    record reads the pinned P&L totals instead)."""
+    from app.wallet import release_plan_ledger
+
     await _login_director(client)
     _mock_director()
     plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
-    # The owner's live shape: the only plan, abandoned, with a tag
-    # already recorded against it.
-    plan.status = "abandoned"
+    # The owner's live shape: the only plan, with a tag recorded
+    # against it — then abandoned (the release frees the entry).
     await tag_entry(
         chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
     )
+    await chain_db.commit()
+    await release_plan_ledger(chain_db, plan)
+    plan.status = "abandoned"
+    plan.abandoned_at = utc_now()
     await chain_db.commit()
 
     page = await client.get("/corp/wallets")
@@ -469,15 +613,16 @@ async def test_corp_wallets_no_plans_hides_the_tag_glyph(client, chain_db):  # n
     assert 'id="tag-dialog"' not in page.text
     assert "tag-open" not in page.text
     assert "No plan can receive new tags" in page.text
-    # The tagged row keeps its plan label and its untag form.
-    assert plan.name in page.text
-    assert "/corp/wallets/untag" in page.text
+    # The released entry renders tag-free — its review row is gone
+    # (freed for re-tagging once another plan exists).
+    assert "/corp/wallets/untag" not in page.text
 
-    # The note's promise holds: the abandoned plan's own page still
-    # offers the sale for tagging.
+    # The abandoned plan's own page offers no NEW tags either (the
+    # retirement made server-side) — the realized record reads the
+    # pinned totals.
     detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
-    assert "Tag an entry against this plan" in detail.text
-    assert "250,000,000.00" in detail.text
+    assert "Tag an entry against this plan" not in detail.text
+    assert "Pinned at abandon" in detail.text
 
 
 @respx.mock
@@ -669,3 +814,64 @@ def test_wallet_back_grammar():
     assert _wallet_back("https://evil.example") == "/corp/wallets"
     assert _wallet_back("//evil.example") == "/corp/wallets"
     assert _wallet_back("/plans/not-a-number") == "/corp/wallets"
+
+
+@respx.mock
+async def test_replan_fork_releases_the_source_ledger(client, chain_db):  # noqa: F811
+    """#387's one semantics for the abandoned state: the Re-run fork's
+    auto-abandon (the only auto-abandon path) releases the source's
+    tags too — the snapshot pins first, the freed entries re-tag
+    against the fork, and the source's record reads the pinned
+    totals."""
+    from sqlalchemy import select as _select
+
+    from app.models import WalletEntryTag
+    await _login_director(client)
+    _mock_director()
+    source = await _export(chain_db)
+    expense = _row(next(_entry_seq), -50_000_000.0, reason="Multibuy materials")
+    chain_db.add(expense)
+    await chain_db.commit()
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=source.id
+    )
+    await chain_db.commit()
+
+    fork = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "from_plan": source.id},
+        follow_redirects=False,
+    )
+    assert fork.status_code == 303
+    fork_id = int(fork.headers["location"].rsplit("/", 1)[1].split("?")[0])
+    # The route ran on its own session: re-read past the identity map
+    # (the _reload_plan recipe from the plans-route tests).
+    fresh = (
+        (
+            await chain_db.execute(
+                _select(BuildPlan)
+                .where(BuildPlan.id == source.id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalar_one()
+    )
+    assert fresh.status == "abandoned"
+    assert fresh.superseded_by_plan_id == fork_id
+    # The snapshot pinned before the release.
+    assert json.loads(fresh.abandoned_pnl_json)["tagged_expense_total"] == 50_000_000.0
+    tags = (
+        (
+            await chain_db.execute(
+                _select(WalletEntryTag).where(WalletEntryTag.plan_id == source.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert tags == []
+    # The freed entry re-tags against the fork.
+    moved = await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=fork_id
+    )
+    assert moved is not None and moved.plan_id == fork_id

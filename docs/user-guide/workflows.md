@@ -132,8 +132,13 @@ registry edits, and stock movements never move a saved plan — the
 snapshot is what was true at save time.
 
 The plan starts as a **draft**. It activates when its first job
-installs (or when activated manually), and completes when every node
-is satisfied — build nodes delivered, purchased nodes in the pool.
+installs (or when activated manually), and the **complete** action —
+the tick observing every job's timer done (the in-game delivery may
+still be pending), or the owner's manual close-out — moves it to
+**sales**: the build is finished and the sell-down tracks against the
+target counts. Sold out, the plan finishes automatically (final
+ledger tagging only); **archive** is the manual retirement after
+that.
 
 > **Figure — plan.save** *(pending the screenshot pass)*: the
 > calculated page's header with the Render plan button highlighted.
@@ -143,10 +148,14 @@ is satisfied — build nodes delivered, purchased nodes in the pool.
 **Industry → Plans** lists every plan with its pool, status, and
 snapshot counts, and manages them in bulk: select any rows (the header
 checkbox selects all) and **Activate** the drafts, **Deactivate** the
-active plans, **Abandon** the drafts and active plans (confirm
-dialog), or **Delete** the abandoned plans (permanent — confirm
-dialog; the snapshot rows go with the plan). Each action applies to
-the applicable part of the selection, so mixed selections are safe.
+active plans, **Complete** the active plans (confirm dialog — the
+build is done; the plan moves to sales), **Abandon** the draft, active,
+and sales plans (confirm dialog — the tagged ledger entries release
+with the P&L totals pinned on the record), **Archive** the finished
+plans, **Unarchive** the archived ones back to finished, or **Delete**
+the abandoned plans (permanent — confirm dialog; the snapshot rows go
+with the plan). Each action applies to the applicable part of the
+selection, so mixed selections are safe.
 A **▲ N d** badge beside a plan's name flags a discovered efficiency
 gain — one more of the named blueprint saves about that many days of
 wall time at the plan's count (the BPO ladder's top rung). The badge
@@ -179,7 +188,9 @@ questions:
   planning-phase inputs, and changing them recomputes the whole chain.
   Rendering from a re-plan **supersedes** the source plan: the old one is
   marked abandoned and points at its replacement, so the history reads
-  as a line of succession rather than a pile of near-duplicates.
+  as a line of succession rather than a pile of near-duplicates. Its
+  tagged wallet entries release — free to re-tag against the fork —
+  with the realized totals pinned on the abandoned record.
 
 ## Mark Purchase⇄Build
 
@@ -260,17 +271,22 @@ never matches, and one job claims into at most one plan (the oldest).
 
 The plan detail carries the state machine as **one green glyph** in
 the header — the preferred *next* workflow action, changing in place
-as the plan moves: **▶ activates a draft**, **✓ marks an active plan
-complete** (the manual close-out for work the pool observation
-missed; confirmed through a dialog), **⇲ archives a completed plan**
-(the ledger's retirement — reversible). The higher-level state
-changes live on the plans list: select rows and **Activate**,
-**Deactivate** (the escape hatch when a false positive flipped a
-plan early — it stays draft while its jobs still correlate), or
-**Abandon** (terminal — its jobs free up for other plans), and
-**Unarchive** returns an archived plan to the list. A plan completes
-on its own when every node is satisfied: build nodes delivered,
-purchased nodes with the commodity sitting in the pool.
+as the plan moves: **▶ activates a draft**, **✓ completes an active
+plan's build** (the manual close-out for work the observation
+missed; confirmed through a dialog — the plan moves to sales and
+tracks its sell-down), **⇲ archives a finished plan** (the ledger's
+retirement — reversible). Sales shows no glyph: the next step is the
+market's own (sold out finishes the plan automatically). The
+higher-level state changes live on the plans list: select rows and
+**Activate**, **Deactivate** (the escape hatch when a false positive
+flipped a plan early — it stays draft while its jobs still
+correlate), or **Abandon** (terminal — never from a finished plan;
+its jobs free up for other plans, its tagged ledger entries release
+with the totals pinned), and **Unarchive** returns an archived plan
+to finished. The tick moves an active plan to sales on its own when
+the build is done: every job's timer expired with the claims
+covering the plan, or every node satisfied the old way — build nodes
+delivered, purchased nodes with the commodity sitting in the pool.
 
 ### The wave line and the wait
 
@@ -290,10 +306,10 @@ is the default, its state line reading **landed — deliveries
 confirmed**, **in flight — N jobs running**, **work done — N ready,
 deliver in-game**, **open — installs now, waiting on you**, or
 **gated — waiting on wave N**, with the credited counts beside it
-("2 of 5 delivered · 2 running · 1 not installed"). A completed
-plan's wall tile adds the observed split against the modeled one —
-*Actual — work X + wait Y over Z wall* — the end-of-run accounting
-of every gap where nothing was running.
+("2 of 5 delivered · 2 running · 1 not installed"). A plan past the
+build adds the observed split to its wall tile against the modeled
+one — *Actual — work X + wait Y over Z wall* — the end-of-run
+accounting of every gap where nothing was running.
 
 While the plan is active, a **Live · 30s** chip rides the bar's
 header: the bar re-reads the plan's observation on a timer and

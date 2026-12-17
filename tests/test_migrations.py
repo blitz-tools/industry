@@ -93,6 +93,90 @@ def test_upgrade_chain_matches_the_models():
             )
 
 
+def test_0050_moves_complete_plans_to_sales():
+    """#387's migration: the sales state machine grows the sales and
+    finished statuses with "complete" as an ACTION, never a state —
+    every existing complete plan moves to sales (the build done, the
+    sell-down tracking is exactly where it is), archived/abandoned
+    stay put, the two new columns land beside their lifecycle
+    siblings, and the downgrade folds sales/finished back to the
+    pre-#387 complete state."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "sales_state.db"
+        env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}"}
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "0049"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        statuses = ("complete", "archived", "abandoned", "active")
+        for status in statuses:
+            conn.execute(
+                "INSERT INTO build_plans (name, target_type_id, target_name, units,"
+                " status, participants_json, facilities_json, source_query,"
+                " cycles_json, assignment_mode, window_hours, created_at,"
+                " updated_at)"
+                f" VALUES ('__{status}', 644, 'Typhoon', 9, '{status}', '[]',"
+                " '{}', '', '[]', 'throughput', 6, '2026-12-16 00:00:00',"
+                " '2026-12-16 00:00:00')"
+            )
+        conn.commit()
+        conn.close()
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "head"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            rows = dict(conn.execute("SELECT name, status FROM build_plans"))
+            assert rows["__complete"] == "sales"
+            assert rows["__archived"] == "archived"
+            assert rows["__abandoned"] == "abandoned"
+            assert rows["__active"] == "active"
+            columns = [
+                row[1] for row in conn.execute("PRAGMA table_info(build_plans)")
+            ]
+            assert "finished_at" in columns
+            assert "abandoned_pnl_json" in columns
+        finally:
+            conn.close()
+        # The downgrade: sales and finished fold back to complete.
+        conn = sqlite3.connect(db)
+        try:
+            conn.execute(
+                "UPDATE build_plans SET status = 'finished' WHERE name = '__active'"
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        subprocess.run(
+            ["python", "-m", "alembic", "downgrade", "0049"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            rows = dict(conn.execute("SELECT name, status FROM build_plans"))
+            assert rows["__complete"] == "complete"
+            assert rows["__active"] == "complete"  # was finished
+            assert rows["__archived"] == "archived"
+            columns = [
+                row[1] for row in conn.execute("PRAGMA table_info(build_plans)")
+            ]
+            assert "finished_at" not in columns
+            assert "abandoned_pnl_json" not in columns
+        finally:
+            conn.close()
+
+
 def test_0039_backfills_the_single_claim_to_the_plan_wide_map():
     """Issue #244's migration: each single owned_container_item_id
     becomes the plan-wide map — the id under every claim kind (inert

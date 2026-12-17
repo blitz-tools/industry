@@ -23,6 +23,7 @@ from app.lifecycle import (
     next_recheck_wave,
     record_calculation_reading,
     settled_verdicts,
+    sold_out_pass,
     unread_notification_counts,
     unread_notifications,
 )
@@ -34,6 +35,7 @@ from app.models import (
     BuildPlanNotification,
     IndustryJob,
     MarketOrder,
+    WalletTransaction,
 )
 from app.scheduler import SchedJob, schedule_waves
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
@@ -51,6 +53,24 @@ CORP = 98000001
 PURCHASED = 999
 
 CEILINGS_MAIN = {MAIN: {"manufacturing": 1, "research": 1, "reaction": 1}}
+
+# Transaction ids unique across the file (the wallet_transactions key is
+# owner × transaction_id).
+_tx_seq = iter(range(600_000, 700_000))
+
+
+async def _reload_plan(db, plan_id) -> BuildPlan:
+    # populate_existing, not expire_all + get: an expired identity-map
+    # instance refreshes through a sync path on async sessions
+    # (MissingGreenlet) — a fresh select with populate_existing
+    # refreshes the cached row properly.
+    return (
+        await db.execute(
+            select(BuildPlan)
+            .where(BuildPlan.id == plan_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
 
 
 def _schedule():
@@ -322,19 +342,19 @@ async def test_pass_skips_drafts(chain_db):  # noqa: F811
 
 
 async def test_pass_notifies_completion_on_the_transition(chain_db):  # noqa: F811
-    """The terminal notice fires on the active→complete transition —
-    once, never retroactively for plans that completed before the
-    variant landed."""
+    """The terminal notice fires on the active→sales transition (the
+    complete action) — once, never retroactively for plans that
+    completed before the variant landed."""
     plan = await _active_plan(chain_db)
-    plan.status = "complete"
+    plan.status = "sales"
     written = await lifecycle_pass(chain_db, plan=plan, prior_status="active")
     await chain_db.commit()
     assert [row.kind for row in written] == ["complete"]
     payload = json.loads(written[0].payload_json)
     assert payload == {"target": "Typhoon", "units": 10}
 
-    # A pass that sees the plan already complete writes nothing.
-    written = await lifecycle_pass(chain_db, plan=plan, prior_status="complete")
+    # A pass that sees the plan already past the build writes nothing.
+    written = await lifecycle_pass(chain_db, plan=plan, prior_status="sales")
     assert written == []
     assert len(await _notifications(chain_db, plan.id)) == 1
 
@@ -384,6 +404,104 @@ async def test_export_pins_the_calculation_reading(client, chain_db):  # noqa: F
     assert reading.sell_per == 74_000_000.0
 
 
+# --- The sell-down pass (#387) -----------------------------------------------------
+
+
+def _sale(quantity: int, *, date=None, unit_price: float = 70_000_000.0):
+    """One sell-side corp wallet transaction of the plan's target —
+    the sold half's ground truth (the market presence's basis)."""
+    return WalletTransaction(
+        owner_type="corporation",
+        owner_id=CORP,
+        division=1,
+        transaction_id=next(_tx_seq),
+        journal_ref_id=None,
+        type_id=TYPHOON,
+        is_buy=False,
+        quantity=quantity,
+        unit_price=unit_price,
+        client_id=9000001,
+        date=date or utc_now(),
+    )
+
+
+async def _sales_plan(db) -> BuildPlan:
+    """A SALES plan: the build done, the sell-down tracking."""
+    plan_id = await _manual_plan(db)
+    plan = await db.get(BuildPlan, plan_id)
+    plan.status = "sales"
+    plan.completed_at = utc_now() - timedelta(hours=1)
+    await db.commit()
+    return plan
+
+
+async def test_sold_out_pass_finishes_on_the_target_count(chain_db):  # noqa: F811
+    """Sales → finished is automatic: the sold count against the plan's
+    target units (the wallet-transactions join, bounded at export —
+    split targets included) reaches the target → the plan finishes and
+    the sold_out notification lands, once. Partial sales hold the
+    plan in sales."""
+    plan = await _sales_plan(chain_db)
+    # Seven of ten sold: the plan waits.
+    chain_db.add(_sale(4))
+    chain_db.add(_sale(3))
+    await chain_db.commit()
+    written = await sold_out_pass(chain_db, plan)
+    await chain_db.commit()
+    assert written == []
+    plan = await _reload_plan(chain_db, plan.id)
+    assert plan.status == "sales" and plan.finished_at is None
+
+    # Sold out — including a split target (4 + 3 + 3 across two
+    # markets): finished, with the boundary's facts.
+    chain_db.add(_sale(3))
+    await chain_db.commit()
+    written = await sold_out_pass(chain_db, plan)
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["sold_out"]
+    plan = await _reload_plan(chain_db, plan.id)
+    assert plan.status == "finished" and plan.finished_at is not None
+    payload = json.loads(written[0].payload_json)
+    assert payload["target"] == "Typhoon"
+    assert payload["units"] == 10
+    assert payload["sold"] == 10
+    assert payload["proceeds"] == 700_000_000.0
+
+    # The pass is one-way: a finished plan never re-runs.
+    assert await sold_out_pass(chain_db, plan) == []
+    assert len(await _notifications(chain_db, plan.id)) == 1
+
+
+async def test_sold_out_pass_skips_non_sales_plans(chain_db):  # noqa: F811
+    """The pass reads SALES plans only — a finished or active plan with
+    sales on the books stays where it is (the active plan hasn't built
+    yet; the finished plan already landed its boundary)."""
+    plan_id = await _manual_plan(chain_db)
+    plan = await chain_db.get(BuildPlan, plan_id)
+    chain_db.add(_sale(20))
+    await chain_db.commit()
+    assert await sold_out_pass(chain_db, plan) == []
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "draft"
+
+
+@respx.mock
+async def test_detail_renders_the_sold_out_notice(client, chain_db):  # noqa: F811
+    """The sold-out notice renders in the lifecycle vocabulary — the
+    target, the count, the proceeds, and the final-tagging handoff."""
+    await _login(client)
+    plan = await _sales_plan(chain_db)
+    chain_db.add(_sale(10, unit_price=72_000_000.0))
+    await chain_db.commit()
+    await sold_out_pass(chain_db, plan)
+    await chain_db.commit()
+
+    text = (await client.get(f"/plans/{plan.id}")).text
+    assert "Sold out — Typhoon ×10" in text
+    assert "10 units sold through the market" in text
+    assert "archive when the books are final" in text
+
+
 # --- The surfaces ------------------------------------------------------------------
 
 
@@ -421,15 +539,15 @@ async def test_detail_renders_and_dismisses_notifications(
 @respx.mock
 async def test_detail_renders_the_completion_notice(client, chain_db):  # noqa: F811
     """The terminal notice renders in the same vocabulary — the plan's
-    own target and count, nothing left to install."""
+    own target and count, the sell-down handoff."""
     await _login(client)
     plan = await _active_plan(chain_db)
-    plan.status = "complete"
+    plan.status = "sales"
     await lifecycle_pass(chain_db, plan=plan, prior_status="active")
     await chain_db.commit()
 
     text = (await client.get(f"/plans/{plan.id}")).text
-    assert "Plan complete — Typhoon ×10 delivered" in text
+    assert "Build complete — Typhoon ×10" in text
 
 
 @respx.mock

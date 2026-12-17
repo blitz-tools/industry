@@ -1896,7 +1896,7 @@ def test_observed_wall_unions_clamps_and_degrades():
 async def test_detail_renders_the_retrospective_wait_ledger(
     client, chain_db, db_session  # noqa: F811
 ):
-    """A complete plan's wall tile carries the observed split beside
+    """A sales plan's wall tile carries the observed split beside
     the modeled one: the union of the claimed windows as work, the
     gaps as wait — 'Actual — work 2 h + wait 7 h over 9 h wall' for
     two 1h jobs inside a 9h activation-to-completion span."""
@@ -1906,7 +1906,7 @@ async def test_detail_renders_the_retrospective_wait_ledger(
     await _login(client)
     plan_id = await _manual_plan(chain_db)
     plan = await db_session.get(BuildPlan, plan_id)
-    plan.status = "complete"
+    plan.status = "sales"
     plan.activated_at = utc_now() - timedelta(hours=10)
     plan.completed_at = utc_now() - timedelta(hours=1)
     await db_session.commit()

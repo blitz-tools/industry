@@ -19,7 +19,7 @@
 <div class="page-header">
   <h1><img class="type-icon" style="width:32px;height:32px;" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""> {{ plan.name }}</h1>
   <div class="actions">
-    <span class="badge {{ status_badge }}" title="A plan activates when its first job installs, completes when every node is delivered — or by the owner's manual close-out when the pool observation misses the finished work.">{{ plan.status | capitalize }}</span>
+    <span class="badge {{ status_badge }}" title="The plan's lifecycle: activates when its first job installs; the complete action (every job's timer done — delivery may still be pending — or the owner's manual close-out) moves it to sales, where the sell-down tracks against the target counts; sold out finishes it (final tagging only); archive is the manual retirement.">{{ plan.status | capitalize }}</span>
     <span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan or Copy.">{{ pool_badge }}</span>
     {# The staging-home claim is the container's item id, so renaming it
        in-game only changes the label; the claim holds while the plan is
@@ -39,30 +39,33 @@
     <span class="badge" title="No market pinned — revenue and buy-side pricing read nothing. Pin one on the Market panel.">No market pinned</span>
     {% endif %}
     {# The workflow state machine in ONE glyph (owner direction
-       2026-12-16): the detail shows the plan's current state (the
-       badges) and the PREFERRED NEXT workflow action in a single
-       slot that changes with the state — ▶ activates a draft, ✓
-       completes an active plan, ⇲ archives a completed one. The
-       word buttons are gone: higher-level state changes (deactivate,
-       abandon, unarchive) live in the plans list's bulk bar, and the
-       glyph family carries the green-at-rest "your next step"
-       coloring (the assignment-toggle pattern, PR #384's ✓
-       generalized) with the full statement in the tooltip. The
-       terminal actions confirm through the dialog below (the ✓'s
+       2026-12-16; #387's chain): the detail shows the plan's current
+       state (the badges) and the PREFERRED NEXT workflow action in a
+       single slot that changes with the state — ▶ activates a draft,
+       ✓ completes an active plan (the complete ACTION: the build is
+       done, the sell-down tracking begins), ⇲ archives a finished
+       one (the manual retirement). Sales shows no glyph — the next
+       step is the market's own (sold out moves the plan to finished
+       automatically). The word buttons are gone: higher-level state
+       changes (deactivate, abandon, unarchive) live in the plans
+       list's bulk bar, and the glyph family carries the green-at-rest
+       "your next step" coloring (the assignment-toggle pattern, PR
+       #384's ✓ generalized) with the full statement in the tooltip.
+       The terminal actions confirm through the dialog below (the ✓'s
        pattern). #}
     {% if plan.status == 'draft' %}
     <form method="post" action="/plans/{{ plan.id }}/activate" class="inline-form">
       <button type="submit" class="icon-button next" title="Activate — the plan tracks its waves from the first install. Plans also activate automatically when their first job is detected." aria-label="Activate">▶</button>
     </form>
     {% elif plan.status == 'active' %}
-    {# The manual close-out (owner direction 2026-12-15): the work is
-       done even though the tick's pool observation missed it — the
-       product left the container between syncs. Terminal, so it
-       confirms through the dialog below. #}
+    {# The complete action (owner direction 2026-12-16): the build's
+       work is done even though the tick's timers or pool observation
+       missed it — the plan moves to sales, tracking its sell-down.
+       Confirms through the dialog below. #}
     <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
-      <button type="button" id="complete-open" class="icon-button next" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal." aria-label="Mark complete">✓</button>
+      <button type="button" id="complete-open" class="icon-button next" title="Complete the build — the manual close-out for finished work the observation missed. The plan moves to sales: its sell-down tracks on the Market tab; the record and its job tags stay." aria-label="Complete the build">✓</button>
     </form>
-    {% elif plan.status == 'complete' %}
+    {% elif plan.status == 'finished' %}
     {# The ledger's retirement: tagging finished, the record stays. #}
     <form method="post" action="/plans/{{ plan.id }}/archive" class="inline-form">
       <button type="submit" class="icon-button next" title="Archive — the ledger's retirement. The plan leaves the list and the tag picker; every row stays. Reversible (Unarchive on the plans list)." aria-label="Archive">⇲</button>
@@ -143,17 +146,17 @@
 </dialog>
 {% endif %}
 
-{% if plan.status in ('draft', 'active') %}
-<!-- Mark-complete confirmation (the terminal-action pattern: it
+{% if plan.status == 'active' %}
+<!-- The complete-action confirmation (the terminal-action pattern: it
      confirms through an in-app dialog; the confirm submits the form
      natively) -->
 <dialog id="complete-dialog" class="app-dialog" aria-labelledby="complete-dialog-title">
-  <h3 id="complete-dialog-title">Mark plan complete</h3>
-  <p>Mark <b>{{ plan.name }}</b> complete?</p>
-  <p class="field-hint">For work the pool observation missed — the product left the container between syncs. Keeps the record and its job tags (the ledger's fee half), frees the plan's containers, and the plan keeps accepting wallet tags. Terminal.</p>
+  <h3 id="complete-dialog-title">Complete the build</h3>
+  <p>Move <b>{{ plan.name }}</b> to sales?</p>
+  <p class="field-hint">For work the observation missed — the product left the container between syncs, or a timer read lagged. Keeps the record and its job tags (the ledger's fee half), frees the plan's containers, and the plan tracks its sell-down on the Market tab — wallet tags keep landing until it sells out and finishes.</p>
   <div class="form-actions">
     <button type="button" id="complete-cancel">Cancel</button>
-    <button type="submit" form="complete-form" class="primary" id="complete-confirm">Mark complete</button>
+    <button type="submit" form="complete-form" class="primary" id="complete-confirm">Complete the build</button>
   </div>
 </dialog>
 {% endif %}
@@ -181,7 +184,7 @@
 {% for notice in notifications %}
 <div class="plan-notice">
   <div class="plan-notice-body">
-    <p>{% if notice.kind == 'complete' %}Plan complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }} delivered. Every needed node is satisfied; the plan has nothing left to install.{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, escalate decryptor, buy BPCs, or descope.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
+    <p>{% if notice.kind == 'complete' %}Build complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}. Every job's timer is done (the in-game delivery may still be pending); the plan now tracks its sell-down on the Market tab — sold out finishes it, then archive is yours.{% elif notice.kind == 'sold_out' %}Sold out — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}: {{ '{:,}'.format(notice.payload.sold) }} units sold through the market, {{ format_isk(notice.payload.proceeds) }} in proceeds. The plan is finished — final ledger tagging stays open (late proceeds, stragglers); archive when the books are final.{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, escalate decryptor, buy BPCs, or descope.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
     {% if notice.kind == 'wave_ready' %}<p class="plan-notice-who">{% for who in notice.payload.characters %}<span class="who">{{ who.name }}</span> — {{ who.jobs }} job{{ 's' if who.jobs != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   </div>
   <form method="post" action="/plans/{{ plan.id }}/notifications/{{ notice.id }}/read" class="inline-form">
@@ -996,7 +999,7 @@
       <p class="stat-label">Tagged expenses</p>
     </div>
   </div>
-  <p class="meta-line" style="margin: 0 0 0.5rem;">Net counts what has landed — the sell estimate stands until revenue is tagged.{% if realized.fee_jobs %} {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% elif not realized.expenses and not realized.revenue %} Nothing realized yet — job fees join automatically as installs land; tag an entry below to begin.{% endif %}</p>
+  <p class="meta-line" style="margin: 0 0 0.5rem;">{% if realized.abandoned %}Pinned at abandon — the tagged entries released back to the wallet (free for re-tagging against another plan); these totals stay as the record of total expenses vs realized gains.{% elif realized.fee_jobs %}Net counts what has landed — the sell estimate stands until revenue is tagged. {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% elif not realized.expenses and not realized.revenue %}Net counts what has landed — the sell estimate stands until revenue is tagged. Nothing realized yet — job fees join automatically as installs land; tag an entry below to begin.{% else %}Net counts what has landed — the sell estimate stands until revenue is tagged.{% endif %}</p>
   {% if realized.expenses or realized.revenue %}
   <table class="asset-table">
     <thead>

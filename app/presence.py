@@ -53,6 +53,12 @@ from .plans import resolve_pinned_market
 
 OWNER_CORPORATION = "corporation"
 
+# The plan statuses past the build (#387's state machine): sales,
+# finished, archived. The complete action moved the plan into sales —
+# the relist suggestion and the markets-to-target comparison read from
+# there onward.
+POST_BUILD_STATUSES = ("sales", "finished", "archived")
+
 
 @dataclass(frozen=True)
 class SellRate:
@@ -214,13 +220,13 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     rate between them. None when neither half holds anything (a draft
     plan that has neither sold nor listed renders no block).
 
-    For a completed or archived plan the block also carries the
-    **relist suggestion** (#362's market-facing expansion, owner
-    direction 2026-12-15: "suggest sell prices for our commodities
-    after they are marked as completed"): the pricing facts at the
-    plan's pinned market — the current floor ask, the 30-day
-    5th–95th percentile range, and the realized average per unit —
-    fixed-template slots, the price stays the owner's."""
+    For a plan past the build — sales, finished, or archived — the
+    block also carries the **relist suggestion** (#362's market-facing
+    expansion, owner direction 2026-12-15: "suggest sell prices for
+    our commodities after they are marked as completed"): the pricing
+    facts at the plan's pinned market — the current floor ask, the
+    30-day 5th–95th percentile range, and the realized average per
+    unit — fixed-template slots, the price stays the owner's."""
     rate = await sell_rate(
         db, plan.corporation_id, plan.target_type_id, since=plan.created_at
     )
@@ -230,7 +236,7 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     listed_qty = sum(row["volume_remain"] for row in listings)
     per_day = rate.per_day if rate is not None else None
     relist = None
-    if plan.status in ("complete", "archived"):
+    if plan.status in POST_BUILD_STATUSES:
         hub = await resolve_pinned_market(db, plan.market_json)
         if hub is not None:
             if hub.kind == "structure":
@@ -568,7 +574,7 @@ async def markets_to_target_types(
                 BuildPlan.status,
             )
             .where(
-                BuildPlan.status.in_(("complete", "archived")),
+                BuildPlan.status.in_(POST_BUILD_STATUSES),
                 BuildPlan.target_type_id.is_not(None),
             )
             .order_by(BuildPlan.completed_at.desc().nulls_last(), BuildPlan.id)

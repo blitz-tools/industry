@@ -34,7 +34,7 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import asc, bindparam, func, select, text
+from sqlalchemy import asc, bindparam, delete, func, select, text
 from sqlalchemy import desc as sql_desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1107,13 +1107,19 @@ async def tag_entry(
 ) -> WalletEntryTag | None:
     """Associate a journal entry to a plan (the curated half): writes
     the review row with `kind` taken from the entry's amount sign.
-    None when the entry doesn't exist (the route's validation).
-    Re-tagging the same entry moves it — one entry, one plan."""
+    None when the entry doesn't exist or the plan is RETIRED (the
+    route's validation) — abandoned plans' tags released at abandon
+    (#387) and archived plans accept no new associations (the
+    retirement rule), so neither takes a fresh tag. Re-tagging the
+    same entry moves it — one entry, one plan."""
     entry = await db.get(
         WalletJournal,
         (OWNER_CORPORATION, corporation_id, division, entry_id),
     )
     if entry is None:
+        return None
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None or plan.status in ("abandoned", "archived"):
         return None
     tag = await _entry_tag(db, corporation_id, division, entry_id)
     if tag is None:
@@ -1294,7 +1300,32 @@ async def realized_ledger(
     estimate the actuals validate); `net_realized` counts what has
     landed — revenue − install actual − tagged expenses. The estimated
     sell value stays the estimate until revenue is tagged; absence of
-    data and absence of money render the same (zeroed, never None)."""
+    data and absence of money render the same (zeroed, never None).
+
+    An abandoned plan reads its PINNED SNAPSHOT (#387): abandon
+    releases the curated tags and drops the job claims, so the live
+    composition would read empty — the snapshot keeps the record's
+    totals readable (total expenses vs realized gains, the owner's
+    direction) with the entry lists honestly gone. Plans abandoned
+    before the snapshot existed degrade to the live (empty) read."""
+    if plan.abandoned_pnl_json:
+        try:
+            snap = json.loads(plan.abandoned_pnl_json)
+        except ValueError:
+            snap = None
+        if snap is not None:
+            return {
+                "install_actual": snap.get("install_actual", 0.0),
+                "install_estimated": snap.get("install_estimated", 0.0),
+                "fee_jobs": snap.get("fee_jobs", 0),
+                "claimed_jobs": snap.get("claimed_jobs", 0),
+                "expenses": [],
+                "revenue": [],
+                "tagged_expense_total": snap.get("tagged_expense_total", 0.0),
+                "tagged_revenue_total": snap.get("tagged_revenue_total", 0.0),
+                "net_realized": snap.get("net_realized", 0.0),
+                "abandoned": True,
+            }
     actuals = await plan_install_actuals(db, plan)
     install_estimated = 0.0
     for node in nodes:
@@ -1322,7 +1353,48 @@ async def realized_ledger(
             - actuals["actual_total"]
             - tagged_expense_total
         ),
+        "abandoned": False,
     }
+
+
+# The snapshot's carried keys: the ledger's totals and counts — the
+# rows themselves release, the aggregate record stays.
+_ABANDON_SNAPSHOT_KEYS = (
+    "install_actual",
+    "install_estimated",
+    "fee_jobs",
+    "claimed_jobs",
+    "tagged_expense_total",
+    "tagged_revenue_total",
+    "net_realized",
+)
+
+
+async def release_plan_ledger(db: AsyncSession, plan: BuildPlan) -> None:
+    """The abandon action's ledger half (#387): pin the plan's realized
+    P&L snapshot, then RELEASE its curated tags — the totals stay
+    readable on the abandoned record (total expenses vs realized
+    gains, the owner's direction) while every tagged entry frees for
+    re-tagging elsewhere (a released entry tracks generally in the
+    wallet again). Composes the ledger FIRST: the install actuals read
+    the live job claims, which the abandon's claims delete (the
+    caller's step, after this) would empty. The caller commits."""
+    nodes = (
+        (
+            await db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ledger = await realized_ledger(db, plan, list(nodes))
+    plan.abandoned_pnl_json = json.dumps(
+        {key: ledger[key] for key in _ABANDON_SNAPSHOT_KEYS}
+    )
+    await db.execute(
+        delete(WalletEntryTag).where(WalletEntryTag.plan_id == plan.id)
+    )
 
 
 async def realized_plans_overview(db: AsyncSession) -> list[dict]:
@@ -1330,13 +1402,15 @@ async def realized_plans_overview(db: AsyncSession) -> list[dict]:
     cross-plan — one row per plan with any realized composition
     (claimed jobs, tagged expenses, or tagged revenue — the same
     non-empty condition the plan detail renders its ledger on).
-    Archived and abandoned plans JOIN the table: their rows are the
-    historical record the dashboard exists to read (an archived plan
-    was tagged out by design; an abandoned plan's curated tags
-    survive its abandonment), while plans with nothing realized stay
-    off — nothing to compare. Newest first; the row's drill-down link
-    lands on the plan's own Market tab (the per-plan granularity's
-    home, owner direction 2026-12-15)."""
+    Archived plans JOIN the table: their rows are the historical
+    record the dashboard exists to read (an archived plan was tagged
+    out by design), while plans with nothing realized stay off —
+    nothing to compare. An abandoned plan reads its PINNED snapshot
+    (#387: its tags released at abandon, but the totals stay readable
+    — total expenses vs realized gains, the owner's direction).
+    Newest first; the row's drill-down link lands on the plan's own
+    Market tab (the per-plan granularity's home, owner direction
+    2026-12-15)."""
     plans = (
         (
             await db.execute(
@@ -1388,13 +1462,16 @@ async def realized_pl_series(
     across every plan — the automatic install fees (the live claims
     join, `job_fee_entries`' read: reconcile-enabled divisions past
     their baseline, exactly the per-plan ledger's fee half) and the
-    curated tags (expenses and revenue, whatever the plan's status —
-    archived and abandoned plans are the historical record this
-    reads) — bucketed by each entry's journal date through the shared
-    flow-series windowing. The wallet flow chart's total-movement
-    lens sits beside it on the analytics page; this is what the plans
-    EARNED and BURNED. Dismissed entries never count. None when
-    nothing is attributed."""
+    curated tags (expenses and revenue) — bucketed by each entry's
+    journal date through the shared flow-series windowing. Archived
+    plans are the durable historical record here (their tags stay —
+    the retirement); an abandoned plan's tags RELEASED at abandon
+    (#387 — the entries track generally in the wallet again, and the
+    abandoned record reads its pinned snapshot totals on the plan's
+    own Market tab instead of this curve). The wallet flow chart's
+    total-movement lens sits beside it on the analytics page; this is
+    what the plans EARNED and BURNED. Dismissed entries never count.
+    None when nothing is attributed."""
     fees = await job_fee_entries(db, corporation_id)
     rows: list[tuple[datetime, float]] = [
         (fee.date, fee.amount) for fee in fees
@@ -1519,11 +1596,12 @@ async def recent_unassociated_entries(
 async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:
     """The tag form's plan picker: every plan that can still receive
     tags (id, name, status), newest first — a draft is taggable too
-    (its ledger reads what lands as it activates), and so is a
-    completed plan (owner direction 2026-12-15: market taxes, fees,
-    and sale income keep landing after the work ends — the realized
-    ledger's revenue side). Abandoned plans never resurface (their
-    claims are gone); archived plans are retired by design — the
+    (its ledger reads what lands as it activates), and so are sales
+    and finished plans (owner direction 2026-12-16: the sell-down and
+    its final tagging — market taxes, fees, and sale income keep
+    landing after the work ends — the realized ledger's revenue
+    side). Abandoned plans never resurface (their tags released at
+    abandon, #387); archived plans are retired by design — the
     tagging finished before the archive."""
     rows = (
         await db.execute(

@@ -797,13 +797,17 @@ class BuildPlan(Base, TimestampMixin):
     # Denormalized so the plans list renders without SDE joins.
     target_name: Mapped[str] = mapped_column(String(200), nullable=False)
     units: Mapped[int] = mapped_column(nullable=False)
-    # "draft" | "active" | "complete" | "abandoned" | "archived" —
-    # complete is the tick's pool-observed terminal state or the
-    # owner's manual close-out (owner direction 2026-12-15: the product
-    # can leave the container between ticks, so the observation can
-    # miss it); archived is the ledger's retirement (complete, every
-    # entry tagged — the record stays, the plan leaves the list and
-    # the tag picker, reversible by unarchive).
+    # "draft" | "active" | "sales" | "finished" | "abandoned" |
+    # "archived" (#387, owner direction of record 2026-12-16 — complete
+    # is an ACTION, not a state): draft is unstarted; active tracks the
+    # build; the complete action (the owner's ✓ or the tick observing
+    # every job's timer expired — the in-game delivery may still be
+    # pending) moves active → sales, where the sell-down tracks against
+    # the target counts; sold out → finished (automatic — only final
+    # ledger tagging remains); archived is the MANUAL retirement from
+    # finished (no new tags, the record stays); abandoned releases the
+    # tagged ledger entries and drops the job claims (never from
+    # finished — once finished, only archive).
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft")
     # The main's corporation at export — the office-pool key.
     corporation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
@@ -824,7 +828,8 @@ class BuildPlan(Base, TimestampMixin):
     # (AssetName re-syncs each pass; an in-game rename only changes the
     # displayed label). The same container under several kinds of one
     # plan is legal; exclusivity is cross-plan. Holds while the plan is
-    # draft or active; complete/abandoned releases it. Null: no claims
+    # draft or active; sales (the complete action) and abandoned
+    # release it. Null: no claims
     # (pre-#244 exports carried one owned_container_item_id, migrated
     # to the plan-wide map — the id under every claim kind).
     owned_containers_json: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -886,11 +891,23 @@ class BuildPlan(Base, TimestampMixin):
         BigInteger, nullable=True
     )
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    # When the complete ACTION fired (active → sales — the build done,
+    # timers expired or the owner's manual close-out; the in-game
+    # delivery may still be pending).
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    # When the sell-down sold out (sales → finished, automatic).
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     abandoned_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     # When the plan entered the archived retirement (cleared on
     # unarchive — it stamps the CURRENT archived state, not history).
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    # The P&L snapshot pinned at abandon time (#387's pickup call: the
+    # curated tags RELEASE — freeing the entries for re-tagging
+    # elsewhere — but the abandoned record still reads total expenses
+    # vs realized gains; the owner's words). JSON of the realized
+    # ledger's totals; NULL when the plan was never abandoned (or was
+    # abandoned before the snapshot existed).
+    abandoned_pnl_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class BuildPlanNode(Base, TimestampMixin):
@@ -1062,7 +1079,7 @@ class BuildPlanNotification(Base, TimestampMixin):
     plan_id: Mapped[int] = mapped_column(
         ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
     )
-    # "wave_ready" | "complete"
+    # "wave_ready" | "complete" | "sold_out"
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     wave_index: Mapped[int] = mapped_column(nullable=False, default=0)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)

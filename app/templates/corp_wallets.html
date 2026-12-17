@@ -82,7 +82,7 @@
 {% if not plans and rows %}
 {% set tag_offerable = rows | selectattr("taggable") | rejectattr("tag_state") | list %}
 {% if tag_offerable %}
-<p class="stat-note">No plan can receive new tags right now — none exported, or all abandoned or archived — so the tag glyph stays hidden. Tagging returns with the next exported plan; an abandoned plan still accepts tags from its own page's Market tab.</p>
+<p class="stat-note">No plan can receive new tags right now — none exported, or all abandoned or archived — so the tag glyph stays hidden. Tagging returns with the next exported plan; an abandoned plan's tags released at abandon, and its record reads the pinned P&amp;L totals.</p>
 {% endif %}
 {% endif %}
 

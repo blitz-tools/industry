@@ -219,7 +219,7 @@
     <span class="badge bpc" title="Our live sell orders for this type — the relistable stock on the books.">{{ '{:,}'.format(entry.listed_qty) }} listed across {{ entry.listed_orders }} order{{ 's' if entry.listed_orders != 1 }}</span>
     {% endif %}
     {% for ctx in entry.plan_contexts %}
-    <span class="badge {{ 'owned' if ctx.status == 'complete' else 'plan-state' }}" title="A finished plan's built output — the stock this comparison places.">{{ ctx.name }} · {{ ctx.status }} · {{ '{:,}'.format(ctx.units) }} unit{{ 's' if ctx.units != 1 }}</span>
+    <span class="badge {{ 'owned' if ctx.status in ('sales', 'finished', 'archived') else 'plan-state' }}" title="A plan past the build — its built output is the stock this comparison places.">{{ ctx.name }} · {{ ctx.status }} · {{ '{:,}'.format(ctx.units) }} unit{{ 's' if ctx.units != 1 }}</span>
     {% endfor %}
   </h3>
   <table class="asset-table">

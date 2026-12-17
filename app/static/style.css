@@ -2488,9 +2488,19 @@ button.primary:hover,
 .badge.warn { border-color: var(--yellow); color: var(--yellow); }
 
 /* Plan-state badge (M6, ported from the mockups' shared sheet):
-   draft reads yellow, active green. */
+   draft reads yellow, active green. #387's chain extends the set:
+   sales reads green FILL (the sell-down tracking state — solid,
+   distinct from active's outline), finished purple (final tagging
+   only), archived grey (the quiet record state). */
 .badge.plan-state { border-color: var(--yellow); color: var(--yellow); }
 .badge.plan-state.active { border-color: var(--green); color: var(--green); }
+.badge.plan-state.sales {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--bg);
+}
+.badge.plan-state.finished { border-color: var(--purple); color: var(--purple); }
+.badge.plan-state.archived { border-color: var(--muted); color: var(--muted); }
 
 /* The Save-plan form in the plan header (M6): a name input beside the
    export icon button, chip-scaled so the header row stays one line. */

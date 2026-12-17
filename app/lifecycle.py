@@ -41,6 +41,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .db import utc_now
 from .models import (
     BuildPlan,
     BuildPlanMarketReading,
@@ -229,16 +230,18 @@ async def lifecycle_pass(
     notification and the delivery it names commit together): detect
     the boundary events the refreshed world implies and write their
     consumers. `prior_status` is the status BEFORE this pass's
-    refresh_plan — the complete notification fires on the transition,
-    never retroactively for plans that completed before the variant
-    landed. The caller commits."""
+    refresh_plan — the complete notification fires on the transition
+    (active → sales, #387's complete ACTION), never retroactively for
+    plans that completed before the variant landed. The caller
+    commits."""
 
     written: list[BuildPlanNotification] = []
 
-    # The terminal notice: active → complete in this very pass. The
-    # existing-row guard is belt-and-braces next to the unique
-    # constraint, keeping the pass IntegrityError-free.
-    if prior_status == "active" and plan.status == "complete":
+    # The terminal notice: active → sales in this very pass (the
+    # build's jobs are done — the complete action; the sell-down
+    # tracking begins). The existing-row guard is belt-and-braces next
+    # to the unique constraint, keeping the pass IntegrityError-free.
+    if prior_status == "active" and plan.status == "sales":
         exists = (
             await db.execute(
                 select(BuildPlanNotification.id).where(
@@ -260,7 +263,8 @@ async def lifecycle_pass(
             )
 
     # The wave events: only an active plan with a schedule (drafts
-    # have nothing executing; a complete plan's waves all landed; a
+    # have nothing executing; a plan past the build — sales onward —
+    # has nothing left to install; a
     # pre-9b plan has no assignment rows, so nothing waves — the
     # computed-on-render honest empty state).
     if plan.status == "active":
@@ -353,6 +357,68 @@ async def lifecycle_pass(
                     wave_index=event_wave,
                 )
 
+    for row in written:
+        db.add(row)
+    return written
+
+
+async def sold_out_pass(
+    db: AsyncSession, plan: BuildPlan
+) -> list[BuildPlanNotification]:
+    """One sell-down pass over a SALES plan (#387's tick half, riding
+    the refresh tick beside the materialization loop — no
+    materialization here, the sales record's world is frozen at
+    completion): the sold count against the plan's target units, from
+    the market presence's wallet-transactions join (the sold half's
+    ground truth — the corporation's sell-side transactions of the
+    target type, bounded at export, split targets included: 25+25 at
+    two markets reads as 50 sold against the single plan). Sold out
+    → finished (automatic), with the sold_out notification — final
+    ledger tagging remains; archive is the manual step after. The
+    caller commits."""
+
+    written: list[BuildPlanNotification] = []
+    if plan.status != "sales":
+        return written
+    # Local import: presence reads the plans module (the cycle break,
+    # the bpo_ladder pattern).
+    from .presence import sell_rate
+
+    rate = await sell_rate(
+        db, plan.corporation_id, plan.target_type_id, since=plan.created_at
+    )
+    sold = rate.sold if rate is not None else 0
+    if sold < plan.units:
+        return written
+    plan.status = "finished"
+    plan.finished_at = utc_now()
+    # The existing-row guard, same as the complete notice: the
+    # transition is one-way so the pass never re-runs for this plan,
+    # but two ticks racing the same plan keep the IntegrityError away.
+    exists = (
+        await db.execute(
+            select(BuildPlanNotification.id).where(
+                BuildPlanNotification.plan_id == plan.id,
+                BuildPlanNotification.kind == "sold_out",
+            )
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        written.append(
+            BuildPlanNotification(
+                plan_id=plan.id,
+                kind="sold_out",
+                wave_index=0,
+                payload_json=json.dumps(
+                    {
+                        "target": plan.target_name,
+                        "units": plan.units,
+                        "sold": sold,
+                        "proceeds": rate.proceeds if rate is not None else 0.0,
+                    }
+                ),
+            )
+        )
     for row in written:
         db.add(row)
     return written
