@@ -556,6 +556,40 @@ a:hover {
   font-size: 1rem;
 }
 
+/* #387 slice 4 (owner direction 2026-12-17): the over-time graphs
+   live behind the panels they belong to — an instantaneous value in
+   front, the history solid behind it, dashed to the fixed 100%
+   reference. The background stretches to its panel; the strokes
+   never scale (vector-effect in the SVG). */
+.stat.stat-chart {
+  position: relative;
+}
+
+.stat.stat-chart > .stat-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.stat.stat-chart > .stat-bg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.stat.stat-chart > .stat-value,
+.stat.stat-chart > .stat-label {
+  position: relative;
+}
+
+/* The likely-related offers (#387 slice 4): entries whose wallet
+   transactions sell this plan's target — a quiet green tint under
+   the row and the badge in the Item cell. Guidance, never a tag. */
+.tag-offers tr.likely td {
+  background: color-mix(in srgb, var(--green) 6%, transparent);
+}
+
 /* #387 slice 3: the estimate story recedes behind a closed details on
    post-build plans — the money-forward blocks (the realized ledger
    and the sell-down presence) lead the Market tab, the tracking-era

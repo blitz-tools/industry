@@ -11,11 +11,13 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from markupsafe import Markup
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..analysis import chain_plan_economics
 from ..assignment import chain_assignment_nodes, mode_label, suggest_allocation
+from ..charts import projection_sparkline
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
@@ -880,13 +882,55 @@ async def _plan_detail_response(
     # abandoned because its tags released at abandon with the P&L
     # snapshot pinned. The realized record still renders; the escape
     # hatches are Unarchive and re-tagging the freed entries against
-    # another plan.
-    untagged = (
-        await recent_unassociated_entries(db, plan.corporation_id, limit=10)
+    # another plan. With the plan in hand, the offers also carry the
+    # LIKELY-RELATED set (#387 slice 4): entries whose wallet
+    # transactions sell this plan's target inside the campaign window
+    # — guidance for the human associator, never a tag.
+    untagged, likely_offers = (
+        await recent_unassociated_entries(
+            db, plan.corporation_id, limit=10, plan=plan
+        )
         if plan.corporation_id is not None
         and plan.status not in ("archived", "abandoned")
-        else []
+        else ([], set())
     )
+    # The panel backgrounds (#387 slice 4, owner direction
+    # 2026-12-17): the over-time graphs live behind the panels they
+    # belong to — the sold tile carries the burn-down climbing the
+    # fixed [0, units] domain (100% = everything the plan tracks on
+    # the market, resolved), dashed to the crossing at the realized
+    # rate; the cost-recovery tile (sales only) carries the proceeds
+    # curve against the break-even reference. Instantaneous values
+    # stay the tiles' own; the backgrounds are aria-hidden trend.
+    if presence is not None:
+        ledger_costs = (
+            realized["install_actual"] + realized["tagged_expense_total"]
+        )
+        presence["sold_bg"] = Markup(
+            projection_sparkline(
+                presence["cumulative_units"],
+                target=plan.units,
+                projected_to=(
+                    projection["full_at"] if projection is not None else None
+                ),
+                x_start=plan.created_at,
+            )
+        )
+        presence["recovery_bg"] = Markup(
+            projection_sparkline(
+                presence["cumulative_proceeds"],
+                target=ledger_costs,
+                projected_to=(
+                    projection["breakeven_at"]
+                    if projection is not None
+                    and not projection["breakeven_passed"]
+                    else None
+                ),
+                x_start=plan.created_at,
+            )
+            if plan.status == "sales" and ledger_costs > 0
+            else ""
+        )
     # The boundary events' nudges, unread (the lifecycle variant's
     # notification surface).
     notifications = await unread_notifications(db, plan_id)
@@ -1082,6 +1126,7 @@ async def _plan_detail_response(
             "presence": presence,
             "projection": projection,
             "untagged": untagged,
+            "likely_offers": likely_offers,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "multibuy_text": plan_multibuy_body(

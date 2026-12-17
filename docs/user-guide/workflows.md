@@ -360,6 +360,18 @@ threshold. The projection composes the ledger's cost basis with
 the wallet's ground truth; the ledger's net counts only tagged
 revenue, so it reads the untagged gap until the sales are tagged.
 
+The sell-down panels carry their **over-time graphs in the
+background**: the sold tile's burn-down climbs behind its
+instantaneous count — solid history, a dashed projection at the
+realized rate, the fixed 100% line at the top (all the plan's
+tracked commodities resolved) — and the cost-recovery tile carries
+the proceeds curve against its break-even reference the same way.
+To help close the tagging gap, the tagging offers mark entries
+**likely related** — a quiet green tint and a badge on entries whose
+wallet transactions sell this plan's target inside the campaign
+window (the burn-down's own association). The mark is guidance
+only; nothing tags itself.
+
 > **Figure — plans.waveline** *(pending the screenshot pass)*: the
 > wave bar's muted waiting line with its caption, and the Wave
 > installs pager's open-wave default with the credited counts.

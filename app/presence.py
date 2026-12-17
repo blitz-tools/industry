@@ -263,6 +263,20 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
                     rate.proceeds / rate.sold if rate is not None and rate.sold else None
                 ),
             }
+    # The cumulative series the panel backgrounds draw (#387 slice 4,
+    # owner direction 2026-12-17): sold units and proceeds over the
+    # campaign, from the rate's own sales points — the over-time graph
+    # behind the instantaneous tile values.
+    cumulative_units: list[tuple[datetime, float]] = []
+    cumulative_proceeds: list[tuple[datetime, float]] = []
+    if rate is not None:
+        units_seen = 0
+        money_seen = 0.0
+        for date, quantity, unit_price in rate.sales:
+            units_seen += quantity
+            money_seen += quantity * unit_price
+            cumulative_units.append((date, float(units_seen)))
+            cumulative_proceeds.append((date, money_seen))
     return {
         "type_id": plan.target_type_id,
         "type_name": plan.target_name,
@@ -287,6 +301,8 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         ),
         "relist": relist,
         "chart_svg": Markup(_burn_down_chart(rate, plan.units)) if rate else "",
+        "cumulative_units": cumulative_units,
+        "cumulative_proceeds": cumulative_proceeds,
         "now": utc_now(),
     }
 

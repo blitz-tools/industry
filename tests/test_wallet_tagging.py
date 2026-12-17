@@ -363,9 +363,99 @@ async def test_tagging_offers_exclude_the_associated(chain_db):  # noqa: F811
     config.baseline_at = utc_now() - timedelta(days=2)
     await chain_db.commit()
 
-    offers = await recent_unassociated_entries(chain_db, CORP)
+    offers, likely = await recent_unassociated_entries(chain_db, CORP)
 
     assert [row.entry_id for row in offers] == [offered.entry_id]
+    assert likely == set()  # no plan in hand: no likely marking
+
+
+async def test_offers_mark_likely_target_sales(chain_db):  # noqa: F811
+    """#387 slice 4 (owner direction 2026-12-17): the LIKELY-RELATED
+    marking — offered entries whose wallet transactions sell the
+    plan's TARGET type inside the campaign window carry the flag
+    (the burn-down's own association discipline). Material sales,
+    pre-plan sales, and buy-side entries never do. Guidance, never a
+    tag: the rows stay unassociated until tagged."""
+    from tests.test_planner_chain import TYPHOON
+
+    plan = await _export(chain_db)
+    # The campaign window: age the plan so the seeded sales fall
+    # inside it and one falls before it.
+    plan.created_at = utc_now() - timedelta(days=2)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    now = utc_now()
+    # The plan's output selling — an entry + its matching transaction.
+    sale = _row(next(_entry_seq), 210_000_000.0)
+    sale.ref_type = "market_transaction"
+    sale.date = now - timedelta(hours=5)
+    # A material sale — same shape, wrong type.
+    material = _row(next(_entry_seq), 4_000_000.0)
+    material.ref_type = "market_transaction"
+    material.date = now - timedelta(hours=4)
+    # A sale of the target BEFORE the plan exported — outside the
+    # campaign window, never this plan's.
+    early = _row(next(_entry_seq), 105_000_000.0)
+    early.ref_type = "market_transaction"
+    early.date = plan.created_at - timedelta(hours=1)
+    chain_db.add_all([sale, material, early])
+    chain_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=910_001,
+                journal_ref_id=None,
+                type_id=TYPHOON,
+                is_buy=False,
+                quantity=2,
+                unit_price=105_000_000.0,
+                client_id=None,
+                date=sale.date,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=910_002,
+                journal_ref_id=None,
+                type_id=CARBIDE,
+                is_buy=False,
+                quantity=8_000,
+                unit_price=500.0,
+                client_id=None,
+                date=material.date,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=910_003,
+                journal_ref_id=None,
+                type_id=TYPHOON,
+                is_buy=False,
+                quantity=1,
+                unit_price=105_000_000.0,
+                client_id=None,
+                date=early.date,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    offers, likely = await recent_unassociated_entries(
+        chain_db, CORP, plan=plan
+    )
+
+    offered_ids = {row.entry_id for row in offers}
+    assert offered_ids == {sale.entry_id, material.entry_id, early.entry_id}
+    # Only the in-window target sale carries the mark.
+    assert likely == {sale.entry_id}
+    # Guidance, never a tag: no review rows exist.
+    assert (
+        await chain_db.execute(select(WalletEntryTag))
+    ).scalars().all() == []
 
 
 # --- The surfaces (slice 3b) ----------------------------------------------------

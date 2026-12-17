@@ -846,7 +846,7 @@
    details: the record stays readable, the money stays in front. The
    details remembers its open/closed state (the plan-sections
    localStorage rule rides data-section). #}
-{{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build) }}
+{{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build, likely=likely_offers) }}
 {{ market_blocks.presence_block(presence, projection) }}
 <details class="estimate-story" data-section="estimate-story">
 <summary>Estimated economics — the build-vs-buy verdicts, input totals, and sell-side drift at calculation ›</summary>
@@ -1002,7 +1002,7 @@
 {% if post_build %}
 </details>
 {% else %}
-{{ market_blocks.realized_ledger(realized, untagged, plan) }}
+{{ market_blocks.realized_ledger(realized, untagged, plan, likely=likely_offers) }}
 {{ market_blocks.presence_block(presence, projection) }}
 {% endif %}
 </section>

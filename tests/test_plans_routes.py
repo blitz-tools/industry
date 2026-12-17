@@ -1487,6 +1487,31 @@ async def test_sales_plan_renders_the_realization_projection(client, chain_db): 
             for i in range(2)
         ]
     )
+    # A tagged expense gives the recovery curve its cost-basis
+    # reference (the second background).
+    from app.models import WalletJournal
+    from app.wallet import tag_entry
+
+    expense = WalletJournal(
+        owner_type="corporation",
+        owner_id=98000001,
+        division=1,
+        entry_id=710_000,
+        date=now - _td(hours=10),
+        ref_type="contract_price_payment_corp",
+        description="Contract",
+        reason="Multibuy materials",
+        amount=-10_000_000.0,
+        balance=0.0,
+        context_id=None,
+        first_party_id=98000001,
+        second_party_id=None,
+    )
+    chain_db.add(expense)
+    await chain_db.flush()
+    await tag_entry(
+        chain_db, 98000001, division=1, entry_id=expense.entry_id, plan_id=plan_id
+    )
     await chain_db.commit()
 
     html = (await client.get(f"/plans/{plan_id}")).text
@@ -1494,17 +1519,61 @@ async def test_sales_plan_renders_the_realization_projection(client, chain_db): 
     assert 'id="realization-projection"' in html
     assert "Realization projection" in html
     # The potential: the full sell-through at the realized average
-    # (no tagged costs — the whole revenue is the gain).
+    # minus the tagged cost basis.
     assert "Potential realized gain" in html
-    assert "730.00 M" in html
+    assert "720.00 M" in html
     assert "Cost recovery" in html
     assert "Break even" in html
-    assert "passed" in html  # the wallet's sales cover a zero basis
+    assert "passed" in html  # the wallet's sales cover the basis
     assert "Fully realized" in html
     # The summary tile carries the potential beside the net.
-    assert "of +730.00 M" in html
+    assert "of +720.00 M" in html
     # The projection names its basis (the tagging bridge).
     assert "TAGGED revenue" in html
+    # The over-time backgrounds (#387 slice 4): the sold tile and the
+    # cost-recovery tile carry the burn-down curves behind their
+    # instantaneous values — solid history, the dashed projection,
+    # the fixed 100% reference.
+    assert html.count('class="stat stat-chart"') == 2
+    assert html.count('class="stat-bg"') == 2
+    assert html.count('preserveAspectRatio="none"') == 2
+
+    # The likely-related marking: an offered entry whose transaction
+    # sells the plan's target inside the window carries the badge.
+    from app.models import WalletDivision, WalletJournal
+
+    chain_db.add(
+        WalletDivision(
+            owner_type="corporation",
+            owner_id=98000001,
+            division=1,
+            name=None,
+            reconcile=True,
+            baseline_at=None,
+        )
+    )
+    chain_db.add(
+        WalletJournal(
+            owner_type="corporation",
+            owner_id=98000001,
+            division=1,
+            entry_id=710_001,
+            date=now - _td(hours=9),
+            ref_type="market_transaction",
+            description="Market transaction",
+            reason=None,
+            amount=5 * 73_000_000.0,
+            balance=0.0,
+            context_id=None,
+            first_party_id=98000001,
+            second_party_id=None,
+        )
+    )
+    await chain_db.commit()
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert "1 likely this plan's sales" in html
+    assert ">likely related</span>" in html
+    assert 'class="likely"' in html
 
     # Finished: no projection — the net realized is the verdict.
     plan = await _reload_plan(chain_db, plan_id)
@@ -1513,7 +1582,7 @@ async def test_sales_plan_renders_the_realization_projection(client, chain_db): 
     await chain_db.commit()
     html = (await client.get(f"/plans/{plan_id}")).text
     assert 'id="realization-projection"' not in html
-    assert "of +730.00 M" not in html
+    assert "of +720.00 M" not in html
 
 
 @respx.mock

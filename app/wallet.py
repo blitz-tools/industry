@@ -285,7 +285,19 @@ async def _entry_transactions(
     names applied. The shared read behind the wallet journal's, the
     realized ledger's, and the tag-offers' Item columns — one join,
     three surfaces, no drift."""
-    raw = await _entry_transaction_lines(db, owner_type, owner_id, entries)
+    return await _apply_tx_names(
+        db, await _entry_transaction_lines(db, owner_type, owner_id, entries)
+    )
+
+
+async def _apply_tx_names(
+    db: AsyncSession,
+    raw: dict[tuple[int, int], list[tuple[int, int, float]]],
+) -> dict[tuple[int, int], list[tuple[str, int, float]]]:
+    """The transactions join's display half: the raw (type id,
+    quantity, unit price) lines name-resolved in one batch. Split out
+    so a caller holding the raw lines (the tag offers' likely-related
+    pass) resolves names without re-querying the join."""
     if not raw:
         return {}
     type_ids = {type_id for lines in raw.values() for type_id, _, _ in lines}
@@ -1499,14 +1511,26 @@ async def realized_pl_series(
 
 async def recent_unassociated_entries(
     db: AsyncSession,
-    corporation_id: int,
+    corporation_id: int | None,
     *,
     limit: int = 10,
-) -> list[JournalRow]:
+    plan: BuildPlan | None = None,
+) -> tuple[list[JournalRow], set[int]]:
     """The tagging offers: recent entries with no review row, from
     reconcile-enabled divisions past their baseline, whose context_id
     joins no synced industry job (job fees associate automatically —
-    tagging one would double-count). Newest first, bounded."""
+    tagging one would double-count). Newest first, bounded.
+
+    With a plan (#387 slice 4, owner direction 2026-12-17), the
+    second return is the LIKELY-RELATED set: offered entries whose
+    wallet transactions sell the plan's TARGET type inside the
+    campaign window — the same association discipline the burn-down
+    reads (materials and incidental sales never match; sales before
+    the export never match). Guidance, never a tag: the entries stay
+    unassociated until a human tags them; the flag only marks where
+    the transactions point. Returns (rows, likely entry ids)."""
+    if corporation_id is None:
+        return [], set()
     job_linked = select(IndustryJob.job_id)
     rows = (
         (
@@ -1547,13 +1571,29 @@ async def recent_unassociated_entries(
     )
     # The market record per offer row (owner direction 2026-12-14):
     # the shared transactions join — the tag offers get the same Item
-    # column the journal and the ledger render.
-    tx_items = await _entry_transactions(
-        db,
-        OWNER_CORPORATION,
-        corporation_id,
-        rows,
+    # column the journal and the ledger render. The RAW lines (type
+    # ids, pre-name-resolution) feed the likely-related pass: one
+    # query, both reads.
+    raw = await _entry_transaction_lines(
+        db, OWNER_CORPORATION, corporation_id, rows
     )
+    likely: set[int] = set()
+    if plan is not None:
+        by_key = {(row.division, row.entry_id): row for row in rows}
+        for (division, entry_id), lines in raw.items():
+            entry = by_key.get((division, entry_id))
+            if (
+                entry is None
+                or entry.amount <= 0
+                or entry.date is None
+                or entry.date < plan.created_at
+            ):
+                continue
+            if any(
+                type_id == plan.target_type_id for type_id, _qty, _price in lines
+            ):
+                likely.add(entry_id)
+    tx_items = await _apply_tx_names(db, raw)
     # The division labels resolve through the same configs read the
     # journal browser uses (owner direction 2026-12-15: the corp's
     # renamed names, not the numbered fallback — every journal-row
@@ -1566,7 +1606,7 @@ async def recent_unassociated_entries(
             if party_id is not None and party_id != corporation_id:
                 party_ids.add(party_id)
     known = await _party_labels(db, party_ids)
-    return [
+    offered = [
         JournalRow(
             entry_id=row.entry_id,
             date=row.date,
@@ -1591,6 +1631,7 @@ async def recent_unassociated_entries(
         )
         for row in rows
     ]
+    return offered, likely
 
 
 async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:

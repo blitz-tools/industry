@@ -7,7 +7,7 @@
    not closures over the caller's context); the format_* helpers are
    template globals. #}
 
-{% macro realized_ledger(realized, untagged, plan, post_build=False) %}
+{% macro realized_ledger(realized, untagged, plan, post_build=False, likely=None) %}
 {% if realized %}
 <div class="realized-ledger{{ ' leading' if post_build }}" id="realized-ledger">
   <h3>Realized ledger</h3>
@@ -104,10 +104,15 @@
      post's round trip lands HERE (not the market panel's top — the
      2026-12-15 owner find, the #317 scroll-reset pattern's sibling),
      and the details re-opens where the reader left off (the
-     plan-sections localStorage rule rides data-section). #}
+     plan-sections localStorage rule rides data-section). The
+     LIKELY-RELATED marking (#387 slice 4): entries whose wallet
+     transactions sell this plan's target inside the campaign window
+     — the burn-down's own association — carry the badge and the
+     quiet tint. Guidance, never a tag: the human stays the
+     associator. #}
   <details class="tag-offers" id="tag-offers" data-section="tag-offers">
-    <summary>Tag an entry against this plan ({{ untagged|length }} offered)</summary>
-    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.</p>
+    <summary>Tag an entry against this plan ({{ untagged|length }} offered{% if likely %} · {{ likely|length }} likely this plan's sales{% endif %})</summary>
+    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.{% if likely %} <span class="badge owned">likely related</span> marks entries whose wallet transaction sells this plan's target inside the campaign window — the same association the burn-down reads. The mark is guidance only; nothing tags itself.{% endif %}</p>
     <table class="asset-table">
       <thead>
         <tr>
@@ -124,12 +129,12 @@
       </thead>
       <tbody>
         {% for row in untagged %}
-        <tr>
+        <tr{% if likely and row.entry_id in likely %} class="likely"{% endif %}>
           {{ jc.date_cell(row.date) }}
           {{ jc.division_cell(row.division_label) }}
           {{ jc.ref_type_cell(row.ref_type) }}
           {{ jc.description_cell(row.description) }}
-          {{ jc.item_cell(row.tx_items) }}
+          {{ jc.item_cell(row.tx_items) }}{% if likely and row.entry_id in likely %} <span class="badge owned" title="Likely related — this entry's wallet transaction sells this plan's target inside the campaign window, the burn-down's own association. Guidance, never a tag: the entry stays unassociated until you tag it.">likely related</span>{% endif %}
           {{ jc.counterparty_cell(row.counterparty_label) }}
           <td>{{ row.reason or '—' }}</td>
           <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
@@ -168,7 +173,12 @@
 <div class="market-presence" id="market-presence">
   <h3>Listings &amp; burn-down — {{ presence.type_name }}</h3>
   <div class="stats">
-    <div class="stat">
+    <div class="stat stat-chart">
+      {# The over-time background (#387 slice 4, owner direction
+         2026-12-17): the burn-down climbs behind the instantaneous
+         sold count — solid history, dashed to the 100% line (all the
+         plan's tracked commodities resolved) at the realized rate. #}
+      {% if presence.sold_bg %}<div class="stat-bg">{{ presence.sold_bg }}</div>{% endif %}
       <p class="stat-value">{{ format_qty(presence.sold) }} <span class="muted">of {{ format_qty(presence.units) }}</span></p>
       <p class="stat-label">Sold since the plan exported{% if presence.sold %} · {{ format_isk_compact(presence.proceeds) }} proceeds{% endif %}</p>
     </div>
@@ -239,7 +249,11 @@
       <p class="stat-value isk"{% if projection.potential_net < 0 %} style="color: var(--pink);"{% elif projection.potential_net > 0 %} style="color: var(--green);"{% endif %} title="{{ format_isk(projection.potential_net) }} at full sell-through">{% if projection.potential_net >= 0 %}+{% endif %}{{ format_isk_compact(projection.potential_net) }}</p>
       <p class="stat-label">Potential realized gain — {{ '{:,}'.format(presence.units) }} unit{{ 's' if presence.units != 1 }} at the {{ format_isk(projection.price) }} realized average against the {{ format_isk_compact(projection.costs) }} cost basis</p>
     </div>
-    <div class="stat">
+    <div class="stat stat-chart">
+      {# The same background convention: the proceeds curve against
+         the break-even reference (100% = the cost basis covered),
+         dashed to the crossing at the realized rate. #}
+      {% if presence.recovery_bg %}<div class="stat-bg">{{ presence.recovery_bg }}</div>{% endif %}
       <p class="stat-value">{% if projection.recovery is not none %}{{ '%d'|format(projection.recovery) }}%{% else %}—{% endif %}</p>
       <p class="stat-label">Cost recovery — the wallet's {{ format_isk_compact(projection.proceeds) }} of sales against the basis · break even at 100%</p>
     </div>

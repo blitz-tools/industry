@@ -101,6 +101,92 @@ def sparkline(points: list[tuple[datetime, float]], *, unit: str = "") -> str:
     )
 
 
+def projection_sparkline(
+    history: list[tuple[datetime, float]],
+    *,
+    target: float,
+    projected_to: datetime | None = None,
+    x_start: datetime | None = None,
+) -> str:
+    """A stat-tile BACKGROUND sparkline with a fixed 100% reference
+    and a dashed projection to it (#387 slice 4, owner direction
+    2026-12-17): the panel's instantaneous value stays its own; behind
+    it the observed history climbs a FIXED [0, target] domain — the
+    top hairline is the 100% (everything the plan tracks on the
+    market, resolved) — and the dashed continuation projects the
+    observed pace to the crossing. Never auto-scaled: the line and
+    the value read against the same reference.
+
+    `projected_to` is the crossing stamp (the projection's own date
+    math); None — or a stamp at/before the last observation — draws
+    the history against the reference alone. `x_start` anchors the
+    left edge (the plan's export: the curve opens flat at zero, the
+    honest nothing-sold-yet). Observed values past the target clamp
+    to the reference (an over-sold campaign rides the line). The
+    strokes never scale (`vector-effect`) so the background stretches
+    to its panel without distorting; the whole figure is
+    aria-hidden — the panel's own text is the accessible truth.
+    Empty history or a non-positive target renders nothing."""
+    if not history or target <= 0:
+        return ""
+    width, height, pad = 200, 48, 3
+    points = list(history)
+    if x_start is not None and x_start < points[0][0]:
+        points.insert(0, (x_start, 0.0))
+    last_stamp, last_value = points[-1]
+    x_min = points[0][0].timestamp()
+    x_max = max(
+        last_stamp.timestamp(),
+        projected_to.timestamp() if projected_to is not None else 0.0,
+    )
+    if x_max <= x_min:
+        x_max = x_min + 1
+
+    def x_at(stamp: float) -> float:
+        return pad + (stamp - x_min) / (x_max - x_min) * (width - 2 * pad)
+
+    def y_at(value: float) -> float:
+        # The fixed domain: 0 at the bottom, target at the top;
+        # observed values past it clamp to the reference.
+        return pad + (1 - min(value, target) / target) * (height - 2 * pad)
+
+    coords = " ".join(
+        f"{x_at(stamp.timestamp()):.1f},{y_at(value):.1f}"
+        for stamp, value in points
+    )
+    hairline = (
+        f'<line x1="{pad}" y1="{y_at(target):.1f}" x2="{width - pad}"'
+        f' y2="{y_at(target):.1f}" stroke="var(--line)" stroke-width="1"'
+        ' vector-effect="non-scaling-stroke"/>'
+    )
+    observed = (
+        f'<polyline points="{coords}" fill="none" stroke="{DE_EMPHASIS}"'
+        ' stroke-width="2" stroke-linejoin="round" stroke-linecap="round"'
+        ' vector-effect="non-scaling-stroke"/>'
+    )
+    dashed = ""
+    if (
+        projected_to is not None
+        and projected_to > last_stamp
+        and last_value < target
+    ):
+        dashed = (
+            f'<polyline points="{x_at(last_stamp.timestamp()):.1f},'
+            f'{y_at(last_value):.1f} {x_at(projected_to.timestamp()):.1f},'
+            f'{y_at(target):.1f}" fill="none" stroke="{DE_EMPHASIS}"'
+            ' stroke-width="2" stroke-dasharray="4 3"'
+            ' stroke-linecap="round" vector-effect="non-scaling-stroke"/>'
+        )
+    return (
+        f'<svg viewBox="0 0 {width} {height}" preserveAspectRatio="none"'
+        ' aria-hidden="true" focusable="false">'
+        + hairline
+        + observed
+        + dashed
+        + "</svg>"
+    )
+
+
 def _nice_step(span: float) -> float:
     """A clean 1/2/5x10^k step covering the span in ~4 gridlines."""
     raw = span / 4 if span > 0 else 1.0
