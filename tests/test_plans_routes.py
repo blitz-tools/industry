@@ -998,7 +998,10 @@ async def test_deactivate_returns_active_plans_to_draft(client, chain_db):  # no
     """Deactivate is the false-positive escape hatch: active→draft with
     activated_at preserved (it is the tick's never-activated marker, so
     the plan stays draft while its jobs correlate), non-active plans are
-    a no-op, and the detail renders the button only where it applies."""
+    a no-op. The route stays the bulk bar's per-plan sibling; the
+    DETAIL never offers it (owner direction 2026-12-16: the detail's
+    one dynamic glyph is the preferred NEXT state, and higher-level
+    state changes live in the plans list)."""
     await _login(client)
     plan_id = await _export(client)
     await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
@@ -1006,8 +1009,11 @@ async def test_deactivate_returns_active_plans_to_draft(client, chain_db):  # no
     activated_at = plan.activated_at
     assert plan.status == "active"
 
+    # The detail shows the active plan's preferred next state (the ✓),
+    # never the deactivate escape.
     html = (await client.get(f"/plans/{plan_id}")).text
-    assert f'action="/plans/{plan_id}/deactivate"' in html
+    assert f'action="/plans/{plan_id}/deactivate"' not in html
+    assert 'aria-label="Mark complete"' in html
 
     response = await client.post(
         f"/plans/{plan_id}/deactivate", follow_redirects=False
@@ -1017,14 +1023,12 @@ async def test_deactivate_returns_active_plans_to_draft(client, chain_db):  # no
     plan = await _reload_plan(chain_db, plan_id)
     assert plan.status == "draft" and plan.activated_at == activated_at
 
-    # A draft (or terminal) plan is a no-op; the button is absent.
+    # A draft (or terminal) plan is a no-op.
     response = await client.post(
         f"/plans/{plan_id}/deactivate", follow_redirects=False
     )
     assert response.status_code == 303
     assert (await _reload_plan(chain_db, plan_id)).status == "draft"
-    html = (await client.get(f"/plans/{plan_id}")).text
-    assert f'action="/plans/{plan_id}/deactivate"' not in html
 
 
 @respx.mock
@@ -1099,10 +1103,11 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
     html = (await client.get(f"/plans/{plan_id}")).text
     assert f'action="/plans/{plan_id}/complete"' in html
     assert 'id="complete-dialog"' in html
-    # The owner's 2026-12-16 visual call: the header trigger is the
-    # green ✓ glyph, not a text label — pinned with its accessibility
-    # contract (the aria-label carries the words the glyph cannot).
-    assert 'id="complete-open" class="icon-button complete"' in html
+    # The owner's 2026-12-16 glyph call: the header trigger is the
+    # green ✓ glyph (the dynamic workflow-next slot), not a text
+    # label — pinned with its accessibility contract (the aria-label
+    # carries the words the glyph cannot).
+    assert 'id="complete-open" class="icon-button next"' in html
     assert 'aria-label="Mark complete"' in html
     assert ">✓</button>" in html
 
@@ -1171,11 +1176,14 @@ async def test_archive_retires_the_completed_record(client, chain_db):  # noqa: 
     assert "Hide archived" in archived_view
     # Out of the tag picker.
     assert plan_id not in [row[0] for row in await taggable_plans(chain_db)]
-    # The detail still renders the record, with Unarchive — and offers
-    # no NEW tags (the picker exclusion's twin on this surface; the
-    # escape hatch is Unarchive).
+    # The detail still renders the record — with no workflow glyph
+    # (archived is the retirement; revival lives in the plans list,
+    # owner direction 2026-12-16) — and offers no NEW tags (the
+    # picker exclusion's twin on this surface; the escape hatch is
+    # Unarchive).
     detail = (await client.get(f"/plans/{plan_id}")).text
-    assert f'action="/plans/{plan_id}/unarchive"' in detail
+    assert f'action="/plans/{plan_id}/unarchive"' not in detail
+    assert 'class="icon-button next"' not in detail
     assert "Tag an entry against this plan" not in detail
 
     # Unarchive reverses: back to complete, archived_at cleared.
@@ -1188,6 +1196,54 @@ async def test_archive_retires_the_completed_record(client, chain_db):  # noqa: 
     draft_id = await _export(client)
     await client.post(f"/plans/{draft_id}/archive", follow_redirects=False)
     assert (await _reload_plan(chain_db, draft_id)).status == "draft"
+
+
+@respx.mock
+async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # noqa: F811
+    """The owner's 2026-12-16 workflow redesign: the detail shows the
+    current state (the badges) and ONE dynamic glyph for the preferred
+    NEXT workflow action, changing in place down the state machine —
+    ▶ activates a draft, ✓ completes an active plan, ⇲ archives a
+    completed one, archived shows none (revival lives in the plans
+    list's bulk bar). The word buttons are gone from every state; the
+    refresh glyph and the plan-shaping glyphs stay."""
+    await _login(client)
+    plan_id = await _export(client)
+
+    # Draft: ▶ — the activate action, no words anywhere in the row.
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/activate"' in html
+    assert 'class="icon-button next"' in html
+    assert ">▶</button>" in html
+    assert 'aria-label="Activate"' in html
+    for word in (">Activate<", ">Deactivate<", ">Refresh<", ">Abandon<",
+                 ">Archive<", ">Unarchive<"):
+        assert word not in html
+    # The refresh glyph stays (the soak workflow's one click).
+    assert 'aria-label="Refresh"' in html
+    assert ">↻</button>" in html
+
+    # Active: ✓ — the manual close-out, dialog-confirmed.
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/complete"' in html
+    assert ">✓</button>" in html
+    assert f'action="/plans/{plan_id}/activate"' not in html
+
+    # Complete: ⇲ — the archive action, direct (reversible).
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/archive"' in html
+    assert ">⇲</button>" in html
+    assert 'aria-label="Archive"' in html
+    assert f'action="/plans/{plan_id}/complete"' not in html
+
+    # Archived: no workflow glyph — the record renders, the list owns
+    # the revival.
+    await client.post(f"/plans/{plan_id}/archive", follow_redirects=False)
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert 'class="icon-button next"' not in html
+    assert ">⇲</button>" not in html
 
 
 @respx.mock

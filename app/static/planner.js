@@ -251,25 +251,14 @@ window.initPlanPage = () => {
     "submit", () => { unsavedPlanUrl = null; }
   );
 
-  // Abandon confirmation (the structures delete-dialog pattern): the
-  // Abandon button opens the on-page dialog; Confirm submits the form
-  // through its form= attribute — a native POST navigation, per the
+  // Mark-complete confirmation (owner direction 2026-12-15 — the
+  // manual close-out for work the pool observation missed): the ✓
+  // glyph opens the on-page dialog; Confirm submits the form through
+  // its form= attribute — a native POST navigation, per the
   // /plans/{id}/{action} pin (action POSTs never swap in place).
-  // Cancel/Escape/backdrop just close.
-  const abandonOpen = document.getElementById("abandon-open");
-  const abandonDialog = document.getElementById("abandon-dialog");
-  if (abandonOpen && abandonDialog) {
-    abandonOpen.addEventListener("click", () => abandonDialog.showModal());
-    abandonDialog.addEventListener("click", (event) => {
-      if (event.target.id === "abandon-cancel" || event.target === abandonDialog) {
-        abandonDialog.close();
-      }
-    });
-  }
-
-  // Mark-complete confirmation: the same terminal-action shape as
-  // Abandon (owner direction 2026-12-15 — the manual close-out for
-  // work the pool observation missed).
+  // Cancel/Escape/backdrop just close. (The abandon dialog's wiring
+  // went with its header button — abandon lives in the plans list's
+  // bulk bar now.)
   const completeOpen = document.getElementById("complete-open");
   const completeDialog = document.getElementById("complete-dialog");
   if (completeOpen && completeDialog) {

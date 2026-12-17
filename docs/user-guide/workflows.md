@@ -257,14 +257,20 @@ installer, runs, and time to delivery — and the node moves through
 **In progress** and **Ready to deliver** to **Stage complete**. The
 matching is a heuristic: a job started before the plan was exported
 never matches, and one job claims into at most one plan (the oldest).
-**Activate** forces a draft active when the matcher missed its jobs —
-the counterweight to a heuristic; **Deactivate** pulls an active plan
-back to draft (the escape hatch when a false positive flipped it
-early — it stays draft while its jobs still correlate, until activated
-again); **Abandon** closes a plan (terminal — its jobs free up for
-other plans). A plan completes on its own when every node is
-satisfied: build nodes delivered, purchased nodes with the commodity
-sitting in the pool.
+
+The plan detail carries the state machine as **one green glyph** in
+the header — the preferred *next* workflow action, changing in place
+as the plan moves: **▶ activates a draft**, **✓ marks an active plan
+complete** (the manual close-out for work the pool observation
+missed; confirmed through a dialog), **⇲ archives a completed plan**
+(the ledger's retirement — reversible). The higher-level state
+changes live on the plans list: select rows and **Activate**,
+**Deactivate** (the escape hatch when a false positive flipped a
+plan early — it stays draft while its jobs still correlate), or
+**Abandon** (terminal — its jobs free up for other plans), and
+**Unarchive** returns an archived plan to the list. A plan completes
+on its own when every node is satisfied: build nodes delivered,
+purchased nodes with the commodity sitting in the pool.
 
 ### The wave line and the wait
 
