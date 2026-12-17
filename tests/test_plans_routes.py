@@ -1465,6 +1465,105 @@ async def test_plans_list_sold_bar_for_post_build_rows(
 
 
 @respx.mock
+async def test_plans_list_sold_bar_counts_each_plans_own_campaign(
+    client, chain_db  # noqa: F811
+):
+    """The plan-owned count (the 2026-12-17 fix): two archived
+    campaigns of one type — a 50 exported after a 20 sold out — each
+    read their OWN sales. The 20's window closes at the 50's export,
+    so its bar reads 20 / 20, never the additive 70 / 20 the whole-
+    type window produced; the 50's own window reads 50 / 50."""
+    from datetime import timedelta as _td
+
+    from app.db import utc_now
+    from app.models import WalletTransaction
+
+    await _login(client)
+
+    async def _export_qty(qty: int) -> int:
+        response = await client.post(
+            "/plans",
+            data={"target": 644, "qty": qty, "src": "office:8000"},
+            follow_redirects=False,
+        )
+        assert response.status_code == 303
+        return int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+    now = utc_now()
+
+    def _sale(transaction_id: int, quantity: int, date) -> WalletTransaction:
+        return WalletTransaction(
+            owner_type="corporation",
+            owner_id=98000001,
+            division=1,
+            transaction_id=transaction_id,
+            journal_ref_id=None,
+            type_id=644,
+            is_buy=False,
+            quantity=quantity,
+            unit_price=73_000_000.0,
+            client_id=None,
+            date=date,
+        )
+
+    # The 20-target campaign: exported ten days back, its twenty sold
+    # inside its own window, archived.
+    twenty_id = await _export_qty(20)
+    await client.post(f"/plans/{twenty_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{twenty_id}/complete", follow_redirects=False)
+    twenty = await _reload_plan(chain_db, twenty_id)
+    twenty.created_at = now - _td(days=10)
+    twenty.completed_at = now - _td(days=9)
+    twenty.finished_at = now - _td(days=2)
+    twenty.status = "finished"
+    await chain_db.commit()
+    await client.post(f"/plans/{twenty_id}/archive", follow_redirects=False)
+    assert (await _reload_plan(chain_db, twenty_id)).status == "archived"
+    chain_db.add_all(
+        [
+            _sale(8_001, 4, now - _td(days=8, hours=12)),
+            _sale(8_002, 6, now - _td(days=8, hours=6)),
+            _sale(8_003, 10, now - _td(days=8)),
+        ]
+    )
+    await chain_db.commit()
+
+    # The 50-target campaign: exported five days back — after the 20's
+    # sales — its fifty sold inside its own window, archived.
+    fifty_id = await _export_qty(50)
+    await client.post(f"/plans/{fifty_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{fifty_id}/complete", follow_redirects=False)
+    fifty = await _reload_plan(chain_db, fifty_id)
+    fifty.created_at = now - _td(days=5)
+    fifty.completed_at = now - _td(days=4)
+    fifty.finished_at = now - _td(days=1)
+    fifty.status = "finished"
+    await chain_db.commit()
+    await client.post(f"/plans/{fifty_id}/archive", follow_redirects=False)
+    assert (await _reload_plan(chain_db, fifty_id)).status == "archived"
+    chain_db.add_all(
+        [
+            _sale(8_004, 20, now - _td(days=3)),
+            _sale(8_005, 30, now - _td(days=1, hours=6)),
+        ]
+    )
+    await chain_db.commit()
+
+    html = (await client.get("/plans")).text
+
+    # Each archived row reads its own campaign — the additive whole-
+    # type total (70 / 20) renders nowhere.
+    assert ">20 / 20 sold</span>" in html
+    assert ">50 / 50 sold</span>" in html
+    assert "70 / 20 sold" not in html
+    # Row-scoped: the 20's row carries 20 / 20, the 50's row 50 / 50.
+    twenty_pos = html.index(f'href="/plans/{twenty_id}"')
+    fifty_pos = html.index(f'href="/plans/{fifty_id}"')
+    assert "20 / 20 sold" in html[twenty_pos : html.index("</tr>", twenty_pos)]
+    assert "50 / 50 sold" in html[fifty_pos : html.index("</tr>", fifty_pos)]
+
+
+@respx.mock
 async def test_abandon_from_sales_releases_the_ledger(client, chain_db):  # noqa: F811
     """#387's abandon-from-sales: the sell-down escape releases a
     POPULATED ledger — the tags free for re-tagging with the P&L

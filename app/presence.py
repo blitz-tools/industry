@@ -13,7 +13,11 @@ Association discipline (the issue's constraint): the block reads the
 plan's OUTPUT identity — sales join on the pinned target type, so
 sales of materials and incidental items never enter the curve. Sales
 before the plan exported stay out too (the campaign window): an
-earlier campaign of the same type is not this plan's burn-down.
+earlier campaign of the same type is not this plan's burn-down — and
+the window CLOSES at the next campaign's export (once that plan went
+on to sell) or this plan's own sold-out, whichever comes first: a
+later campaign is not this plan's burn-down either, so every sold
+count is plan-owned, never the type's additive total across plans.
 
 The sell-rate readout is deliberately its own function — ``sell_rate``
 — because it feeds beyond this block: #190's target-quantity
@@ -86,12 +90,16 @@ async def sell_rate(
     type_id: int,
     *,
     since: datetime | None = None,
+    until: datetime | None = None,
 ) -> SellRate | None:
     """The corporation's realized sell rate for one type (#365's
     third slice, #190's input): the sell-side wallet transactions of
     the type summed into the burn-down facts. `since` bounds the
-    campaign window (the plan block passes the plan's export date);
-    None reads the whole synced history. None when nothing sold —
+    campaign window's open end (the plan block passes the plan's
+    export date) and `until` its close (the campaign-window rule: the
+    next campaign's export or the plan's own sold-out); None on
+    either side reads that direction unbounded — the whole synced
+    history, or to the synced present. None when nothing sold —
     absence of sales and absence of a rate render the same."""
     if corporation_id is None:
         return None
@@ -103,6 +111,8 @@ async def sell_rate(
     ]
     if since is not None:
         conditions.append(WalletTransaction.date >= since)
+    if until is not None:
+        conditions.append(WalletTransaction.date <= until)
     rows = (
         await db.execute(
             select(
@@ -214,13 +224,90 @@ def _burn_down_chart(rate: SellRate, units: int) -> str:
     return line_chart(series, value_format="{:g}", y_label="units sold")
 
 
+async def campaign_window_ends(
+    db: AsyncSession, plans: list[BuildPlan]
+) -> dict[int, datetime | None]:
+    """The close of each plan's campaign window: where its own sales
+    stop counting (the plan-owned rule — the sold count belongs to
+    the plan, never to the type's additive total). The earliest of
+    two bounds wins:
+
+    - the NEXT campaign's export — a later plan of the same
+      (corporation, target type) that went on to sell (its
+      completion stamp, whatever its status since: an
+      abandoned-from-sales plan still started a campaign). A draft or
+      active export never closes the window — that plan hasn't sold
+      anything yet, so the predecessor's sales are still its own.
+    - the plan's own sold-out stamp (finished/archived): the late
+      stragglers belong to the ledger's tagging, and a retired
+      record's bar never reads the market again.
+
+    None: the window is open — a selling plan with no successor
+    campaign yet."""
+    if not plans:
+        return {}
+    keys = {
+        (plan.corporation_id, plan.target_type_id)
+        for plan in plans
+        if plan.corporation_id is not None
+    }
+    ends: dict[int, datetime | None] = {plan.id: plan.finished_at for plan in plans}
+    if not keys:
+        return ends
+    # The campaigns of the page's keys — export-ordered, every plan
+    # that started selling regardless of current status. The cross of
+    # the corporation and type filters is wider than the exact keys,
+    # so the membership check keeps them honest.
+    rows = (
+        await db.execute(
+            select(
+                BuildPlan.corporation_id,
+                BuildPlan.target_type_id,
+                BuildPlan.created_at,
+            ).where(
+                BuildPlan.corporation_id.in_(
+                    {corporation_id for corporation_id, _type_id in keys}
+                ),
+                BuildPlan.target_type_id.in_({type_id for _c, type_id in keys}),
+                BuildPlan.completed_at.is_not(None),
+            )
+        )
+    ).all()
+    exports_by_key: dict[tuple[int, int], list[datetime]] = {}
+    for corporation_id, type_id, created_at in rows:
+        if (corporation_id, type_id) in keys:
+            exports_by_key.setdefault((corporation_id, type_id), []).append(created_at)
+    for exports in exports_by_key.values():
+        exports.sort()
+    for plan in plans:
+        if plan.corporation_id is None:
+            continue
+        successor = next(
+            (
+                export
+                for export in exports_by_key.get(
+                    (plan.corporation_id, plan.target_type_id), []
+                )
+                if export > plan.created_at
+            ),
+            None,
+        )
+        end = ends[plan.id]
+        if successor is not None and (end is None or successor < end):
+            ends[plan.id] = successor
+    return ends
+
+
 async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int, int]:
     """The plans list's sold bar (#395, owner direction 2026-12-17):
     the sell-down count per plan, batched over the post-build rows —
     the same wallet-transactions join the Market tab's burn-down reads
-    (the corporation's sell-side transactions of the target type since
-    the plan's export), so the list's bar and the detail's burn-down
-    never disagree."""
+    (the corporation's sell-side transactions of the target type),
+    each plan bounded to its own campaign window: its export on the
+    open end, the next campaign's export or its own sold-out on the
+    close. The list's bar and the detail's burn-down never disagree,
+    and two campaigns of one type never read each other's sales —
+    the count is plan-owned, never the type's additive total."""
     if not plans:
         return {}
     corporation_ids = {
@@ -228,6 +315,7 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
     }
     type_ids = {plan.target_type_id for plan in plans}
     earliest = min(plan.created_at for plan in plans)
+    ends = await campaign_window_ends(db, plans)
     rows = (
         await db.execute(
             select(
@@ -259,6 +347,7 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
                     (plan.corporation_id, plan.target_type_id), []
                 )
                 if date >= plan.created_at
+                and (ends[plan.id] is None or date <= ends[plan.id])
             )
             if plan.corporation_id is not None
             else 0
@@ -280,8 +369,17 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     facts at the plan's pinned market — the current floor ask, the
     30-day 5th–95th percentile range, and the realized average per
     unit — fixed-template slots, the price stays the owner's."""
+    # The campaign window's close (the plan-owned rule): the next
+    # campaign of the type or this plan's own sold-out — the same
+    # bound the plans list's sold bar reads, so the two surfaces
+    # never disagree.
+    window_end = (await campaign_window_ends(db, [plan])).get(plan.id)
     rate = await sell_rate(
-        db, plan.corporation_id, plan.target_type_id, since=plan.created_at
+        db,
+        plan.corporation_id,
+        plan.target_type_id,
+        since=plan.created_at,
+        until=window_end,
     )
     listings = await _live_listings(db, plan.corporation_id, plan.target_type_id)
     if rate is None and not listings:
