@@ -8,6 +8,7 @@ along: the dense ledger line gave way to the tile row. The per-item
 view (#363) tests the attribution rule of record: transactions join →
 node tag → target-type fallback, expenses never falling back."""
 
+import re
 from datetime import timedelta
 
 import respx
@@ -194,18 +195,34 @@ async def test_markets_analytics_target_drill_down(client, chain_db):  # noqa: F
     page = await client.get("/markets/analytics", params={"target": 644})
 
     assert page.status_code == 200
-    assert "The campaigns that delivered this commodity" in page.text
-    assert "show every plan" in page.text
+    # The prominent filtered indicator (owner direction 2026-12-17):
+    # the badge, the why, and the ✕ Clear filter chip stripping the
+    # ?target= from the URL.
+    assert "Filtered — the campaigns that delivered this commodity." in (
+        page.text
+    )
+    assert ">✕ Clear filter</a>" in page.text
+    assert 'title="Clear the commodity filter — show every plan."' in page.text
     # The rows filtered to the commodity; the sort links carry the target.
     assert plan.name in page.text
     assert "target=644&amp;sort=plan&amp;dir=asc" in page.text
     # The totals tile names the filtered set.
     assert "Net realized · 1 plan" in page.text
 
+    # With an active sort, the clear control keeps the sort and drops
+    # only the target param (the bare sort=net reads ascending — the
+    # app-wide convention — and the clear link preserves exactly
+    # that).
+    sorted_view = await client.get(
+        "/markets/analytics", params={"target": 644, "sort": "net"}
+    )
+    href = re.search(r'href="([^"]+)"[^>]*>✕ Clear filter', sorted_view.text)
+    assert href.group(1) == "/markets/analytics?sort=net&amp;dir=asc"
+
     # The unfiltered page carries no filter line (the chip's hover
-    # names the drill-down; the line's clear link is the marker).
+    # names the drill-down; the clear chip is the marker).
     full = await client.get("/markets/analytics")
-    assert "show every plan" not in full.text
+    assert "✕ Clear filter" not in full.text
 
     # An unknown type: the honest filtered-empty read (no tiles).
     other = await client.get("/markets/analytics", params={"target": 999999})
@@ -215,7 +232,7 @@ async def test_markets_analytics_target_drill_down(client, chain_db):  # noqa: F
     # Garbage drops the filter silently.
     garbage = await client.get("/markets/analytics", params={"target": "abc"})
     assert garbage.status_code == 200
-    assert "show every plan" not in garbage.text
+    assert "✕ Clear filter" not in garbage.text
 
 
 @respx.mock
