@@ -15,7 +15,7 @@
   </div>
   <p class="stat-note">{{ note }}</p>
   <div class="chart-frame">
-    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ label }}" font-size="11">
+    <svg viewBox="0 0 {{ chart.width }} {{ chart.height }}" role="img" aria-label="{{ label }}" font-size="9">
       {% for tick in chart.y_ticks %}
       <line class="chart-grid" x1="{{ chart.left }}" x2="{{ chart.right }}" y1="{{ '%.1f'|format(tick.y) }}" y2="{{ '%.1f'|format(tick.y) }}"></line>
       <text class="chart-tick" x="{{ chart.left - 8 }}" y="{{ '%.1f'|format(tick.y) }}" text-anchor="end" dominant-baseline="middle">{{ tick.label }}</text>
@@ -130,16 +130,24 @@
 {% endif %}
 
 {% if per_item and per_item.rows %}
-<h2>Per-item realized</h2>
-{# Type-level gains and losses across plans (#363): which items the
-   corporation earns isk building and which burn it. The attribution
-   rule (owner decision 2026-12-16): revenue reads the transactions
-   join first (the market record names the sold type), a curated node
-   tag stands in where no transaction matches, and the plan's target
-   type catches the residue; expenses never fall back to the target —
-   unsignaled costs roll into the unattributed line below, never a
-   type's row. Earns-first order; the burns sit at the bottom. #}
-<table class="asset-table">
+<details class="plan-section" data-section="analytics-per-item">
+  {# #owner 2026-12-17: the analytics page's dense sections fold into
+     closed-by-default panels (the plan-sections data-section memory
+     rides them) — the summary count keeps a closed panel informing. #}
+  <summary>
+    <span class="plan-section-title">Per-item realized</span>
+    <span class="plan-section-count">{{ per_item.rows|length }} type{{ 's' if per_item.rows|length != 1 }}{% if per_item.unattributed.entries %} · {{ per_item.unattributed.entries }} unattributed entr{{ 'y' if per_item.unattributed.entries == 1 else 'ies' }}{% endif %}</span>
+  </summary>
+  <div class="plan-section-body">
+  {# Type-level gains and losses across plans (#363): which items the
+     corporation earns isk building and which burn it. The attribution
+     rule (owner decision 2026-12-16): revenue reads the transactions
+     join first (the market record names the sold type), a curated node
+     tag stands in where no transaction matches, and the plan's target
+     type catches the residue; expenses never fall back to the target —
+     unsignaled costs roll into the unattributed line below, never a
+     type's row. Earns-first order; the burns sit at the bottom. #}
+  <table class="asset-table">
   <thead>
     <tr>
       <th>Item</th>
@@ -168,14 +176,21 @@
 {% if per_item.unattributed.entries %}
 <p class="meta-line" style="margin: 0.5rem 0 0;">Unattributed costs — tagged expenses with no item record and no node pin — <b title="{{ format_isk(per_item.unattributed.expenses) }}">{{ format_isk_compact(per_item.unattributed.expenses) }}</b> across {{ per_item.unattributed.entries }} entr{{ 'y' if per_item.unattributed.entries == 1 else 'ies' }}: never rolled into a type's row.</p>
 {% endif %}
+  </div>
+</details>
 {% endif %}
 
 {% if orders %}
-<h2>Current orders</h2>
-{# The corporation's live orders (#362's order tracking, riding #365's
-   corp-orders sync): buy and sell side by side, sells first — the
-   books right now, expiry derived (issued + duration). #}
-<table class="asset-table">
+<details class="plan-section" data-section="analytics-orders">
+  <summary>
+    <span class="plan-section-title">Current orders</span>
+    <span class="plan-section-count">{{ orders|length }} order{{ 's' if orders|length != 1 }}</span>
+  </summary>
+  <div class="plan-section-body">
+  {# The corporation's live orders (#362's order tracking, riding #365's
+     corp-orders sync): buy and sell side by side, sells first — the
+     books right now, expiry derived (issued + duration). #}
+  <table class="asset-table">
   <thead>
     <tr>
       <th>Item</th>
@@ -206,21 +221,28 @@
   </tbody>
 </table>
 <p class="meta-line" style="margin: 0.5rem 0 0;">The live books from the corp-orders sync — open orders only; expired and cancelled listings drop off. Sells first, then buys, each by item and price.</p>
+  </div>
+</details>
 {% endif %}
 
 {% if markets_to_target %}
-<h2>Markets to target</h2>
-{# #362's last named remainder (owner direction 2026-12-15: "markets
-   to target for sale"): the commodities we're positioned to sell —
-   live listings plus completed plans' outputs — compared across every
-   enabled hub. The sort IS the suggestion: best-paying first, the
-   saturation context beside it (a full book lengthens the horizon
-   even where the ask is high). Structure hubs read their books but
-   not their candles — history is region-keyed. #}
-<p class="meta-line">Floor ask is what a listing prices against · traded/day is the 30-day candle average · book clears in divides the outstanding sell volume by that pace. Hubs with no ask on the book read last — a listing there sets the price.</p>
-{% for entry in markets_to_target %}
-<div style="margin-bottom: 1.25rem;">
-  <h3 style="margin-bottom: 0.35rem;"><img class="type-icon" src="{{ type_icon_url(entry.type_id, 32) }}" alt="">{{ entry.name }}
+<details class="plan-section" data-section="analytics-markets-target">
+  <summary>
+    <span class="plan-section-title">Markets to target</span>
+    <span class="plan-section-count">{{ markets_to_target|length }} commodit{{ 'y' if markets_to_target|length == 1 else 'ies' }}</span>
+  </summary>
+  <div class="plan-section-body">
+  {# #362's last named remainder (owner direction 2026-12-15: "markets
+     to target for sale"): the commodities we're positioned to sell —
+     live listings plus completed plans' outputs — compared across every
+     enabled hub. The sort IS the suggestion: best-paying first, the
+     saturation context beside it (a full book lengthens the horizon
+     even where the ask is high). Structure hubs read their books but
+     not their candles — history is region-keyed. #}
+  <p class="meta-line">Floor ask is what a listing prices against · traded/day is the 30-day candle average · book clears in divides the outstanding sell volume by that pace. Hubs with no ask on the book read last — a listing there sets the price.</p>
+  {% for entry in markets_to_target %}
+  <div style="margin-bottom: 1.25rem;">
+    <h3 style="margin-bottom: 0.35rem;"><img class="type-icon" src="{{ type_icon_url(entry.type_id, 32) }}" alt="">{{ entry.name }}
     {% if entry.listed_qty is not none %}
     <span class="badge bpc" title="Our live sell orders for this type — the relistable stock on the books.">{{ '{:,}'.format(entry.listed_qty) }} listed across {{ entry.listed_orders }} order{{ 's' if entry.listed_orders != 1 }}</span>
     {% endif %}
@@ -254,6 +276,8 @@
   </table>
 </div>
 {% endfor %}
+  </div>
+</details>
 {% endif %}
 
 {% if chart %}
@@ -267,6 +291,7 @@
 {% endblock %}
 
 {% block page_scripts %}
+<script src="/static/plan-sections.js?v={{ static_version }}"></script>
 {% if chart or pl_chart %}
 <script src="/static/wallet-chart.js?v={{ static_version }}"></script>
 {% endif %}

@@ -27,10 +27,12 @@ corporation wallet's total movement, plan-attributed or not. Read the
 two side by side to see how much of the wallet's story the plans
 explain.
 
-Both charts cover the recent window (90 days by default, measured
-back from the newest entry), bucketed daily through shorter spans and
-weekly beyond; hover or keyboard-focus a column for that period's
-exact figures.
+Both charts cover the **last 30 days**, always scaled to the full
+window — sparse data reads at its true position in the span,
+zero-filled where nothing landed; hover or keyboard-focus a column
+for that day's exact figures. The denser sections — per-item
+realized, current orders, markets to target — fold into closed
+panels that remember their open state per browser.
 
 ## The per-plan rows
 

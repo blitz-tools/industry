@@ -880,7 +880,10 @@ def _flow_entry(entry_id: int, days_ago: float, amount: float, *, division: int 
 
 async def test_wallet_flow_series_buckets_daily(db_session):
     """Same-day entries fold into one bucket with signed sums split
-    into revenue and expense; the span picks the daily granularity."""
+    into revenue and expense; the span picks the daily granularity.
+    #owner 2026-12-17: the domain is always the full window — the
+    data days read at their true positions with zero-filled days
+    between, never stretched across the axis."""
     db_session.add_all(
         [
             _flow_entry(1, 0, 100.0),
@@ -894,9 +897,16 @@ async def test_wallet_flow_series_buckets_daily(db_session):
 
     assert series is not None
     assert series["size"] == "day"
-    assert len(series["buckets"]) == 2
+    # The full 30-day window renders; only two days carry data.
+    assert len(series["buckets"]) == 30
+    nonzero = [
+        bucket
+        for bucket in series["buckets"]
+        if bucket["revenue"] or bucket["expense"]
+    ]
+    assert len(nonzero) == 2
     # Date-ordered: yesterday's lone deposit, then today's pair.
-    first, second = series["buckets"]
+    first, second = nonzero
     assert first == {
         "key": first["key"],
         "revenue": 250.0,
@@ -906,12 +916,14 @@ async def test_wallet_flow_series_buckets_daily(db_session):
     assert second["revenue"] == 100.0
     assert second["expense"] == 40.0
     assert second["net"] == 60.0
+    assert sum(bucket["net"] for bucket in series["buckets"]) == 310.0
 
 
 async def test_wallet_flow_series_window_and_granularity(db_session):
-    """The default 90-day window (measured back from the newest entry)
-    drops older history; a wider window keeps it and the span picks
-    the weekly granularity. The division filter narrows the series; an
+    """The default 30-day window (#owner 2026-12-17's lock, always
+    scaled to the full span) drops older history; a wider window
+    keeps it and picks the weekly granularity, every week across the
+    window rendering. The division filter narrows the series; an
     empty selection reads None."""
     db_session.add_all(
         [
@@ -922,27 +934,35 @@ async def test_wallet_flow_series_window_and_granularity(db_session):
     )
     await db_session.commit()
 
-    # Default window: the 200-day-old entry is outside it.
+    # Default window: the 200-day-old entry is outside it; the full
+    # 30 days render with today's entries the only data.
     series = await wallet_flow_series(db_session, CORP_ID)
 
     assert series is not None
     assert series["size"] == "day"
-    assert len(series["buckets"]) == 1
-    assert series["buckets"][0]["revenue"] == 100.0
+    assert len(series["buckets"]) == 30
+    nonzero = [b for b in series["buckets"] if b["revenue"] or b["expense"]]
+    assert len(nonzero) == 1
+    assert nonzero[0]["revenue"] == 100.0
+    assert nonzero[0]["expense"] == 10.0
 
-    # A wider window keeps the old entry; the 200-day span buckets
-    # weekly.
+    # A wider window keeps the old entry; the window span buckets
+    # weekly and every week across it renders.
     wide = await wallet_flow_series(db_session, CORP_ID, window_days=365)
 
     assert wide is not None
     assert wide["size"] == "week"
-    assert len(wide["buckets"]) == 2
+    assert sum(b["revenue"] for b in wide["buckets"]) == 300.0
+    nonzero_weeks = [b for b in wide["buckets"] if b["revenue"] or b["expense"]]
+    assert len(nonzero_weeks) == 2
+    assert len(wide["buckets"]) > 50  # the full year of weeks
 
     filtered = await wallet_flow_series(db_session, CORP_ID, division=2)
 
     assert filtered is not None
-    assert len(filtered["buckets"]) == 1
-    assert filtered["buckets"][0]["expense"] == 10.0
+    nonzero = [b for b in filtered["buckets"] if b["revenue"] or b["expense"]]
+    assert len(nonzero) == 1
+    assert nonzero[0]["expense"] == 10.0
 
     assert await wallet_flow_series(db_session, CORP_ID, division=3) is None
 
@@ -973,11 +993,14 @@ def test_wallet_flow_chart_geometry():
 
     assert chart is not None
     # Revenue peaks twice the expense peak: the baseline sits 2/3 of
-    # the way down the plot.
-    top, bottom = 14.0, 180.0 - 28.0
+    # the way down the plot. The compressed frame (#owner
+    # 2026-12-17): height 150, margins 10/22.
+    top, bottom = 10.0, 150.0 - 22.0
     assert chart["baseline_y"] == pytest.approx(
         top + (bottom - top) * (100.0 / 150.0)
     )
+    assert chart["height"] == 150
+    assert chart["left"] == 38
     assert {bar["kind"] for bar in chart["bars"]} == {"revenue", "expense"}
     assert chart["line_d"].startswith("M")
     assert chart["end_label"] == "-50 Ƶ"
