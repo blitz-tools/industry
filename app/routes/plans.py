@@ -108,7 +108,7 @@ from ..plans import (
     type_facility_routes,
     unit_volumes,
 )
-from ..presence import market_presence_view
+from ..presence import POST_BUILD_STATUSES, market_presence_view
 from ..scheduler import invalidate_plan_schedule, schedule_plan
 from ..shapes import (
     CONVERGE_MAX_PASSES,
@@ -139,6 +139,16 @@ def _int_field(form, key: str) -> int | None:
 # The detail page's first tab — Reverse chain, the loading default.
 DETAIL_TAB_DEFAULT = "chain"
 
+
+def _detail_default_tab(plan: BuildPlan) -> str:
+    """The detail's loading default (#387 slice 3): from sales onward
+    the Market tab leads — the money-forward detail (the realized
+    ledger and the sell-down readout are the point of the plan);
+    the chain otherwise. The tab strip's href builder and every
+    action redirect compare against THIS, so an explicit chain tab
+    on a sales plan survives the round trip."""
+    return "market" if plan.status in POST_BUILD_STATUSES else DETAIL_TAB_DEFAULT
+
 # The refresh outcome's failure states as fixed display text (the soak's
 # 2026-12-08 finding: a sync that cannot run must never read the same as
 # a stale one). "ok" renders the success notice instead; the same map
@@ -161,12 +171,15 @@ def _form_tab(form) -> str | None:
     return raw or None
 
 
-def _detail_tab_href(base_href: str, key: str, show_all: bool, basis) -> str:
+def _detail_tab_href(
+    base_href: str, key: str, show_all: bool, basis, default_key: str
+) -> str:
     """One tab link: the viewed state rides (the cost-basis
-    ride-along rule), the tab param prepends — except the first tab,
-    whose key serializes to nothing (absence-means-default keeps
-    links honest)."""
-    pairs = [] if key == DETAIL_TAB_DEFAULT else [("tab", key)]
+    ride-along rule), the tab param prepends — except the loading
+    default's key, which serializes to nothing (absence-means-default
+    keeps links honest; for a sales plan that default is the Market
+    tab, #387 slice 3)."""
+    pairs = [] if key == default_key else [("tab", key)]
     if show_all:
         pairs.append(("all", "1"))
     pairs += cost_basis_pairs(basis)
@@ -206,9 +219,18 @@ def _detail_tabs(
             ),
         },
     ]
-    if waves and (
-        waves.get("pager") or waves.get("unscheduled") or waves.get("unassigned")
-    ) or invention_installs:
+    # The money-forward detail (#387 slice 3): from sales onward the
+    # Market tab leads — the realized ledger and the sell-down
+    # readout are the plan's point — and the tracking-era Wave
+    # installs tab hides (the pager/cards read nothing for a done
+    # build; the install sheets are history).
+    post_build = plan_status in POST_BUILD_STATUSES
+    if not post_build and (
+        waves and (
+            waves.get("pager") or waves.get("unscheduled")
+            or waves.get("unassigned")
+        ) or invention_installs
+    ):
         entries.append(
             {
                 "key": "installs",
@@ -300,6 +322,12 @@ def _detail_tabs(
             }
         )
     keys = {entry["key"] for entry in entries}
+    if post_build and "market" in keys:
+        # The money-forward strip (#387 slice 3): Market first, the
+        # chain right behind it — the loading default IS entries[0].
+        market = next(e for e in entries if e["key"] == "market")
+        entries.remove(market)
+        entries.insert(0, market)
     active = tab if tab is not None and tab in keys else entries[0]["key"]
     # The panel section each tab shows — the template's own ids (the
     # installs panel predates the plan-tab-* convention). The
@@ -317,9 +345,10 @@ def _detail_tabs(
         "market": "plan-tab-market",
         "lp": "plan-tab-lp",
     }
+    default_key = entries[0]["key"]
     for entry in entries:
         entry["href"] = _detail_tab_href(
-            base_href, entry["key"], show_all, basis
+            base_href, entry["key"], show_all, basis, default_key
         )
         entry["panel"] = tab_panels[entry["key"]]
         entry["selected"] = entry["key"] == active
@@ -879,12 +908,14 @@ async def _plan_detail_response(
         home_path=home_kind_paths.get("invention"),
         bp_paths=bp_paths,
     )
-    # The installs tab's invention group renders only when something
-    # executes (an active or complete plan with batches) — a draft's
-    # loop has not started, its proposal lives on the Invention tab.
+    # The installs tab's invention group renders only while the plan
+    # tracks its installs (an active plan with batches) — a draft's
+    # loop has not started (its proposal lives on the Invention tab),
+    # and from sales onward the whole installs tab hides (#387 slice
+    # 2: the install sheets are tracking-era history).
     invention_installs = (
         invention
-        if invention and invention["has_batches"] and plan.status != "draft"
+        if invention and invention["has_batches"] and plan.status == "active"
         else None
     )
     # The retrospective wait ledger (#325 slice 4): the observed wall
@@ -947,6 +978,10 @@ async def _plan_detail_response(
         now_hours=now_hours,
         wave_page=wave,
         observation=observation,
+        # #387 slice 2: from sales onward the bar reads realized —
+        # the whole track delivered, the tracking-era installs
+        # surfaces gone with their tab.
+        realized=plan.status in POST_BUILD_STATUSES,
         pager_base=f"/plans/{plan_id}"
         + (("?" + urlencode(pager_params)) if pager_params else ""),
         assignment_mode=mode_label(plan.assignment_mode),
@@ -1004,6 +1039,11 @@ async def _plan_detail_response(
             "authenticated": True,
             "active": "plans",
             "plan": plan,
+            # #387's post-build flag: from sales onward the detail
+            # reads money-forward — the templates gate on it (the
+            # summary-row P&L, the Market tab's block order, the
+            # tracking-era recedes).
+            "post_build": plan.status in POST_BUILD_STATUSES,
             "target_node": target_node,
             "nodes": nodes,
             "materials": materials,
@@ -1445,7 +1485,7 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     basis = parse_cost_basis(form)
     tab = _form_tab(form)
     view_pairs = cost_basis_pairs(basis)
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         view_pairs.append(("tab", tab))
     if plan.status in ("draft", "active"):
         view_pairs.append(("syncing", "1"))
@@ -1483,7 +1523,7 @@ async def plan_notification_read(
         notification.read_at = utc_now()
         await db.commit()
     target = f"/plans/{plan.id}"
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         target += f"?tab={tab}"
     return RedirectResponse(target, status_code=303)
 
@@ -1515,7 +1555,7 @@ async def plan_invention_cancel(
         # cache): the redirect's render re-derives.
         invalidate_plan_schedule(plan.id)
     target = f"/plans/{plan.id}"
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         target += f"?tab={tab}"
     return RedirectResponse(target, status_code=303)
 
@@ -1550,7 +1590,7 @@ async def plan_invention_decision(
         # cache): the redirect's render re-derives.
         invalidate_plan_schedule(plan.id)
     target = f"/plans/{plan.id}"
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         target += f"?tab={tab}"
     return RedirectResponse(target, status_code=303)
 
@@ -1840,6 +1880,10 @@ async def plan_wave_bar_fragment(request: Request, db: DbDep, plan_id: int):
         now_hours=now_hours,
         phase_names={view["phase"]: view["name"] for view in views},
         observation=observation,
+        # #387 slice 2: the fragment renders the same realized read
+        # the page does — the fetch only runs while active, but a
+        # direct hit stays coherent with the page's bar.
+        realized=plan.status in POST_BUILD_STATUSES,
     )
     if state["bar"] is None:
         return Response(status_code=204)
@@ -1882,7 +1926,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     basis = parse_cost_basis(form)
     tab = _form_tab(form)
     view_pairs = cost_basis_pairs(basis)
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         view_pairs.append(("tab", tab))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""

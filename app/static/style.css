@@ -521,16 +521,46 @@ a:hover {
 }
 
 /* The plan detail's realized ledger: the Market panel's realized
-   block, set off from the verdict table above it. */
+   block, set off from the verdict table above it. #387 slice 3: from
+   sales onward the ledger LEADS the panel (the money-forward detail)
+   — `leading` drops the above-the-table framing. */
 .realized-ledger {
   margin-top: 1.25rem;
   padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
 
+.realized-ledger.leading {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 .realized-ledger h3 {
   margin: 0 0 0.5rem;
   font-size: 1rem;
+}
+
+/* #387 slice 3: the estimate story recedes behind a closed details on
+   post-build plans — the money-forward blocks (the realized ledger
+   and the sell-down presence) lead the Market tab, the tracking-era
+   economics stay readable behind the summary. The open/closed state
+   remembers per browser (plan-sections.js keys on data-section). */
+.estimate-story {
+  margin-top: 1.25rem;
+}
+
+.estimate-story > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.estimate-story[open] > summary {
+  margin-bottom: 0.75rem;
 }
 
 .tag-offers summary {
@@ -3717,6 +3747,38 @@ main.is-loading::after {
     color-mix(in srgb, var(--muted) 40%, transparent) 3px,
     color-mix(in srgb, var(--muted) 40%, transparent) 5px
   );
+}
+
+/* #387's realized bar (slice 2): from sales onward the whole track
+   reads as delivered — GREEN (the completed-plan colour, distinct
+   from the tracking-era cyan), the phases and the dead zones alike,
+   the now-line parked solid at the chain end. The hatching and the
+   wait-muted tones are tracking-era and never render here. */
+.wave-bar.realized .wave-seg.done,
+.wave-bar.realized .wave-seg.current,
+.wave-bar.realized .wave-seg.ahead,
+.wave-bar.realized .wave-seg.dead {
+  background: color-mix(in srgb, var(--green) 50%, transparent);
+}
+
+.wave-bar.realized .wave-seg:hover {
+  outline-color: var(--green);
+}
+
+.wave-bar.realized .now-line {
+  border-left-color: var(--green);
+}
+
+.wave-bar.realized .now-caption {
+  color: var(--green);
+}
+
+.wave-bar.realized .wave-legend .swatch.done {
+  background: color-mix(in srgb, var(--green) 50%, transparent);
+}
+
+.wave-bar.realized .wave-legend .swatch.now {
+  border-left-color: var(--green);
 }
 
 /* Partial fill inside the current phase segment (elapsed share); the

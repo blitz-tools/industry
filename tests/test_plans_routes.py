@@ -1279,6 +1279,170 @@ async def test_abandon_from_sales_releases_the_ledger(client, chain_db):  # noqa
 
 
 @respx.mock
+def _section(html: str, section_id: str) -> str:
+    """One tab panel's markup, sliced from the full page — the panels
+    all stay in the DOM (the collapsible-sections rule), so tab-level
+    assertions need their own slice."""
+    start = html.index(f'id="{section_id}"')
+    start = html.rindex("<section", 0, start)
+    return html[start : html.index("</section>", start)]
+
+
+@respx.mock
+async def test_sales_plan_detail_reads_money_forward(client, chain_db):  # noqa: F811
+    """#387 slices 2-3: a sales plan's detail leads with the money —
+    the Market tab loads by default (first in the strip), the realized
+    ledger and the sell-down presence render before the estimate story
+    (which recedes behind a closed details), the tracking-era Wave
+    installs tab is gone, the wave bar reads delivered (the green
+    realized track), and the summary row carries the net realized
+    beside the estimate."""
+    from app.db import utc_now
+    from app.models import CorpMarketOrder
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+    # A live listing so the presence block carries its listed half.
+    chain_db.add(
+        CorpMarketOrder(
+            owner_type="corporation",
+            owner_id=98000001,
+            order_id=8_800,
+            region_id=10000002,
+            type_id=644,
+            location_id=60003760,
+            is_buy_order=False,
+            price=73_900_000.0,
+            volume_remain=10,
+            volume_total=10,
+            min_volume=1,
+            escrow=None,
+            range="station",
+            issued=utc_now(),
+            duration=90,
+            issued_by=1234,
+            wallet_division=1,
+        )
+    )
+    await chain_db.commit()
+
+    html = (await client.get(f"/plans/{plan_id}")).text
+
+    # The loading default is the Market panel: visible, the chain
+    # hidden behind it.
+    market = _section(html, "plan-tab-market")
+    assert 'id="plan-tab-market"' in market and "hidden" not in market.split("\n")[0]
+    chain = _section(html, "plan-tab-chain")
+    assert "hidden" in chain.split("\n")[0]
+    # The strip: Market first, the chain link carries its explicit tab
+    # param (it is no longer the default), no installs tab.
+    strip_start = html.index('<nav class="plan-tabs"')
+    strip = html[strip_start : html.index("</nav>", strip_start)]
+    assert strip.index(">Market</a>") < strip.index(">Reverse chain</a>")
+    assert f'href="/plans/{plan_id}?tab=chain"' in strip
+    assert ">Wave installs</a>" not in strip
+    # The money-forward order: ledger and presence lead, the estimate
+    # story recedes behind a closed details after them.
+    assert market.index('id="realized-ledger"') < market.index(
+        'id="market-presence"'
+    )
+    assert market.index('id="market-presence"') < market.index(
+        'class="estimate-story"'
+    )
+    assert "<details class=\"estimate-story\"" in market
+    assert "Build-vs-buy verdicts" in market  # the estimate story stays readable
+    # The tracking-era install surfaces never render.
+    assert "wave-installs" not in html
+    # The realized bar: the green whole-track read, no live chip.
+    assert 'class="wave-bar realized"' in html
+    assert "Wave progress — delivered" in html
+    assert 'class="chip-button wave-live"' not in html
+    # The summary row carries the realized P&L tile beside the
+    # estimate.
+    assert "Net realized" in html
+    # The tracking-era chain gating recedes (no instruction line, no
+    # gating spans on the frozen record).
+    assert "Purchase⇄Build chips amend nodes in place" not in chain
+    assert "node-gating" not in chain
+
+
+@respx.mock
+async def test_post_build_tab_state_survives_action_redirects(client, chain_db):  # noqa: F811
+    """The per-plan loading default (#387 slice 3): the chain tab on a
+    sales plan is an EXPLICIT view — a notification dismissed from it
+    lands back on it, never on the Market default; dismissed from the
+    default, the redirect carries no param (absence-means-default
+    keeps working with a different default)."""
+    from sqlalchemy import select as _select
+
+    from app.models import BuildPlanNotification
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    (notice,) = (
+        (
+            await chain_db.execute(
+                _select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id,
+                    BuildPlanNotification.kind == "complete",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # A second unread notice to dismiss from the default view.
+    chain_db.add(
+        BuildPlanNotification(
+            plan_id=plan_id,
+            kind="sold_out",
+            wave_index=0,
+            payload_json='{"target": "Typhoon", "units": 10, "sold": 10,'
+            ' "proceeds": 700000000.0}',
+        )
+    )
+    await chain_db.commit()
+    (notice2,) = (
+        (
+            await chain_db.execute(
+                _select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id,
+                    BuildPlanNotification.kind == "sold_out",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Dismissed while viewing the chain tab explicitly: back to chain.
+    response = await client.post(
+        f"/plans/{plan_id}/notifications/{notice.id}/read",
+        data={"tab": "chain"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}?tab=chain"
+
+    # Dismissed from the default (the Market tab): the bare detail —
+    # no param, the Market panel loads.
+    response = await client.post(
+        f"/plans/{plan_id}/notifications/{notice2.id}/read",
+        data={"tab": "market"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}"
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert "hidden" not in _section(html, "plan-tab-market").split("\n")[0]
+
+
+@respx.mock
 async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # noqa: F811
     """The owner's 2026-12-16 workflow redesign, #387's chain: the
     detail shows the current state (the badges) and ONE dynamic glyph

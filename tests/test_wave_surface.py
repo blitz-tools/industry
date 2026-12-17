@@ -230,6 +230,85 @@ async def test_done_segments_render_solid(chain_db):  # noqa: F811
     assert [seg["kind"] for seg in view["bar"]["segments"]] == ["ahead", "dead", "ahead"]
 
 
+async def test_realized_bar_reads_delivered_across_the_track(chain_db):  # noqa: F811
+    """#387 slice 2: from sales onward the whole track reads as
+    delivered — every phase segment done (the green tone rides the
+    container class), the dead zone keeping its kind for the CSS to
+    green, the now-line parked at the chain end with no wait states,
+    and the tracking-era install surfaces (the pager, cards,
+    unscheduled, copy rows — the Wave installs tab's content) gone
+    with their tab."""
+    schedule = schedule_waves(
+        [
+            _job(MAIN, 10, 1, 1, 4.0),
+            _job(MAIN, 10, 1, 1, 4.0),
+            _job(MAIN, 20, 2, 1, 2.0),
+        ],
+        ceilings=CEILINGS_MAIN,
+    )  # phase 1 [0, 10], dead 10→12, phase 2 [12, 14]
+    # now sits mid-work — the realized read parks at the end anyway.
+    view = await _view(chain_db, schedule, now_hours=3.0, realized=True)
+
+    bar = view["bar"]
+    assert bar["realized"] is True
+    kinds = [seg["kind"] for seg in bar["segments"]]
+    assert kinds == ["done", "dead", "done"]
+    assert all(seg["fill"] is None for seg in bar["segments"])
+    # The line parks at the chain end, the caption the end day.
+    assert bar["now"]["left"] == pytest.approx(100.0)
+    assert bar["now"]["caption"] == f"day {schedule.end_hours / 24:.1f}"
+    # No wait states — the tracking-era vocabulary never renders.
+    assert "state" not in bar["now"]
+    assert "wait_title" not in bar["now"]
+    assert view["progress_label"] == f"delivered · {schedule.end_hours / 24:.1f} d"
+    # The install surfaces are gone with their tab.
+    assert view["pager"] is None
+    assert view["cards"] == []
+    assert view["unscheduled"] == []
+    assert view["copy_rows"] == []
+    assert view["unassigned"] == []
+    # The wall-tile keys the summary row reads still carry.
+    assert view["work_label"] and view["end_label"]
+
+
+async def test_realized_bar_ignores_a_waiting_observation(chain_db):  # noqa: F811
+    """A waiting observation (observed work done, the next wave never
+    installed — the #325 dead-time read) never renders for a realized
+    plan: the build is DONE, the muted waiting line and its caption
+    are tracking-era."""
+    from app.db import utc_now
+
+    schedule = schedule_waves(
+        [
+            _job(MAIN, 10, 1, 1, 4.0),
+            _job(MAIN, 20, 2, 1, 2.0),
+        ],
+        ceilings=CEILINGS_MAIN,
+    )
+    observation = WaveObservation(
+        landed=frozenset({1}),
+        open_index=2,
+        line_hours=4.0,
+        state="waiting",
+        waiting_since=utc_now(),
+        waves={},
+    )
+    view = await _view(
+        chain_db, schedule, now_hours=4.0, observation=observation, realized=True
+    )
+    bar = view["bar"]
+    assert bar["realized"] is True
+    assert "state" not in bar["now"]
+    assert "waiting" not in bar["now"]["caption"]
+    assert bar["now"]["left"] == pytest.approx(100.0)
+    # The tracking read (the same observation, not realized) keeps the
+    # wait state — the contrast pin.
+    view = await _view(
+        chain_db, schedule, now_hours=4.0, observation=observation
+    )
+    assert view["bar"]["now"]["state"] == "waiting"
+
+
 # --- Current wave and the pager ---------------------------------------------------------
 
 
@@ -1253,13 +1332,28 @@ async def test_wave_bar_fragment_contract(client, chain_db, db_session):  # noqa
     assert 'class="chip-button wave-live"' in response.text
     assert "waiting" in response.text
 
+    # A plan past the build (#387 slice 2): the same realized read the
+    # page renders — the green track, the line parked, no live chip
+    # (the fetch only runs while active, but a direct hit stays
+    # coherent with the page's bar).
+    plan = await db_session.get(BuildPlan, plan_id)
+    plan.status = "sales"
+    plan.completed_at = utc_now()
+    await db_session.commit()
+    response = await client.get(f"/plans/{plan_id}/waves/bar")
+    assert response.status_code == 200
+    assert 'class="wave-bar realized"' in response.text
+    assert "Wave progress — delivered" in response.text
+    assert 'class="chip-button wave-live"' not in response.text
+    assert "waiting" not in response.text
+
 
 @respx.mock
 async def test_detail_mounts_the_live_bar_only_while_active(client, chain_db, db_session):  # noqa: F811
     """The detail's live wiring: the swap container with the plan id,
     the chip, and the script — mounted only while the plan is ACTIVE
-    (drafts and completed plans read their static projection; the
-    script's init no-ops without the chip)."""
+    (drafts read their static projection, plans past the build read
+    the realized track; the script's init no-ops without the chip)."""
     from app.db import utc_now
 
     await _login(client)

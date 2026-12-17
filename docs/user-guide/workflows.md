@@ -301,6 +301,15 @@ observed work is done, the line turns muted and holds at the wave's
 end: the plan is waiting, and the caption says on what ("waiting
 1.2 h", the hover naming the anchor and the last jobs sync).
 
+From sales onward the bar reads **realized**: the whole track turns
+green — phases and dead zones alike, the completed-plan colour — and
+the line parks at the chain end with no wait states. The build is
+done; the tracking-era tones (the cyan segments, the muted waiting
+line) never render for it, and the **Wave installs tab hides** with
+its install sheets (the chain's gating chips recede the same way —
+the stage states stay as the frozen record, the live "waiting on
+inputs" language goes).
+
 The Wave installs tab's pager follows the same gate. The open wave
 is the default, its state line reading **landed — deliveries
 confirmed**, **in flight — N jobs running**, **work done — N ready,
@@ -319,6 +328,24 @@ an open dialog) stay exactly as they were. Click the chip to pause;
 clicking back to Live refreshes at once. The cadence is bounded by
 the syncs' own (jobs and the refresh tick run every ~5 minutes), so
 the bar moves as fast as the world it observes.
+
+### The post-build detail reads money-forward
+
+From sales onward the plan's point changes: the **Market tab loads
+by default** (first in the strip, the Reverse chain right behind
+it), and its blocks reorder with it — the **realized ledger** (the
+P&L tiles and the tagged entries) and the **listings & burn-down**
+block (sold against the target, the realized sell rate, the listed
+half, days to clear) lead, with the tagging offers beside them. The
+estimated economics — the build-vs-buy verdicts, input totals, and
+sell-side drift — recede behind a closed *Estimated economics*
+disclosure: the record stays readable, the money stays in front.
+
+The summary row above the tabs carries the same shift: a **Net
+realized** tile (green or pink by sign) joins the estimate, its
+hover carrying the full composition — tagged revenue, install
+actual against its estimate, tagged expenses — and the
+estimated-vs-realized comparison.
 
 > **Figure — plans.waveline** *(pending the screenshot pass)*: the
 > wave bar's muted waiting line with its caption, and the Wave

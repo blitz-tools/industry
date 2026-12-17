@@ -12,7 +12,7 @@
 
 {% macro bar(waves, live=False) %}
 {% if waves and waves.bar %}
-<div class="wave-bar">
+<div class="wave-bar{{ ' realized' if waves.bar.realized }}">
   <div class="wave-header">
     <span class="wave-title">Wave progress — {{ waves.progress_label }} · {{ waves.window_label }}</span>
     {% if waves.window_chips %}
@@ -47,11 +47,19 @@
   <details class="wave-legend">
     <summary class="legend-tab">legend ›</summary>
     <div class="legend-title">Wave bar</div>
+    {% if waves.bar.realized %}
+    {# #387's realized read: the whole track delivered — green, the
+       line parked at the end; the tracking-era tones and wait states
+       never render for a plan whose build is done. #}
+    <div class="legend-row"><span class="swatch done"></span> delivered — the build's whole timeline, phases and dead zones alike</div>
+    <div class="legend-row"><span class="swatch now"></span> complete — the line parks at the chain end</div>
+    {% else %}
     <div class="legend-row"><span class="swatch done"></span> phase delivered</div>
     <div class="legend-row"><span class="swatch current"><span class="seg-fill" style="width: 50%"></span></span> current phase — filled to now</div>
     <div class="legend-row"><span class="swatch ahead"></span> phase ahead</div>
     <div class="legend-row"><span class="swatch dead"></span> dead zone — the gap to the next window boundary</div>
     <div class="legend-row"><span class="swatch now"></span> now — the observed position; muted while waiting on the next wave</div>
+    {% endif %}
   </details>
 </div>
 {% endif %}
