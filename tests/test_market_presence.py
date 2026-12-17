@@ -718,6 +718,7 @@ async def test_markets_to_target_types_union(client, chain_db):  # noqa: F811
     _mock_director()
     plan = await _aged_plan(chain_db)
     plan.status = "sales"
+    plan.completed_at = utc_now() - timedelta(days=1)
     await chain_db.commit()
     chain_db.add_all(
         [
@@ -737,9 +738,10 @@ async def test_markets_to_target_types_union(client, chain_db):  # noqa: F811
     assert entry["type_id"] == TYPHOON
     assert entry["listed_qty"] == 30  # 24 + 6 across the two orders
     assert entry["listed_orders"] == 2
-    assert entry["plan_contexts"] == [
-        {"name": plan.name, "units": plan.units, "status": "sales"}
-    ]
+    # The bounded campaign context (owner direction 2026-12-17): one
+    # count, never per-plan chips — the drill-down carries them.
+    assert entry["plan_count"] == 1
+    assert entry["plan_units"] == plan.units
     # Every enabled hub compared (the seeded The Forge at minimum).
     assert entry["rows"]
     assert any(row["hub_label"] for row in entry["rows"])
@@ -754,6 +756,33 @@ async def test_markets_to_target_types_empty(chain_db):  # noqa: F811
 
 
 @respx.mock
+async def test_markets_to_target_bounds_the_delivery_window(chain_db):  # noqa: F811
+    """#owner 2026-12-17: the plan half of the type list reads the
+    last 30 days of deliveries — an older completion drops off, and
+    its live listings keep the type present through the listed half
+    (a current fact, never windowed) with no campaign chip, so the
+    section stays bounded over the long term."""
+    plan = await _aged_plan(chain_db)
+    plan.status = "finished"
+    plan.completed_at = utc_now() - timedelta(days=40)
+    await chain_db.commit()
+
+    # No listings either: the old completion surfaces nothing.
+    entries = await markets_to_target_types(chain_db, CORP)
+    assert entries == []
+
+    # Live listings keep the type present — without the chip.
+    chain_db.add(
+        _listing(7_420, type_id=TYPHOON, volume_remain=5, volume_total=5)
+    )
+    await chain_db.commit()
+    entries = await markets_to_target_types(chain_db, CORP)
+    assert [entry["type_id"] for entry in entries] == [TYPHOON]
+    assert entries[0]["plan_count"] == 0
+    assert entries[0]["plan_units"] == 0
+
+
+@respx.mock
 async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F811
     """The dashboard section: the type heading with its context
     badges, the hub table best-paying first, and the honest
@@ -762,6 +791,7 @@ async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F
     _mock_director()
     plan = await _aged_plan(chain_db)
     plan.status = "sales"
+    plan.completed_at = utc_now() - timedelta(days=1)
     await chain_db.commit()
     chain_db.add(_listing(7_410, type_id=TYPHOON, volume_remain=24, volume_total=25))
     await chain_db.commit()
@@ -772,6 +802,11 @@ async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F
     assert "Markets to target" in page.text
     assert "Floor ask" in page.text
     assert "Book clears in" in page.text
-    # The type heading carries the listing and plan context badges.
+    # The type heading carries the listing badge and the BOUNDED
+    # campaign context — one linked count (owner direction
+    # 2026-12-17), never per-plan chips.
     assert "24 listed across 1 order" in page.text
-    assert f"{plan.name} · sales · {plan.units:,} units" in page.text
+    assert (
+        f'href="/markets/analytics?target={TYPHOON}"' in page.text
+    )
+    assert f"1 plan · {plan.units:,} units delivered · last 30 days" in page.text

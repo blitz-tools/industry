@@ -173,6 +173,52 @@ def test_flow_series_locks_to_the_full_window():
 
 
 @respx.mock
+async def test_markets_analytics_target_drill_down(client, chain_db):  # noqa: F811
+    """The commodity drill-down (owner direction 2026-12-17): the
+    markets-to-target chips link here with ?target=<type_id>; the
+    per-plan rows filter to the campaigns that delivered that
+    commodity, the totals aggregate the filtered set, the sort links
+    carry the filter, and the clear link restores the full table.
+    Unknown ids read the honest empty filter; garbage drops the
+    filter silently."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
+    )
+    plan.status = "sales"
+    plan.completed_at = utc_now()
+    await chain_db.commit()
+
+    page = await client.get("/markets/analytics", params={"target": 644})
+
+    assert page.status_code == 200
+    assert "The campaigns that delivered this commodity" in page.text
+    assert "show every plan" in page.text
+    # The rows filtered to the commodity; the sort links carry the target.
+    assert plan.name in page.text
+    assert "target=644&amp;sort=plan&amp;dir=asc" in page.text
+    # The totals tile names the filtered set.
+    assert "Net realized · 1 plan" in page.text
+
+    # The unfiltered page carries no filter line (the chip's hover
+    # names the drill-down; the line's clear link is the marker).
+    full = await client.get("/markets/analytics")
+    assert "show every plan" not in full.text
+
+    # An unknown type: the honest filtered-empty read (no tiles).
+    other = await client.get("/markets/analytics", params={"target": 999999})
+    assert other.status_code == 200
+    assert "No realized data yet" in other.text
+
+    # Garbage drops the filter silently.
+    garbage = await client.get("/markets/analytics", params={"target": "abc"})
+    assert garbage.status_code == 200
+    assert "show every plan" not in garbage.text
+
+
+@respx.mock
 async def test_markets_analytics_keeps_the_archived_record(
     client, chain_db  # noqa: F811
 ):

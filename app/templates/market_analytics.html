@@ -52,6 +52,12 @@
 
 {% if rows %}
 <h2>Per-plan realized</h2>
+{% if target %}
+{# The commodity drill-down (owner direction 2026-12-17): the
+   markets-to-target chips link here with the filter; the totals
+   above aggregate the filtered set. #}
+<p class="meta-line" style="margin: 0 0 0.75rem;"><span class="badge owned">{{ target_name or ('#' ~ target) }}</span> The campaigns that delivered this commodity — <a href="/markets/analytics">show every plan</a>.</p>
+{% endif %}
 {# The per-plan rows: drill-down lands on the plan's Market tab —
    the per-plan granularity's home. The headers sort server-side
    (#362's remainder, the jobs/journal pattern): whitelisted keys,
@@ -215,9 +221,13 @@
     {% if entry.listed_qty is not none %}
     <span class="badge bpc" title="Our live sell orders for this type — the relistable stock on the books.">{{ '{:,}'.format(entry.listed_qty) }} listed across {{ entry.listed_orders }} order{{ 's' if entry.listed_orders != 1 }}</span>
     {% endif %}
-    {% for ctx in entry.plan_contexts %}
-    <span class="badge {{ 'owned' if ctx.status in ('sales', 'finished', 'archived') else 'plan-state' }}" title="A plan past the build — its built output is the stock this comparison places.">{{ ctx.name }} · {{ ctx.status }} · {{ '{:,}'.format(ctx.units) }} unit{{ 's' if ctx.units != 1 }}</span>
-    {% endfor %}
+    {% if entry.plan_count %}
+    {# The bounded campaign context (owner direction 2026-12-17): one
+       linked count, never per-plan chips — the 30-day delivery window
+       bounds the entry set, and the drill-down carries the
+       campaigns. #}
+    <a class="badge owned" href="/markets/analytics?target={{ entry.type_id }}" title="The campaigns that delivered this commodity in the last 30 days — the filtered per-plan rows below carry them.">{{ entry.plan_count }} plan{{ 's' if entry.plan_count != 1 }} · {{ '{:,}'.format(entry.plan_units) }} unit{{ 's' if entry.plan_units != 1 }} delivered · last 30 days</a>
+    {% endif %}
   </h3>
   <table class="asset-table">
     <thead>
