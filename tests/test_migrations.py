@@ -177,6 +177,90 @@ def test_0050_moves_complete_plans_to_sales():
             conn.close()
 
 
+def test_0052_stamps_the_completion_declaration():
+    """#395's migration: the plans that completed before the stamp
+    existed read their build record as DECLARED — delivered at qty,
+    stage complete, nothing running — while tracking-era plans keep
+    their live materialization and purchased nodes keep their pool
+    facts (acquisition observations, not job completion)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "completion_stamp.db"
+        env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}"}
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "0051"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            for status in ("sales", "finished", "archived", "active"):
+                conn.execute(
+                    "INSERT INTO build_plans (name, target_type_id, target_name,"
+                    " units, status, participants_json, facilities_json,"
+                    " source_query, cycles_json, assignment_mode, window_hours,"
+                    " created_at, updated_at)"
+                    f" VALUES ('__{status}', 644, 'Typhoon', 9, '{status}', '[]',"
+                    " '{}', '', '[]', 'throughput', 6, '2026-12-16 00:00:00',"
+                    " '2026-12-16 00:00:00')"
+                )
+            plan_ids = dict(conn.execute("SELECT name, id FROM build_plans"))
+            for plan_id in plan_ids.values():
+                for sourcing, state, type_id, phase in (
+                    ("build", "running", 644, 1),
+                    ("purchase", "missing", 34, 2),
+                ):
+                    conn.execute(
+                        "INSERT INTO build_plan_nodes (plan_id, phase, type_id,"
+                        " name, qty, runs, jobs, activity_id, blueprint_type_id,"
+                        " products_per_run, is_target, me, te, has_original,"
+                        " job_seconds, total_seconds, install_json, holds_gate,"
+                        " skills_json, materials_json, sourcing, available_qty,"
+                        " delivered_qty, running_qty, state, state_reason,"
+                        " created_at, updated_at)"
+                        " VALUES (?, ?, ?, 'Typhoon', 9, 9, 1, 1, 645, 1, 1,"
+                        " 0, 0, 0, 0, 0, '{}', 0, '[]', '[]', ?, 0, 0, 5, ?,"
+                        " 'blueprint-missing', '2026-12-16 00:00:00',"
+                        " '2026-12-16 00:00:00')",
+                        (plan_id, phase, type_id, sourcing, state),
+                    )
+            conn.commit()
+        finally:
+            conn.close()
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "head"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            for status in ("sales", "finished", "archived"):
+                plan_id = plan_ids[f"__{status}"]
+                build, purchased = conn.execute(
+                    "SELECT delivered_qty, running_qty, state, state_reason"
+                    " FROM build_plan_nodes WHERE plan_id = ?"
+                    " ORDER BY sourcing",
+                    (plan_id,),
+                ).fetchall()
+                # The build node: declared complete, observed or not.
+                assert build == (9, 0, "complete", None)
+                # The purchased node keeps its pool facts.
+                assert purchased == (0, 5, "missing", "blueprint-missing")
+            # The tracking-era plan keeps its live materialization.
+            active_build = conn.execute(
+                "SELECT delivered_qty, running_qty, state, state_reason"
+                " FROM build_plan_nodes WHERE plan_id = ?"
+                " AND sourcing = 'build'",
+                (plan_ids["__active"],),
+            ).fetchone()
+            assert active_build == (0, 5, "running", "blueprint-missing")
+        finally:
+            conn.close()
+
+
 def test_0039_backfills_the_single_claim_to_the_plan_wide_map():
     """Issue #244's migration: each single owned_container_item_id
     becomes the plan-wide map — the id under every claim kind (inert

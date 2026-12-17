@@ -214,6 +214,59 @@ def _burn_down_chart(rate: SellRate, units: int) -> str:
     return line_chart(series, value_format="{:g}", y_label="units sold")
 
 
+async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int, int]:
+    """The plans list's sold bar (#395, owner direction 2026-12-17):
+    the sell-down count per plan, batched over the post-build rows —
+    the same wallet-transactions join the Market tab's burn-down reads
+    (the corporation's sell-side transactions of the target type since
+    the plan's export), so the list's bar and the detail's burn-down
+    never disagree."""
+    if not plans:
+        return {}
+    corporation_ids = {
+        plan.corporation_id for plan in plans if plan.corporation_id is not None
+    }
+    type_ids = {plan.target_type_id for plan in plans}
+    earliest = min(plan.created_at for plan in plans)
+    rows = (
+        await db.execute(
+            select(
+                WalletTransaction.owner_id,
+                WalletTransaction.type_id,
+                WalletTransaction.date,
+                WalletTransaction.quantity,
+            )
+            .where(
+                WalletTransaction.owner_type == OWNER_CORPORATION,
+                WalletTransaction.owner_id.in_(corporation_ids),
+                WalletTransaction.type_id.in_(type_ids),
+                WalletTransaction.is_buy.is_(False),
+                WalletTransaction.date >= earliest,
+            )
+            .order_by(WalletTransaction.date, WalletTransaction.transaction_id)
+        )
+    ).all()
+    by_key: dict[tuple[int, int], list[tuple[datetime, int]]] = {}
+    for row in rows:
+        by_key.setdefault((row.owner_id, row.type_id), []).append(
+            (row.date, row.quantity)
+        )
+    return {
+        plan.id: (
+            sum(
+                quantity
+                for date, quantity in by_key.get(
+                    (plan.corporation_id, plan.target_type_id), []
+                )
+                if date >= plan.created_at
+            )
+            if plan.corporation_id is not None
+            else 0
+        )
+        for plan in plans
+    }
+
+
 async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None:
     """The Market tab's listings + burn-down block (#365): everything
     the plan's output actually did on the market — sold, listed, the

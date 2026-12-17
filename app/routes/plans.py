@@ -56,6 +56,7 @@ from ..models import (
     BuildPlan,
     BuildPlanAssignment,
     BuildPlanJob,
+    BuildPlanNode,
     BuildPlanNotification,
     Character,
 )
@@ -104,6 +105,7 @@ from ..plans import (
     remember_homes,
     snapshot_plan,
     stage_text,
+    stamp_build_complete,
     state_qs,
     status_badge,
     stock_gap_meters,
@@ -113,6 +115,7 @@ from ..plans import (
 from ..presence import (
     POST_BUILD_STATUSES,
     market_presence_view,
+    plan_sold_counts,
     sales_projection,
 )
 from ..scheduler import invalidate_plan_schedule, schedule_plan
@@ -374,6 +377,24 @@ async def plans_page(request: Request, db: DbDep):
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     rows, archived_rows = await plans_overview(db)
+    # #395 (owner direction 2026-12-17): post-build rows track the
+    # SELL-DOWN — units sold against the target, the campaign's own
+    # progress bar (sold-out is the 100% mark; the build meter's story
+    # ended at completion). Tracking-era rows keep the build meter and
+    # read None here.
+    post_build_rows = [
+        row
+        for row in (*rows, *archived_rows)
+        if row["plan"].status in POST_BUILD_STATUSES
+    ]
+    sold = await plan_sold_counts(db, [row["plan"] for row in post_build_rows])
+    for row in post_build_rows:
+        row["sold"] = sold.get(row["plan"].id, 0)
+    for row in (*rows, *archived_rows):
+        # Tracking-era rows read None — the template's build meter
+        # branch (the key exists on every row, so the Jinja undefined
+        # never leaks into the branch).
+        row.setdefault("sold", None)
     unread = await unread_notification_counts(db)
     return templates.TemplateResponse(
         request,
@@ -1741,6 +1762,18 @@ async def plan_complete(request: Request, db: DbDep, plan_id: int):
         prior_status = plan.status
         plan.status = "sales"
         plan.completed_at = utc_now()
+        # #395: the completion declaration — the build record reads
+        # complete (the tick's transition path shares the stamp).
+        nodes = (
+            (
+                await db.execute(
+                    select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        stamp_build_complete(list(nodes))
         from ..lifecycle import lifecycle_pass
 
         await lifecycle_pass(db, plan=plan, prior_status=prior_status)
@@ -1844,6 +1877,18 @@ async def plans_bulk(request: Request, db: DbDep):
             prior_status = plan.status
             plan.status = "sales"
             plan.completed_at = utc_now()
+            # #395: the completion declaration (the bulk twin of the
+            # detail route's stamp).
+            completed_nodes = (
+                (
+                    await db.execute(
+                        select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            stamp_build_complete(list(completed_nodes))
             from ..lifecycle import lifecycle_pass
 
             await lifecycle_pass(db, plan=plan, prior_status=prior_status)
