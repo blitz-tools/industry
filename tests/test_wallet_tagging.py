@@ -140,6 +140,10 @@ async def test_realized_ledger_composes_both_halves(chain_db):  # noqa: F811
         ]
     )
     await chain_db.commit()
+    from app.wallet import capture_plan_fees
+
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
     await tag_entry(
         chain_db,
         CORP,
@@ -189,10 +193,10 @@ async def test_realized_ledger_composes_both_halves(chain_db):  # noqa: F811
 
 async def test_abandon_releases_the_tags_and_pins_the_pnl(chain_db):  # noqa: F811
     """#387's abandon ledger half: the P&L snapshot pins FIRST (the
-    install actuals read the live job claims), then the curated tags
-    RELEASE — the abandoned record keeps its totals readable (total
-    expenses vs realized gains) while every freed entry can tag
-    against another plan."""
+    install actuals read #394's captured fee record — durable past the
+    claims), then the curated tags RELEASE — the abandoned record
+    keeps its totals readable (total expenses vs realized gains) while
+    every freed entry can tag against another plan."""
     from app.wallet import realized_ledger, release_plan_ledger
 
     plan = await _export(chain_db)
@@ -204,6 +208,10 @@ async def test_abandon_releases_the_tags_and_pins_the_pnl(chain_db):  # noqa: F8
     expense = _row(next(_entry_seq), -50_000_000.0, reason="Multibuy materials")
     sale = _row(next(_entry_seq), 250_000_000.0)
     chain_db.add_all([_fee(fuel_job.job_id, -100.0), expense, sale])
+    await chain_db.commit()
+    from app.wallet import capture_plan_fees
+
+    await capture_plan_fees(chain_db)
     await chain_db.commit()
     await tag_entry(
         chain_db,
@@ -492,8 +500,11 @@ async def _seed_route_world(client, db, *, reconcile: bool = True):
     """A route-testable wallet world: division 1 reconciled (or not),
     a job-linked fee pair, an unassociated contract expense with a
     reason comment, and a sale. The plan exports through the real
-    route (the client and the session share the app DB)."""
+    route (the client and the session share the app DB). The fee pair
+    is CAPTURED (#394) — the analytics and ledger reads are the
+    durable record, not the live join."""
     from app.plans import refresh_job_claims
+    from app.wallet import capture_plan_fees
 
     plan_id = await _export_route(client)
     plan = await db.get(BuildPlan, plan_id)
@@ -512,6 +523,8 @@ async def _seed_route_world(client, db, *, reconcile: bool = True):
             sale,
         ]
     )
+    await db.commit()
+    await capture_plan_fees(db)
     await db.commit()
     return plan, fuel_job, expense, sale
 

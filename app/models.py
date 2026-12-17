@@ -1057,6 +1057,49 @@ class BuildPlanJob(Base, TimestampMixin):
     job_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class BuildPlanFee(Base, TimestampMixin):
+    """One captured job-fee expense (#394, owner direction 2026-12-17):
+    the wallet's fee entry for an industry job a plan claimed, written
+    once by the capture pass and never re-derived — the durable half of
+    the realized ledger's install costs. The live claims join the
+    capture reads holds draft/active plans only (its diff-rewrite drops
+    everything else), so the association would go dark at completion
+    exactly when the money-forward surfaces need it; the captured row
+    keeps it. The unique constraint IS the entry: one wallet row
+    captures once — a claim that later moves re-associates nothing,
+    because the job executed against the plan that claimed it at
+    capture time (the owner's "capture when the job is executed")."""
+
+    __tablename__ = "build_plan_fees"
+    __table_args__ = (
+        UniqueConstraint(
+            "wallet_owner_type",
+            "wallet_owner_id",
+            "division",
+            "entry_id",
+            name="uq_plan_fee_entry",
+        ),
+        Index("ix_build_plan_fees_plan", "plan_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    plan_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plans.id", ondelete="CASCADE"), nullable=False
+    )
+    node_id: Mapped[int] = mapped_column(
+        ForeignKey("build_plan_nodes.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    # The wallet row's own key — the fee's association never re-tags.
+    wallet_owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    wallet_owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    division: Mapped[int] = mapped_column(nullable=False)
+    entry_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    date: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    ref_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    amount: Mapped[float] = mapped_column(nullable=False)
+
+
 class BuildPlanNotification(Base, TimestampMixin):
     """One in-app plan notification (M9's lifecycle variant): the
     boundary-event nudge the refresh tick writes when a wave's
