@@ -115,13 +115,15 @@ context.
   billing, the Balanced position gone real, and the fresh-activation
   ledger render the first live run hit — the record and the live
   validation in MILESTONES' material-rounding entry)*
-- [#387](https://github.com/blitz-tools/industry/issues/387) —
+- [#387](https://github.com/blitz.tools/industry/issues/387) —
   The sales state: build completion → realized P&L → archived, and
   the completed-plan detail restructured around the ledger (the
-  seven-state chain draft → active → complete → sales → finished →
-  archived; the green completed wave bar; the Market tab default
-  from sales; the closed-by-default archived panel on the plans
-  page; the design settled on the issue, 2026-12-16)
+  settled chain draft → active → sales → finished → archived with
+  complete as an ACTION, not a state; the green completed wave bar;
+  the Market tab default from sales; split-target sell tracking;
+  abandon from sales releases the tags, never from finished; the
+  manual-only archive and the closed-by-default archived panel —
+  design fully settled on the issue, 2026-12-16)
 
 ### Platform / administration
 
