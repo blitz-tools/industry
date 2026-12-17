@@ -52,4 +52,7 @@ The required checks:
    pushes and deletions are blocked.
 
 Commit messages and PR descriptions should explain *why* — the planning
-documents carry the what.
+documents carry the what. Evidence in PR and issue comments reads as
+text updates — screenshot attachments aren't part of the flow (owner
+direction 2026-12-17); describe what the surfaces read, with the
+figures and counts inline.
