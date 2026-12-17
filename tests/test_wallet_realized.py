@@ -1,11 +1,15 @@
-"""The automatic job association (M16 slice 2): industry fee entries
-carry the Job ID in context_id, and the derived three-way join —
+"""The automatic job association (#394's durable capture): industry
+fee entries carry the Job ID in context_id, and the three-way join —
 journal ⋈ industry_jobs ⋈ the CURRENT build_plan_jobs claims —
-attributes actual install cost per plan. Real exported plans over the
-golden chain (nodes carry install_json, claims come from the real
-matcher), so the claim-rewrite invariance is proven through the real
-refresh path: a claim moving between plans moves the fees on the next
-read, because nothing is stored against the fee."""
+attributes actual install cost per plan. The capture pass (riding the
+claims pass) writes that association ONCE as the plan's expense
+record, so it outlives the claims' own departure at completion: the
+live join went dark exactly when the money-forward surfaces needed it
+(#394's diagnosis), and the captured row is the fix. Real exported
+plans over the golden chain (nodes carry install_json, claims come
+from the real matcher), so the claims-pass pairing is proven through
+the real refresh path: a fee associates while its claim exists and
+stays associated after the claim leaves — the record is the record."""
 
 from datetime import timedelta
 
@@ -14,7 +18,11 @@ import respx
 from app.db import utc_now
 from app.models import WalletDivision, WalletJournal
 from app.plans import refresh_job_claims
-from app.wallet import job_fee_entries, plan_install_actuals
+from app.wallet import (
+    capture_plan_fees,
+    job_fee_entries,
+    plan_install_actuals,
+)
 from tests.test_planner_chain import (  # noqa: F401 (fixtures)
     CARBIDE,
     FUEL,
@@ -123,6 +131,8 @@ async def test_fees_attribute_per_plan_and_node(chain_db):  # noqa: F811
         ]
     )
     await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
 
     actuals = await plan_install_actuals(chain_db, plan)
 
@@ -162,6 +172,8 @@ async def test_association_requires_the_division_opt_in(chain_db):  # noqa: F811
         ]
     )
     await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
 
     actuals = await plan_install_actuals(chain_db, plan)
 
@@ -172,14 +184,17 @@ async def test_association_requires_the_division_opt_in(chain_db):  # noqa: F811
     assert await job_fee_entries(chain_db, CORP) == []
 
 
-async def test_baseline_dismisses_history(chain_db):  # noqa: F811
-    """The per-division baseline cutoff: entries dated at or before it
-    are dismissed from the association without deleting rows."""
+async def test_baseline_never_gates_fee_association(chain_db):  # noqa: F811
+    """#394's wallet/reconcile fix: the per-division baseline cutoff
+    keeps dismissing history on the CURATED surfaces, but a fee that
+    joins a claimed job is a mechanical expense — never curation
+    noise — so the capture takes entries on both sides of the cutoff
+    without deleting or moving anything."""
     plan, fuel, carbide, fuel_job, reaction_job = (
         await _export_and_claim_two_nodes(chain_db)
     )
-    # Baseline two days back: the 3-day-old fee is history, the
-    # 1-day-old one counts.
+    # Baseline two days back: under the old live join the 3-day-old
+    # fee was history; the capture takes both.
     await _seed_divisions(chain_db, baseline_days_ago=2)
     chain_db.add_all(
         [
@@ -188,18 +203,22 @@ async def test_baseline_dismisses_history(chain_db):  # noqa: F811
         ]
     )
     await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
 
     actuals = await plan_install_actuals(chain_db, plan)
 
-    assert actuals["entry_count"] == 1
-    assert actuals["actual_total"] == 10.0
+    assert actuals["entry_count"] == 2
+    assert actuals["actual_total"] == 110.0
 
 
-async def test_claim_rewrite_moves_the_fees(chain_db):  # noqa: F811
-    """The derived association's invariance: claims are wholesale-
-    rewritten every refresh, and the fees follow the claim — nothing
-    was stored against the fee, so a job moving plans moves its
-    actuals on the next read."""
+async def test_capture_is_the_record_not_the_claim(chain_db):  # noqa: F811
+    """The durable association's invariance (#394, owner direction
+    2026-12-17): the capture lands the fee against the plan whose
+    claim joined it, once — a claim that later moves re-associates
+    nothing, because the job executed against the plan that claimed it
+    at capture time. The live join moved fees with claims; the record
+    stays."""
     older = await _export(chain_db)
     newer = await _export(chain_db)
     older.created_at = older.created_at - timedelta(days=1)
@@ -210,22 +229,27 @@ async def test_claim_rewrite_moves_the_fees(chain_db):  # noqa: F811
     await _seed_divisions(chain_db)
     chain_db.add(_fee(job.job_id, -100.0))
     await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
 
-    # The one-claim rule gives the job to the older plan.
+    # The one-claim rule gives the job to the older plan; the capture
+    # records the fee against it.
     before = await plan_install_actuals(chain_db, older)
     assert before["actual_total"] == 100.0
     assert (await plan_install_actuals(chain_db, newer))["actual_total"] == 0.0
 
     # Abandon the older plan and re-run the real rewrite: the claim
-    # moves to the live plan, and the fee follows with it.
+    # moves to the live plan, the captured record does not — the job
+    # executed against the plan that claimed it.
     older.status = "abandoned"
     await refresh_job_claims(chain_db)
     await chain_db.commit()
 
-    assert (await plan_install_actuals(chain_db, older))["actual_total"] == 0.0
+    assert (await plan_install_actuals(chain_db, older))["actual_total"] == 100.0
     after = await plan_install_actuals(chain_db, newer)
-    assert after["actual_total"] == 100.0
-    assert after["fee_jobs"] == 1
+    assert after["actual_total"] == 0.0
+    entries = await job_fee_entries(chain_db, CORP)
+    assert len(entries) == 1 and entries[0].plan_id == older.id
 
 
 async def test_non_fee_and_unclaimed_contexts_stay_out(chain_db):  # noqa: F811
@@ -255,11 +279,112 @@ async def test_non_fee_and_unclaimed_contexts_stay_out(chain_db):  # noqa: F811
         ]
     )
     await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
 
     assert await job_fee_entries(chain_db, CORP) == []
     actuals = await plan_install_actuals(chain_db, plan)
     assert actuals["claimed_jobs"] == 2
     assert actuals["actual_total"] == 0.0
+
+
+async def test_capture_survives_completion(chain_db):  # noqa: F811
+    """#394's headline: the fee association outlives the claims' own
+    departure. The claims pass correlates draft/active plans only and
+    its diff-rewrite drops the rest — the live join went dark at
+    completion exactly when the money-forward surfaces needed it. The
+    captured record keeps reading: sales, finished, and archived plans
+    all carry the install costs their jobs actually cost."""
+    plan, fuel, carbide, fuel_job, reaction_job = (
+        await _export_and_claim_two_nodes(chain_db)
+    )
+    await _seed_divisions(chain_db)
+    chain_db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0, ref_type="manufacturing"),
+            _fee(fuel_job.job_id, -10.0, ref_type="industry_job_tax"),
+            _fee(reaction_job.job_id, -25.0, ref_type="industry_job_tax"),
+        ]
+    )
+    await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
+
+    # Completion: the claims leave on the next pass…
+    plan.status = "sales"
+    plan.completed_at = utc_now()
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    from sqlalchemy import select
+
+    from app.models import BuildPlanJob, BuildPlanNode
+
+    leftover = (
+        await chain_db.execute(
+            select(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id)
+        )
+    ).scalars().all()
+    assert leftover == []
+
+    # …and the captured record still composes the ledger's install
+    # half, terminal state or not.
+    actuals = await plan_install_actuals(chain_db, plan)
+    assert actuals["actual_total"] == 135.0
+    assert actuals["fee_jobs"] == 2
+    assert actuals["claimed_jobs"] == 2  # the captured record, not the live claims
+    from app.wallet import realized_ledger
+
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ledger = await realized_ledger(chain_db, plan, list(nodes))
+    assert ledger["install_actual"] == 135.0
+    assert ledger["net_realized"] == -135.0
+
+
+async def test_capture_is_idempotent(chain_db):  # noqa: F811
+    """The capture pass runs every claims pass; only the delta
+    writes. Re-running against an unchanged world adds nothing — the
+    #329 WAL-churn lesson applied to the new table."""
+    from sqlalchemy import select
+
+    from app.models import BuildPlanFee
+
+    plan, fuel, carbide, fuel_job, reaction_job = (
+        await _export_and_claim_two_nodes(chain_db)
+    )
+    await _seed_divisions(chain_db)
+    chain_db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0, ref_type="manufacturing"),
+            _fee(fuel_job.job_id, -10.0, ref_type="industry_job_tax"),
+        ]
+    )
+    await chain_db.commit()
+
+    first = await capture_plan_fees(chain_db)
+    await chain_db.commit()
+    again = await capture_plan_fees(chain_db)
+    await chain_db.commit()
+
+    assert first == 2
+    assert again == 0
+    rows = (
+        (
+            await chain_db.execute(
+                select(BuildPlanFee).where(BuildPlanFee.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 2
 
 
 @respx.mock
@@ -281,6 +406,8 @@ async def test_plan_detail_install_tile_shows_actuals(client, chain_db):  # noqa
     await _seed_divisions(chain_db)
     chain_db.add(_fee(fuel_job.job_id, -100.0))
     await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
 
     response = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
 
@@ -293,6 +420,8 @@ async def test_plan_detail_install_tile_shows_actuals(client, chain_db):  # noqa
     chain_db.add(
         _fee(reaction_job.job_id, -25.0, ref_type="industry_job_tax")
     )
+    await chain_db.commit()
+    await capture_plan_fees(chain_db)
     await chain_db.commit()
 
     response = await client.get(f"/plans/{plan_id}", params={"tab": "market"})

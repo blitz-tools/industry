@@ -133,7 +133,7 @@ from .refinery import (
 from .scheduler import WINDOW_HOURS, bump_schedule_generation
 from .schema_gate import schema_pending
 from .training import refining_training_rows
-from .wallet import plan_install_actuals
+from .wallet import capture_plan_fees, plan_install_actuals
 from .webhooks import deliver_pending_webhooks
 
 logger = logging.getLogger(__name__)
@@ -3133,9 +3133,17 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
     wholesale delete+reinsert churned the WAL every 5 minutes
     regardless of change). The pass is global so the one-claim rule
     holds across concurrent plans. The refresh tick (M6 PR 7) owns the
-    cadence; nothing here mutates plans or nodes. The caller commits."""
+    cadence; nothing here mutates plans or nodes. The caller commits.
+
+    #394's fee capture rides the pass (its last step): every fee entry
+    that joins a fresh claim lands as the plan's durable expense
+    record WHILE the claim exists — the association then outlives the
+    claims' own departure at completion, which this same pass
+    performs. Delta-only writes; a quiet tick costs one SELECT."""
     async with _claims_lock:
-        return await _rewrite_job_claims(db)
+        claims = await _rewrite_job_claims(db)
+        await capture_plan_fees(db)
+        return claims
 
 
 async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:

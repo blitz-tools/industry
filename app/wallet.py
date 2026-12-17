@@ -41,6 +41,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .esi.assets import OWNER_CORPORATION
 from .models import (
     BuildPlan,
+    BuildPlanFee,
     BuildPlanJob,
     BuildPlanNode,
     Character,
@@ -705,14 +706,20 @@ class JobFeeRow:
     node_id: int
 
 
-def _fee_claims_query(corporation_id: int):
-    """The live three-way association: fee entries from
-    reconcile-enabled divisions past their baseline, joined through
-    industry_jobs (context_id = job id) to the current plan claims."""
+def _fee_claims_query():
+    """The live three-way association the capture pass reads (#394):
+    fee entries from reconcile-enabled divisions — the BASELINE no
+    longer gates fee association (a claimed job's fee is a mechanical
+    expense, never curation noise; the cutoff keeps gating the
+    curated/review surfaces only) — joined through industry_jobs
+    (context_id = job id) to the current plan claims, attributing only
+    the claiming plan's own corporation wallet."""
     return (
         select(
-            WalletJournal.entry_id,
+            WalletJournal.owner_type.label("wallet_owner_type"),
+            WalletJournal.owner_id.label("wallet_owner_id"),
             WalletJournal.division,
+            WalletJournal.entry_id,
             WalletJournal.date,
             WalletJournal.ref_type,
             WalletJournal.amount,
@@ -735,31 +742,88 @@ def _fee_claims_query(corporation_id: int):
             & (BuildPlanJob.owner_id == IndustryJob.owner_id)
             & (BuildPlanJob.job_id == IndustryJob.job_id),
         )
+        .join(BuildPlan, BuildPlan.id == BuildPlanJob.plan_id)
         .where(
             WalletJournal.owner_type == OWNER_CORPORATION,
-            WalletJournal.owner_id == corporation_id,
             WalletJournal.ref_type.in_(JOB_FEE_REF_TYPES),
             WalletDivision.reconcile.is_(True),
-            (WalletDivision.baseline_at.is_(None))
-            | (WalletJournal.date > WalletDivision.baseline_at),
+            WalletJournal.owner_id == BuildPlan.corporation_id,
         )
     )
+
+
+async def capture_plan_fees(db: AsyncSession) -> int:
+    """#394's durable capture: every fee entry that joins a claimed job
+    lands as the plan's expense record, once — the delta write, so a
+    quiet tick costs one SELECT and nothing else. The capture rides
+    every claims pass (the tick's, the activation paths'), so a fee
+    associates within minutes of the wallet sync landing it and stays
+    associated after the claims themselves leave at completion. The
+    unique constraint is the wallet entry: re-running never duplicates,
+    and a claim that later moves re-associates nothing (the job
+    executed against the plan that claimed it at capture time)."""
+    rows = (await db.execute(_fee_claims_query())).all()
+    if not rows:
+        return 0
+    existing = {
+        (
+            row.wallet_owner_type,
+            row.wallet_owner_id,
+            row.division,
+            row.entry_id,
+        )
+        for row in await db.execute(
+            select(
+                BuildPlanFee.wallet_owner_type,
+                BuildPlanFee.wallet_owner_id,
+                BuildPlanFee.division,
+                BuildPlanFee.entry_id,
+            )
+        )
+    }
+    added = 0
+    for row in rows:
+        key = (row.wallet_owner_type, row.wallet_owner_id, row.division, row.entry_id)
+        if key in existing:
+            continue
+        db.add(
+            BuildPlanFee(
+                plan_id=row.plan_id,
+                node_id=row.node_id,
+                job_id=row.job_id,
+                wallet_owner_type=row.wallet_owner_type,
+                wallet_owner_id=row.wallet_owner_id,
+                division=row.division,
+                entry_id=row.entry_id,
+                date=row.date,
+                ref_type=row.ref_type,
+                amount=row.amount,
+            )
+        )
+        existing.add(key)
+        added += 1
+    return added
 
 
 async def job_fee_entries(
     db: AsyncSession, corporation_id: int
 ) -> list[JobFeeRow]:
-    """Every fee entry whose context_id joins a synced industry job
-    claimed by a plan — the automatic association read. Fees for jobs
-    no plan claims join nothing and stay out (they surface in the
-    browser as job-linked, no plan claim)."""
+    """Every fee entry captured against a plan claim (#394's durable
+    read — the capture pass is the writer, this is the reader): the
+    automatic association as a record, so archived and finished plans
+    keep their install costs and the analytics curves stay whole. Fees
+    for jobs no plan claims were never captured and stay out (they
+    surface in the browser as job-linked, no plan claim)."""
     rows = (
         await db.execute(
-            _fee_claims_query(corporation_id).order_by(
-                WalletJournal.date.desc(), WalletJournal.entry_id
+            select(BuildPlanFee)
+            .where(
+                BuildPlanFee.wallet_owner_type == OWNER_CORPORATION,
+                BuildPlanFee.wallet_owner_id == corporation_id,
             )
+            .order_by(BuildPlanFee.date.desc(), BuildPlanFee.entry_id)
         )
-    ).all()
+    ).scalars().all()
     return [
         JobFeeRow(
             entry_id=row.entry_id,
@@ -778,15 +842,20 @@ async def job_fee_entries(
 async def plan_install_actuals(
     db: AsyncSession, plan: BuildPlan
 ) -> dict:
-    """The plan's actual install cost from the wallet: fee entries
-    whose jobs the plan currently claims (the derived association —
-    a claim moving between plans moves the fees on the next read).
-    Amounts are signed expenses, so actual = −Σ amount; the facility
-    tax paid to a third-party structure owner counts too (exactly the
-    tax the structure registry models). `claimed_jobs` is the plan's
-    total claim count — the "n of m jobs' fees recorded" denominator.
-    A plan with no corporation (or none reconciled) reads zeroed, never
-    None — absence of data and absence of fees render the same."""
+    """The plan's actual install cost from the CAPTURED fee record
+    (#394): fee entries whose jobs the plan claimed, written once by
+    the capture pass and durable past the claims' own departure at
+    completion — the money-forward half reads the same figures whether
+    the plan is building, selling, or archived. Amounts are signed
+    expenses, so actual = −Σ amount; the facility tax paid to a
+    third-party structure owner counts too (exactly the tax the
+    structure registry models). `claimed_jobs` reads the MAXIMUM of
+    the live claim count and the captured job count — live while the
+    plan builds (fees land behind claims), the captured record once
+    the claims leave (the "n of m jobs' fees recorded" denominator
+    never reads 0 against fees that exist). A plan with no corporation
+    reads zeroed, never None — absence of data and absence of fees
+    render the same."""
     actuals = {
         "actual_total": 0.0,
         "entry_count": 0,
@@ -801,20 +870,27 @@ async def plan_install_actuals(
     ).scalars().all()
     actuals["claimed_jobs"] = len(claimed)
     corporation_id = plan.corporation_id
-    if not claimed or corporation_id is None:
+    if corporation_id is None:
         return actuals
 
-    rows = (
+    fees = (
         await db.execute(
-            _fee_claims_query(corporation_id).where(
-                BuildPlanJob.plan_id == plan.id
+            select(BuildPlanFee)
+            .where(
+                BuildPlanFee.wallet_owner_type == OWNER_CORPORATION,
+                BuildPlanFee.wallet_owner_id == corporation_id,
+                BuildPlanFee.plan_id == plan.id,
             )
+            .order_by(BuildPlanFee.date, BuildPlanFee.entry_id)
         )
-    ).all()
+    ).scalars().all()
+    if not fees and not claimed:
+        return actuals
+
     per_node: dict[int, dict] = {}
     jobs: set[int] = set()
     total = 0.0
-    for row in rows:
+    for row in fees:
         total += row.amount
         jobs.add(row.job_id)
         node = per_node.setdefault(
@@ -824,8 +900,9 @@ async def plan_install_actuals(
         node["jobs"].add(row.job_id)
         node["entries"] += 1
     actuals["actual_total"] = -total
-    actuals["entry_count"] = len(rows)
+    actuals["entry_count"] = len(fees)
     actuals["fee_jobs"] = len(jobs)
+    actuals["claimed_jobs"] = max(actuals["claimed_jobs"], len(jobs))
     actuals["per_node"] = {
         node_id: {
             "actual": -node["actual"],
@@ -1313,13 +1390,17 @@ async def realized_ledger(
     landed — revenue − install actual − tagged expenses. The estimated
     sell value stays the estimate until revenue is tagged; absence of
     data and absence of money render the same (zeroed, never None).
+    The install half reads #394's CAPTURED fee record — durable past
+    the claims' departure at completion, so the money-forward surfaces
+    (sales, finished, archived alike) read the fees the jobs actually
+    cost.
 
     An abandoned plan reads its PINNED SNAPSHOT (#387): abandon
-    releases the curated tags and drops the job claims, so the live
-    composition would read empty — the snapshot keeps the record's
-    totals readable (total expenses vs realized gains, the owner's
-    direction) with the entry lists honestly gone. Plans abandoned
-    before the snapshot existed degrade to the live (empty) read."""
+    releases the curated tags, so the live composition would read the
+    fees alone — the snapshot keeps the record's totals readable (total
+    expenses vs realized gains, the owner's direction) with the entry
+    lists honestly gone. Plans abandoned before the snapshot existed
+    degrade to the live (empty) read."""
     if plan.abandoned_pnl_json:
         try:
             snap = json.loads(plan.abandoned_pnl_json)
@@ -1471,12 +1552,12 @@ async def realized_pl_series(
 ) -> dict | None:
     """The plan-attributed P&L bucketed over time (M17's #362 slice,
     owner direction 2026-12-15): the realized ledger's two halves
-    across every plan — the automatic install fees (the live claims
-    join, `job_fee_entries`' read: reconcile-enabled divisions past
-    their baseline, exactly the per-plan ledger's fee half) and the
-    curated tags (expenses and revenue) — bucketed by each entry's
-    journal date through the shared flow-series windowing. Archived
-    plans are the durable historical record here (their tags stay —
+    across every plan — the automatic install fees (`job_fee_entries`'
+    read: the #394 captured record, durable past the claims' own
+    departure, exactly the per-plan ledger's fee half) and the curated
+    tags (expenses and revenue) — bucketed by each entry's journal date
+    through the shared flow-series windowing. Archived plans are the
+    durable historical record here (their tags stay —
     the retirement); an abandoned plan's tags RELEASED at abandon
     (#387 — the entries track generally in the wallet again, and the
     abandoned record reads its pinned snapshot totals on the plan's
@@ -1677,7 +1758,7 @@ async def per_item_view(db: AsyncSession, corporation_id: int) -> dict | None:
       table's footer, never in a type's row.
 
     Archived and abandoned plans are the historical record (their
-    tagged entries and frozen claims still attribute); dismissed
+    tagged entries and captured fees still attribute); dismissed
     entries never count (the read is state="tagged" only). None when
     nothing attributes."""
     fees = await job_fee_entries(db, corporation_id)
