@@ -509,12 +509,17 @@ window.initPlansPage = () => {
     delete: document.getElementById("bulk-delete-dialog"),
   };
 
-  // Header checkbox: selects/deselects every row, and reflects the
-  // rows back (checked when all are, indeterminate on a partial
-  // selection).
+  // Header checkbox: selects/deselects every row of ITS OWN table (the
+  // #387 slice-5 archived panel renders a second table in the same
+  // form — its rows select individually, so a select-all never flips
+  // boxes the viewer may not see), and reflects the rows back (checked
+  // when all are, indeterminate on a partial selection).
   const selectAll = document.getElementById("bulk-select-all");
   if (selectAll) {
-    const rowBoxes = () => form.querySelectorAll('input[name="plan_id"]');
+    const rowBoxes = () =>
+      selectAll
+        .closest("table")
+        .querySelectorAll('input[name="plan_id"]');
     const syncSelectAll = () => {
       const boxes = Array.from(rowBoxes());
       selectAll.checked = boxes.length > 0 && boxes.every((box) => box.checked);

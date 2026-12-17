@@ -2062,22 +2062,21 @@ async def plan_verdict_purchases(
 # --- Reads (DB-pure; pages never re-run the resolver) ----------------------------
 
 
-async def plans_overview(
-    db: AsyncSession, *, include_archived: bool = False
-) -> list[dict]:
-    """The list page's rows: plans newest first with their snapshot
-    counts (nodes, phases, acquisition types) and the progress-meter
-    counts (delivered / needed build nodes — purchased and dead nodes
-    excluded, the same necessity rule the completion check runs, so the
-    meter never disagrees with a plan the tick already completed).
-    Archived plans stay out unless asked for (owner direction
-    2026-12-15: archived is the ledger's retirement — the record
-    remains, the working list stays clean; the toggle reaches them)."""
+async def plans_overview(db: AsyncSession) -> tuple[list[dict], list[dict]]:
+    """The list page's two lists (#387 slice 5): the working rows and
+    the archived ones — same shape, plans newest first with their
+    snapshot counts (nodes, phases, acquisition types) and the
+    progress-meter counts (delivered / needed build nodes — purchased
+    and dead nodes excluded, the same necessity rule the completion
+    check runs, so the meter never disagrees with a plan the tick
+    already completed). Archived plans rest in their own list for the
+    closed-by-default disclosure beneath the working one (owner
+    directions 2026-12-15/16: archived is the ledger's retirement —
+    the record remains, the working list stays clean, and the archived
+    records render as an expanding panel, never a toggle away)."""
     query = select(BuildPlan).order_by(
         BuildPlan.created_at.desc(), BuildPlan.id.desc()
     )
-    if not include_archived:
-        query = query.where(BuildPlan.status != "archived")
     plans = (await db.execute(query)).scalars().all()
     nodes_by_plan: dict[int, list[BuildPlanNode]] = {}
     if plans:
@@ -2103,7 +2102,8 @@ async def plans_overview(
             )
         ).all()
     }
-    rows = []
+    rows: list[dict] = []
+    archived_rows: list[dict] = []
     # The ladder flag's rung names (#203), one batched merged read —
     # the SDE authoritative with the universe fallback, the type_names
     # rule.
@@ -2121,18 +2121,17 @@ async def plans_overview(
         build = [
             node for node in nodes if node.id in needed and node.sourcing != "purchase"
         ]
-        rows.append(
-            {
-                "plan": plan,
-                "nodes": len(nodes),
-                "phases": len({node.phase for node in nodes}),
-                "materials": material_counts.get(plan.id, 0),
-                "build": len(build),
-                "delivered": sum(1 for node in build if node.delivered_qty >= node.qty),
-                "ladder_name": ladder_names.get(plan.ladder_blueprint_type_id or 0),
-            }
-        )
-    return rows
+        row = {
+            "plan": plan,
+            "nodes": len(nodes),
+            "phases": len({node.phase for node in nodes}),
+            "materials": material_counts.get(plan.id, 0),
+            "build": len(build),
+            "delivered": sum(1 for node in build if node.delivered_qty >= node.qty),
+            "ladder_name": ladder_names.get(plan.ladder_blueprint_type_id or 0),
+        }
+        (archived_rows if plan.status == "archived" else rows).append(row)
+    return rows, archived_rows
 
 
 async def plan_read(

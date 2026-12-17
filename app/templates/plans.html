@@ -24,28 +24,46 @@
   </div>
 </div>
 
-{# The archived toggle (owner direction 2026-12-15): archived plans
-   stay out of the working list — the ledger's retirement, record
-   kept — and this link reaches them when there's something to reach
-   for. #}
-{% if archived_count %}
-<div class="assets-toolbar">
-  {% if show_archived %}
-  <a class="button-link" href="/plans" title="Back to the working list — archived plans stay out unless asked for.">Hide archived ({{ archived_count }})</a>
-  {% else %}
-  <a class="button-link" href="/plans?show=archived" title="Archived plans — completed, every entry tagged, the ledger realized. The record stays; the working list stays clean.">Show archived ({{ archived_count }})</a>
-  {% endif %}
-</div>
-{% endif %}
+{# #387 slice 5 (owner direction 2026-12-16): archived plans stay out
+   of the working list — the ledger's retirement, record kept — and
+   render beneath it as an expanding disclosure, closed by default
+   (the working list is the default view). The details remembers its
+   open/closed state per browser: the plan-sections localStorage rule
+   rides data-section (the estimate-story and tag-offers precedents).
+   The old show/hide toggle and its ?show=archived URL died with this
+   panel — the records stay in the DOM, one disclosure away. #}
+{% macro plan_row(row) %}
+    {% set plan = row.plan %}
+    {% set pct = (100 * row.delivered / row.build) | round | int if row.build else 0 %}
+    <tr>
+      <td class="bulk-col"><input type="checkbox" name="plan_id" value="{{ plan.id }}" aria-label="Select {{ plan.name }}"></td>
+      <td><img class="type-icon" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""><a href="/plans/{{ plan.id }}">{{ plan.name }}</a>{% if plan.ladder_days_saved %} <a class="badge ladder" href="/capability/report/{{ plan.target_type_id }}" title="Ladder — one more {{ row.ladder_name or 'blueprint' }} saves ~{{ '%.1f'|format(plan.ladder_days_saved) }} days of wall time at this plan's count. The capability report carries the full obtainment ladder; the refresh keeps the flag honest against the current pool.">▲ {{ '%.1f'|format(plan.ladder_days_saved) }} d</a>{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(plan.units) }}</td>
+      <td><span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan, Branch, or Copy.">{{ pool_badge(plan) }}</span></td>
+      <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span></td>
+      <td>
+        <div class="meter-cell">
+          <div class="meter"><div class="meter-fill{{ '' if pct >= 100 else ' low' if pct < 50 else ' warn' }}" style="width: {{ pct }}%"></div></div>
+          <span class="meter-pct">{{ row.delivered }} / {{ row.build }}</span>
+        </div>
+      </td>
+      <td class="num">{{ '{:,}'.format(row.nodes) }}</td>
+      <td class="num">{{ '{:,}'.format(row.phases) }}</td>
+      <td class="muted">{{ plan.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+      <td class="notify-col">{% if unread.get(plan.id) %}<a href="/plans/{{ plan.id }}" class="notify-dot" title="{{ unread.get(plan.id) }} unread notification{{ 's' if unread.get(plan.id) != 1 }} — a wave's deliveries landed, the build completed, or the sell-down sold out. Open the plan to see them." aria-label="{{ unread.get(plan.id) }} unread notifications"></a>{% endif %}</td>
+    </tr>
+{% endmacro %}
 
 <form method="post" action="/plans/bulk" id="plans-bulk-form">
-{% if rows %}
+{% if rows or archived_rows %}
 <!-- Bulk management: selection + Activate / Complete / Abandon /
      Archive / Delete. Abandon, Complete, and Delete confirm through
      the dialogs below (their bar buttons carry data-confirm; the
      dialog confirms submit the same form without it, so the
      scripting layer lets them through); Archive and Unarchive are
-     reversible and never confirm. -->
+     reversible and never confirm. The selection spans both lists —
+     each action applies to the applicable part of it, so an archived
+     row picked for revival (Unarchive) rides the same form. -->
 <div class="bulk-bar">
   <span class="bulk-hint">Select plans to activate, complete, abandon, archive, or delete them</span>
   <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts. Plans also activate automatically when their first job is detected.">Activate</button>
@@ -74,30 +92,45 @@
   </thead>
   <tbody>
     {% for row in rows %}
-    {% set plan = row.plan %}
-    {% set pct = (100 * row.delivered / row.build) | round | int if row.build else 0 %}
-    <tr>
-      <td class="bulk-col"><input type="checkbox" name="plan_id" value="{{ plan.id }}" aria-label="Select {{ plan.name }}"></td>
-      <td><img class="type-icon" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""><a href="/plans/{{ plan.id }}">{{ plan.name }}</a>{% if plan.ladder_days_saved %} <a class="badge ladder" href="/capability/report/{{ plan.target_type_id }}" title="Ladder — one more {{ row.ladder_name or 'blueprint' }} saves ~{{ '%.1f'|format(plan.ladder_days_saved) }} days of wall time at this plan's count. The capability report carries the full obtainment ladder; the refresh keeps the flag honest against the current pool.">▲ {{ '%.1f'|format(plan.ladder_days_saved) }} d</a>{% endif %}</td>
-      <td class="num">{{ '{:,}'.format(plan.units) }}</td>
-      <td><span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan, Branch, or Copy.">{{ pool_badge(plan) }}</span></td>
-      <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span></td>
-      <td>
-        <div class="meter-cell">
-          <div class="meter"><div class="meter-fill{{ '' if pct >= 100 else ' low' if pct < 50 else ' warn' }}" style="width: {{ pct }}%"></div></div>
-          <span class="meter-pct">{{ row.delivered }} / {{ row.build }}</span>
-        </div>
-      </td>
-      <td class="num">{{ '{:,}'.format(row.nodes) }}</td>
-      <td class="num">{{ row.phases }}</td>
-      <td class="muted">{{ plan.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
-      <td class="notify-col">{% if unread.get(plan.id) %}<a href="/plans/{{ plan.id }}" class="notify-dot" title="{{ unread.get(plan.id) }} unread notification{{ 's' if unread.get(plan.id) != 1 }} — a wave's deliveries landed, the build completed, or the sell-down sold out. Open the plan to see them." aria-label="{{ unread.get(plan.id) }} unread notifications"></a>{% endif %}</td>
-    </tr>
+    {{ plan_row(row) }}
     {% else %}
-    <tr><td colspan="10" class="muted">No plans yet — calculate a chain on the <a href="/planner">planner</a> and render it.</td></tr>
+    <tr><td colspan="10" class="muted">{% if archived_rows %}No working plans — the archived records rest in the panel below.{% else %}No plans yet — calculate a chain on the <a href="/planner">planner</a> and render it.{% endif %}</td></tr>
     {% endfor %}
   </tbody>
 </table>
+
+{% if archived_rows %}
+<details class="plan-section archived-plans" data-section="plans-archived">
+  <summary title="The ledger's retirement — sold out, every entry tagged, the P&amp;L realized and final. The record stays readable and selectable (Unarchive returns a plan to finished); the working list stays clean.">
+    <span class="plan-section-title">Archived plans</span>
+    <span class="plan-section-count">{{ archived_rows|length }} record{{ 's' if archived_rows|length != 1 }}</span>
+  </summary>
+  <div class="plan-section-body">
+    <p class="meta-line" style="margin: 0 0 0.75rem;">The retired campaigns — sold out and fully tagged, their P&amp;L final on the <a href="/markets/analytics">analytics</a> page. Select rows to Unarchive one back to finished; nothing else tracks here.</p>
+    <table class="asset-table">
+      <thead>
+        <tr>
+          <th class="bulk-col"><span class="sr-only">Select</span></th>
+          <th>Plan</th>
+          <th class="num">Target</th>
+          <th>Pool</th>
+          <th>Status</th>
+          <th>Progress</th>
+          <th class="num">Nodes</th>
+          <th class="num">Phases</th>
+          <th>Exported</th>
+          <th class="notify-col" aria-label="Notifications"></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in archived_rows %}
+        {{ plan_row(row) }}
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}
 </form>
 
 <!-- Bulk confirmations (the structures delete-dialog pattern: in-app
@@ -133,4 +166,5 @@
 {% endblock %}
 {% block page_scripts %}
 <script src="/static/planner.js?v={{ static_version }}"></script>
+<script src="/static/plan-sections.js?v={{ static_version }}"></script>
 {% endblock %}

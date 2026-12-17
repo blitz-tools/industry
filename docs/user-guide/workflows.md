@@ -145,17 +145,25 @@ that.
 
 ## Work with saved plans
 
-**Industry → Plans** lists every plan with its pool, status, and
-snapshot counts, and manages them in bulk: select any rows (the header
-checkbox selects all) and **Activate** the drafts, **Deactivate** the
-active plans, **Complete** the active plans (confirm dialog — the
-build is done; the plan moves to sales), **Abandon** the draft, active,
-and sales plans (confirm dialog — the tagged ledger entries release
-with the P&L totals pinned on the record), **Archive** the finished
-plans, **Unarchive** the archived ones back to finished, or **Delete**
-the abandoned plans (permanent — confirm dialog; the snapshot rows go
+**Industry → Plans** lists the working plans with their pool, status,
+and snapshot counts, and manages them in bulk: select any rows (the
+header checkbox selects all — the archived panel's rows select
+individually) and **Activate** the drafts, **Deactivate** the active
+plans, **Complete** the active plans (confirm dialog — the build is
+done; the plan moves to sales), **Abandon** the draft, active, and
+sales plans (confirm dialog — the tagged ledger entries release with
+the P&L totals pinned on the record), **Archive** the finished plans,
+**Unarchive** the archived ones back to finished, or **Delete** the
+abandoned plans (permanent — confirm dialog; the snapshot rows go
 with the plan). Each action applies to the applicable part of the
 selection, so mixed selections are safe.
+
+Archived plans stay out of the working list: they rest beneath it in
+a closed **Archived plans** disclosure that remembers its open state
+per browser — expand it to read the retired records (sold out, fully
+tagged, their P&L final on the analytics page) and select rows for
+**Unarchive**.
+
 A **▲ N d** badge beside a plan's name flags a discovered efficiency
 gain — one more of the named blueprint saves about that many days of
 wall time at the plan's count (the BPO ladder's top rung). The badge
