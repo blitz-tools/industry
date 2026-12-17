@@ -943,18 +943,40 @@ def _flow_series(
     pairs → the recent window measured back from the newest entry,
     adaptive granularity (daily through a 120-day span, weekly
     through 400, monthly beyond), and per-bucket revenue/expense/net
-    from the signed amounts. None when the window holds nothing."""
+    from the signed amounts. None when the window holds nothing.
+
+    The domain is always the FULL window (owner direction
+    2026-12-17, the 30-day lock): every bucket from the window's
+    start to the newest entry renders, zero-filled where nothing
+    landed — sparse data reads at its true position in the span,
+    never stretched across the whole axis."""
     if not rows:
         return None
     rows = sorted(rows, key=lambda row: row[0])
-    window_start = rows[-1][0].date() - timedelta(days=window_days - 1)
+    window_end = rows[-1][0].date()
+    window_start = window_end - timedelta(days=window_days - 1)
     rows = [row for row in rows if row[0].date() >= window_start]
     if not rows:
         return None
-    first, last = rows[0][0].date(), rows[-1][0].date()
-    span_days = (last - first).days
+    span_days = (window_end - window_start).days
     size = "day" if span_days <= 120 else ("week" if span_days <= 400 else "month")
+    # The skeleton: every bucket key across the window, zero-filled.
+    # Month keys step by calendar month (a fixed day-count can stall:
+    # the 1st plus 28 days folds back to the same month key).
     cells: dict[date, list[float]] = {}
+    if size == "month":
+        year, month = window_start.year, window_start.month
+        while date(year, month, 1) <= window_end:
+            cells[date(year, month, 1)] = [0.0, 0.0]
+            month += 1
+            if month == 13:
+                year, month = year + 1, 1
+    else:
+        key = _flow_bucket_key(window_start, size)
+        step = 1 if size == "day" else 7
+        while key <= window_end:
+            cells[key] = [0.0, 0.0]
+            key = key + timedelta(days=step)
     for entry_date, amount in rows:
         key = _flow_bucket_key(entry_date.date(), size)
         cell = cells.setdefault(key, [0.0, 0.0])
@@ -964,8 +986,8 @@ def _flow_series(
             cell[1] += -amount
     return {
         "size": size,
-        "first": first,
-        "last": last,
+        "first": window_start,
+        "last": window_end,
         "buckets": [
             {
                 "key": key,
@@ -983,14 +1005,15 @@ async def wallet_flow_series(
     corporation_id: int,
     *,
     division: int | None = None,
-    window_days: int = 90,
+    window_days: int = 30,
 ) -> dict | None:
     """Revenue/expense/net bucketed over the journal's recent window
-    (90 days by default, measured back from the newest entry — the
-    chart is the wallet's raw cash-flow story, never gated by the
-    reconciliation opt-in). Daily buckets through a 120-day span,
-    weekly through 400, monthly beyond. None when no entries are
-    held."""
+    (30 days by default — the owner's 2026-12-17 lock — measured back
+    from the newest entry and always spanning the full window, sparse
+    data zero-filled at its true position; the chart is the wallet's
+    raw cash-flow story, never gated by the reconciliation opt-in).
+    Daily buckets through a 120-day span, weekly through 400, monthly
+    beyond. None when no entries are held."""
     conditions = [
         WalletJournal.owner_type == OWNER_CORPORATION,
         WalletJournal.owner_id == corporation_id,
@@ -1073,8 +1096,12 @@ def wallet_flow_chart(series: dict) -> dict | None:
     if total <= 0:
         return None
 
-    width, height = 800.0, 180.0
-    left, right, top, bottom = 52.0, 14.0, 14.0, 28.0
+    # The compressed frame (owner direction 2026-12-17): the 30-day
+    # lock densifies the columns on its own; the margins and type
+    # shrink with them — smaller ticks (the CSS sizes ride the svg's
+    # base), a thinner y-axis rail, a shorter plot.
+    width, height = 800.0, 150.0
+    left, right, top, bottom = 38.0, 10.0, 10.0, 22.0
     plot_w = width - left - right
     plot_h = height - top - bottom
     baseline_y = top + plot_h * (max_revenue / total)
@@ -1550,7 +1577,7 @@ async def realized_plans_overview(db: AsyncSession) -> list[dict]:
 
 
 async def realized_pl_series(
-    db: AsyncSession, corporation_id: int, *, window_days: int = 90
+    db: AsyncSession, corporation_id: int, *, window_days: int = 30
 ) -> dict | None:
     """The plan-attributed P&L bucketed over time (M17's #362 slice,
     owner direction 2026-12-15): the realized ledger's two halves
@@ -1558,7 +1585,9 @@ async def realized_pl_series(
     read: the #394 captured record, durable past the claims' own
     departure, exactly the per-plan ledger's fee half) and the curated
     tags (expenses and revenue) — bucketed by each entry's journal date
-    through the shared flow-series windowing. Archived plans are the
+    through the shared flow-series windowing (30 days by default — the
+    owner's 2026-12-17 lock — measured back from the newest entry and
+    always spanning the full window). Archived plans are the
     durable historical record here (their tags stay —
     the retirement); an abandoned plan's tags RELEASED at abandon
     (#387 — the entries track generally in the wallet again, and the

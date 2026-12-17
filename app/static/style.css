@@ -325,7 +325,23 @@ a:hover {
 }
 
 .wallet-chart {
-  margin: 0 0 1.75rem;
+  margin: 0 0 1.25rem;
+}
+
+/* The compressed chart type (owner direction 2026-12-17): the 30-day
+   lock densifies the columns; the labels shrink with them — the
+   analytics page's two flow charts read as compact panels. */
+.wallet-chart .chart-tick {
+  font-size: 0.65rem;
+}
+
+.wallet-chart .legend-item {
+  font-size: 0.8rem;
+}
+
+.wallet-chart .chart-legend {
+  gap: 1rem;
+  margin-bottom: 0.15rem;
 }
 
 .chart-legend {

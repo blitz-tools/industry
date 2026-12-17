@@ -142,6 +142,35 @@ async def test_realized_pl_series_buckets_the_ledger(client, chain_db):  # noqa:
     assert sum(bucket["net"] for bucket in again["buckets"]) == net
 
 
+def test_flow_series_locks_to_the_full_window():
+    """#owner 2026-12-17: the charts cover the last 30 days, always
+    scaled to the full window — every bucket from the window's start
+    to the newest entry renders, zero-filled where nothing landed
+    (sparse data reads at its true position, never stretched across
+    the axis), and entries older than the window stay out."""
+    from datetime import date, datetime, timedelta
+
+    from app.wallet import _flow_series
+
+    newest = datetime(2026, 12, 17, 12)
+    series = _flow_series(
+        [
+            (newest - timedelta(days=40), 100.0),  # outside the window
+            (newest - timedelta(days=5), -50.0),
+            (newest, 250.0),
+        ],
+        30,
+    )
+    assert series["size"] == "day"
+    assert series["first"] == date(2026, 11, 18)  # newest − 29 days
+    assert series["last"] == date(2026, 12, 17)
+    assert len(series["buckets"]) == 30
+    nonzero = [b for b in series["buckets"] if b["revenue"] or b["expense"]]
+    assert len(nonzero) == 2  # the 40-day-old entry never entered
+    assert sum(b["revenue"] for b in series["buckets"]) == 250.0
+    assert sum(b["expense"] for b in series["buckets"]) == 50.0
+
+
 @respx.mock
 async def test_markets_analytics_keeps_the_archived_record(
     client, chain_db  # noqa: F811
@@ -416,6 +445,14 @@ async def test_markets_analytics_renders_per_item(client, chain_db):  # noqa: F8
 
     assert page.status_code == 200
     assert "Per-item realized" in page.text
+    # #owner 2026-12-17: the dense sections fold into closed-by-default
+    # panels keyed for the per-browser memory, the summary count keeping
+    # a closed panel informing.
+    assert (
+        '<details class="plan-section" data-section="analytics-per-item">'
+        in page.text
+    )
+    assert "/static/plan-sections.js" in page.text
     assert "Typhoon" in page.text
     assert "Test Fuel Block" in page.text
     assert "Unattributed costs" in page.text
@@ -519,6 +556,10 @@ async def test_markets_analytics_current_orders(client, chain_db):  # noqa: F811
 
     assert page.status_code == 200
     assert "Current orders" in page.text
+    assert (
+        '<details class="plan-section" data-section="analytics-orders">'
+        in page.text
+    )
     assert "Typhoon" in page.text
     assert "Test Fuel Block" in page.text
     # Sells first, buys after.
