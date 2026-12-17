@@ -94,9 +94,10 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     assert "Returns tagged" in detail.text
     assert "Tagged expenses" in detail.text
 
-    # The wallets page keeps the balances and journal, not the chart.
+    # The wallets page renders the same total-movement lens (owner
+    # direction 2026-12-17) — both pages carry the wallet flow.
     wallets = await client.get("/corp/wallets")
-    assert "data-wallet-chart" not in wallets.text
+    assert "data-wallet-chart" in wallets.text
 
 
 @respx.mock
@@ -252,10 +253,12 @@ async def test_markets_analytics_page_renders_the_flow_chart(
     assert "net +200.0M Ƶ" in response.text
     assert "/static/wallet-chart.js" in response.text
 
-    # The wallets page keeps the balances and journal, not the chart.
+    # The wallets page renders the same total-movement lens beside the
+    # balances (owner direction 2026-12-17) — the analytics page keeps
+    # the plan-attributed P&L as its headline.
     wallets = await client.get("/corp/wallets")
-    assert "data-wallet-chart" not in wallets.text
-    assert "/static/wallet-chart.js" not in wallets.text
+    assert "data-wallet-chart" in wallets.text
+    assert "/static/wallet-chart.js" in wallets.text
 
 
 # --- #363: the per-item attribution rule --------------------------------------

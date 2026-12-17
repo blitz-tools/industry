@@ -92,29 +92,17 @@
 
 <section class="card">
   <div class="card-body">
-    <div style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
-      <h2>Recommended end products</h2>
-      <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-        <span class="meta-line">Rank within buildability groups:</span>
-        {% if sort == 'margin' %}
-        <a class="chip-button" href="{{ sort_urls.gaps }}">Fewest gaps</a>
-        <span class="chip-button selected">Est. margin</span>
-        {% else %}
-        <span class="chip-button selected">Fewest gaps</span>
-        <a class="chip-button" href="{{ sort_urls.margin }}">Est. margin</a>
-        {% endif %}
-      </div>
-    </div>
-    <p class="card-sub">Buildability grouping is fixed — producible, partial, blocked — and the sort selects within groups. Fully buildable targets lead either way; the sort only changes whether the partial group orders by closest-to-buildable or by margin.</p>
+    <h2>Recommended end products</h2>
+    <p class="card-sub">Buildability grouping is fixed — producible, partial, blocked — and the column sorts select within groups (the header arrows, the same pattern the jobs and journal tables use). Fully buildable targets lead either way; the sort only changes how each group's rows order.</p>
 
     {% if rows %}
     <table class="asset-table">
       <thead>
         <tr>
-          <th>Product</th>
+          <th{% if sort == 'name' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'name' %} active{% endif %}" href="{{ sort_links.name }}" title="Sort by product name">Product{% if sort == 'name' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
           <th>Buildability</th>
-          <th>Gaps</th>
-          <th>Est. margin (per run)</th>
+          <th class="num"{% if sort == 'gaps' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'gaps' %} active{% endif %}" href="{{ sort_links.gaps }}" title="Sort by gap count">Gaps{% if sort == 'gaps' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+          <th class="num"{% if sort == 'margin' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'margin' %} active{% endif %}" href="{{ sort_links.margin }}" title="Sort by estimated margin per run">Est. margin (per run){% if sort == 'margin' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
           <th></th>
         </tr>
       </thead>
@@ -178,8 +166,7 @@
       {% for group_key in ['producible', 'partial', 'blocked'] %}
       <a href="{{ group_urls[group_key] }}">{{ counts[group_key] }} {{ group_key }}</a> ·
       {% endfor %}
-      ranked within buildability groups by
-      {{ 'estimated margin (per run)' if sort == 'margin' else 'fewest gaps' }} ·
+      ranked within buildability groups by {{ sort_labels[sort] }}{{ ' (descending)' if sort_desc else '' }} ·
       dotted margins are sell-side only (no build bill: special-edition and event hulls) and rank below every real margin · snapshot computed {{ format_age(snapshot.created_at) if snapshot else 'never' }}</span>
     </p>
   </div>

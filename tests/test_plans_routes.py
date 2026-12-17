@@ -1598,9 +1598,11 @@ async def test_sales_plan_detail_reads_money_forward(client, chain_db):  # noqa:
         'id="market-presence"'
     )
     assert market.index('id="market-presence"') < market.index(
-        'class="estimate-story"'
+        'class="plan-section estimate-story"'
     )
-    assert "<details class=\"estimate-story\"" in market
+    # The uniform panel look (owner direction 2026-12-17): the phase
+    # panels' card styling, white headers included.
+    assert '<details class="plan-section estimate-story"' in market
     assert "Build-vs-buy verdicts" in market  # the estimate story stays readable
     # The tracking-era install surfaces never render.
     assert "wave-installs" not in html
@@ -3281,7 +3283,8 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert "compressed-ore bill replacing its minerals" in html
     assert 'data-activity="orem" data-default-id="ore"' in html
     assert f'href="/plans/{plan_id}/multibuy"' in html
-    assert "Minerals in the buy export: As compressed ore" in html
+    assert "Minerals in the buy export" in html  # the field label
+    assert ">As compressed ore ▾</button>" in html
     assert "NPC station (50% base)" in html
     # The family table: informational rows with levels and rated
     # yields, the Refine checkbox as the include idiom — and no chip
@@ -3845,7 +3848,8 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     assert f"Tritanium\t{gap}\n" not in html
     assert "compressed-ore bill replacing its minerals" in html
     assert 'data-activity="orem" data-default-id="ore"' in html
-    assert "Minerals in the buy export: As compressed ore" in html
+    assert "Minerals in the buy export" in html  # the field label
+    assert ">As compressed ore ▾</button>" in html
     assert f'href="/plans/{plan_id}/multibuy"' in html
     # The standalone ore ⚒ and its dialog hide — the ↗ carries the ore.
     assert 'id="export-ore"' not in html
@@ -3971,7 +3975,8 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
     ).text
     assert "rare — low market volume" in html
     assert 'data-activity="orex" data-default-id="0"' in html
-    assert "Rare ores (low market volume): Allowing" in html
+    assert "Rare ores (low market volume)" in html  # the field label
+    assert ">Allowing ▾</button>" in html
     assert "orex=1" in html  # the family chips' hrefs ride the state
     # The basis agrees while the class is allowed: at the curated
     # context the Spodumain side (6.08) beats the 6.50 walk.
@@ -3997,7 +4002,8 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
             f"/plans/{plan_id}", params={"tab": "ore", "orexf": "60377"}
         )
     ).text
-    assert "Rare ores (low market volume): Excluding" in html
+    assert "Rare ores (low market volume)" in html  # the field label
+    assert ">Excluding ▾</button>" in html
     assert "orex=" not in html  # exclusion is the default: no serialization
     assert "No allowed ore yields Tritanium" in html
     assert "Compressed Spodumain" not in html
@@ -4031,7 +4037,8 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
             params={"tab": "ore", "orexf": "60377", "orex": "bogus"},
         )
     ).text
-    assert "Rare ores (low market volume): Excluding" in html
+    assert "Rare ores (low market volume)" in html  # the field label
+    assert ">Excluding ▾</button>" in html
     assert "No allowed ore yields Tritanium" in html
 
 

@@ -22,7 +22,7 @@
 <div class="assets-toolbar">
   <form class="char-filter" method="get" action="/skills" data-autosubmit>
     <div class="filter-selects">
-      <select name="char" aria-label="Filter by character">
+      <select class="form-select" name="char" aria-label="Filter by character">
         <option value="">Overview</option>
         {% for character in characters %}
         <option value="{{ character.character_id }}"{% if selected and selected.character_id == character.character_id %} selected{% endif %}>{{ character.name }}</option>

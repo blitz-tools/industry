@@ -25,7 +25,8 @@ pinned totals on its own Market tab.
 **Wallet flow — every entry** sits below for comparison: the
 corporation wallet's total movement, plan-attributed or not. Read the
 two side by side to see how much of the wallet's story the plans
-explain.
+explain. The same lens renders on the **Wallets page** beside the
+balance cards it summarizes.
 
 Both charts cover the **last 30 days**, always scaled to the full
 window — sparse data reads at its true position in the span,

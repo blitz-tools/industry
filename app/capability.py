@@ -890,6 +890,18 @@ async def ensure_capability_snapshot(
 SORT_GAPS = "gaps"
 SORT_MARGIN = "margin"
 
+# The ranked table's sortable columns in header order, with each
+# column's natural first direction (the jobs/journal pattern, owner
+# direction 2026-12-17): product name A→Z, fewest gaps first, best
+# margin first. Buildability stays the fixed grouping axis (the
+# 2026-12-03 rule: a ranking of buildable products leads with
+# buildable products), so it never sorts.
+CAPABILITY_SORT_KEYS: tuple[tuple[str, str], ...] = (
+    ("name", "asc"),
+    ("gaps", "asc"),
+    ("margin", "desc"),
+)
+
 # The fixed buildability grouping's rank: producible → partial →
 # blocked, ahead of either within-group sort.
 _BUILDABILITY_RANK = case(
@@ -908,39 +920,58 @@ async def paged_matches(
     page_size: int,
     buildability: str | None = None,
     sort: str = SORT_GAPS,
+    sort_desc: bool = False,
 ) -> tuple[list[CapabilityMatchRow], int, int]:
     """One page of the ranked table: the rows in the fixed buildability
-    grouping, within-group ordered by the chosen sort — Fewest gaps
-    (total ascending, then name; the default) or Est. margin (the
-    percent return on one run, descending, then name) — plus the
-    clamped page number and page count, optionally narrowed to one
-    buildability group (the footer's count links filter the table; the
-    grouping itself stays fixed). The margin order demotes the
-    sell-side-only stubs below every real margin and the unpriced rows
-    last (the owner's 2026-12-03 call: a ranking of buildable products
-    leads with buildable products). The caller renders; the order is
-    the whole sort story."""
+    grouping, within-group ordered by the chosen column sort (owner
+    direction 2026-12-17: the per-column header pattern — name, gaps,
+    or margin, each flippable; fewest gaps ascending is the default) —
+    plus the clamped page number and page count, optionally narrowed
+    to one buildability group (the footer's count links filter the
+    table; the grouping itself stays fixed). The margin order keeps
+    its demotion tiers in BOTH directions (the owner's 2026-12-03
+    call: real margins first, then the sell-side-only stubs, then the
+    unpriced — the direction flips only the percent). The caller
+    renders; the order is the whole sort story."""
     conditions = [CapabilityMatchRow.snapshot_id == snapshot.id]
     if buildability is not None:
         conditions.append(CapabilityMatchRow.buildability == buildability)
-    if sort == SORT_MARGIN:
-        # Three tiers: real margins (descending), then the
-        # sell-side-only stubs below every real one, then the unpriced
-        # rows — a plain stub-flag-first key would rank unpriced rows
-        # above stubs (the flag outranks the NULLS LAST).
+    if sort == "name":
+        name_col = (
+            CapabilityMatchRow.target_name.desc()
+            if sort_desc
+            else CapabilityMatchRow.target_name.asc()
+        )
+        within = (name_col,)
+    elif sort == "margin":
+        # Three tiers: real margins, then the sell-side-only stubs
+        # below every real one, then the unpriced rows — a plain
+        # stub-flag-first key would rank unpriced rows above stubs
+        # (the flag outranks the NULLS LAST). The tier order stands
+        # in both directions; only the percent flips.
         margin_tier = case(
             (CapabilityMatchRow.margin_percent.is_(None), 2),
             (CapabilityMatchRow.margin_stub, 1),
             else_=0,
         )
+        percent = (
+            CapabilityMatchRow.margin_percent.desc()
+            if sort_desc
+            else CapabilityMatchRow.margin_percent.asc()
+        )
         within = (
             margin_tier,
-            CapabilityMatchRow.margin_percent.desc(),
+            percent,
             CapabilityMatchRow.target_name,
         )
     else:
+        gaps_col = (
+            CapabilityMatchRow.total_gaps.desc()
+            if sort_desc
+            else CapabilityMatchRow.total_gaps.asc()
+        )
         within = (
-            CapabilityMatchRow.total_gaps,
+            gaps_col,
             CapabilityMatchRow.target_name,
         )
     total = (
