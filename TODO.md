@@ -123,7 +123,22 @@ context.
   the Market tab default from sales; split-target sell tracking;
   abandon from sales releases the tags, never from finished; the
   manual-only archive and the closed-by-default archived panel —
-  design fully settled on the issue, 2026-12-16)
+  design fully settled on the issue, 2026-12-16).
+  **Slices 1-4 landed 2026-12-17, PR #391** — the state machine
+  (complete as the action with the timers-done basis, sold-out →
+  finished with the sold_out notification, abandon's tag release
+  with the pinned P&L snapshot, migration 0050 moving complete →
+  sales), the realized green wave bar with the tracking-era
+  surfaces hidden (the Wave installs tab, the chain gating, the
+  invention group), the money-forward detail (the Market tab first
+  from sales, the ledger and presence leading, the estimate story
+  behind a closed disclosure, the Net realized summary tile), and
+  the sales readout (the realization projection — potential, cost
+  recovery, the break-even and full-realization timelines, the
+  never-reaches case — the panel-background burn-downs, and the
+  likely-related offers marking). **Slice 5 remains**: the plans
+  page's closed-by-default archived panel (replacing the show/hide
+  toggle) and the total P&L final in the analysis log.
 
 ### Platform / administration
 
