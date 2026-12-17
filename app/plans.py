@@ -201,6 +201,26 @@ STAGE_ORDER: tuple[str, ...] = (
 )
 
 
+def stamp_build_complete(nodes: list[BuildPlanNode]) -> None:
+    """#395's completion declaration (owner direction 2026-12-17): the
+    complete action says "we finished the jobs and are moving to sell
+    them" — every build node's delivery reads its qty and its stage
+    reads complete, observed or not. The product can move into and out
+    of the containers immediately on delivery and the ESI lag means
+    the pool observation may never see it; the record carries the
+    declaration, and every job-completion bar reads it (the wave bar
+    already renders its own realized mode, slice 2). Purchased nodes
+    keep their pool facts — acquisition observations, not job
+    completion; nothing jobs them."""
+    for node in nodes:
+        if node.sourcing == "purchase":
+            continue
+        node.delivered_qty = node.qty
+        node.running_qty = 0
+        node.state = "complete"
+        node.state_reason = None
+
+
 def stage_text(state: str) -> str:
     """A stage state's chip label."""
     return STAGE_TEXT.get(state, state)
@@ -3723,6 +3743,10 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
     ):
         plan.status = "sales"
         plan.completed_at = now
+        # #395: the completion declaration — the build record reads
+        # complete, observed delivery or not (the sticky-delivery
+        # rule's terminal form: a complete plan stays complete).
+        stamp_build_complete(nodes)
     plan.refreshed_at = now
     plan.refresh_error = None
     return plan

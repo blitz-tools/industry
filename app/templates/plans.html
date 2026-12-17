@@ -42,10 +42,24 @@
       <td><span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan, Branch, or Copy.">{{ pool_badge(plan) }}</span></td>
       <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span></td>
       <td>
+        {# #395 (owner direction 2026-12-17): post-build rows track the
+           SELL-DOWN — units sold against the target, sold-out the
+           100% mark (the build meter's story ended at completion).
+           Tracking-era rows keep the build meter; row.sold is None
+           for them. #}
+        {% if row.sold is not none %}
+        {% set pct = (100 * row.sold / plan.units) | round | int if plan.units else 0 %}
+        {% if pct > 100 %}{% set pct = 100 %}{% endif %}
+        <div class="meter-cell">
+          <div class="meter"><div class="meter-fill{{ '' if pct >= 100 else ' low' if pct < 50 else ' warn' }}" style="width: {{ pct }}%"></div></div>
+          <span class="meter-pct">{{ row.sold }} / {{ '{:,}'.format(plan.units) }} sold</span>
+        </div>
+        {% else %}
         <div class="meter-cell">
           <div class="meter"><div class="meter-fill{{ '' if pct >= 100 else ' low' if pct < 50 else ' warn' }}" style="width: {{ pct }}%"></div></div>
           <span class="meter-pct">{{ row.delivered }} / {{ row.build }}</span>
         </div>
+        {% endif %}
       </td>
       <td class="num">{{ '{:,}'.format(row.nodes) }}</td>
       <td class="num">{{ '{:,}'.format(row.phases) }}</td>

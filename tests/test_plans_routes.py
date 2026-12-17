@@ -1118,6 +1118,26 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
     plan = await _reload_plan(chain_db, plan_id)
     assert plan.status == "sales" and plan.completed_at is not None
 
+    # #395: the completion declaration — every build node reads
+    # delivered at its qty with a complete stage, observed delivery or
+    # not (the ESI lag means the pool may never see the product; the
+    # record carries the declaration). Purchased nodes keep their pool
+    # facts.
+    nodes = await _plan_rows(chain_db, plan_id, BuildPlanNode)
+    for node in nodes:
+        if node.sourcing == "purchase":
+            continue
+        assert node.delivered_qty == node.qty
+        assert node.state == "complete"
+        assert node.running_qty == 0
+    # The detail's job-completion surfaces read it: the Nodes delivered
+    # tile reads complete, no frozen "In progress" stages remain.
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    build_count = sum(1 for node in nodes if node.sourcing != "purchase")
+    assert f"{build_count} / {build_count}</p>" in detail
+    assert "In progress" not in detail
+    assert "Stage complete" in detail
+
     # Abandon deletes the claims; the complete action keeps them.
     assert _claim_job_ids(
         await _plan_rows(chain_db, plan_id, BuildPlanJob)
@@ -1296,6 +1316,69 @@ async def test_plans_page_archived_panel_beneath_the_working_list(
     revived = (await client.get("/plans")).text
     assert 'data-section="plans-archived"' not in revived
     assert "No working plans" not in revived
+
+
+@respx.mock
+async def test_plans_list_sold_bar_for_post_build_rows(
+    client, chain_db  # noqa: F811
+):
+    """#395 (owner direction 2026-12-17): the plans list's Progress
+    column switches tracks with the lifecycle — post-build rows track
+    the SELL-DOWN (units sold against the target, sold-out the 100%
+    mark) on the same wallet-transactions join the Market tab's
+    burn-down reads; tracking-era rows keep the build meter."""
+    from datetime import timedelta as _td
+
+    from app.db import utc_now
+    from app.models import WalletTransaction
+
+    await _login(client)
+    selling_id = await _export(client)
+    await client.post(f"/plans/{selling_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{selling_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, selling_id)).status == "sales"
+    # The campaign window: age the plan so the seeded sales fall
+    # inside it (the burn-down's own rule).
+    plan = await _reload_plan(chain_db, selling_id)
+    plan.created_at = utc_now() - _td(days=1)
+    await chain_db.commit()
+    now = utc_now()
+    chain_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=98000001,
+                division=1,
+                transaction_id=7_500 + i,
+                journal_ref_id=None,
+                type_id=644,
+                is_buy=False,
+                quantity=2,
+                unit_price=73_000_000.0,
+                client_id=None,
+                date=now - _td(hours=6 - i * 3),
+            )
+            for i in range(3)
+        ]
+    )
+    await chain_db.commit()
+    # The tracking-era row beside it.
+    draft_id = await _export(client)
+
+    html = (await client.get("/plans")).text
+
+    # The selling row: the sold bar — 6 of 10 against the Typhoon ×10
+    # target, the count beside it.
+    assert ">6 / 10 sold</span>" in html
+    # The draft row: the build meter — delivered against build nodes,
+    # never the sold bar.
+    assert ">0 / 4</span>" in html
+    selling_pos = html.index(f'href="/plans/{selling_id}"')
+    draft_pos = html.index(f'href="/plans/{draft_id}"')
+    row_end = html.index("</tr>", selling_pos)
+    assert "6 / 10 sold" in html[selling_pos:row_end]
+    draft_end = html.index("</tr>", draft_pos)
+    assert " sold</span>" not in html[draft_pos:draft_end]
 
 
 @respx.mock

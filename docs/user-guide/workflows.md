@@ -315,8 +315,19 @@ the line parks at the chain end with no wait states. The build is
 done; the tracking-era tones (the cyan segments, the muted waiting
 line) never render for it, and the **Wave installs tab hides** with
 its install sheets (the chain's gating chips recede the same way —
-the stage states stay as the frozen record, the live "waiting on
-inputs" language goes).
+the live "waiting on inputs" language goes).
+
+The completion is a declaration, not an observation: the moment a
+plan moves to sales, its build record is stamped complete — every
+build node's delivery reads its target, its stage reads Stage
+complete — because the product can move into and out of the
+containers immediately on delivery, and the sync's lag means the pool
+may never observe it. That is exactly why the manual **Complete**
+action exists ("we finished the jobs and are moving to sell them"),
+and every job-completion bar honors it. The **plans list** follows
+the same story: post-build rows swap the build meter for a **units
+sold bar** tracking to 100% — sold out is the campaign's finish line,
+so finished and archived rows read it full.
 
 The Wave installs tab's pager follows the same gate. The open wave
 is the default, its state line reading **landed — deliveries
