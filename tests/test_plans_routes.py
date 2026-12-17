@@ -1443,6 +1443,80 @@ async def test_post_build_tab_state_survives_action_redirects(client, chain_db):
 
 
 @respx.mock
+async def test_sales_plan_renders_the_realization_projection(client, chain_db):  # noqa: F811
+    """#387 slice 4 (owner direction 2026-12-17): the sell-down's
+    forward readout — the potential realized gain at full
+    sell-through, the wallet-basis cost recovery, and the rate-based
+    break-even and full-realization timelines — renders on the Market
+    tab (the loading default), and the summary row's P&L tile carries
+    the potential. Finished plans render no projection: the net is
+    the campaign's verdict."""
+    from datetime import timedelta as _td
+
+    from app.db import utc_now
+    from app.models import WalletTransaction
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+    # The campaign window: sales only count from the plan's export —
+    # age the plan a day so the seeded sales fall inside it.
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.created_at = utc_now() - _td(days=1)
+    await chain_db.commit()
+    # Ten Typhoons sold for the 73M average — the campaign's own
+    # price basis and rate.
+    now = utc_now()
+    chain_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=98000001,
+                division=1,
+                transaction_id=7_400 + i,
+                journal_ref_id=None,
+                type_id=644,
+                is_buy=False,
+                quantity=5,
+                unit_price=73_000_000.0,
+                client_id=None,
+                date=now - _td(hours=12 - i * 3),
+            )
+            for i in range(2)
+        ]
+    )
+    await chain_db.commit()
+
+    html = (await client.get(f"/plans/{plan_id}")).text
+
+    assert 'id="realization-projection"' in html
+    assert "Realization projection" in html
+    # The potential: the full sell-through at the realized average
+    # (no tagged costs — the whole revenue is the gain).
+    assert "Potential realized gain" in html
+    assert "730.00 M" in html
+    assert "Cost recovery" in html
+    assert "Break even" in html
+    assert "passed" in html  # the wallet's sales cover a zero basis
+    assert "Fully realized" in html
+    # The summary tile carries the potential beside the net.
+    assert "of +730.00 M" in html
+    # The projection names its basis (the tagging bridge).
+    assert "TAGGED revenue" in html
+
+    # Finished: no projection — the net realized is the verdict.
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.status = "finished"
+    plan.finished_at = plan.completed_at
+    await chain_db.commit()
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert 'id="realization-projection"' not in html
+    assert "of +730.00 M" not in html
+
+
+@respx.mock
 async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # noqa: F811
     """The owner's 2026-12-16 workflow redesign, #387's chain: the
     detail shows the current state (the badges) and ONE dynamic glyph

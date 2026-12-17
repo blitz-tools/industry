@@ -108,7 +108,11 @@ from ..plans import (
     type_facility_routes,
     unit_volumes,
 )
-from ..presence import POST_BUILD_STATUSES, market_presence_view
+from ..presence import (
+    POST_BUILD_STATUSES,
+    market_presence_view,
+    sales_projection,
+)
 from ..scheduler import invalidate_plan_schedule, schedule_plan
 from ..shapes import (
     CONVERGE_MAX_PASSES,
@@ -846,6 +850,30 @@ async def _plan_detail_response(
     # The plan's market presence (#365): the listings + burn-down block
     # beside the ledger — what the output actually did on the market.
     presence = await market_presence_view(db, plan)
+    # The realization projection (#387 slice 4, owner direction
+    # 2026-12-17): the sell-down's forward readout — the potential
+    # realized gain at full sell-through, the status toward it, and
+    # the rate-based timelines to break even and full realization.
+    # SALES only: a campaign still selling projects; finished is the
+    # verdict (its net is final) and drafts haven't started selling.
+    projection = (
+        sales_projection(
+            units=plan.units,
+            sold=presence["sold"],
+            proceeds=presence["proceeds"],
+            per_day=presence["per_day"],
+            costs=(
+                realized["install_actual"] + realized["tagged_expense_total"]
+            ),
+            fallback_price=(
+                presence["relist"]["floor_ask"]
+                if presence["relist"] and presence["relist"]["floor_ask"]
+                else None
+            ),
+        )
+        if plan.status == "sales" and presence is not None
+        else None
+    )
     # The retirement gate (owner direction 2026-12-15, #387's abandon
     # half): archived and abandoned plans offer no NEW associations —
     # archived by design (tagging finished before the archive) and
@@ -1052,6 +1080,7 @@ async def _plan_detail_response(
             "market_panel": market_panel,
             "realized": realized,
             "presence": presence,
+            "projection": projection,
             "untagged": untagged,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),

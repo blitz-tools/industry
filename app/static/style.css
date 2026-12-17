@@ -541,6 +541,21 @@ a:hover {
   font-size: 1rem;
 }
 
+/* #387 slice 4: the realization projection — the sell-down's forward
+   readout (potential, cost recovery, the break-even and
+   full-realization timelines), riding beside the presence block it
+   extends. */
+.realization-projection {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.realization-projection h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
 /* #387 slice 3: the estimate story recedes behind a closed details on
    post-build plans — the money-forward blocks (the realized ledger
    and the sell-down presence) lead the Market tab, the tracking-era

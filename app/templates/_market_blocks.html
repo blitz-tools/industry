@@ -155,7 +155,7 @@
 {% endif %}
 {% endmacro %}
 
-{% macro presence_block(presence) %}
+{% macro presence_block(presence, projection=None) %}
 {% if presence %}
 {# The plan's market presence (#365): the listings + burn-down block
    beside the ledger — what the output actually did on the market,
@@ -222,5 +222,44 @@
   {% endif %}
   <p class="meta-line" style="margin: 0.5rem 0 0;">Sales read the synced wallet transactions of {{ presence.type_name }} — the burn-down's ground truth; listings read the corp-orders sync (live orders only). The rate divides the sold total by the span between the first and last sale, so a burst reads fast and a stall reads slow.</p>
 </div>
+{% if projection %}
+{# The realization projection (#387 slice 4, owner direction
+   2026-12-17): where the campaign's money stands against where it
+   lands. The potential counts the FULL sell-through at the
+   campaign's realized average against the ledger's cost basis; the
+   recovery reads the wallet's sales (the burn-down's own ground
+   truth) covering that basis — the ledger's net counts only tagged
+   revenue, so it reads the untagged gap during the sell-down (the
+   bridging note below is the point). The timelines divide the
+   remaining units by the realized rate — if the pattern holds. #}
+<div class="realization-projection" id="realization-projection">
+  <h3>Realization projection</h3>
+  <div class="stats">
+    <div class="stat">
+      <p class="stat-value isk"{% if projection.potential_net < 0 %} style="color: var(--pink);"{% elif projection.potential_net > 0 %} style="color: var(--green);"{% endif %} title="{{ format_isk(projection.potential_net) }} at full sell-through">{% if projection.potential_net >= 0 %}+{% endif %}{{ format_isk_compact(projection.potential_net) }}</p>
+      <p class="stat-label">Potential realized gain — {{ '{:,}'.format(presence.units) }} unit{{ 's' if presence.units != 1 }} at the {{ format_isk(projection.price) }} realized average against the {{ format_isk_compact(projection.costs) }} cost basis</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value">{% if projection.recovery is not none %}{{ '%d'|format(projection.recovery) }}%{% else %}—{% endif %}</p>
+      <p class="stat-label">Cost recovery — the wallet's {{ format_isk_compact(projection.proceeds) }} of sales against the basis · break even at 100%</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value">{% if projection.breakeven_passed %}passed{% elif projection.breakeven_at %}≈{{ projection.breakeven_at.strftime('%b %d') }}{% else %}—{% endif %}</p>
+      <p class="stat-label">Break even{% if projection.breakeven_passed %} — the wallet's sales cover the cost basis; the net follows the tagging{% elif projection.breakeven_at %} — {{ '%.1f'|format(projection.breakeven_remaining_units) }} more unit{{ 's' if projection.breakeven_remaining_units != 1 }} · ≈{{ '%.1f'|format(projection.breakeven_in_days) }} d at the current rate{% else %} — waiting on a sell rate{% endif %}</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value">{% if projection.full_at %}≈{{ projection.full_at.strftime('%b %d') }}{% elif projection.remaining_units == 0 %}sold out{% else %}—{% endif %}</p>
+      <p class="stat-label">Fully realized — {{ '{:,}'.format(projection.remaining_units) }} unit{{ 's' if projection.remaining_units != 1 }} left to sell{% if projection.full_in_days %} · ≈{{ '%.1f'|format(projection.full_in_days) }} d at the current rate{% elif projection.remaining_units %} · waiting on a sell rate{% endif %}</p>
+    </div>
+  </div>
+  {% if not projection.breakeven_reachable %}
+  {# The never-reaches case (the owner's plan/1 shape): break even
+     needs more OUTPUT than the plan builds — the full sell-through
+     still projects a loss, stated plainly. #}
+  <p class="meta-line"><span class="badge missing">never reaches break-even</span> Breaking even needs {{ '%.1f'|format(projection.breakeven_units) }} units of output at the realized average — more than this plan's {{ '{:,}'.format(presence.units) }}. The full sell-through projects {{ format_isk(projection.potential_net) }}; the realized net stays negative unless the price improves.</p>
+  {% endif %}
+  <p class="meta-line" style="margin: 0.5rem 0 0;">The projection composes the realized ledger's cost basis (install actual + tagged expenses) with the campaign's own realized average and rate — if the pattern holds. The ledger's Net realized counts only TAGGED revenue: tag the wallet's sales as they land to carry them into the net.</p>
+</div>
+{% endif %}
 {% endif %}
 {% endmacro %}

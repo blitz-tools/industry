@@ -210,10 +210,13 @@
      realized read is the plan's point at a glance — the net realized
      (what has landed: tagged revenue − install actual − tagged
      expenses) against the estimate, the composition and the
-     estimated-vs-realized comparison in the hover. #}
-  <div class="stat" title="Realized P&L — returns tagged {{ format_isk(realized.tagged_revenue_total) }} − install actual {{ format_isk(realized.install_actual) }} of {{ format_isk(realized.install_estimated) }} est. − tagged expenses {{ format_isk(realized.tagged_expense_total) }}{% if realized.abandoned %} · pinned at abandon — the tagged entries released; these totals stay as the record{% endif %}{% if market_panel and market_panel.profit is not none %} · estimated at calculation: {{ format_isk(market_panel.profit) }}{% endif %}.">
+     estimated-vs-realized comparison in the hover. The sales state
+     adds the projection (#387 slice 4): the potential realized gain
+     at full sell-through in the label, the break-even and
+     full-realization timelines in the hover. #}
+  <div class="stat" title="Realized P&L — returns tagged {{ format_isk(realized.tagged_revenue_total) }} − install actual {{ format_isk(realized.install_actual) }} of {{ format_isk(realized.install_estimated) }} est. − tagged expenses {{ format_isk(realized.tagged_expense_total) }}{% if realized.abandoned %} · pinned at abandon — the tagged entries released; these totals stay as the record{% endif %}{% if market_panel and market_panel.profit is not none %} · estimated at calculation: {{ format_isk(market_panel.profit) }}{% endif %}{% if projection %} · potential at full sell-through: {{ format_isk(projection.potential_net) }}{% if projection.breakeven_passed %} · break even passed on the wallet's sales{% elif projection.breakeven_at %} · break even ≈{{ projection.breakeven_at.strftime('%b %d') }} ({{ '%.1f'|format(projection.breakeven_in_days) }} d at the current rate){% endif %}{% if projection.full_at %} · fully realized ≈{{ projection.full_at.strftime('%b %d') }}{% endif %}{% endif %}.">
     <p class="stat-value isk"{% if realized.net_realized < 0 %} style="color: var(--pink);"{% elif realized.net_realized > 0 %} style="color: var(--green);"{% endif %} title="{{ format_isk(realized.net_realized) }} net realized">{% if realized.net_realized >= 0 %}+{% endif %}{{ format_isk_compact(realized.net_realized) }}</p>
-    <p class="stat-label">Net realized{% if market_panel and market_panel.profit is not none %} · est. {{ format_isk_compact(market_panel.profit) }}{% endif %}</p>
+    <p class="stat-label">Net realized{% if projection %} · of {{ '+' if projection.potential_net >= 0 else '' }}{{ format_isk_compact(projection.potential_net) }} potential{% elif market_panel and market_panel.profit is not none %} · est. {{ format_isk_compact(market_panel.profit) }}{% endif %}</p>
   </div>
   {% endif %}
   <div class="stat" title="{% if waves and (waves.pager or waves.bar) %}Wave-scheduled wall time — work {{ waves.work_label }} + dead {{ waves.dead_label }} (window-boundary waiting) · target job {{ format_duration(target_node.job_seconds) }}{% if observed_wall %} · actual — work {{ format_duration(observed_wall.work) }} + wait {{ format_duration(observed_wall.wait) }} over {{ format_duration(observed_wall.span) }} wall (activation → completion){% endif %}{% else %}Chain time, serial — no assignment to schedule · target job {{ format_duration(target_node.job_seconds) }}{% endif %}">
@@ -844,7 +847,7 @@
    details remembers its open/closed state (the plan-sections
    localStorage rule rides data-section). #}
 {{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build) }}
-{{ market_blocks.presence_block(presence) }}
+{{ market_blocks.presence_block(presence, projection) }}
 <details class="estimate-story" data-section="estimate-story">
 <summary>Estimated economics — the build-vs-buy verdicts, input totals, and sell-side drift at calculation ›</summary>
 {% endif %}
@@ -1000,7 +1003,7 @@
 </details>
 {% else %}
 {{ market_blocks.realized_ledger(realized, untagged, plan) }}
-{{ market_blocks.presence_block(presence) }}
+{{ market_blocks.presence_block(presence, projection) }}
 {% endif %}
 </section>
 {% endif %}

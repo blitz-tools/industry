@@ -10,6 +10,7 @@ The owner's worked example is the validation shape: 20 sold in 5 hours
 
 from datetime import timedelta
 
+import pytest
 import respx
 
 from app.db import utc_now
@@ -25,6 +26,7 @@ from app.models import (
 from app.presence import (
     market_presence_view,
     markets_to_target_types,
+    sales_projection,
     sell_rate,
     sell_through_view,
 )
@@ -135,6 +137,123 @@ async def test_sell_rate_reads_the_sold_half(chain_db):  # noqa: F811
     assert rate.per_hour == 4.0
     assert rate.per_day == 96.0
     assert len(rate.sales) == 3
+
+
+# --- The realization projection (#387 slice 4) ---------------------------------------
+
+
+def test_projection_reads_the_working_case():
+    """The owner's live numbers (plan 2): 50 units, 19 sold for
+    22.27M at a 1.172M average against a 27.23M cost basis — the
+    potential at full sell-through, the wallet-basis recovery, the
+    break-even in units-from-here, and the rate-based timelines."""
+    from datetime import datetime as _dt
+
+    anchor = _dt(2026, 12, 17, 12, 0, 0)
+    projection = sales_projection(
+        units=50,
+        sold=19,
+        proceeds=22_268_000.0,
+        per_day=5.7,
+        costs=27_233_057.0,
+        now=anchor,
+    )
+    assert projection is not None
+    # The price: this campaign's realized average.
+    assert projection["price"] == pytest.approx(22_268_000.0 / 19)
+    # The potential: the full sell-through minus the cost basis.
+    assert projection["potential_net"] == pytest.approx(
+        50 * (22_268_000.0 / 19) - 27_233_057.0
+    )
+    # The wallet-basis recovery: the sales money over the basis.
+    assert projection["recovery"] == pytest.approx(
+        22_268_000.0 / 27_233_057.0 * 100.0
+    )
+    # Break even: reachable, not yet passed — the units from here and
+    # the date at the rate.
+    assert projection["breakeven_reachable"] is True
+    assert projection["breakeven_passed"] is False
+    assert projection["breakeven_remaining_units"] == pytest.approx(
+        (27_233_057.0 - 22_268_000.0) / (22_268_000.0 / 19)
+    )
+    assert projection["breakeven_in_days"] == pytest.approx(
+        (27_233_057.0 - 22_268_000.0) / (22_268_000.0 / 19) / 5.7
+    )
+    assert projection["breakeven_at"] == anchor + timedelta(
+        days=projection["breakeven_in_days"]
+    )
+    # Full realization: the remaining units over the rate.
+    assert projection["remaining_units"] == 31
+    assert projection["full_in_days"] == pytest.approx(31 / 5.7)
+    assert projection["full_at"] == anchor + timedelta(days=31 / 5.7)
+
+
+def test_projection_never_reaches_break_even():
+    """The owner's plan/1 shape: the cost basis exceeds the full
+    sell-through at the realized average — break even needs more
+    OUTPUT than the plan builds, stated plainly (a projected loss,
+    reachable=False), and the sold-past-target edge reads zero
+    remaining."""
+    projection = sales_projection(
+        units=20,
+        sold=24,
+        proceeds=26_626_000.0,
+        per_day=4.0,
+        costs=24_854_891.0,
+    )
+    assert projection is not None
+    assert projection["breakeven_reachable"] is False
+    # Break even needs more output than the plan builds.
+    assert projection["breakeven_units"] == pytest.approx(
+        24_854_891.0 / (26_626_000.0 / 24)
+    )
+    assert projection["breakeven_units"] > 20
+    # The potential is negative — the never-reaches verdict.
+    assert projection["potential_net"] < 0
+    # Over-sold: zero remaining, no full-realization timeline.
+    assert projection["remaining_units"] == 0
+    assert projection["full_in_days"] is None
+    assert projection["full_at"] is None
+
+
+def test_projection_degrades_without_its_bases():
+    """Never a guessed number: no price basis (nothing sold, no floor
+    ask) reads None; without a rate the date slots read None while
+    the potential and break-even units still compose; a passed
+    break-even (the wallet covers the basis) reads the flag and no
+    timeline."""
+    # Nothing sold, no floor ask: no price, no projection.
+    assert (
+        sales_projection(
+            units=10, sold=0, proceeds=0.0, per_day=None, costs=1_000_000.0
+        )
+        is None
+    )
+    # Nothing sold but a floor ask prices the remaining stock; no
+    # rate, so the timelines stay None.
+    projection = sales_projection(
+        units=10,
+        sold=0,
+        proceeds=0.0,
+        per_day=None,
+        costs=5_000_000.0,
+        fallback_price=1_000_000.0,
+    )
+    assert projection["price"] == 1_000_000.0
+    assert projection["potential_net"] == pytest.approx(5_000_000.0)
+    assert projection["breakeven_units"] == pytest.approx(5.0)
+    assert projection["breakeven_in_days"] is None
+    assert projection["breakeven_at"] is None
+    assert projection["full_in_days"] is None
+    # The wallet already covers the basis: passed, no break-even
+    # timeline, the full timeline still projects.
+    projection = sales_projection(
+        units=10, sold=8, proceeds=9_000_000.0, per_day=2.0, costs=5_000_000.0
+    )
+    assert projection["breakeven_passed"] is True
+    assert projection["breakeven_in_days"] is None
+    assert projection["remaining_units"] == 2
+    assert projection["full_in_days"] == pytest.approx(1.0)
 
 
 async def test_sell_rate_excludes_noise(chain_db):  # noqa: F811

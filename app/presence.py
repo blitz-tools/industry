@@ -291,6 +291,100 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     }
 
 
+def sales_projection(
+    *,
+    units: int,
+    sold: int,
+    proceeds: float,
+    per_day: float | None,
+    costs: float,
+    fallback_price: float | None = None,
+    now: datetime | None = None,
+) -> dict | None:
+    """The sell-down's realization projection (#387 slice 4, owner
+    direction 2026-12-17): where the campaign's money stands against
+    where it lands — the potential realized gain at full sell-through,
+    the status toward it (the wallet's sales covering the cost basis),
+    and the rate-based timeline to break even and to full realization.
+
+    The composition (each half the surface it belongs to):
+
+    - **Costs** are the realized LEDGER's basis — install actual +
+      tagged expenses. The ledger's net (its tile) counts only TAGGED
+      revenue, so during the sell-down it reads the untagged gap; the
+      wallet's transactions (the presence block's own ground truth)
+      are the money that actually arrived. The recovery slot reads
+      the wallet's basis and says so — the bridging note is the
+      point ("tag the sales to carry them into the net").
+    - **Price** is the campaign's realized average per unit
+      (proceeds ÷ sold — this campaign, not the book); nothing sold
+      yet falls back to the pinned market's floor ask. No basis at
+      all reads None — never a guessed number (the degrade
+      convention).
+    - **Timeline** divides the remaining units by the realized sell
+      rate — the burn-down's own "if the pattern holds" pace. No
+      rate leaves the date slots None.
+
+    The never-reaches case (the owner's plan/1 shape): break even
+    needs `costs / price` units of OUTPUT — when that exceeds the
+    plan's own count, the full sell-through still projects a net
+    LOSS, and `breakeven_reachable` reads False for the readout to
+    state plainly. `sold` past the target reads zero remaining —
+    the tick's sold-out pass takes it from there."""
+
+    price = proceeds / sold if sold else fallback_price
+    if not price:
+        return None
+    now = now or utc_now()
+    remaining_units = max(0, units - sold)
+    # The full sell-through at the campaign's own pace.
+    potential_net = units * price - costs
+    # Break even as OUTPUT: the units whose sales cover the costs.
+    breakeven_units = costs / price
+    breakeven_reachable = breakeven_units <= units
+    # From here: the revenue still needed over the price, in units
+    # and then days at the realized rate. Negative need reads as
+    # passed (the wallet's sales already cover the basis).
+    breakeven_gap = costs - proceeds
+    breakeven_remaining_units = (
+        max(0.0, breakeven_gap) / price if breakeven_gap > 0 else 0.0
+    )
+    breakeven_passed = breakeven_gap <= 0
+    breakeven_in_days = (
+        breakeven_remaining_units / per_day
+        if per_day and not breakeven_passed
+        else None
+    )
+    full_in_days = remaining_units / per_day if per_day and remaining_units else None
+    return {
+        "price": price,
+        "costs": costs,
+        "proceeds": proceeds,
+        # The wallet-basis status toward the potential: the sales
+        # money covering the cost basis. None with no costs to
+        # recover (nothing tagged — the ledger reads empty).
+        "recovery": (
+            min(proceeds / costs * 100.0, 999.0) if costs > 0 else None
+        ),
+        "potential_net": potential_net,
+        "breakeven_units": breakeven_units,
+        "breakeven_reachable": breakeven_reachable,
+        "breakeven_passed": breakeven_passed,
+        "breakeven_remaining_units": breakeven_remaining_units,
+        "breakeven_in_days": breakeven_in_days,
+        "breakeven_at": (
+            now + timedelta(days=breakeven_in_days)
+            if breakeven_in_days is not None
+            else None
+        ),
+        "remaining_units": remaining_units,
+        "full_in_days": full_in_days,
+        "full_at": (
+            now + timedelta(days=full_in_days) if full_in_days is not None else None
+        ),
+    }
+
+
 async def current_orders_view(
     db: AsyncSession, corporation_id: int | None
 ) -> list[dict]:

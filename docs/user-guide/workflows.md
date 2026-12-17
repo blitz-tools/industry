@@ -347,6 +347,19 @@ hover carrying the full composition — tagged revenue, install
 actual against its estimate, tagged expenses — and the
 estimated-vs-realized comparison.
 
+While the plan is selling, the **realization projection** rides
+beside the burn-down: the **potential realized gain** at full
+sell-through (the plan's output at the campaign's own realized
+average against the ledger's cost basis), the **cost recovery** so
+far (the wallet's sales money covering that basis — break even at
+100%), and the **rate-based timelines** to break even and to full
+realization. When the average can't carry the costs — break even
+needs more output than the plan builds — the readout says so
+plainly: the campaign projects a loss, never reaching the
+threshold. The projection composes the ledger's cost basis with
+the wallet's ground truth; the ledger's net counts only tagged
+revenue, so it reads the untagged gap until the sales are tagged.
+
 > **Figure — plans.waveline** *(pending the screenshot pass)*: the
 > wave bar's muted waiting line with its caption, and the Wave
 > installs pager's open-wave default with the credited counts.
