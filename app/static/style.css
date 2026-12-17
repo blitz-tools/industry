@@ -2669,24 +2669,21 @@ button.primary:hover,
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
 }
 /* The ore tab's context controls (the 2026-12-17 spacing/sizing
-   cleanup): the planner facilities' field shape — label above, drop
-   beneath. The follow-up (same day): content-sized chips in a
-   wrapping row — the refinery labels ("Amamake - Police Refinery --
-   Tatara (large refinery) (lowsec, T1 rig)") run far past any fixed
-   box, so each chip grows to its full value with a consistent 20rem
-   floor, and the row wraps when it fills rather than truncating. */
+   cleanup, settled shape): a consistent 2×3 table matching the
+   panel's full width — three equal columns (the viewport floor
+   guarantees the width), the chips filling their columns with the
+   grid's padding keeping them apart. The field shape is the
+   planner facilities' own: label above, drop beneath. */
 .form-grid.ore-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
+  grid-template-columns: repeat(3, 1fr);
   gap: 0.9rem 1.5rem;
   margin-top: 0.75rem;
 }
 
 .ore-controls .facility-drop > .drop-chip {
-  width: max-content;
-  min-width: 20rem;
-  max-width: 100%;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
 }
 
 .field {
