@@ -913,13 +913,13 @@ async def test_calculated_page_renders_wave_sections(client, chain_db):  # noqa:
     # mockup's documented seg-fill reuse — current reads distinct from
     # ahead, never the same plain tint).
     assert 'swatch current"><span class="seg-fill"' in text
-    # The overview tile carries the wall time — the plan as designed
-    # (participants + waves), not the solo serial chain (the owner's
-    # review call) — with the work/dead split and the ISK-per-wall-hour
+    # The overview tile carries the wall time (the 2026-12-16 brevity
+    # pass: the label reads "Wall time", the work/dead split and the
+    # target-job detail ride the tile hover) with the ISK-per-wall-hour
     # readout beside it.
-    assert "Wall time, wave-scheduled — work" in text
-    assert "+ dead" in text
-    assert "Est. ISK per wall-hour" in text
+    assert ">Wall time</p>" in text
+    assert "work " in text and "+ dead" in text  # the hover detail
+    assert "ISK per wall-hour" in text
     # The planning-journey position bar: position 2, the readout
     # naming the commit action.
     assert "workflow-bar" in text
@@ -1200,12 +1200,13 @@ async def test_detail_renders_real_waves(client, chain_db):  # noqa: F811
     # The pinned window reads in the bar title.
     assert "6 h windows" in text
     # The overview tile carries the wall time (the schedule's chain
-    # end, 18.75h ≈ 0.8 d) with the work/dead split, and the
-    # ISK-per-wall-hour tile beside it (waiting: this fixture pins no
-    # market).
-    assert "Wall time, wave-scheduled — work" in text
-    assert "+ dead" in text
-    assert "Est. ISK per wall-hour" in text
+    # end, 18.75h ≈ 0.8 d; the 2026-12-16 brevity pass: the label
+    # reads "Wall time", the work/dead split rides the tile hover)
+    # with the ISK-per-wall-hour tile beside it (waiting: this
+    # fixture pins no market).
+    assert ">Wall time</p>" in text
+    assert "work " in text and "+ dead" in text  # the hover detail
+    assert "ISK per wall-hour" in text
 
 
 @respx.mock
@@ -1960,7 +1961,10 @@ async def test_detail_renders_the_retrospective_wait_ledger(
 
     response = await client.get(f"/plans/{plan_id}")
     assert response.status_code == 200
-    assert "Actual — work 2 h + wait 7 h over 9 h wall" in response.text
+    assert (
+        "actual — work 2 h + wait 7 h over 9 h wall (activation → completion)"
+        in response.text
+    )
 
 
 # --- The render cache (#329, finding 1) -------------------------------------------------

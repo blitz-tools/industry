@@ -27,25 +27,25 @@
 
 <!-- Summary tiles -->
 <div class="stats">
-  <div class="stat">
+  <div class="stat" title="Runs the chain's build nodes need · {{ chain.total_jobs }} jobs across the chain.">
     <p class="stat-value">{{ '{:,}'.format(chain.total_runs) }}</p>
-    <p class="stat-label">Runs · {{ chain.total_jobs }} job{{ 's' if chain.total_jobs != 1 }} across the chain</p>
+    <p class="stat-label">Runs · {{ chain.total_jobs }} jobs</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="{% if waves and waves.pager %}Wave-scheduled wall time — work {{ waves.work_label }} + dead {{ waves.dead_label }} (window-boundary waiting) · target job {{ format_duration(target.calc.job_seconds) }}{% else %}Chain time, serial — no assignment to schedule · target job {{ format_duration(target.calc.job_seconds) }}{% endif %}">
     <p class="stat-value">{% if waves and waves.pager %}{{ waves.end_label }}{% else %}{{ format_duration(chain.total_seconds) }}{% endif %}</p>
-    <p class="stat-label">{% if waves and waves.pager %}Wall time, wave-scheduled — work {{ waves.work_label }} + dead {{ waves.dead_label }}{% else %}Chain time, serial · no assignment to schedule{% endif %} · target job {{ format_duration(target.calc.job_seconds) }}</p>
+    <p class="stat-label">{% if waves and waves.pager %}Wall time{% else %}Chain time, serial{% endif %}</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="Estimated profit per wall-hour — the plan's estimated profit ÷ the wave-scheduled wall time.{% if isk_per_hour is none %} Waiting on prices or a schedule.{% endif %}">
     <p class="stat-value"{% if isk_per_hour is not none and isk_per_hour < 0 %} style="color: var(--pink);"{% elif isk_per_hour is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(isk_per_hour) }} per hour">{% if isk_per_hour is not none %}{{ format_isk_compact(isk_per_hour) }}<span class="per-hour">/h</span>{% else %}—{% endif %}</p>
-    <p class="stat-label">{% if isk_per_hour is not none %}Est. ISK per wall-hour · profit ÷ wall time{% else %}Est. ISK per wall-hour — waiting on prices or a schedule{% endif %}</p>
+    <p class="stat-label">ISK per wall-hour</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="Install cost, chain total{% if chain.install_missing_nodes %} — {{ chain.install_missing_nodes }} node{{ 's' if chain.install_missing_nodes != 1 }} missing price data{% endif %}.">
     <p class="stat-value" title="{{ format_isk(chain.install_total) }}">{{ format_isk_compact(chain.install_total) }}</p>
-    <p class="stat-label">Install cost, chain total{% if chain.install_missing_nodes %} · {{ chain.install_missing_nodes }} node{{ 's' if chain.install_missing_nodes != 1 }} missing price data{% endif %}</p>
+    <p class="stat-label">Install cost</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="{{ phase_views | length }} build phases · {{ chain.node_count }} nodes · {{ chain.raw_totals | length }} raw types.">
     <p class="stat-value">{{ phase_views | length }}</p>
-    <p class="stat-label">Phases · {{ chain.node_count }} nodes · {{ chain.raw_totals | length }} raw types</p>
+    <p class="stat-label">Phases · {{ chain.node_count }} nodes</p>
   </div>
 </div>
 

@@ -584,8 +584,7 @@ async def _plan_detail_response(
         f"{activity} — {facility['structure_name']}"
         for activity, facility in facilities.items()
         if facility
-    )
-    # The single plan-wide home (issue #244's slice-1 read): the claims'
+    )    # The single plan-wide home (issue #244's slice-1 read): the claims'
     # The per-node delivery-alignment expectations (issue #216 slice 3
     # → #244): each node reads its own facility kind's claimed
     # container, so a job's output judges against the facility it
@@ -1086,6 +1085,10 @@ async def _plan_detail_response(
             "backfill": backfill,
             "bp_roster": bp_roster,
             "facilities_line": facilities_line,
+            # The parsed pins themselves (the 2026-12-16 chip pass):
+            # the template renders one route-chip per activity, the
+            # pinned facts in the hover.
+            "facilities": facilities,
             "cycles": json.loads(plan.cycles_json),
             "copy_facility": copy_facility,
             "waves": waves,

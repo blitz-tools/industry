@@ -29,53 +29,49 @@
        live-run feedback: the rendered plan should say where it buys
        and sells without hunting the Market tab). Buy defaults to the
        sell hub (the absence-means-default rule) — the badge shows the
-       effective pin either way. #}
+       effective pin either way. BUY reads first (owner direction
+       2026-12-16): buy materials → build → sell the product is the
+       plan's own progression, and the order carries through the UI. #}
     {% if market_panel %}
-    <span class="badge" title="The sell-side market pin — where the finished product's sell price reads and the plan's revenue estimates. Change it on the Market panel.">Sell: {{ market_panel.hub_label }}</span>
     <span class="badge" title="The buy-side market pin — where raw materials price and the acquisition sheet buys. Defaults to the sell hub when unset; change it on the Market panel.">Buy: {{ market_panel.buy_hub_label or market_panel.hub_label }}</span>
+    <span class="badge" title="The sell-side market pin — where the finished product's sell price reads and the plan's revenue estimates. Change it on the Market panel.">Sell: {{ market_panel.hub_label }}</span>
     {% else %}
     <span class="badge" title="No market pinned — revenue and buy-side pricing read nothing. Pin one on the Market panel.">No market pinned</span>
     {% endif %}
+    {# The workflow state machine in ONE glyph (owner direction
+       2026-12-16): the detail shows the plan's current state (the
+       badges) and the PREFERRED NEXT workflow action in a single
+       slot that changes with the state — ▶ activates a draft, ✓
+       completes an active plan, ⇲ archives a completed one. The
+       word buttons are gone: higher-level state changes (deactivate,
+       abandon, unarchive) live in the plans list's bulk bar, and the
+       glyph family carries the green-at-rest "your next step"
+       coloring (the assignment-toggle pattern, PR #384's ✓
+       generalized) with the full statement in the tooltip. The
+       terminal actions confirm through the dialog below (the ✓'s
+       pattern). #}
     {% if plan.status == 'draft' %}
     <form method="post" action="/plans/{{ plan.id }}/activate" class="inline-form">
-      <button type="submit" class="primary" title="Activate now — plans also activate automatically when their first job is detected.">Activate</button>
+      <button type="submit" class="icon-button next" title="Activate — the plan tracks its waves from the first install. Plans also activate automatically when their first job is detected." aria-label="Activate">▶</button>
     </form>
     {% elif plan.status == 'active' %}
-    <form method="post" action="/plans/{{ plan.id }}/deactivate" class="inline-form">
-      <button type="submit" title="Deactivate — back to draft. Activate brings it back.">Deactivate</button>
+    {# The manual close-out (owner direction 2026-12-15): the work is
+       done even though the tick's pool observation missed it — the
+       product left the container between syncs. Terminal, so it
+       confirms through the dialog below. #}
+    <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
+      <button type="button" id="complete-open" class="icon-button next" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal." aria-label="Mark complete">✓</button>
+    </form>
+    {% elif plan.status == 'complete' %}
+    {# The ledger's retirement: tagging finished, the record stays. #}
+    <form method="post" action="/plans/{{ plan.id }}/archive" class="inline-form">
+      <button type="submit" class="icon-button next" title="Archive — the ledger's retirement. The plan leaves the list and the tag picker; every row stays. Reversible (Unarchive on the plans list)." aria-label="Archive">⇲</button>
     </form>
     {% endif %}
     {% if plan.status in ('draft', 'active') %}
     <form method="post" action="/plans/{{ plan.id }}/refresh" class="inline-form">
       {{ view_fields() }}
-      <button type="submit" title="Refresh — sync the corporation's assets now and re-measure this plan's sources, without waiting for the background tick.">Refresh</button>
-    </form>
-    {# The manual close-out (owner direction 2026-12-15): the work is
-       done even though the tick's pool observation missed it — the
-       product left the container between syncs. Terminal, so it
-       confirms through the dialog below (the abandon pattern). The
-       owner's 2026-12-16 visual call: a green ✓ glyph instead of the
-       two-word label — the header's tightest row squeezed "Mark
-       complete" into a two-line spill, and the icon vocabulary
-       already lives here (⧉ ⎇ ⟳ ↗). Colored at rest so the state
-       action reads apart from the grey plan-shaping glyphs (the
-       assignment-toggle pattern); the tooltip keeps the full
-       statement, the dialog keeps the words. #}
-    <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
-      <button type="button" id="complete-open" class="icon-button complete" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal." aria-label="Mark complete">✓</button>
-    </form>
-    <form method="post" action="/plans/{{ plan.id }}/abandon" id="abandon-form" class="inline-form">
-      <button type="button" class="danger" id="abandon-open" title="Abandon — close this plan. Terminal: its jobs free up for other plans, and markings are rejected.">Abandon</button>
-    </form>
-    {% endif %}
-    {% if plan.status == 'complete' %}
-    {# The ledger's retirement: tagging finished, the record stays. #}
-    <form method="post" action="/plans/{{ plan.id }}/archive" class="inline-form">
-      <button type="submit" title="Archive — the ledger's retirement. The plan leaves the list and the tag picker; every row stays. Reversible (Unarchive).">Archive</button>
-    </form>
-    {% elif plan.status == 'archived' %}
-    <form method="post" action="/plans/{{ plan.id }}/unarchive" class="inline-form">
-      <button type="submit" title="Unarchive — back to complete: the plan rejoins the list and the tag picker.">Unarchive</button>
+      <button type="submit" class="icon-button" title="Refresh — sync the corporation's assets now and re-measure this plan's sources, without waiting for the background tick." aria-label="Refresh">↻</button>
     </form>
     {% endif %}
     <a class="icon-button copy" href="/plans/{{ plan.id }}/copy" title="Copy plan — the same chain back on the calculated page; adjust the material sources and save as a new, concurrent plan (this plan is untouched)" aria-label="Copy plan">⧉</a>
@@ -148,8 +144,8 @@
 {% endif %}
 
 {% if plan.status in ('draft', 'active') %}
-<!-- Mark-complete confirmation (the abandon pattern: terminal actions
-     confirm through an in-app dialog; the confirm submits the form
+<!-- Mark-complete confirmation (the terminal-action pattern: it
+     confirms through an in-app dialog; the confirm submits the form
      natively) -->
 <dialog id="complete-dialog" class="app-dialog" aria-labelledby="complete-dialog-title">
   <h3 id="complete-dialog-title">Mark plan complete</h3>
@@ -158,18 +154,6 @@
   <div class="form-actions">
     <button type="button" id="complete-cancel">Cancel</button>
     <button type="submit" form="complete-form" class="primary" id="complete-confirm">Mark complete</button>
-  </div>
-</dialog>
-<!-- Abandon confirmation (the structures delete-dialog pattern: an
-     in-app dialog, never the browser popup; the confirm submits the
-     form natively — action POSTs never swap in place) -->
-<dialog id="abandon-dialog" class="app-dialog" aria-labelledby="abandon-dialog-title">
-  <h3 id="abandon-dialog-title">Abandon plan</h3>
-  <p>Abandon <b>{{ plan.name }}</b>?</p>
-  <p class="field-hint">Terminal — the plan stops tracking, its jobs free up for other plans, and markings are rejected. Nothing is deleted.</p>
-  <div class="form-actions">
-    <button type="button" id="abandon-cancel">Cancel</button>
-    <button type="submit" form="abandon-form" class="danger" id="abandon-confirm">Abandon</button>
   </div>
 </dialog>
 {% endif %}
@@ -208,40 +192,53 @@
 {% endfor %}
 {% endif %}
 
-<!-- Summary tiles -->
+<!-- Summary tiles (the 2026-12-16 brevity pass, owner direction):
+     one line per label, the whole row on one line — the qualifiers
+     the labels used to carry moved to the tile hover (title), the
+     numbers stay at a glance. -->
 <div class="stats">
-  <div class="stat">
+  <div class="stat" title="Runs the chain's build nodes need · {{ totals.jobs }} jobs across the chain.">
     <p class="stat-value">{{ '{:,}'.format(totals.runs) }}</p>
-    <p class="stat-label">Runs · {{ totals.jobs }} job{{ 's' if totals.jobs != 1 }} across the chain</p>
+    <p class="stat-label">Runs · {{ totals.jobs }} jobs</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="{% if waves and waves.pager %}Wave-scheduled wall time — work {{ waves.work_label }} + dead {{ waves.dead_label }} (window-boundary waiting) · target job {{ format_duration(target_node.job_seconds) }}{% if observed_wall %} · actual — work {{ format_duration(observed_wall.work) }} + wait {{ format_duration(observed_wall.wait) }} over {{ format_duration(observed_wall.span) }} wall (activation → completion){% endif %}{% else %}Chain time, serial — no assignment to schedule · target job {{ format_duration(target_node.job_seconds) }}{% endif %}">
     <p class="stat-value">{% if waves and waves.pager %}{{ waves.end_label }}{% else %}{{ format_duration(totals.seconds) }}{% endif %}</p>
-    <p class="stat-label">{% if waves and waves.pager %}Wall time, wave-scheduled — work {{ waves.work_label }} + dead {{ waves.dead_label }}{% else %}Chain time, serial · no assignment to schedule{% endif %} · target job {{ format_duration(target_node.job_seconds) }}</p>
-    {% if observed_wall %}<p class="stat-label">Actual — work {{ format_duration(observed_wall.work) }} + wait {{ format_duration(observed_wall.wait) }} over {{ format_duration(observed_wall.span) }} wall (activation → completion)</p>{% endif %}
+    <p class="stat-label">{% if waves and waves.pager %}Wall time{% else %}Chain time, serial{% endif %}</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="Estimated profit per wall-hour — the plan's estimated profit ÷ the wave-scheduled wall time.{% if isk_per_hour is none %} Waiting on prices or a schedule.{% endif %}">
     <p class="stat-value"{% if isk_per_hour is not none and isk_per_hour < 0 %} style="color: var(--pink);"{% elif isk_per_hour is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(isk_per_hour) }} per hour">{% if isk_per_hour is not none %}{{ format_isk_compact(isk_per_hour) }}<span class="per-hour">/h</span>{% else %}—{% endif %}</p>
-    <p class="stat-label">{% if isk_per_hour is not none %}Est. ISK per wall-hour · profit ÷ wall time{% else %}Est. ISK per wall-hour — waiting on prices or a schedule{% endif %}</p>
+    <p class="stat-label">ISK per wall-hour</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="Install cost, chain total{% if totals.install_missing %} — {{ totals.install_missing }} node{{ 's' if totals.install_missing != 1 }} missing price data{% endif %}.">
     <p class="stat-value" title="{{ format_isk(totals.install_total) }}">{{ format_isk_compact(totals.install_total) }}</p>
-    <p class="stat-label">Install cost, chain total{% if totals.install_missing %} · {{ totals.install_missing }} node{{ 's' if totals.install_missing != 1 }} missing price data{% endif %}</p>
+    <p class="stat-label">Install cost</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="{{ totals.phases }} build phases · {{ nodes | length }} nodes · {{ materials | length }} raw types.">
     <p class="stat-value">{{ totals.phases }}</p>
-    <p class="stat-label">Phases · {{ nodes | length }} nodes · {{ materials | length }} raw types</p>
+    <p class="stat-label">Phases · {{ nodes | length }} nodes</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="Build nodes delivered — purchased nodes excluded (they track the pool instead).">
     <p class="stat-value">{{ delivered_nodes }} / {{ build_count }}</p>
-    <p class="stat-label">Nodes delivered · purchased nodes excluded</p>
+    <p class="stat-label">Nodes delivered</p>
   </div>
-  <div class="stat">
+  <div class="stat" title="Jobs correlated to this plan — matched by blueprint, activity, location.">
     <p class="stat-value">{{ correlated_jobs }}</p>
-    <p class="stat-label">Correlated jobs · matched by blueprint, activity, location</p>
+    <p class="stat-label">Correlated jobs</p>
   </div>
 </div>
 
-<p class="meta-line">Facilities pinned at export: {{ facilities_line or '— station baselines' }}</p>
+{# The pinned facilities as chips (owner direction 2026-12-16): the
+   route-chip idiom the acquisition routing uses — one chip per
+   activity, the pinned facts in the hover, same location the text
+   line held. `.get()` reads throughout: the pins are as rich as the
+   exporting code version (older plans' hand-shaped pins may lack
+   keys — the hover degrades, never errors). #}
+<p class="meta-line">Facilities pinned at export:
+  {% for activity, facility in facilities.items() if facility %}
+  <span class="route-chip" title="The {{ activity }} registration this plan's math pinned at export — {{ facility.get('structure_type') }}{% if facility.get('system_name') %} in {{ facility.get('system_name') }}{% endif %}{% if facility.get('security_class') %} ({{ facility.get('security_class') }}){% endif %}{% if facility.get('me_rig') and facility.get('me_rig') != 'none' %} · ME rig {{ facility.get('me_rig') | upper }}{% endif %}{% if facility.get('te_rig') and facility.get('te_rig') != 'none' %} · TE rig {{ facility.get('te_rig') | upper }}{% endif %}{% if facility.get('tax_rate') is not none %} · tax {{ '{:.2f}'.format(facility.get('tax_rate') * 100).rstrip('0').rstrip('.') }}%{% elif facility.get('tax_rate') is none %} · tax NPC-set or unpinned{% endif %} — registry edits never move a plan.">{{ activity }} → {{ facility.get('structure_name') or 'station baseline' }}</span>
+  {% endfor %}
+  {% if not facilities_line %}<span class="muted">— station baselines</span>{% endif %}
+</p>
 
 {# The live wave bar (owner direction 2026-12-16): the container is the
    swap region — wave-live.js fetches the /waves/bar fragment on a
