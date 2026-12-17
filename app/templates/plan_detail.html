@@ -518,88 +518,113 @@
 <p class="field-hint">{{ ore_panel.note }}</p>
 {% endif %}
 
-<div class="drop-select facility-drop" data-activity="orep" data-default-id="{{ ore_panel.default_refiner or '' }}" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Refiner: {{ ore_panel.context.participant or 'none' }} ▾</button>
-  <div class="drop-panel" hidden>
-    {% for p in ore_panel.participants %}
-    {# The bill reads yield only — never tax or standings — and skill
-       gates, wave installs, and assignment stay with the pinned
-       participants (out-of-plan refiners never join those). #}
-    <button type="button" class="drop-option" data-id="{{ p.id }}"{% if p.in_plan %} title="The pinned participant whose live (active) skill levels rate the bill (yield only)."{% else %} title="Refining only — not scheduled on this plan."{% endif %}>{{ p.name }}{% if not p.in_plan %} (refining only){% endif %}</button>
-    {% endfor %}
+{# The ore context controls (the 2026-12-17 spacing/sizing cleanup):
+   the same field shape the planner's facilities use — label above,
+   the drop beneath — instead of bare stacked chips with their labels
+   baked into the chip text. The grid's columns are wide enough that
+   the closed chip shows its full value (the owner's find: the
+   refinery and refiner names truncated). #}
+<div class="form-grid ore-controls">
+  <div class="field">
+    <span class="field-label">Refiner</span>
+    <div class="drop-select facility-drop" data-activity="orep" data-default-id="{{ ore_panel.default_refiner or '' }}">
+      <button type="button" class="chip-button drop-chip">{{ ore_panel.context.participant or 'none' }} ▾</button>
+      <div class="drop-panel" hidden>
+        {% for p in ore_panel.participants %}
+        {# The bill reads yield only — never tax or standings — and skill
+           gates, wave installs, and assignment stay with the pinned
+           participants (out-of-plan refiners never join those). #}
+        <button type="button" class="drop-option" data-id="{{ p.id }}"{% if p.in_plan %} title="The pinned participant whose live (active) skill levels rate the bill (yield only)."{% else %} title="Refining only — not scheduled on this plan."{% endif %}>{{ p.name }}{% if not p.in_plan %} (refining only){% endif %}</button>
+        {% endfor %}
+      </div>
+    </div>
   </div>
-</div>
 
-{# The default refining facility (the 2026-12-10 owner direction): the
-   registry's refining registration flag — set on the Structures page —
-   is the default pick here; picking it serializes no oref, and the
-   0 sentinel pins the NPC-station branch explicitly (picking it when
-   a registry default is flagged serializes oref=0; with no default
-   flagged it IS the default and serializes nothing). #}
-<div class="drop-select facility-drop" data-activity="oref" data-default-id="{{ ore_panel.default_refinery or '0' }}" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Refine at: {{ ore_panel.context.refinery }} ▾</button>
-  <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="0" title="The NPC-station branch: 50% base, no rig, security, or hull terms.">NPC station (50% base)</button>
-    {% for r in ore_panel.refineries %}
-    <button type="button" class="drop-option" data-id="{{ r.id }}" title="The registry structure's yield context: hull bonus from the structure type, rig scaling from its security class.">{{ r.label }}</button>
-    {% endfor %}
+  {# The default refining facility (the 2026-12-10 owner direction): the
+     registry's refining registration flag — set on the Structures page —
+     is the default pick here; picking it serializes no oref, and the
+     0 sentinel pins the NPC-station branch explicitly (picking it when
+     a registry default is flagged serializes oref=0; with no default
+     flagged it IS the default and serializes nothing). #}
+  <div class="field">
+    <span class="field-label">Refine at</span>
+    <div class="drop-select facility-drop" data-activity="oref" data-default-id="{{ ore_panel.default_refinery or '0' }}">
+      <button type="button" class="chip-button drop-chip">{{ ore_panel.context.refinery }} ▾</button>
+      <div class="drop-panel" hidden>
+        <button type="button" class="drop-option" data-id="0" title="The NPC-station branch: 50% base, no rig, security, or hull terms.">NPC station (50% base)</button>
+        {% for r in ore_panel.refineries %}
+        <button type="button" class="drop-option" data-id="{{ r.id }}" title="The registry structure's yield context: hull bonus from the structure type, rig scaling from its security class.">{{ r.label }}</button>
+        {% endfor %}
+      </div>
+    </div>
   </div>
-</div>
 
-{# The rig is a registry fact (2026-12-09 owner direction): a
-   registered refinery carries its own reprocessing rig (curated on
-   the Structures page, shown in the pick's label), and NPC stations
-   have none — no manual Rig selector. The meta line still names the
-   context's rig as a fact. #}
-
-<div class="drop-select facility-drop" data-activity="orei" data-default-id="none" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Implant: {{ ore_panel.context.implant }} ▾</button>
-  <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="none" title="No refinery implant.">No implant</button>
-    <button type="button" class="drop-option" data-id="rx801" title="Zainou 'Beancounter' Reprocessing RX-801: +1% yield.">RX-801 (+1%)</button>
-    <button type="button" class="drop-option" data-id="rx802" title="Zainou 'Beancounter' Reprocessing RX-802: +2% yield.">RX-802 (+2%)</button>
-    <button type="button" class="drop-option" data-id="rx804" title="Zainou 'Beancounter' Reprocessing RX-804: +4% yield.">RX-804 (+4%)</button>
+  {# The rig is a registry fact (2026-12-09 owner direction): a
+     registered refinery carries its own reprocessing rig (curated on
+     the Structures page, shown in the pick's label), and NPC stations
+     have none — no manual Rig selector. The meta line still names the
+     context's rig as a fact. #}
+  <div class="field">
+    <span class="field-label">Implant</span>
+    <div class="drop-select facility-drop" data-activity="orei" data-default-id="none">
+      <button type="button" class="chip-button drop-chip">{{ ore_panel.context.implant }} ▾</button>
+      <div class="drop-panel" hidden>
+        <button type="button" class="drop-option" data-id="none" title="No refinery implant.">No implant</button>
+        <button type="button" class="drop-option" data-id="rx801" title="Zainou 'Beancounter' Reprocessing RX-801: +1% yield.">RX-801 (+1%)</button>
+        <button type="button" class="drop-option" data-id="rx802" title="Zainou 'Beancounter' Reprocessing RX-802: +2% yield.">RX-802 (+2%)</button>
+        <button type="button" class="drop-option" data-id="rx804" title="Zainou 'Beancounter' Reprocessing RX-804: +4% yield.">RX-804 (+4%)</button>
+      </div>
+    </div>
   </div>
-</div>
 
-<div class="drop-select facility-drop" data-activity="ores" data-default-id="min_cost" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Optimize for: {{ ore_panel.context.strategy }} ▾</button>
-  <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="min_cost" title="The cheapest combination of ores satisfying every mineral need at the hub's asks.">Cheapest mix (default)</button>
-    <button type="button" class="drop-option" data-id="min_haul" title="The combination moving the least m³ — buying compressed ore is easier to transport, and denser still beats cheaper when hauling matters.">Least hauling (m³)</button>
+  <div class="field">
+    <span class="field-label">Optimize for</span>
+    <div class="drop-select facility-drop" data-activity="ores" data-default-id="min_cost">
+      <button type="button" class="chip-button drop-chip">{{ ore_panel.context.strategy }} ▾</button>
+      <div class="drop-panel" hidden>
+        <button type="button" class="drop-option" data-id="min_cost" title="The cheapest combination of ores satisfying every mineral need at the hub's asks.">Cheapest mix (default)</button>
+        <button type="button" class="drop-option" data-id="min_haul" title="The combination moving the least m³ — buying compressed ore is easier to transport, and denser still beats cheaper when hauling matters.">Least hauling (m³)</button>
+      </div>
+    </div>
   </div>
-</div>
 
-{# The buy export's mineral composition (the 2026-12-10 owner
-   direction; composed-by-default the same day's follow-up): the
-   compressed-ore bill replaces the minerals by default, composed at
-   THIS tab's own context (refiner, refinery, implant, exclusions —
-   one page, one ore truth), and raw minerals restore the plain
-   acquisition list. Replacement mode hides the standalone ⚒
-   (the ↗ carries the ore — pasting both would double the buy). #}
-<div class="drop-select facility-drop" data-activity="orem" data-default-id="ore" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Minerals in the buy export: {{ ore_panel.context.ore_minerals }} ▾</button>
-  <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="raw" title="Every short acquisition row listed raw, minerals included — the plain acquisition list, and the standalone ore ⚒ stays available beside it.">Raw minerals</button>
-    <button type="button" class="drop-option" data-id="ore" title="The default: the Ore tab's bill replaces the minerals in the buy export — its compressed-ore lines join instead, at this tab's context; minerals no allowed ore yields stay raw (the honest floor), and the standalone ore ⚒ hides (its lines are already in the plan export).">As compressed ore (default)</button>
+  {# The buy export's mineral composition (the 2026-12-10 owner
+     direction; composed-by-default the same day's follow-up): the
+     compressed-ore bill replaces the minerals by default, composed at
+     THIS tab's own context (refiner, refinery, implant, exclusions —
+     one page, one ore truth), and raw minerals restore the plain
+     acquisition list. Replacement mode hides the standalone ⚒
+     (the ↗ carries the ore — pasting both would double the buy). #}
+  <div class="field">
+    <span class="field-label">Minerals in the buy export</span>
+    <div class="drop-select facility-drop" data-activity="orem" data-default-id="ore">
+      <button type="button" class="chip-button drop-chip">{{ ore_panel.context.ore_minerals }} ▾</button>
+      <div class="drop-panel" hidden>
+        <button type="button" class="drop-option" data-id="raw" title="Every short acquisition row listed raw, minerals included — the plain acquisition list, and the standalone ore ⚒ stays available beside it.">Raw minerals</button>
+        <button type="button" class="drop-option" data-id="ore" title="The default: the Ore tab's bill replaces the minerals in the buy export — its compressed-ore lines join instead, at this tab's context; minerals no allowed ore yields stay raw (the honest floor), and the standalone ore ⚒ hides (its lines are already in the plan export).">As compressed ore (default)</button>
+      </div>
+    </div>
   </div>
-</div>
 
-{# The rare low-market-volume class (the 2026-12-10 owner direction;
-   the curated set follows Triff.tools' compressed-ore planner, its
-   "Ignore low-market-volume" toggle — Spodumain, Bezdnacine,
-   Rakovene, Talassonite, every grade; credit of record in
-   THIRD_PARTY_NOTICES.md). Excluded by default (the same day's
-   follow-up — Triff.tools' own default): thin books, harder fills.
-   The moon rarity tiers stay plain families — moon "Rare" is less
-   rare than the name implies — and bill rows carry the class tag so
-   allowing it has a visible presence. Exclusion composes into the
-   fifth basis's ore side too (one page URL, one truth). #}
-<div class="drop-select facility-drop" data-activity="orex" data-default-id="0" style="margin-bottom: 0.75rem;">
-  <button type="button" class="chip-button drop-chip">Rare ores (low market volume): {{ ore_panel.context.rare }} ▾</button>
-  <div class="drop-panel" hidden>
-    <button type="button" class="drop-option" data-id="1" title="Allow the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite) in the mix — thin books, harder fills; the min-cost math decides.">Allowing</button>
-    <button type="button" class="drop-option" data-id="0" title="Drop the rare low-market-volume ores (thin books, harder fills) from the mix and the Ore basis's ore side. A mineral nothing else yields stays raw.">Excluding (default)</button>
+  {# The rare low-market-volume class (the 2026-12-10 owner direction;
+     the curated set follows Triff.tools' compressed-ore planner, its
+     "Ignore low-market-volume" toggle — Spodumain, Bezdnacine,
+     Rakovene, Talassonite, every grade; credit of record in
+     THIRD_PARTY_NOTICES.md). Excluded by default (the same day's
+     follow-up — Triff.tools' own default): thin books, harder fills.
+     The moon rarity tiers stay plain families — moon "Rare" is less
+     rare than the name implies — and bill rows carry the class tag so
+     allowing it has a visible presence. Exclusion composes into the
+     fifth basis's ore side too (one page URL, one truth). #}
+  <div class="field">
+    <span class="field-label">Rare ores (low market volume)</span>
+    <div class="drop-select facility-drop" data-activity="orex" data-default-id="0">
+      <button type="button" class="chip-button drop-chip">{{ ore_panel.context.rare }} ▾</button>
+      <div class="drop-panel" hidden>
+        <button type="button" class="drop-option" data-id="1" title="Allow the rare low-market-volume ores (Spodumain, Bezdnacine, Rakovene, Talassonite) in the mix — thin books, harder fills; the min-cost math decides.">Allowing</button>
+        <button type="button" class="drop-option" data-id="0" title="Drop the rare low-market-volume ores (thin books, harder fills) from the mix and the Ore basis's ore side. A mineral nothing else yields stays raw.">Excluding (default)</button>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -862,7 +887,7 @@
    localStorage rule rides data-section). #}
 {{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build, likely=likely_offers) }}
 {{ market_blocks.presence_block(presence, projection) }}
-<details class="estimate-story" data-section="estimate-story">
+<details class="plan-section estimate-story" data-section="estimate-story">
 <summary>Estimated economics — the build-vs-buy verdicts, input totals, and sell-side drift at calculation ›</summary>
 {% endif %}
 {# Context moved out of the render (issue #252's verbosity call):

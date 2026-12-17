@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% from "_pagination.html" import pager as render_pager %}
+{% from "_wallet_chart.html" import flow_chart %}
 {% import "_journal_cells.html" as jc %}
 {% block title %}soliton — corporation wallets{% endblock %}
 {% block main_attrs %}data-swap-nav{% endblock %}
@@ -30,6 +31,18 @@
 </div>
 {% endif %}
 
+{% if wallet_flow %}
+{# The wallet's total-movement lens (owner direction 2026-12-17):
+   back beside the balances it summarizes — the analytics page keeps
+   its copy beside the plan-attributed P&L. #}
+<h2>Wallet flow — every entry</h2>
+{{ flow_chart(
+  wallet_flow,
+  "Wallet revenue, expenses and net over time",
+  "The wallet's total movement — every journal entry, plan-attributed or not. Hover or focus a column for that day's exact figures."
+) }}
+{% endif %}
+
 {% if divisions %}
 <form method="post" action="/corp/wallets/divisions" class="division-config">
   <table class="asset-table corp-data-table">
@@ -58,18 +71,18 @@
 <div class="assets-toolbar">
   <form class="char-filter" method="get" action="/corp/wallets" data-autosubmit>
     <div class="filter-selects">
-      <select name="division" aria-label="Filter by division">
+      <select class="form-select" name="division" aria-label="Filter by division">
         <option value="">All divisions</option>
         {% for card in divisions %}
         <option value="{{ card.division }}"{% if card.division == division %} selected{% endif %}>{{ card.label }}</option>
         {% endfor %}
       </select>
-      <select name="dir" aria-label="Filter by direction">
+      <select class="form-select" name="dir" aria-label="Filter by direction">
         <option value="">All directions</option>
         <option value="expense"{% if direction == 'expense' %} selected{% endif%}>Expenses</option>
         <option value="revenue"{% if direction == 'revenue' %} selected{% endif%}>Revenue</option>
       </select>
-      <select name="assoc" aria-label="Filter by job association">
+      <select class="form-select" name="assoc" aria-label="Filter by job association">
         <option value="">All entries</option>
         <option value="job"{% if association == 'job' %} selected{% endif%}>Job-linked</option>
         <option value="unlinked"{% if association == 'unlinked' %} selected{% endif%}>Not job-linked</option>
@@ -198,4 +211,7 @@
 
 {% block page_scripts %}
 <script src="/static/wallet-tags.js?v={{ static_version }}"></script>
+{% if wallet_flow %}
+<script src="/static/wallet-chart.js?v={{ static_version }}"></script>
+{% endif %}
 {% endblock %}

@@ -64,10 +64,11 @@ pager carries the active filters. Counterparties resolve through the
 tracked roster and the universe cache the journal sync fills — anything
 else reads as `#<id>`.
 
-The journal's revenue/expense **flow chart moved to the Market
-analytics dashboard** (Market → Analytics): the wallets page stays the
-balances, journal, and reconciliation browser, while the P&L analytics
-live under the Market nav.
+The **Wallet flow — every entry** chart renders below the balance
+cards: the wallet's total movement over the last 30 days, always
+scaled to the full window — every journal entry, plan-attributed or
+not. The same lens rides the Market analytics dashboard, where it sits
+beside the plan-attributed P&L (Market → Analytics).
 
 The journal syncs append-only and incrementally: entries are kept even
 after ESI's own journal window prunes them (ESI serves a bounded recent

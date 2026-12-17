@@ -12,6 +12,8 @@ DB-pure — ESI (region name resolution) happens at save time and in the
 type-ahead endpoints only, through the cached public client.
 """
 
+from urllib.parse import urlencode
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import select
@@ -150,11 +152,14 @@ async def markets_analytics_page(request: Request, db: DbDep):
     page links, it never duplicates), the totals tiles, and the
     wallet flow chart migrated here from /corp/wallets (the wallets
     page keeps the balances, journal, and reconciliation; the
-    analytics live under the Market nav). DB-pure — everything reads
-    the synced ledger tables. The per-plan rows sort server-side (the
-    jobs/journal pattern: whitelisted keys, natural first directions,
-    unknown values dropping silently back to the newest-first
-    default)."""
+    analytics live under the Market nav). The per-plan rows sort
+    server-side (the jobs/journal pattern: whitelisted keys, natural
+    first directions, unknown values dropping silently back to the
+    newest-first default), and the commodity drill-down
+    (owner direction 2026-12-17: the markets-to-target chips link
+    here) filters them with ?target=<type_id> — the totals tiles
+    aggregate the filtered set, garbage dropping the filter silently.
+    DB-pure — everything reads the synced ledger tables."""
     if not is_authenticated(request):
         return _login()
     main = (
@@ -162,7 +167,40 @@ async def markets_analytics_page(request: Request, db: DbDep):
     ).scalar_one_or_none()
     corporation_id = main.corporation_id if main is not None else None
     rows = await realized_plans_overview(db)
+    # The commodity drill-down (owner direction 2026-12-17): the
+    # markets-to-target chips link here with ?target=<type_id>, and the
+    # per-plan rows filter to the campaigns that delivered that
+    # commodity — the totals tiles aggregate the filtered set. Garbage
+    # and unknown ids drop the filter silently.
+    target_state = (request.query_params.get("target") or "").strip()
+    target = int(target_state) if target_state.isdigit() else None
     sort, sort_desc = parse_sort_params(request.query_params, ANALYTICS_SORT_KEYS)
+    target_name = None
+    target_clear_url = None
+    if target is not None:
+        target_name = next(
+            (
+                row["plan"].target_name
+                for row in rows
+                if row["plan"].target_type_id == target
+            ),
+            None,
+        )
+        rows = [
+            row for row in rows if row["plan"].target_type_id == target
+        ]
+        # The clear control (owner direction 2026-12-17): strips the
+        # target param while keeping any active sort — the filtered
+        # read's escape hatch rides the section's indicator.
+        clear_pairs = []
+        if sort:
+            clear_pairs = [
+                ("sort", sort),
+                ("dir", "desc" if sort_desc else "asc"),
+            ]
+        target_clear_url = "/markets/analytics" + (
+            ("?" + urlencode(clear_pairs)) if clear_pairs else ""
+        )
     if sort:
         # The rows are composed dicts (the ledger read), so the sort is
         # Python-side — stable, keeping the newest-first order as the
@@ -199,8 +237,15 @@ async def markets_analytics_page(request: Request, db: DbDep):
             "markets_to_target": markets_to_target,
             "sort": sort,
             "sort_desc": sort_desc,
+            "target": target,
+            "target_name": target_name,
+            "target_clear_url": target_clear_url,
             "sort_links": header_sort_links(
-                "/markets/analytics", ANALYTICS_SORT_KEYS, sort, sort_desc, []
+                "/markets/analytics",
+                ANALYTICS_SORT_KEYS,
+                sort,
+                sort_desc,
+                [("target", str(target))] if target is not None else [],
             ),
             "status_badge": status_badge,
         },

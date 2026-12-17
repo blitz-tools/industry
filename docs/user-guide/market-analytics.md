@@ -25,7 +25,8 @@ pinned totals on its own Market tab.
 **Wallet flow — every entry** sits below for comparison: the
 corporation wallet's total movement, plan-attributed or not. Read the
 two side by side to see how much of the wallet's story the plans
-explain.
+explain. The same lens renders on the **Wallets page** beside the
+balance cards it summarizes.
 
 Both charts cover the **last 30 days**, always scaled to the full
 window — sparse data reads at its true position in the span,
@@ -42,12 +43,15 @@ rows are the historical record this page exists to read) and
 abandoned plans (whose rows read the totals pinned at abandon). An
 archived plan's net carries a **final** marker: archived plans accept
 no new tags, so the figure is the campaign's last word — it never
-moves again. Each row carries the plan's returns, install actual
-against its estimate, tagged expenses, and net realized; the plan's
-name **drills into its own Market tab**, the per-plan granularity's
-home. The plan detail's *Realized ledger* tiles carry the same
-figures per plan, beside the tagged-entry tables and the one-click
-tagging offers.
+moves again. The **Markets to target** chips drill into this table
+with a commodity filter: the rows narrow to the campaigns that
+delivered that type in the last 30 days, and the totals tiles
+aggregate the filtered set. Each
+row carries the plan's returns, install actual against its estimate,
+tagged expenses, and net realized; the plan's name **drills into its
+own Market tab**, the per-plan granularity's home. The plan detail's
+*Realized ledger* tiles carry the same figures per plan, beside the
+tagged-entry tables and the one-click tagging offers.
 
 A plan joins this page once its jobs claim or a wallet entry is
 tagged against it; until then there's nothing realized to compare.

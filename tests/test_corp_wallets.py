@@ -995,11 +995,11 @@ def test_wallet_flow_chart_geometry():
     # Revenue peaks twice the expense peak: the baseline sits 2/3 of
     # the way down the plot. The compressed frame (#owner
     # 2026-12-17): height 150, margins 10/22.
-    top, bottom = 10.0, 150.0 - 22.0
+    top, bottom = 16.0, 170.0 - 22.0
     assert chart["baseline_y"] == pytest.approx(
         top + (bottom - top) * (100.0 / 150.0)
     )
-    assert chart["height"] == 150
+    assert chart["height"] == 170
     assert chart["left"] == 38
     assert {bar["kind"] for bar in chart["bars"]} == {"revenue", "expense"}
     assert chart["line_d"].startswith("M")
@@ -1016,14 +1016,34 @@ def test_wallet_flow_chart_geometry():
     }
     assert wallet_flow_chart(degenerate) is None
 
+    # A clean step overshooting the data peak drops its tick (owner
+    # direction 2026-12-17: the wallet flow's top grid line clipped
+    # at the frame edge) — never half-drawn; the zero baseline stays.
+    overshoot = {
+        "size": "day",
+        "buckets": [
+            {"key": date(2026, 12, 1), "revenue": 101.0, "expense": 0.0,
+             "net": 101.0},
+            {"key": date(2026, 12, 2), "revenue": 0.0, "expense": 0.0,
+             "net": 0.0},
+        ],
+    }
+    chart = wallet_flow_chart(overshoot)
+    labels = [tick["label"] for tick in chart["y_ticks"]]
+    assert "0" in labels
+    for tick in chart["y_ticks"]:
+        assert 16.0 <= tick["y"] <= 170.0 - 22.0 - 2 or tick["label"] == "0"
+
 
 @respx.mock
 async def test_corp_wallets_page_keeps_the_wallet_surfaces(
     client, db_session
 ):
-    """The chart moved to the market analytics dashboard (owner
-    direction 2026-12-15); the wallets page keeps the balances,
-    journal, and reconciliation — no chart markup rides it."""
+    """The wallets page keeps the balances, journal, and
+    reconciliation — and renders the wallet's total-movement flow
+    chart again (owner direction 2026-12-17: the lens belongs beside
+    the balances it summarizes; the analytics page keeps its copy
+    beside the plan-attributed P&L)."""
     await _login_with_main(client, db_session)
     await _seed_wallet_world(db_session)
     _mock_common()
@@ -1031,12 +1051,12 @@ async def test_corp_wallets_page_keeps_the_wallet_surfaces(
     response = await client.get("/corp/wallets")
 
     assert response.status_code == 200
-    assert "data-wallet-chart" not in response.text
-    assert "/static/wallet-chart.js" not in response.text
+    assert "data-wallet-chart" in response.text
+    assert "/static/wallet-chart.js" in response.text
 
-    # The division filter still scopes the journal (the chart's old
-    # scoping rides the analytics page now, unfiltered).
+    # The division filter still scopes the journal (the chart reads
+    # the whole wallet, unfiltered — the analytics copy's scoping).
     response = await client.get("/corp/wallets?division=2")
 
     assert response.status_code == 200
-    assert "data-wallet-chart" not in response.text
+    assert "data-wallet-chart" in response.text

@@ -22,13 +22,13 @@
           <button type="button" class="chip-button" data-select="none">None</button>
         </div>
         <div class="filter-selects">
-          <select name="category" aria-label="Filter by asset type">
+          <select class="form-select" name="category" aria-label="Filter by asset type">
             <option value="">All types</option>
             {% for bucket in view.categories %}
             <option value="{{ bucket.key }}"{% if bucket.key == selected_category %} selected{% endif %}>{{ bucket.label }}</option>
             {% endfor %}
           </select>
-          <select name="region" aria-label="Filter by region">
+          <select class="form-select" name="region" aria-label="Filter by region">
             <option value="">All regions</option>
             {% for region in view.regions %}
             <option value="{{ region.region_id }}"{% if region.region_id == selected_region %} selected{% endif %}>{{ region.name }}</option>

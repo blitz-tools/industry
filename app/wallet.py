@@ -1099,9 +1099,11 @@ def wallet_flow_chart(series: dict) -> dict | None:
     # The compressed frame (owner direction 2026-12-17): the 30-day
     # lock densifies the columns on its own; the margins and type
     # shrink with them — smaller ticks (the CSS sizes ride the svg's
-    # base), a thinner y-axis rail, a shorter plot.
-    width, height = 800.0, 150.0
-    left, right, top, bottom = 38.0, 10.0, 10.0, 22.0
+    # base), a thinner y-axis rail. The follow-up pass: taller plots
+    # (170) with real headroom above (top 16) so the peak line and
+    # its end label never clip the frame.
+    width, height = 800.0, 170.0
+    left, right, top, bottom = 38.0, 10.0, 16.0, 22.0
     plot_w = width - left - right
     plot_h = height - top - bottom
     baseline_y = top + plot_h * (max_revenue / total)
@@ -1112,7 +1114,11 @@ def wallet_flow_chart(series: dict) -> dict | None:
 
     n = len(buckets)
     band = plot_w / n
-    bar_w = min(24.0, max(2.0, band - 2.0))  # 2px surface gap between neighbors
+    # The candlestick share (owner direction 2026-12-17, the forex
+    # look): each bar takes ~45% of its band — narrow columns with
+    # real gaps between, never the near-touching slabs the full-band
+    # width drew — capped so sparse charts don't grow monster bars.
+    bar_w = min(14.0, max(2.0, band * 0.45))
 
     bars = []
     points = []
@@ -1153,9 +1159,11 @@ def wallet_flow_chart(series: dict) -> dict | None:
     end_x, end_y = points[-1]
     tick_top = _clean_step(max_revenue)
     tick_bottom = _clean_step(max_expense)
-    x_tick_indexes = sorted(
-        {0, n - 1, *(range(0, n, max(1, n // 4)))}
-    )
+    # Evenly spaced ticks (the no-collision rule): roughly five labels
+    # across the domain, never the last-two-adjacent collision the
+    # {0, n-1, ...} set drew — the newest date rides the end label and
+    # the hits, not a tick.
+    x_tick_indexes = sorted(set(range(0, n, max(1, n // 5))))
     return {
         "width": int(width),
         "height": int(height),
@@ -1173,10 +1181,25 @@ def wallet_flow_chart(series: dict) -> dict | None:
         # near the plot's top edge.
         "end_dy": -8 if end_y > top + 18 else 16,
         "end_label": _chart_isk(buckets[-1]["net"]),
+        # The axis ticks render only inside the frame (owner direction
+        # 2026-12-17: the wallet flow's top grid line clipped when the
+        # clean step overshot the data peak — an out-of-bounds tick is
+        # dropped, never half-drawn). The zero baseline always renders.
         "y_ticks": [
-            {"y": baseline_y, "label": "0"},
-            {"y": y_pos(tick_top), "label": _axis_isk(tick_top)},
-            {"y": y_pos(-tick_bottom), "label": f"-{_axis_isk(tick_bottom)}"},
+            tick
+            for tick in (
+                {"y": baseline_y, "label": "0"},
+                {
+                    "y": y_pos(tick_top),
+                    "label": _axis_isk(tick_top),
+                },
+                {
+                    "y": y_pos(-tick_bottom),
+                    "label": f"-{_axis_isk(tick_bottom)}",
+                },
+            )
+            if tick["label"] == "0"
+            or top + 2 <= tick["y"] <= height - bottom - 2
         ],
         "x_ticks": [
             {

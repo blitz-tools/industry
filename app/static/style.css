@@ -192,6 +192,11 @@ a:hover {
   margin-left: var(--sidebar-width);
   padding: 2rem;
   max-width: 84rem;
+  /* The viewport floor (owner direction 2026-12-17): the main view
+     locks at its target width — narrowing the window below it
+     scrolls horizontally instead of squeezing the layout, so the
+     tables, panels, and charts never reflow below the design. */
+  min-width: 84rem;
 }
 
 /* Pages whose content should use the whole viewport (roster cards). */
@@ -211,9 +216,21 @@ a:hover {
    same-role headings rendered at three sizes. Later, more specific
    rules (the dialogs', the realized ledger's) still override. */
 .content h2 {
-  margin: 0 0 0.75rem;
+  /* Section-level breathing room (owner direction 2026-12-17, the
+     Wallet-flow-header find): the h2 level owns the separation from
+     whatever precedes it — the same treatment the h3 level got. The
+     margin collapses against sibling spacing (max wins), so framed
+     blocks never double-gap. */
+  margin: 1.25rem 0 0.75rem;
   font-size: 1.05rem;
   font-weight: 650;
+}
+
+/* Card headers stay flush at their card's top — the card body's own
+   flex gap owns that spacing, and a top margin there would push the
+   header off its frame. */
+.card-body > h2:first-child {
+  margin-top: 0;
 }
 
 /* Block-header breathing room (owner direction 2026-12-17): an h3
@@ -330,13 +347,16 @@ a:hover {
 
 /* The compressed chart type (owner direction 2026-12-17): the 30-day
    lock densifies the columns; the labels shrink with them — the
-   analytics page's two flow charts read as compact panels. */
+   analytics page's two flow charts read as compact panels. The
+   second pass (the forex-chart density): smaller ticks still (the
+   tick spacing is even, so labels never collide), and the bars
+   narrowed to a candlestick's share of their band. */
 .wallet-chart .chart-tick {
-  font-size: 0.65rem;
+  font-size: 0.58rem;
 }
 
 .wallet-chart .legend-item {
-  font-size: 0.8rem;
+  font-size: 0.75rem;
 }
 
 .wallet-chart .chart-legend {
@@ -619,29 +639,9 @@ a:hover {
    post-build plans — the money-forward blocks (the realized ledger
    and the sell-down presence) lead the Market tab, the tracking-era
    economics stay readable behind the summary. The open/closed state
-   remembers per browser (plan-sections.js keys on data-section). */
-.estimate-story {
-  margin-top: 1.25rem;
-}
-
-.estimate-story > summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 0.78rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.estimate-story[open] > summary {
-  margin-bottom: 0.75rem;
-}
-
-.tag-offers summary {
-  cursor: pointer;
-  color: var(--cyan);
-  margin-top: 0.75rem;
-}
+   remembers per browser (plan-sections.js keys on data-section), and
+   the panel itself wears the phase-panel card look (the 2026-12-17
+   uniform-panel direction). */
 
 .tag-offers table {
   margin-top: 0.5rem;
@@ -2194,6 +2194,14 @@ a.badge.home,
   align-items: center;
 }
 
+/* The toolbars' filter selects ride a flex row, not a grid field:
+   content-sized with a floor, so the row packs like the chips beside
+   them (the 2026-12-17 dropdown pass). */
+.filter-selects .form-select {
+  width: auto;
+  min-width: 11rem;
+}
+
 .sync-form {
   display: inline-flex;
   gap: 0.75rem;
@@ -2660,6 +2668,23 @@ button.primary:hover,
 .form-grid.even {
   grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
 }
+/* The ore tab's context controls (the 2026-12-17 spacing/sizing
+   cleanup, settled shape): a consistent 2×3 table matching the
+   panel's full width — three equal columns (the viewport floor
+   guarantees the width), the chips filling their columns with the
+   grid's padding keeping them apart. The field shape is the
+   planner facilities' own: label above, drop beneath. */
+.form-grid.ore-controls {
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.9rem 1.5rem;
+  margin-top: 0.75rem;
+}
+
+.ore-controls .facility-drop > .drop-chip {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+}
 
 .field {
   display: flex;
@@ -2707,11 +2732,22 @@ button.primary:hover,
   padding: 0.45rem 0.7rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  background: var(--bg);
+  /* The 2026-12-17 dropdown rule (owner direction): grey-backed
+     collapsed on the black page background, black-backed on grey
+     panel backdrops — the select reads as recessed into whatever
+     surface holds it. The capability page's selects are the
+     reference for the expanded menu styling. */
+  background: var(--panel);
   color: var(--text);
   font: inherit;
   width: 100%;
   box-sizing: border-box;
+}
+
+dialog .form-select,
+.card .form-select,
+.plan-section .form-select {
+  background: var(--bg);
 }
 
 .form-input:focus,
@@ -3607,11 +3643,16 @@ main.is-loading::after {
   padding: 0.1rem 0;
 }
 
-/* The plan screens' collapsible sections (the M9-era length cleanup):
-   the summary carries the old h2 look plus a chevron and a one-line
-   count, so a closed section still informs; the bulk chips toggle a
-   panel's phase rows. */
+/* The plan screens' collapsible sections — the phase-panel card look
+   (owner direction 2026-12-17: every expanding panel uses the styling
+   the reverse-chain phase panels use): bordered panel, padded
+   summary, hover fill, the rotating chevron. The bulk chips toggle a
+   panel's phase rows; the one-line count keeps a closed section
+   informing. */
 .plan-section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
   margin: 1.75rem 0 0;
 }
 
@@ -3621,9 +3662,16 @@ main.is-loading::after {
   gap: 0.75rem;
   cursor: pointer;
   list-style: none;
-  margin: 0 0 0.75rem;
+  user-select: none;
+  padding: 0.6rem 0.9rem;
+  /* White headers (owner direction 2026-12-17): the phase panels'
+     own coloring — the cyan heading era ends with the uniform card
+     look. */
   font-size: 1.05rem;
-  color: var(--cyan);
+}
+
+.plan-section > summary:hover {
+  background: var(--hover);
 }
 
 .plan-section > summary::-webkit-details-marker {
@@ -3633,16 +3681,21 @@ main.is-loading::after {
 .plan-section > summary::before {
   content: "▸";
   font-size: 0.85rem;
-  transition: content 0.1s ease;
+  color: var(--muted);
+  transition: transform 0.15s ease;
 }
 
 .plan-section[open] > summary::before {
-  content: "▾";
+  transform: rotate(90deg);
 }
 
 .plan-section-count {
   font-size: 0.8rem;
   color: var(--muted);
+}
+
+.plan-section-body {
+  padding: 0.25rem 0.9rem 0.75rem;
 }
 
 /* The plan detail's tab strip (the owner's 2026-12-05 layout call,

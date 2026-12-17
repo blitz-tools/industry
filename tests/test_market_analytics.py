@@ -8,6 +8,7 @@ along: the dense ledger line gave way to the tile row. The per-item
 view (#363) tests the attribution rule of record: transactions join →
 node tag → target-type fallback, expenses never falling back."""
 
+import re
 from datetime import timedelta
 
 import respx
@@ -94,9 +95,10 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     assert "Returns tagged" in detail.text
     assert "Tagged expenses" in detail.text
 
-    # The wallets page keeps the balances and journal, not the chart.
+    # The wallets page renders the same total-movement lens (owner
+    # direction 2026-12-17) — both pages carry the wallet flow.
     wallets = await client.get("/corp/wallets")
-    assert "data-wallet-chart" not in wallets.text
+    assert "data-wallet-chart" in wallets.text
 
 
 @respx.mock
@@ -169,6 +171,68 @@ def test_flow_series_locks_to_the_full_window():
     assert len(nonzero) == 2  # the 40-day-old entry never entered
     assert sum(b["revenue"] for b in series["buckets"]) == 250.0
     assert sum(b["expense"] for b in series["buckets"]) == 50.0
+
+
+@respx.mock
+async def test_markets_analytics_target_drill_down(client, chain_db):  # noqa: F811
+    """The commodity drill-down (owner direction 2026-12-17): the
+    markets-to-target chips link here with ?target=<type_id>; the
+    per-plan rows filter to the campaigns that delivered that
+    commodity, the totals aggregate the filtered set, the sort links
+    carry the filter, and the clear link restores the full table.
+    Unknown ids read the honest empty filter; garbage drops the
+    filter silently."""
+    await _login_director(client)
+    _mock_director()
+    plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
+    )
+    plan.status = "sales"
+    plan.completed_at = utc_now()
+    await chain_db.commit()
+
+    page = await client.get("/markets/analytics", params={"target": 644})
+
+    assert page.status_code == 200
+    # The prominent filtered indicator (owner direction 2026-12-17):
+    # the badge, the why, and the ✕ Clear filter chip stripping the
+    # ?target= from the URL.
+    assert "Filtered — the campaigns that delivered this commodity." in (
+        page.text
+    )
+    assert ">✕ Clear filter</a>" in page.text
+    assert 'title="Clear the commodity filter — show every plan."' in page.text
+    # The rows filtered to the commodity; the sort links carry the target.
+    assert plan.name in page.text
+    assert "target=644&amp;sort=plan&amp;dir=asc" in page.text
+    # The totals tile names the filtered set.
+    assert "Net realized · 1 plan" in page.text
+
+    # With an active sort, the clear control keeps the sort and drops
+    # only the target param (the bare sort=net reads ascending — the
+    # app-wide convention — and the clear link preserves exactly
+    # that).
+    sorted_view = await client.get(
+        "/markets/analytics", params={"target": 644, "sort": "net"}
+    )
+    href = re.search(r'href="([^"]+)"[^>]*>✕ Clear filter', sorted_view.text)
+    assert href.group(1) == "/markets/analytics?sort=net&amp;dir=asc"
+
+    # The unfiltered page carries no filter line (the chip's hover
+    # names the drill-down; the clear chip is the marker).
+    full = await client.get("/markets/analytics")
+    assert "✕ Clear filter" not in full.text
+
+    # An unknown type: the honest filtered-empty read (no tiles).
+    other = await client.get("/markets/analytics", params={"target": 999999})
+    assert other.status_code == 200
+    assert "No realized data yet" in other.text
+
+    # Garbage drops the filter silently.
+    garbage = await client.get("/markets/analytics", params={"target": "abc"})
+    assert garbage.status_code == 200
+    assert "✕ Clear filter" not in garbage.text
 
 
 @respx.mock
@@ -252,10 +316,12 @@ async def test_markets_analytics_page_renders_the_flow_chart(
     assert "net +200.0M Ƶ" in response.text
     assert "/static/wallet-chart.js" in response.text
 
-    # The wallets page keeps the balances and journal, not the chart.
+    # The wallets page renders the same total-movement lens beside the
+    # balances (owner direction 2026-12-17) — the analytics page keeps
+    # the plan-attributed P&L as its headline.
     wallets = await client.get("/corp/wallets")
-    assert "data-wallet-chart" not in wallets.text
-    assert "/static/wallet-chart.js" not in wallets.text
+    assert "data-wallet-chart" in wallets.text
+    assert "/static/wallet-chart.js" in wallets.text
 
 
 # --- #363: the per-item attribution rule --------------------------------------

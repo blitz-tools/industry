@@ -92,9 +92,12 @@ async def test_capability_page_computes_and_renders(client, planner_db):  # noqa
     typhoon = response.text.index("Typhoon</td>")
     assert "producible" in response.text[typhoon:typhoon + 400]
     assert 'href="/planner?target=644"' in response.text
-    # The staged-disabled margin chip (Fewest gaps active).
-    assert "Fewest gaps" in response.text
-    assert "Est. margin" in response.text
+    # The sortable headers (the jobs/journal pattern): the three
+    # columns carry sort links, fewest gaps the default ordering.
+    assert "ranked within buildability groups by fewest gaps" in response.text
+    assert 'href="/capability?sort=name&amp;dir=asc"' in response.text
+    assert 'href="/capability?sort=gaps&amp;dir=desc"' in response.text
+    assert 'href="/capability?sort=margin&amp;dir=desc"' in response.text
     # The footer's computed counts and the snapshot freshness line.
     assert "5 buildable products" in response.text
     assert "snapshot computed" in response.text
@@ -855,22 +858,25 @@ async def test_margin_sort_ranks_within_groups(client, planner_db):  # noqa: F81
 
     response = await client.get("/capability")
     assert response.status_code == 200
-    # The staged-disabled treatment retired: both chips render as
+    # The staged-disabled treatment retired: the headers are the sort
     # controls, no placeholder badges anywhere.
     assert "not yet present" not in response.text
-    assert "Fewest gaps" in response.text
-    assert 'href="/capability?sort=margin"' in response.text
+    assert "ranked within buildability groups by fewest gaps" in response.text
+    assert 'href="/capability?sort=margin&amp;dir=desc"' in response.text
     # The market picker beside the pool picker (The Forge enabled).
     assert "The Forge — Jita" in response.text
 
-    response = await client.get("/capability?sort=margin")
+    response = await client.get("/capability?sort=margin&dir=desc")
     assert response.status_code == 200
-    # Est. margin selected; Fewest gaps the link back.
-    assert '<a class="chip-button" href="/capability">Fewest gaps</a>' in (
-        response.text
+    # The active header carries the arrow and flips itself.
+    assert (
+        'class="sort-link active" href="/capability?sort=margin&amp;dir=asc"'
+        in response.text
     )
-    assert "<span class=\"chip-button selected\">Est. margin</span>" in (
-        response.text
+    assert 'aria-sort="descending"' in response.text
+    assert (
+        "ranked within buildability groups by estimated margin"
+        " (per run) (descending)" in response.text
     )
     # The within-group order (the 2026-12-03 demotion call): real
     # margins first — high, then the negative — then the sell-side-only
@@ -888,6 +894,17 @@ async def test_margin_sort_ranks_within_groups(client, planner_db):  # noqa: F81
     assert "rank below every real margin" in response.text
     # A real-bill row never carries the stub class.
     assert 'class="margin-stub"' not in response.text[high:high + 500]
+
+    # The ascending direction (the app-wide bare-sort convention: no
+    # dir means ascending): the demotion tiers stand and only the
+    # percent flips — the negative real margin leads the reals.
+    response = await client.get("/capability?sort=margin&dir=asc")
+    assert response.status_code == 200
+    high = response.text.index("Pad Margin High")
+    low = response.text.index("Pad Margin Low")
+    stub = response.text.index("Pad Event Hull")
+    none = response.text.index("Pad Margin None")
+    assert low < high < stub < none
 
 
 @respx.mock

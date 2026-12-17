@@ -705,11 +705,16 @@ async def markets_to_target_types(
 ) -> list[dict]:
     """The commodities the corporation is positioned to sell — the
     markets-to-target section's type list: the types with live sell
-    orders (relistable stock on the books) plus the complete/archived
-    plans' outputs (the built stock), deduped. Each entry carries the
-    display facts (name, the listing/plan context badges) and the
-    per-hub comparison rows. Empty when neither source holds a type —
-    the section renders nothing, the honest absence."""
+    orders (relistable stock on the books) plus the plans delivered
+    in the LAST 30 DAYS (the built stock, owner direction
+    2026-12-17: the section answers "what did we just build and
+    what's listed now" — older completions drop off, and their live
+    listings keep the type present through the listed half, so both
+    the entries and their context chips stay bounded), deduped. Each
+    entry carries the display facts (name, the listing badge, the
+    delivered-campaign count linking to the filtered per-plan view)
+    and the per-hub comparison rows. Empty when neither source holds
+    a type — the section renders nothing, the honest absence."""
     if corporation_id is None:
         return []
     listed = (
@@ -739,6 +744,9 @@ async def markets_to_target_types(
             .where(
                 BuildPlan.status.in_(POST_BUILD_STATUSES),
                 BuildPlan.target_type_id.is_not(None),
+                BuildPlan.completed_at.is_not(None),
+                BuildPlan.completed_at
+                >= utc_now() - timedelta(days=30),
             )
             .order_by(BuildPlan.completed_at.desc().nulls_last(), BuildPlan.id)
         )
@@ -771,16 +779,19 @@ async def markets_to_target_types(
             "name": names.get(type_id, f"#{type_id}"),
             "listed_qty": None,
             "listed_orders": 0,
-            "plan_contexts": [],
+            # The bounded campaign context (owner direction
+            # 2026-12-17): one linked count, never per-plan chips —
+            # the drill-down (?target=) carries the campaigns.
+            "plan_count": 0,
+            "plan_units": 0,
             "rows": await markets_to_target_view(db, type_id),
         }
         listing = listed_by_type.get(type_id)
         if listing is not None:
             entry["listed_qty"] = int(listing[1] or 0)
             entry["listed_orders"] = int(listing[2] or 0)
-        for plan in plans_by_type.get(type_id, []):
-            entry["plan_contexts"].append(
-                {"name": plan.name, "units": plan.units, "status": plan.status}
-            )
+        recent = plans_by_type.get(type_id, [])
+        entry["plan_count"] = len(recent)
+        entry["plan_units"] = sum(plan.units for plan in recent)
         entries.append(entry)
     return entries

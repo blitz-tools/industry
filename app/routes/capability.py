@@ -30,10 +30,10 @@ from sqlalchemy import select
 from ..bpo_ladder import bpo_ladder_for_target, default_target_count
 from ..capability import (
     BLOCKED,
+    CAPABILITY_SORT_KEYS,
     PARTIAL,
     PRODUCIBLE,
     SORT_GAPS,
-    SORT_MARGIN,
     contract_listings,
     contracts_synced,
     ensure_capability_snapshot,
@@ -44,7 +44,7 @@ from ..capability import (
     type_sell_summary,
 )
 from ..deps import DbDep, is_authenticated
-from ..industry import skill_ranks
+from ..industry import header_sort_links, parse_sort_params, skill_ranks
 from ..markets import (
     buy_market_state,
     cost_basis_label,
@@ -138,7 +138,8 @@ def _view_pairs(
     market_chosen,
     market_default,
     basis,
-    sort: str,
+    sort: str | None,
+    sort_desc: bool = False,
     buy_market_chosen=None,
 ) -> list[tuple[str, str]]:
     """The page's view state as param pairs — pool (None: no pool
@@ -146,8 +147,8 @@ def _view_pairs(
     override (only when it differs from the default — the state_pairs
     absence-means-default rule), the buy-side override (issue #189 —
     only when it differs from the SELL choice; absent means follow
-    sell), cost basis (only when non-ask), and the sort (only when
-    margin)."""
+    sell), cost basis (only when non-ask), and the sort (only when it
+    differs from the default — fewest gaps ascending)."""
     pairs: list[tuple[str, str]] = []
     if pool == POOL_ROSTER:
         pairs.append(("pool", POOL_ROSTER))
@@ -169,8 +170,10 @@ def _view_pairs(
     ):
         pairs.append(("bmkt", str(buy_market_chosen.id)))
     pairs.extend(cost_basis_pairs(basis))
-    if sort == SORT_MARGIN:
-        pairs.append(("sort", SORT_MARGIN))
+    if sort is not None and (sort != SORT_GAPS or sort_desc):
+        pairs.append(("sort", sort))
+        if sort_desc:
+            pairs.append(("dir", "desc"))
     return pairs
 
 
@@ -181,17 +184,20 @@ def _view_qs(
     market_chosen,
     market_default,
     basis,
-    sort: str,
+    sort: str | None,
+    sort_desc: bool = False,
     buy_market_chosen=None,
 ) -> str:
     """The full view state as a query string — carried by the paging
-    links, the group counts, the sort chips, and the refresh redirect,
-    so every same-page control preserves what the viewer chose."""
+    links, the group counts, the sort headers, and the refresh
+    redirect, so every same-page control preserves what the viewer
+    chose."""
     return urlencode(
         _view_pairs(
             pool=pool, participants=participants, group=group,
             market_chosen=market_chosen, market_default=market_default,
-            basis=basis, sort=sort, buy_market_chosen=buy_market_chosen,
+            basis=basis, sort=sort, sort_desc=sort_desc,
+            buy_market_chosen=buy_market_chosen,
         )
     )
 
@@ -211,25 +217,28 @@ async def capability_page(
     chars: str | None = None,
     group: str | None = None,
     page: int = 1,
-    sort: str = SORT_GAPS,
 ):
     """The ranked end-products page. The snapshot read is keyed by the
     pool AND the viewed market + cost basis (the margin slice's
     compute-site decision); a first visit at a new key computes it.
     `group` narrows the table to one buildability group (the footer's
     count links — the grouping itself stays fixed; None is the full
-    table); `sort` selects the within-group order (Fewest gaps, the
-    default, or Est. margin). The market and basis arrive as `mkt` /
-    `basis` / `pct` query params — market_state's and parse_cost_basis's
-    absence-means-default semantics."""
+    table). The table sorts per column header (owner direction
+    2026-12-17, the jobs/journal pattern): product, gaps, and est.
+    margin, each flippable — fewest gaps ascending is the default.
+    Buildability never sorts (the fixed axis). The market and basis
+    arrive as `mkt` / `basis` / `pct` query params — market_state's
+    and parse_cost_basis's absence-means-default semantics."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
         pool = POOL_CORP
     if group not in (None, PRODUCIBLE, PARTIAL, BLOCKED):
         group = None
-    if sort not in (SORT_GAPS, SORT_MARGIN):
-        sort = SORT_GAPS
+    sort, sort_desc = parse_sort_params(
+        request.query_params, CAPABILITY_SORT_KEYS
+    )
+    sort = sort or SORT_GAPS
     participants = await _participants(db, pool, chars)
     market_hubs, market_chosen, market_default = await market_state(
         db, request.query_params
@@ -267,7 +276,7 @@ async def capability_page(
         _view_pairs(
             pool=None, participants=None, group=None,
             market_chosen=market_chosen, market_default=market_default,
-            basis=cost_basis, sort=sort,
+            basis=cost_basis, sort=sort, sort_desc=sort_desc,
             buy_market_chosen=buy_market_chosen,
         )
     )
@@ -319,6 +328,7 @@ async def capability_page(
             page_size=request.app.state.settings.capability_page_size,
             buildability=group,
             sort=sort,
+            sort_desc=sort_desc,
         )
         for row in match_rows:
             gaps = []
@@ -357,32 +367,26 @@ async def capability_page(
     pool_qs = _pool_qs(pool, participants)
     view_qs = _view_qs(
         pool, participants, group, market_chosen, market_default,
-        cost_basis, sort, buy_market_chosen=buy_market_chosen,
+        cost_basis, sort, sort_desc, buy_market_chosen=buy_market_chosen,
     )
-    # The sort chips' URLs: the view minus the sort itself (each chip
-    # carries its own).
-    sort_base_qs = urlencode(
+    # The sortable headers' URLs (the jobs/journal pattern): the
+    # carried view minus the sort itself (each header carries its
+    # own), so a sort never drops the pool/market/basis state.
+    sort_links = header_sort_links(
+        "/capability",
+        CAPABILITY_SORT_KEYS,
+        sort,
+        sort_desc,
         [
             pair
             for pair in _view_pairs(
                 pool=pool, participants=participants, group=group,
                 market_chosen=market_chosen, market_default=market_default,
-                basis=cost_basis, sort=sort,
+                basis=cost_basis, sort=None,
                 buy_market_chosen=buy_market_chosen,
             )
-            if pair[0] != "sort"
-        ]
+        ],
     )
-    sort_urls = {
-        SORT_GAPS: (
-            f"/capability?{sort_base_qs}" if sort_base_qs else "/capability"
-        ),
-        SORT_MARGIN: (
-            f"/capability?{sort_base_qs}&sort={SORT_MARGIN}"
-            if sort_base_qs
-            else f"/capability?sort={SORT_MARGIN}"
-        ),
-    }
     # The pager's windowed page numbers: the current page with two
     # neighbours either side, anchored by first and last with ellipses.
     page_numbers = _pager_window(used_page, pages)
@@ -391,7 +395,7 @@ async def capability_page(
     def _page_url(group_key: str | None) -> str:
         qs = _view_qs(
             pool, participants, group_key, market_chosen, market_default,
-            cost_basis, sort, buy_market_chosen=buy_market_chosen,
+            cost_basis, sort, sort_desc, buy_market_chosen=buy_market_chosen,
         )
         return f"/capability?{qs}" if qs else "/capability"
 
@@ -452,7 +456,13 @@ async def capability_page(
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "sort": sort,
-            "sort_urls": sort_urls,
+            "sort_desc": sort_desc,
+            "sort_links": sort_links,
+            "sort_labels": {
+                "name": "product name",
+                "gaps": "fewest gaps",
+                "margin": "estimated margin (per run)",
+            },
         },
     )
 
@@ -464,21 +474,22 @@ async def capability_refresh(
     pool: str = POOL_CORP,
     chars: str | None = None,
     group: str | None = None,
-    sort: str = SORT_GAPS,
 ):
     """Re-run the pool's catalog-scale match and margin pass — the
     snapshot's on-demand refresh (a roster change, a blueprint
     acquisition, a registry edit, a book move). The view params ride
     the form's action query; the redirect restores the exact view the
-    refresh was clicked from."""
+    refresh was clicked from (the per-column sort included)."""
     if not is_authenticated(request):
         return _login()
     if pool not in (POOL_CORP, POOL_ROSTER, POOL_CUSTOM):
         pool = POOL_CORP
     if group not in (None, PRODUCIBLE, PARTIAL, BLOCKED):
         group = None
-    if sort not in (SORT_GAPS, SORT_MARGIN):
-        sort = SORT_GAPS
+    sort, sort_desc = parse_sort_params(
+        request.query_params, CAPABILITY_SORT_KEYS
+    )
+    sort = sort or SORT_GAPS
     participants = await _participants(db, pool, chars)
     _hubs, market_chosen, _default = await market_state(db, request.query_params)
     buy_market_chosen = await buy_market_state(
@@ -495,7 +506,7 @@ async def capability_refresh(
     target = "/capability"
     qs = _view_qs(
         pool, participants, group, market_chosen, _default, basis, sort,
-        buy_market_chosen=buy_market_chosen,
+        sort_desc, buy_market_chosen=buy_market_chosen,
     )
     return RedirectResponse(
         f"{target}?{qs}" if qs else target, status_code=303

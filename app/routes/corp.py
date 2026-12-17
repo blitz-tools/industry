@@ -84,6 +84,8 @@ from ..wallet import (
     taggable_plans,
     untag_entry,
     wallet_divisions_view,
+    wallet_flow_chart,
+    wallet_flow_series,
     wallet_journal_page,
 )
 from . import trusted_target
@@ -561,14 +563,14 @@ async def corp_wallets_page(
     paginated journal table with counterparty labels (rostered
     characters join through the characters table, corporations through
     the universe cache the journal sync fills; everything else degrades
-    to #<id>). The flow chart moved to the market analytics dashboard
-    (owner direction 2026-12-15: the wallets page keeps balances,
-    journal, and reconciliation; the P&L analytics live under the
-    Market nav). Pure DB reads apart from the render-time role gate —
-    the journal sync's universe cache names the counterparties, and
-    job-context labels read the live claims. The tag dialog (the
-    curated half's browser surface) renders once; the row buttons
-    fill it client-side."""
+    to #<id>). The flow chart renders here AND on the market analytics
+    dashboard (owner direction 2026-12-17 — the total-movement lens
+    belongs beside the balances it summarizes; the analytics page keeps
+    the plan-attributed P&L beside its copy). Pure DB reads apart from
+    the render-time role gate — the journal sync's universe cache names
+    the counterparties, and job-context labels read the live claims.
+    The tag dialog (the curated half's browser surface) renders once;
+    the row buttons fill it client-side."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
 
@@ -576,6 +578,9 @@ async def corp_wallets_page(
     if main is None or (await check_corp_access(esi, main)).status != "ok":
         return RedirectResponse("/corp", status_code=302)
     corporation_id = _resolve_corporation_id(main)
+
+    flow_series = await wallet_flow_series(db, corporation_id or 0)
+    flow_chart = wallet_flow_chart(flow_series) if flow_series else None
 
     division_param = request.query_params.get("division")
     division = (
@@ -664,6 +669,7 @@ async def corp_wallets_page(
             "back_url": back_url,
             "sync_note": corp_sync_note(sync),
             "last_sync_text": humanize_sync_age(sync.synced_at if sync else None),
+            "wallet_flow": flow_chart,
         },
     )
 
