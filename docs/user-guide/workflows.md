@@ -2,9 +2,7 @@
 
 The intended workflows end-to-end: how a build goes from a search box
 to a saved plan of record, and why the pieces fit the way they do.
-Each step names the control it uses, and a screenshot pass will add
-figures with the active controls highlighted as the surfaces
-stabilize — one figure slot per section below.
+Each step names the control it uses.
 
 The short version: **everything is set before Calculate, nothing is
 edited after Render.** The planner is a planning surface; the saved plan
@@ -62,10 +60,6 @@ Start at **Industry → Planner**.
    coverage, install cost, per-participant time, and the raw-material
    acquisition table with coverage meters.
 
-> **Figure — planner.target** *(pending the screenshot pass)*: the
-> Target build card with the count stepper and the Calculate bar
-> highlighted.
-
 ## Tune the deal
 
 The calculated page's Reverse chain section carries the deal: each
@@ -96,9 +90,6 @@ the plan, and the export re-resolves the chain billing the dealt
 shapes — so the plan of record's numbers match what the jobs quote
 in game.
 
-> **Figure — planner.deal** *(pending the screenshot pass)*: a node
-> row's character chips and the Distribution control highlighted.
-
 ## Mark what to buy instead of build
 
 The calculated page's Market panel carries build-vs-buy verdicts at
@@ -118,10 +109,6 @@ re-renders per click, and the markings ride the plan's links and the
 export form. At Render the markings pin onto the plan, and the plan
 detail owns the chips from there.
 
-> **Figure — planner.sourcing** *(pending the screenshot pass)*: the
-> Market panel's verdict rows with the Build/Purchase chips and the
-> bulk action highlighted.
-
 ## Render the plan
 
 The **Render plan** button (▤, green highlight) on the calculated page
@@ -139,9 +126,6 @@ still be pending), or the owner's manual close-out — moves it to
 target counts. Sold out, the plan finishes automatically (final
 ledger tagging only); **archive** is the manual retirement after
 that.
-
-> **Figure — plan.save** *(pending the screenshot pass)*: the
-> calculated page's header with the Render plan button highlighted.
 
 ## Work with saved plans
 
@@ -391,18 +375,6 @@ wallet transactions sell this plan's target inside the campaign
 window (the burn-down's own association). The mark is guidance
 only; nothing tags itself.
 
-> **Figure — plans.waveline** *(pending the screenshot pass)*: the
-> wave bar's muted waiting line with its caption, and the Wave
-> installs pager's open-wave default with the credited counts.
-
-> **Figure — plans.progress** *(pending the screenshot pass)*: a plan
-> detail with an In-progress node carrying its matched job, and the
-> plans list's progress column.
->
-> **Figure — plans.actions** *(pending the screenshot pass)*: a plan
-> detail header with the Copy plan, Branch plan, and Re-plan buttons
-> highlighted.
-
 ## Close the skill gaps
 
 Start at **Industry → Training** (or a gap report's **Train →** chip,
@@ -426,10 +398,6 @@ arrives with the pool it was clicked from intact. The queue itself
 syncs in the background with the rest of the character data — a
 character whose queue has never synced reads "queue not synced",
 never "empty".
-
-> **Figure — training.plan** *(pending the screenshot pass)*: a
-> character card with the queue head line and the four-way state
-> column highlighted.
 
 The **Efficiency gains** card ranks every training step's worth beyond
 eligibility: days cut from the chain's serial time at the visited

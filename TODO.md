@@ -177,8 +177,13 @@ context.
 
 ### Smaller items / ideas
 
-- [#197](https://github.com/blitz-tools/industry/issues/197) —
+- [#197](https://github.com/blitz.tools/industry/issues/197) —
   Workflow documentation screenshot pass
+  *(closed 2026-12-17 without the pass, owner direction: screenshots
+  aren't the workflow — the user guide stays text-only, the eight
+  pending-figure placeholders and the intro's pass promise removed;
+  PR and issue evidence reads as text updates too, recorded in
+  docs/development/workflow.md)*
 - [#198](https://github.com/blitz-tools/industry/issues/198) —
   Plan-of-Plans overview — Gantt across every plan
 - [#199](https://github.com/blitz-tools/industry/issues/199) —
