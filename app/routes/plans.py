@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..analysis import chain_plan_economics
@@ -365,22 +365,16 @@ def _detail_tabs(
 async def plans_page(request: Request, db: DbDep):
     """The plan home: stat tiles over the snapshots and the plan table
     with per-plan progress meters (delivered / buildable nodes),
-    newest first. Archived plans stay out of the working list unless
-    the toggle asks for them (owner direction 2026-12-15 — the ledger's
-    retirement: record kept, list clean)."""
+    newest first. The working list is the default view; the archived
+    records render beneath it in a closed-by-default disclosure
+    (#387 slice 5, owner direction 2026-12-16 — the ledger's
+    retirement: record kept, list clean; the panel remembers its
+    open/closed state per browser through the plan-sections rule, and
+    the old ?show=archived toggle died with it)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
-    show_archived = request.query_params.get("show") == "archived"
-    rows = await plans_overview(db, include_archived=show_archived)
+    rows, archived_rows = await plans_overview(db)
     unread = await unread_notification_counts(db)
-    # The toggle only renders when there's something to reach for.
-    archived_count = (
-        await db.execute(
-            select(func.count()).select_from(BuildPlan).where(
-                BuildPlan.status == "archived"
-            )
-        )
-    ).scalar_one()
     return templates.TemplateResponse(
         request,
         "plans.html",
@@ -388,12 +382,11 @@ async def plans_page(request: Request, db: DbDep):
             "authenticated": True,
             "active": "plans",
             "rows": rows,
+            "archived_rows": archived_rows,
             "unread": unread,
             "drafts": sum(1 for row in rows if row["plan"].status == "draft"),
             "node_total": sum(row["nodes"] for row in rows),
             "material_total": sum(row["materials"] for row in rows),
-            "show_archived": show_archived,
-            "archived_count": archived_count,
             "pool_badge": pool_badge,
             "status_badge": status_badge,
         },

@@ -148,7 +148,11 @@ async def test_markets_analytics_keeps_the_archived_record(
 ):
     """Archived plans stay on the dashboard — their rows are the
     historical record it exists to read; plans with nothing realized
-    stay off."""
+    stay off. An archived row's P&L reads FINAL (#387 slice 5): the
+    retirement is the campaign's last word, a badge + fixed-template
+    hover (the no-composed-prose rule), never a sentence."""
+    from tests.test_wallet_tagging import _export_route
+
     await _login_director(client)
     _mock_director()
     plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
@@ -158,12 +162,25 @@ async def test_markets_analytics_keeps_the_archived_record(
     plan.status = "archived"
     plan.archived_at = utc_now()
     await chain_db.commit()
+    # A working plan beside it (plan 2's shape — the sell-down case):
+    # realized, still tracking, its net NEVER final.
+    working_id = await _export_route(client)
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sale.entry_id, plan_id=working_id
+    )
+    await chain_db.commit()
 
     page = await client.get("/markets/analytics")
 
     assert page.status_code == 200
     assert plan.name in page.text
     assert ">Archived<" in page.text
+    # The final marker: exactly the archived row carries it, with the
+    # fixed-template hover naming the retirement's rule.
+    assert page.text.count('class="badge pnl-final"') == 1
+    assert ">final</span>" in page.text
+    assert "archived plans accept no new tags" in page.text
+    assert "campaign's last word" in page.text
 
 
 @respx.mock

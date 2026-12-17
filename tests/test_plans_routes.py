@@ -1157,9 +1157,10 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
 async def test_archive_retires_the_finished_record(client, chain_db):  # noqa: F811
     """Archive is the ledger's retirement: finished-only (sold out; the
     complete action's sales state is not there yet — #387's manual-only
-    step), the plan leaves the working list (the toggle reaches it) and
-    the tag picker, the record stays readable, and Unarchive reverses it
-    — a premature archive never dead-ends the final-tagging workflow."""
+    step), the plan leaves the working list (the closed-by-default
+    archived panel keeps it reachable) and the tag picker, the record
+    stays readable, and Unarchive reverses it — a premature archive
+    never dead-ends the final-tagging workflow."""
     from app.wallet import taggable_plans
 
     await _login(client)
@@ -1185,13 +1186,30 @@ async def test_archive_retires_the_finished_record(client, chain_db):  # noqa: F
     plan = await _reload_plan(chain_db, plan_id)
     assert plan.status == "archived" and plan.archived_at is not None
 
-    # Hidden from the working list; the toggle reaches it.
+    # Hidden from the working list; the archived panel carries the
+    # record beneath it (#387 slice 5 — the disclosure replaced the
+    # show/hide toggle): closed by default, same row shape inside, and
+    # the ?show=archived URL that died with the toggle renders the
+    # same page.
     html = (await client.get("/plans")).text
-    assert f'href="/plans/{plan_id}"' not in html
-    assert "Show archived" in html
-    archived_view = (await client.get("/plans?show=archived")).text
-    assert f'href="/plans/{plan_id}"' in archived_view
-    assert "Hide archived" in archived_view
+    panel = re.search(
+        r'<details class="plan-section archived-plans" '
+        r'data-section="plans-archived"( open)?>',
+        html,
+    )
+    assert panel is not None and panel.group(1) is None  # closed by default
+    assert f'href="/plans/{plan_id}"' in html  # the record, inside the panel
+    assert "Show archived" not in html
+    assert "Hide archived" not in html
+    # The working list is empty and says so; the panel counts its record.
+    assert "No working plans — the archived records rest in the panel below." in html
+    assert "Archived plans" in html
+    assert "1 record" in html
+    # The remembering script rides the page (the data-section rule).
+    assert "plan-sections.js" in html
+    # The dead toggle URL renders the identical page.
+    stale = (await client.get("/plans", params={"show": "archived"})).text
+    assert stale == html
     # Out of the tag picker.
     assert plan_id not in [row[0] for row in await taggable_plans(chain_db)]
     # The detail still renders the record — with no workflow glyph
@@ -1214,6 +1232,70 @@ async def test_archive_retires_the_finished_record(client, chain_db):  # noqa: F
     draft_id = await _export(client)
     await client.post(f"/plans/{draft_id}/archive", follow_redirects=False)
     assert (await _reload_plan(chain_db, draft_id)).status == "draft"
+
+
+@respx.mock
+async def test_plans_page_archived_panel_beneath_the_working_list(
+    client, chain_db  # noqa: F811
+):
+    """#387 slice 5: the working list stays the plans page's default
+    view and the archived records render BENEATH it — a closed-by-
+    default disclosure replacing the show/hide toggle (the panel
+    remembers its open/closed state through the plan-sections
+    data-section rule, and keeps the working list's row shape so the
+    record stays readable and selectable for Unarchive)."""
+    await _login(client)
+    archived_id = await _export(client)
+    await client.post(f"/plans/{archived_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{archived_id}/complete", follow_redirects=False)
+    plan = await _reload_plan(chain_db, archived_id)
+    plan.status = "finished"
+    plan.finished_at = plan.completed_at
+    await chain_db.commit()
+    await client.post(f"/plans/{archived_id}/archive", follow_redirects=False)
+    assert (await _reload_plan(chain_db, archived_id)).status == "archived"
+    # The working list's own row (plan 2's shape — the validation case
+    # rests in sales; a draft reads the same here).
+    working_id = await _export(client)
+
+    html = (await client.get("/plans")).text
+
+    # The panel: closed by default, keyed for the per-browser memory.
+    panel = re.search(
+        r'<details class="plan-section archived-plans" '
+        r'data-section="plans-archived"( open)?>',
+        html,
+    )
+    assert panel is not None and panel.group(1) is None
+    assert "Archived plans" in html
+    assert "1 record" in html
+    assert "plan-sections.js" in html
+    assert "Show archived" not in html
+
+    # The working list stays the default view: its row renders in the
+    # table ABOVE the panel, the archived record only inside it.
+    panel_pos = html.index('data-section="plans-archived"')
+    working_pos = html.index(f'href="/plans/{working_id}"')
+    archived_pos = html.index(f'href="/plans/{archived_id}"')
+    assert working_pos < panel_pos < archived_pos
+    # The archived row keeps the working shape: the checkbox rides the
+    # bulk form (Unarchive's path) and the record links out.
+    assert f'name="plan_id" value="{archived_id}"' in html
+
+    # Unarchive through the panel's own selection: the bulk action
+    # still reaches the archived record.
+    response = await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(archived_id)], "action": "unarchive"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (await _reload_plan(chain_db, archived_id)).status == "finished"
+    # Revived: back in the working list, the panel gone with its last
+    # record.
+    revived = (await client.get("/plans")).text
+    assert 'data-section="plans-archived"' not in revived
+    assert "No working plans" not in revived
 
 
 @respx.mock

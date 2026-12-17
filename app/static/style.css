@@ -2581,6 +2581,11 @@ button.primary:hover,
 .badge.plan-state.finished { border-color: var(--purple); color: var(--purple); }
 .badge.plan-state.archived { border-color: var(--muted); color: var(--muted); }
 
+/* The analytics rows' final marker (#387 slice 5): an archived plan's
+   net is the campaign's last word — no new tags can land on it, so
+   the P&L never moves again. The archived badge's quiet grey. */
+.badge.pnl-final { border-color: var(--muted); color: var(--muted); }
+
 /* The Save-plan form in the plan header (M6): a name input beside the
    export icon button, chip-scaled so the header row stays one line. */
 .export-form {

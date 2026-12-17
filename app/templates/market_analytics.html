@@ -113,7 +113,13 @@
       <td class="num" title="{{ format_isk(row.tagged_revenue_total) }}">{{ format_isk_compact(row.tagged_revenue_total) }}</td>
       <td class="num" title="{{ format_isk(row.install_actual) }}">{{ format_isk_compact(row.install_actual) }} <span class="muted">({{ format_isk_compact(row.install_estimated) }})</span></td>
       <td class="num" title="{{ format_isk(row.tagged_expense_total) }}">{{ format_isk_compact(row.tagged_expense_total) }}</td>
-      <td class="num" title="{{ format_isk(row.net_realized) }}">{{ format_isk_compact(row.net_realized) }}</td>
+      {# The final marker (#387 slice 5): an archived plan's P&L is the
+         campaign's last word — tagging finished before the archive and
+         the tag picker refuses retired plans, so no entry lands on the
+         record again. Badge + fixed-template hover (the no-composed-
+         prose rule); the net reads final, the row stays a drill-down
+         into the record. #}
+      <td class="num" title="{{ format_isk(row.net_realized) }}">{{ format_isk_compact(row.net_realized) }}{% if plan.status == "archived" %} <span class="badge pnl-final" title="Final P&amp;L — the campaign's last word: archived plans accept no new tags, so this net never moves again.">final</span>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(row.entries) }}</td>
     </tr>
     {% endfor %}

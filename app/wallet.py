@@ -1416,13 +1416,15 @@ async def realized_plans_overview(db: AsyncSession) -> list[dict]:
     non-empty condition the plan detail renders its ledger on).
     Archived plans JOIN the table: their rows are the historical
     record the dashboard exists to read (an archived plan was tagged
-    out by design), while plans with nothing realized stay off —
-    nothing to compare. An abandoned plan reads its PINNED snapshot
-    (#387: its tags released at abandon, but the totals stay readable
-    — total expenses vs realized gains, the owner's direction).
-    Newest first; the row's drill-down link lands on the plan's own
-    Market tab (the per-plan granularity's home, owner direction
-    2026-12-15)."""
+    out by design), and their P&L reads FINAL (#387 slice 5) —
+    `tag_entry` refuses retired plans, so nothing lands on the record
+    again and its net is the campaign's last word — while plans with
+    nothing realized stay off — nothing to compare. An abandoned plan
+    reads its PINNED snapshot (#387: its tags released at abandon, but
+    the totals stay readable — total expenses vs realized gains, the
+    owner's direction). Newest first; the row's drill-down link lands
+    on the plan's own Market tab (the per-plan granularity's home,
+    owner direction 2026-12-15)."""
     plans = (
         (
             await db.execute(
