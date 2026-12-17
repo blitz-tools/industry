@@ -4864,6 +4864,68 @@ attribution discipline the ledger's tagging flow uses).
 
 ---
 
+## The sales-state round (#387, 2026-12-16/17)
+
+The M17 lifecycle grew its post-build half — the owner's settled
+chain (design of record on issue #387, the progress comments):
+
+```text
+draft → active → (complete: the ACTION) → sales → (sold out)
+      → finished → (manual only) → archived
+```
+
+PRs #391/#393 landed the state machine and the archived panel;
+PRs #396/#397 the durable fee capture and the completion
+declaration; PRs #404/#405 the analytics restructure and the UI
+consistency sweep.
+**What superseded the M17-era records above:**
+
+- **Archive's entry state is `finished`** — sold out, automatic on
+  the wallet-transactions join (the sold_out notification), never
+  "complete": complete is an ACTION, not a state. The
+  `?show=archived` toggle retired with the **closed-by-default
+  archived panel** beneath the working list (remembered per
+  browser); Unarchive returns a plan to `finished`. An archived
+  row's net reads **final** on the analytics page (its tags
+  finished before the archive and `tag_entry` refuses retired
+  plans).
+- **The fee association is a durable capture** (`build_plan_fees`,
+  issue #394): M16 2b's claim-join invariance — fees follow claim
+  rewrites automatically, nothing stored — is superseded. The
+  capture pass rides the claims pass, writes once, and the record
+  outlives the claims' own departure at completion; the
+  per-division **baseline no longer gates fee association** (a
+  claimed job's fee is mechanical expense, never curation noise —
+  the division opt-in stands).
+- **The completion is a declaration** (#395): the build record
+  stamps complete at every active → sales transition (delivered at
+  qty, stage complete — observed delivery or not, the ESI-lag
+  rationale; migration 0052 carried it to existing records), and
+  the plans list's post-build rows track the **sell-down** (units
+  sold against the target, the burn-down's own basis).
+- **The charts lock to the last 30 days** (M16 2c's 90-day default
+  superseded), always scaled to the full window (sparse data
+  zero-filled at its true position); the wallet flow renders on
+  BOTH the analytics dashboard and the wallets page (one shared
+  macro); the per-item / current-orders / markets-to-target
+  sections fold into closed panels; and the markets-to-target list
+  bounds itself — the plan half reads the last 30 days of
+  deliveries, one linked chip per commodity drilling into the
+  `?target=` filtered per-plan view with a clear control.
+- **The UI vocabulary unified**: every expanding panel wears the
+  phase-panel card (white headers); the capability table sorts per
+  column header (the jobs/journal pattern); the dropdowns follow
+  the backdrop rule (grey-backed on the black page, black-backed on
+  grey panels); the main view locks its 84rem target width (narrower
+  windows scroll); and the documentation screenshot pass was
+  dropped — the user guide stays text-only, PR and issue evidence
+  reads as text updates (#197).
+
+**Filed follow-on**: #406 — the scale sweep (bound and test every
+unbounded surface; the markets-to-target lesson generalized).
+
+---
+
 ## Plan-display revisit (2026-12-08, PRs #228–#233)
 
 The design session following the #216 soak's flag that PR #224's
