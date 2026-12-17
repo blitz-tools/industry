@@ -216,8 +216,17 @@ a:hover {
   font-weight: 650;
 }
 
+/* Block-header breathing room (owner direction 2026-12-17): an h3
+   following a panel — the Market tab's "Listings & burn-down"
+   against the realized ledger above it — sat flush against it, and
+   its own content hugged back from below (the stats grid carries no
+   top margin); every block owns its outer edges, so the header level
+   owns both separations. The margins collapse against sibling
+   spacing (max wins), so framed blocks never double-gap; the
+   explicit h3 rules below (the panels', the dialogs') override
+   where their own rhythm is wanted. */
 .content h3 {
-  margin: 0;
+  margin: 1.25rem 0 0.5rem;
   font-size: 0.95rem;
   font-weight: 650;
 }
