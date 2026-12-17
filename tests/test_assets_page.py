@@ -372,8 +372,12 @@ async def test_category_filter_buckets_structures(client, db_session):
     )
     await db_session.commit()
     # Bravo's own assets are materials only, so that is the only option
-    # the character-filtered dropdown offers.
-    bravo = await client.get("/assets", params={"chars": str(BRAVO)})
+    # the character-filtered dropdown offers. The category rides
+    # explicitly as All — the session remembers the previous "other"
+    # pick (#199), and this check is about the chars composition.
+    bravo = await client.get(
+        "/assets", params={"chars": str(BRAVO), "category": ""}
+    )
     assert '<option value="materials"' in bravo.text
     for absent in ("ships", "blueprints", "other"):
         assert f'<option value="{absent}"' not in bravo.text
@@ -437,6 +441,47 @@ async def test_assets_selection_remembered(client, db_session):
     await client.get("/assets", params={"chars": ""})
     returned = await client.get("/assets")
     assert "Select a character to see assets" in returned.text
+
+
+@respx.mock
+async def test_region_and_category_remembered(client, db_session):  # noqa: F811
+    """#199: the region and category selections get the characters'
+    treatment — the URL state when present, remembered in the session
+    otherwise, so leaving and returning keeps the view. "All" resets
+    its own memory; an unknown id degrades to All through the same
+    parse the URL rides."""
+    await _login(client)
+    await _seed_bravo(db_session)
+    await _seed_world(db_session)
+
+    # A category pick survives the bare round trip.
+    await client.get("/assets", params={"category": "materials"})
+    returned = await client.get("/assets")
+    assert 'value="materials" selected' in returned.text
+    assert _structure_count(returned.text, JITA_STATION_NAME) == 3
+
+    # All types resets the category memory.
+    await client.get("/assets", params={"category": ""})
+    returned = await client.get("/assets")
+    assert 'value="materials" selected' not in returned.text
+
+    # A region pick survives the bare round trip.
+    await client.get("/assets", params={"region": str(REGION_FORGE)})
+    returned = await client.get("/assets")
+    assert "Jita" in returned.text
+    assert "Amarr" not in returned.text
+    assert f'<option value="{REGION_FORGE}" selected' in returned.text
+
+    # All regions resets the region memory.
+    await client.get("/assets", params={"region": ""})
+    returned = await client.get("/assets")
+    assert "Jita" in returned.text and "Amarr" in returned.text
+
+    # An unknown region id stores back as All (the self-healing rule:
+    # the stored value rides the same validation as the URL).
+    await client.get("/assets", params={"region": "999999"})
+    returned = await client.get("/assets")
+    assert "Jita" in returned.text and "Amarr" in returned.text
 
 
 # --- Character chips: corporation groups + sync bubbles -------------------------

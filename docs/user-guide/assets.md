@@ -32,6 +32,10 @@ columns.
   only buckets with assets under the current filters appear, and a
   selected-but-empty bucket stays visible.
 
+The region and category selections persist across visits too, the
+same as the character selection — leaving and returning keeps your
+view; picking **All** in any dropdown resets that filter's memory.
+
 Filter changes swap the page content in place without a full reload.
 
 ## Restricted structures

@@ -67,15 +67,35 @@ async def assets_page(request: Request, db: DbDep):
         request.session["assets_chars"] = (
             "all" if selected is None else ",".join(str(c) for c in selected)
         )
-    selected_category = parse_category(request.query_params.get("category"))
+    # #199 (owner direction 2026-12-11): the category and region
+    # selections get the same treatment as the characters — the URL
+    # state when present, remembered in the session otherwise, so
+    # leaving and returning keeps the view. "All" is its own
+    # remembered value (the chars "all" sentinel's twin); the stored
+    # value round-trips through the same parse/validation as the URL
+    # (an unknown stored category or region degrades to All, and a
+    # region the validator drops stores back as All — self-healing).
+    raw_category = request.query_params.get("category")
+    if raw_category is None:
+        raw_category = request.session.get("assets_category")
+    selected_category = parse_category(raw_category)
+    if raw_category is not None:
+        request.session["assets_category"] = selected_category or "all"
     view = await system_groups(db, owner_ids=selected, category=selected_category)
 
     # Region filter: validated against known regions, then applied to the
     # resolved system list (a structure's region is fixed, so fragments
     # never need to re-check it).
+    raw_region = request.query_params.get("region")
+    if raw_region is None:
+        raw_region = request.session.get("assets_region")
     selected_region = await apply_region_filter(
-        db, view, parse_region(request.query_params.get("region"))
+        db, view, parse_region(raw_region)
     )
+    if raw_region is not None:
+        request.session["assets_region"] = (
+            str(selected_region) if selected_region is not None else "all"
+        )
     # Category options are dynamic (buckets with assets under the owner
     # filter); a selected-but-empty bucket stays visible.
     keep_selected_category(view, selected_category)
