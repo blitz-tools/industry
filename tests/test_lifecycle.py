@@ -472,6 +472,48 @@ async def test_sold_out_pass_finishes_on_the_target_count(chain_db):  # noqa: F8
     assert len(await _notifications(chain_db, plan.id)) == 1
 
 
+async def test_sold_out_pass_counts_the_plans_own_campaign(chain_db):  # noqa: F811
+    """The campaign window (the plan-owned rule): a successor campaign
+    of the same type selling through never finishes the predecessor —
+    its sales fall outside the predecessor's window, which closes at
+    the successor's export — while the predecessor's own sales still
+    do, with the boundary's facts reading its own count, never the
+    type's additive total."""
+    predecessor = await _sales_plan(chain_db)
+    predecessor.created_at = utc_now() - timedelta(hours=10)
+    predecessor.completed_at = utc_now() - timedelta(hours=9)
+    await chain_db.commit()
+
+    # The successor campaign: same corporation and type, exported after
+    # the predecessor, already selling.
+    successor_id = await _manual_plan(chain_db)
+    successor = await chain_db.get(BuildPlan, successor_id)
+    successor.status = "sales"
+    successor.created_at = utc_now() - timedelta(hours=5)
+    successor.completed_at = utc_now() - timedelta(hours=4)
+    await chain_db.commit()
+
+    # The successor's twelve sell through — the predecessor stays put
+    # (the additive whole-type window finished it here, before).
+    chain_db.add(_sale(12, date=utc_now() - timedelta(hours=3)))
+    await chain_db.commit()
+    assert await sold_out_pass(chain_db, predecessor) == []
+    predecessor = await _reload_plan(chain_db, predecessor.id)
+    assert predecessor.status == "sales" and predecessor.finished_at is None
+
+    # The predecessor's own ten — inside its own window — finish it,
+    # with the count and proceeds reading its campaign alone.
+    chain_db.add(_sale(10, date=utc_now() - timedelta(hours=7)))
+    await chain_db.commit()
+    written = await sold_out_pass(chain_db, predecessor)
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["sold_out"]
+    payload = json.loads(written[0].payload_json)
+    assert payload["units"] == 10
+    assert payload["sold"] == 10
+    assert payload["proceeds"] == 700_000_000.0
+
+
 async def test_sold_out_pass_skips_non_sales_plans(chain_db):  # noqa: F811
     """The pass reads SALES plans only — a finished or active plan with
     sales on the books stays where it is (the active plan hasn't built

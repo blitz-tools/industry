@@ -24,8 +24,10 @@ from app.models import (
     WalletTransaction,
 )
 from app.presence import (
+    campaign_window_ends,
     market_presence_view,
     markets_to_target_types,
+    plan_sold_counts,
     sales_projection,
     sell_rate,
     sell_through_view,
@@ -137,6 +139,65 @@ async def test_sell_rate_reads_the_sold_half(chain_db):  # noqa: F811
     assert rate.per_hour == 4.0
     assert rate.per_day == 96.0
     assert len(rate.sales) == 3
+
+
+async def test_campaign_window_closes_at_the_next_campaign(chain_db):  # noqa: F811
+    """The plan-owned count (the 2026-12-17 fix): a plan's sold count
+    stops where the next campaign of the same type starts — the
+    successor's export, once it went on to sell (a draft or active
+    export closes nothing — that plan hasn't sold), or the plan's own
+    sold-out, whichever comes first. Two campaigns of one type read
+    their OWN sales; the count is never the type's additive total
+    across plans."""
+    now = utc_now()
+    first = await _aged_plan(chain_db, units=20)
+    first.status = "sales"
+    first.completed_at = first.created_at + timedelta(hours=6)
+    # The sold-out lagged past the successor's export — the successor's
+    # export still wins as the window's close.
+    first.finished_at = now - timedelta(hours=3)
+    await chain_db.commit()
+
+    # A draft export in between — never a campaign, closes nothing:
+    # the first campaign's sales keep counting past it.
+    draft = await _export(chain_db, units=5)
+    draft.created_at = first.created_at + timedelta(hours=12)
+    await chain_db.commit()
+
+    # The successor campaign: same corporation and type, exported after
+    # the draft, already selling.
+    successor = await _export(chain_db, units=50)
+    successor.created_at = first.created_at + timedelta(days=2)
+    successor.status = "sales"
+    successor.completed_at = successor.created_at + timedelta(hours=6)
+    await chain_db.commit()
+
+    chain_db.add_all(
+        [
+            # The first campaign's twenty — inside its own window.
+            _sale(TYPHOON, 20, 73_900_000.0, first.created_at + timedelta(days=1)),
+            # The successor's fifty — inside its own.
+            _sale(
+                TYPHOON, 50, 74_100_000.0, successor.created_at + timedelta(hours=12)
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    ends = await campaign_window_ends(chain_db, [first, successor])
+    assert ends[first.id] == successor.created_at
+    assert ends[successor.id] is None  # The last campaign: open while selling.
+
+    counts = await plan_sold_counts(chain_db, [first, successor])
+    assert counts[first.id] == 20  # never the additive 70
+    assert counts[successor.id] == 50
+
+    # The detail burn-down reads the same window: the first campaign's
+    # own sold count and proceeds, never the successor's sales in it.
+    view = await market_presence_view(chain_db, first)
+    assert view["sold"] == 20
+    assert view["proceeds"] == 20 * 73_900_000.0
+    assert view["sold_out"] is True
 
 
 # --- The realization projection (#387 slice 4) ---------------------------------------
