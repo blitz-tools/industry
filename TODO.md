@@ -88,7 +88,16 @@ context.
   *(complete — 2026-12-16, PR #371; the M12-ranking velocity feed
   stays the named follow-on)*
 - [#191](https://github.com/blitz-tools/industry/issues/191) —
-  Post-completion logistics workflow (depends on #189 + #190)
+  Post-completion logistics workflow — where completed builds should
+  go
+  *(complete — 2026-12-17, superseded: both dependencies landed
+  (#189 the buy/sell split, #190 via PR #371) and the
+  destination-ranking ask landed as the analytics Markets-to-target
+  section plus the per-plan relist suggestion (#362's closing
+  record); the post-completion surface itself was redefined
+  by #387's money-forward Market tab. The one residual — the
+  transport-leg recommendation — moved to #310 as the sell-side
+  freight leg of the haul story)*
 - [#362](https://github.com/blitz.tools/industry/issues/362) —
   Market analytics dashboard — realized P&L over time and per plan
   *(complete — 2026-12-16, PRs #366–#368, #372, #373 and the
@@ -333,9 +342,12 @@ context.
   Haul planning (open, design-first, size L — the buy bill's total
   m³ plus a computed ship suggestion from the characters' synced
   inventories, the owner's Prowler-lowsec vs DST-highsec tiers; the
-  freight half of #307's ship-choice story. First slice — the m³
-  column and visible-rows totals on both raw-materials tables —
-  landed same-session)
+  freight half of #307's ship-choice story, and — added 2026-12-17
+  from the #191 close-out — the sell-side leg: the finished
+  product's destination haul, build location → the
+  markets-to-target hub, the same m³-then-ship computation. First
+  slice — the m³ column and visible-rows totals on both
+  raw-materials tables — landed same-session)
 - [#311](https://github.com/blitz.tools/industry/issues/311) —
   Blue/green dev deployment (open, backlog, size XL — the rendered
   app always runs landed code while the working branch stages in
@@ -351,11 +363,14 @@ context.
   path. Remaining: name the kill at the marking click, and grey
   dead commodities out of the market tab's rows)
 - [#316](https://github.com/blitz.tools/industry/issues/316) —
-  Staging-home claims lost from URL state before save (open, size M
-  — the save guard degrades silently by design; the live plan's
-  claims were re-established directly with guards verified: mfg →
-  `__001`, rxn → `__R001`, inv → `__001`. Design call: whether
-  claims stay URL state at all)
+  Staging-home claims lost from URL state before save
+  *(complete — 2026-12-15, PR #351: the approved autosave — the
+  session backs the claims through the URL-fragility class,
+  `home=none` is the explicit release, and the save speaks (the
+  redirect carries the claim count plus per-drop reasons, rendered
+  as the detail's one-shot notice). The detail-side claims editor
+  stays the named remainder — reopen or file when that UI pass comes
+  up)*
 - [#317](https://github.com/blitz.tools/industry/issues/317) —
   Wallet tagging reset the screen to the top (**CLOSED via PR
   #319, 2026-12-14**: row anchors `entry-<division>-<id>`, back
