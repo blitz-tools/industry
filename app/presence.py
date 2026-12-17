@@ -53,6 +53,12 @@ from .plans import resolve_pinned_market
 
 OWNER_CORPORATION = "corporation"
 
+# The plan statuses past the build (#387's state machine): sales,
+# finished, archived. The complete action moved the plan into sales —
+# the relist suggestion and the markets-to-target comparison read from
+# there onward.
+POST_BUILD_STATUSES = ("sales", "finished", "archived")
+
 
 @dataclass(frozen=True)
 class SellRate:
@@ -214,13 +220,13 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     rate between them. None when neither half holds anything (a draft
     plan that has neither sold nor listed renders no block).
 
-    For a completed or archived plan the block also carries the
-    **relist suggestion** (#362's market-facing expansion, owner
-    direction 2026-12-15: "suggest sell prices for our commodities
-    after they are marked as completed"): the pricing facts at the
-    plan's pinned market — the current floor ask, the 30-day
-    5th–95th percentile range, and the realized average per unit —
-    fixed-template slots, the price stays the owner's."""
+    For a plan past the build — sales, finished, or archived — the
+    block also carries the **relist suggestion** (#362's market-facing
+    expansion, owner direction 2026-12-15: "suggest sell prices for
+    our commodities after they are marked as completed"): the pricing
+    facts at the plan's pinned market — the current floor ask, the
+    30-day 5th–95th percentile range, and the realized average per
+    unit — fixed-template slots, the price stays the owner's."""
     rate = await sell_rate(
         db, plan.corporation_id, plan.target_type_id, since=plan.created_at
     )
@@ -230,7 +236,7 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     listed_qty = sum(row["volume_remain"] for row in listings)
     per_day = rate.per_day if rate is not None else None
     relist = None
-    if plan.status in ("complete", "archived"):
+    if plan.status in POST_BUILD_STATUSES:
         hub = await resolve_pinned_market(db, plan.market_json)
         if hub is not None:
             if hub.kind == "structure":
@@ -257,6 +263,20 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
                     rate.proceeds / rate.sold if rate is not None and rate.sold else None
                 ),
             }
+    # The cumulative series the panel backgrounds draw (#387 slice 4,
+    # owner direction 2026-12-17): sold units and proceeds over the
+    # campaign, from the rate's own sales points — the over-time graph
+    # behind the instantaneous tile values.
+    cumulative_units: list[tuple[datetime, float]] = []
+    cumulative_proceeds: list[tuple[datetime, float]] = []
+    if rate is not None:
+        units_seen = 0
+        money_seen = 0.0
+        for date, quantity, unit_price in rate.sales:
+            units_seen += quantity
+            money_seen += quantity * unit_price
+            cumulative_units.append((date, float(units_seen)))
+            cumulative_proceeds.append((date, money_seen))
     return {
         "type_id": plan.target_type_id,
         "type_name": plan.target_name,
@@ -281,7 +301,103 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         ),
         "relist": relist,
         "chart_svg": Markup(_burn_down_chart(rate, plan.units)) if rate else "",
+        "cumulative_units": cumulative_units,
+        "cumulative_proceeds": cumulative_proceeds,
         "now": utc_now(),
+    }
+
+
+def sales_projection(
+    *,
+    units: int,
+    sold: int,
+    proceeds: float,
+    per_day: float | None,
+    costs: float,
+    fallback_price: float | None = None,
+    now: datetime | None = None,
+) -> dict | None:
+    """The sell-down's realization projection (#387 slice 4, owner
+    direction 2026-12-17): where the campaign's money stands against
+    where it lands — the potential realized gain at full sell-through,
+    the status toward it (the wallet's sales covering the cost basis),
+    and the rate-based timeline to break even and to full realization.
+
+    The composition (each half the surface it belongs to):
+
+    - **Costs** are the realized LEDGER's basis — install actual +
+      tagged expenses. The ledger's net (its tile) counts only TAGGED
+      revenue, so during the sell-down it reads the untagged gap; the
+      wallet's transactions (the presence block's own ground truth)
+      are the money that actually arrived. The recovery slot reads
+      the wallet's basis and says so — the bridging note is the
+      point ("tag the sales to carry them into the net").
+    - **Price** is the campaign's realized average per unit
+      (proceeds ÷ sold — this campaign, not the book); nothing sold
+      yet falls back to the pinned market's floor ask. No basis at
+      all reads None — never a guessed number (the degrade
+      convention).
+    - **Timeline** divides the remaining units by the realized sell
+      rate — the burn-down's own "if the pattern holds" pace. No
+      rate leaves the date slots None.
+
+    The never-reaches case (the owner's plan/1 shape): break even
+    needs `costs / price` units of OUTPUT — when that exceeds the
+    plan's own count, the full sell-through still projects a net
+    LOSS, and `breakeven_reachable` reads False for the readout to
+    state plainly. `sold` past the target reads zero remaining —
+    the tick's sold-out pass takes it from there."""
+
+    price = proceeds / sold if sold else fallback_price
+    if not price:
+        return None
+    now = now or utc_now()
+    remaining_units = max(0, units - sold)
+    # The full sell-through at the campaign's own pace.
+    potential_net = units * price - costs
+    # Break even as OUTPUT: the units whose sales cover the costs.
+    breakeven_units = costs / price
+    breakeven_reachable = breakeven_units <= units
+    # From here: the revenue still needed over the price, in units
+    # and then days at the realized rate. Negative need reads as
+    # passed (the wallet's sales already cover the basis).
+    breakeven_gap = costs - proceeds
+    breakeven_remaining_units = (
+        max(0.0, breakeven_gap) / price if breakeven_gap > 0 else 0.0
+    )
+    breakeven_passed = breakeven_gap <= 0
+    breakeven_in_days = (
+        breakeven_remaining_units / per_day
+        if per_day and not breakeven_passed
+        else None
+    )
+    full_in_days = remaining_units / per_day if per_day and remaining_units else None
+    return {
+        "price": price,
+        "costs": costs,
+        "proceeds": proceeds,
+        # The wallet-basis status toward the potential: the sales
+        # money covering the cost basis. None with no costs to
+        # recover (nothing tagged — the ledger reads empty).
+        "recovery": (
+            min(proceeds / costs * 100.0, 999.0) if costs > 0 else None
+        ),
+        "potential_net": potential_net,
+        "breakeven_units": breakeven_units,
+        "breakeven_reachable": breakeven_reachable,
+        "breakeven_passed": breakeven_passed,
+        "breakeven_remaining_units": breakeven_remaining_units,
+        "breakeven_in_days": breakeven_in_days,
+        "breakeven_at": (
+            now + timedelta(days=breakeven_in_days)
+            if breakeven_in_days is not None
+            else None
+        ),
+        "remaining_units": remaining_units,
+        "full_in_days": full_in_days,
+        "full_at": (
+            now + timedelta(days=full_in_days) if full_in_days is not None else None
+        ),
     }
 
 
@@ -568,7 +684,7 @@ async def markets_to_target_types(
                 BuildPlan.status,
             )
             .where(
-                BuildPlan.status.in_(("complete", "archived")),
+                BuildPlan.status.in_(POST_BUILD_STATUSES),
                 BuildPlan.target_type_id.is_not(None),
             )
             .order_by(BuildPlan.completed_at.desc().nulls_last(), BuildPlan.id)

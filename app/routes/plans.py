@@ -11,11 +11,13 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from markupsafe import Markup
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..analysis import chain_plan_economics
 from ..assignment import chain_assignment_nodes, mode_label, suggest_allocation
+from ..charts import projection_sparkline
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
@@ -108,7 +110,11 @@ from ..plans import (
     type_facility_routes,
     unit_volumes,
 )
-from ..presence import market_presence_view
+from ..presence import (
+    POST_BUILD_STATUSES,
+    market_presence_view,
+    sales_projection,
+)
 from ..scheduler import invalidate_plan_schedule, schedule_plan
 from ..shapes import (
     CONVERGE_MAX_PASSES,
@@ -139,6 +145,16 @@ def _int_field(form, key: str) -> int | None:
 # The detail page's first tab — Reverse chain, the loading default.
 DETAIL_TAB_DEFAULT = "chain"
 
+
+def _detail_default_tab(plan: BuildPlan) -> str:
+    """The detail's loading default (#387 slice 3): from sales onward
+    the Market tab leads — the money-forward detail (the realized
+    ledger and the sell-down readout are the point of the plan);
+    the chain otherwise. The tab strip's href builder and every
+    action redirect compare against THIS, so an explicit chain tab
+    on a sales plan survives the round trip."""
+    return "market" if plan.status in POST_BUILD_STATUSES else DETAIL_TAB_DEFAULT
+
 # The refresh outcome's failure states as fixed display text (the soak's
 # 2026-12-08 finding: a sync that cannot run must never read the same as
 # a stale one). "ok" renders the success notice instead; the same map
@@ -161,12 +177,15 @@ def _form_tab(form) -> str | None:
     return raw or None
 
 
-def _detail_tab_href(base_href: str, key: str, show_all: bool, basis) -> str:
+def _detail_tab_href(
+    base_href: str, key: str, show_all: bool, basis, default_key: str
+) -> str:
     """One tab link: the viewed state rides (the cost-basis
-    ride-along rule), the tab param prepends — except the first tab,
-    whose key serializes to nothing (absence-means-default keeps
-    links honest)."""
-    pairs = [] if key == DETAIL_TAB_DEFAULT else [("tab", key)]
+    ride-along rule), the tab param prepends — except the loading
+    default's key, which serializes to nothing (absence-means-default
+    keeps links honest; for a sales plan that default is the Market
+    tab, #387 slice 3)."""
+    pairs = [] if key == default_key else [("tab", key)]
     if show_all:
         pairs.append(("all", "1"))
     pairs += cost_basis_pairs(basis)
@@ -206,9 +225,18 @@ def _detail_tabs(
             ),
         },
     ]
-    if waves and (
-        waves.get("pager") or waves.get("unscheduled") or waves.get("unassigned")
-    ) or invention_installs:
+    # The money-forward detail (#387 slice 3): from sales onward the
+    # Market tab leads — the realized ledger and the sell-down
+    # readout are the plan's point — and the tracking-era Wave
+    # installs tab hides (the pager/cards read nothing for a done
+    # build; the install sheets are history).
+    post_build = plan_status in POST_BUILD_STATUSES
+    if not post_build and (
+        waves and (
+            waves.get("pager") or waves.get("unscheduled")
+            or waves.get("unassigned")
+        ) or invention_installs
+    ):
         entries.append(
             {
                 "key": "installs",
@@ -300,6 +328,12 @@ def _detail_tabs(
             }
         )
     keys = {entry["key"] for entry in entries}
+    if post_build and "market" in keys:
+        # The money-forward strip (#387 slice 3): Market first, the
+        # chain right behind it — the loading default IS entries[0].
+        market = next(e for e in entries if e["key"] == "market")
+        entries.remove(market)
+        entries.insert(0, market)
     active = tab if tab is not None and tab in keys else entries[0]["key"]
     # The panel section each tab shows — the template's own ids (the
     # installs panel predates the plan-tab-* convention). The
@@ -317,9 +351,10 @@ def _detail_tabs(
         "market": "plan-tab-market",
         "lp": "plan-tab-lp",
     }
+    default_key = entries[0]["key"]
     for entry in entries:
         entry["href"] = _detail_tab_href(
-            base_href, entry["key"], show_all, basis
+            base_href, entry["key"], show_all, basis, default_key
         )
         entry["panel"] = tab_panels[entry["key"]]
         entry["selected"] = entry["key"] == active
@@ -817,16 +852,85 @@ async def _plan_detail_response(
     # The plan's market presence (#365): the listings + burn-down block
     # beside the ledger — what the output actually did on the market.
     presence = await market_presence_view(db, plan)
-    # Archived is the ledger's retirement: the realized record renders
-    # (the P&L), but no NEW associations are offered — tagging finished
-    # before the archive, and the escape hatch is Unarchive (owner
-    # direction 2026-12-15; the picker exclusion's twin on this
-    # surface).
-    untagged = (
-        await recent_unassociated_entries(db, plan.corporation_id, limit=10)
-        if plan.corporation_id is not None and plan.status != "archived"
-        else []
+    # The realization projection (#387 slice 4, owner direction
+    # 2026-12-17): the sell-down's forward readout — the potential
+    # realized gain at full sell-through, the status toward it, and
+    # the rate-based timelines to break even and full realization.
+    # SALES only: a campaign still selling projects; finished is the
+    # verdict (its net is final) and drafts haven't started selling.
+    projection = (
+        sales_projection(
+            units=plan.units,
+            sold=presence["sold"],
+            proceeds=presence["proceeds"],
+            per_day=presence["per_day"],
+            costs=(
+                realized["install_actual"] + realized["tagged_expense_total"]
+            ),
+            fallback_price=(
+                presence["relist"]["floor_ask"]
+                if presence["relist"] and presence["relist"]["floor_ask"]
+                else None
+            ),
+        )
+        if plan.status == "sales" and presence is not None
+        else None
     )
+    # The retirement gate (owner direction 2026-12-15, #387's abandon
+    # half): archived and abandoned plans offer no NEW associations —
+    # archived by design (tagging finished before the archive) and
+    # abandoned because its tags released at abandon with the P&L
+    # snapshot pinned. The realized record still renders; the escape
+    # hatches are Unarchive and re-tagging the freed entries against
+    # another plan. With the plan in hand, the offers also carry the
+    # LIKELY-RELATED set (#387 slice 4): entries whose wallet
+    # transactions sell this plan's target inside the campaign window
+    # — guidance for the human associator, never a tag.
+    untagged, likely_offers = (
+        await recent_unassociated_entries(
+            db, plan.corporation_id, limit=10, plan=plan
+        )
+        if plan.corporation_id is not None
+        and plan.status not in ("archived", "abandoned")
+        else ([], set())
+    )
+    # The panel backgrounds (#387 slice 4, owner direction
+    # 2026-12-17): the over-time graphs live behind the panels they
+    # belong to — the sold tile carries the burn-down climbing the
+    # fixed [0, units] domain (100% = everything the plan tracks on
+    # the market, resolved), dashed to the crossing at the realized
+    # rate; the cost-recovery tile (sales only) carries the proceeds
+    # curve against the break-even reference. Instantaneous values
+    # stay the tiles' own; the backgrounds are aria-hidden trend.
+    if presence is not None:
+        ledger_costs = (
+            realized["install_actual"] + realized["tagged_expense_total"]
+        )
+        presence["sold_bg"] = Markup(
+            projection_sparkline(
+                presence["cumulative_units"],
+                target=plan.units,
+                projected_to=(
+                    projection["full_at"] if projection is not None else None
+                ),
+                x_start=plan.created_at,
+            )
+        )
+        presence["recovery_bg"] = Markup(
+            projection_sparkline(
+                presence["cumulative_proceeds"],
+                target=ledger_costs,
+                projected_to=(
+                    projection["breakeven_at"]
+                    if projection is not None
+                    and not projection["breakeven_passed"]
+                    else None
+                ),
+                x_start=plan.created_at,
+            )
+            if plan.status == "sales" and ledger_costs > 0
+            else ""
+        )
     # The boundary events' nudges, unread (the lifecycle variant's
     # notification surface).
     notifications = await unread_notifications(db, plan_id)
@@ -876,12 +980,14 @@ async def _plan_detail_response(
         home_path=home_kind_paths.get("invention"),
         bp_paths=bp_paths,
     )
-    # The installs tab's invention group renders only when something
-    # executes (an active or complete plan with batches) — a draft's
-    # loop has not started, its proposal lives on the Invention tab.
+    # The installs tab's invention group renders only while the plan
+    # tracks its installs (an active plan with batches) — a draft's
+    # loop has not started (its proposal lives on the Invention tab),
+    # and from sales onward the whole installs tab hides (#387 slice
+    # 2: the install sheets are tracking-era history).
     invention_installs = (
         invention
-        if invention and invention["has_batches"] and plan.status != "draft"
+        if invention and invention["has_batches"] and plan.status == "active"
         else None
     )
     # The retrospective wait ledger (#325 slice 4): the observed wall
@@ -889,9 +995,11 @@ async def _plan_detail_response(
     # windows) + wait (everything else, the human-gated gaps the
     # wave line's waiting states named live). Pure re-read of the
     # timestamps already synced; renders on the wall tile beside the
-    # modeled split.
+    # modeled split. From the complete action onward (#387): the
+    # completed_at anchor is the gate — sales, finished, and archived
+    # all carry it.
     wall_ledger = None
-    if plan.status == "complete":
+    if plan.completed_at is not None:
         ledger = observed_wall(
             [
                 job
@@ -942,6 +1050,10 @@ async def _plan_detail_response(
         now_hours=now_hours,
         wave_page=wave,
         observation=observation,
+        # #387 slice 2: from sales onward the bar reads realized —
+        # the whole track delivered, the tracking-era installs
+        # surfaces gone with their tab.
+        realized=plan.status in POST_BUILD_STATUSES,
         pager_base=f"/plans/{plan_id}"
         + (("?" + urlencode(pager_params)) if pager_params else ""),
         assignment_mode=mode_label(plan.assignment_mode),
@@ -999,6 +1111,11 @@ async def _plan_detail_response(
             "authenticated": True,
             "active": "plans",
             "plan": plan,
+            # #387's post-build flag: from sales onward the detail
+            # reads money-forward — the templates gate on it (the
+            # summary-row P&L, the Market tab's block order, the
+            # tracking-era recedes).
+            "post_build": plan.status in POST_BUILD_STATUSES,
             "target_node": target_node,
             "nodes": nodes,
             "materials": materials,
@@ -1007,7 +1124,9 @@ async def _plan_detail_response(
             "market_panel": market_panel,
             "realized": realized,
             "presence": presence,
+            "projection": projection,
             "untagged": untagged,
+            "likely_offers": likely_offers,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "multibuy_text": plan_multibuy_body(
@@ -1440,7 +1559,7 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     basis = parse_cost_basis(form)
     tab = _form_tab(form)
     view_pairs = cost_basis_pairs(basis)
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         view_pairs.append(("tab", tab))
     if plan.status in ("draft", "active"):
         view_pairs.append(("syncing", "1"))
@@ -1478,7 +1597,7 @@ async def plan_notification_read(
         notification.read_at = utc_now()
         await db.commit()
     target = f"/plans/{plan.id}"
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         target += f"?tab={tab}"
     return RedirectResponse(target, status_code=303)
 
@@ -1510,7 +1629,7 @@ async def plan_invention_cancel(
         # cache): the redirect's render re-derives.
         invalidate_plan_schedule(plan.id)
     target = f"/plans/{plan.id}"
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         target += f"?tab={tab}"
     return RedirectResponse(target, status_code=303)
 
@@ -1545,7 +1664,7 @@ async def plan_invention_decision(
         # cache): the redirect's render re-derives.
         invalidate_plan_schedule(plan.id)
     target = f"/plans/{plan.id}"
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         target += f"?tab={tab}"
     return RedirectResponse(target, status_code=303)
 
@@ -1574,17 +1693,28 @@ async def plan_deactivate(request: Request, db: DbDep, plan_id: int):
 
 @router.post("/plans/{plan_id}/abandon")
 async def plan_abandon(request: Request, db: DbDep, plan_id: int):
-    """Abandon: the owner closing a plan (terminal). Its claims drop
-    immediately so the jobs free up for a sibling plan — the tick's
-    correlation pass excludes terminal plans, so the rows would go on
-    the next pass anyway; clearing here keeps the one-claim rule honest
-    at once. Terminal plans are a no-op redirect."""
+    """Abandon: the owner closing a plan (terminal) — from draft,
+    active, or sales, never from finished (#387: once finished, only
+    archive — all items were allocated, tagged, and sold). Abandoning
+    from sales means giving up selling or consuming the components
+    differently; unsold commodities are re-allocated, untracked. The
+    ledger half: the curated tags RELEASE (freeing the entries for
+    re-tagging — they track generally in the wallet again) with the
+    P&L snapshot pinned first so the record still reads total
+    expenses vs realized gains; its claims drop immediately so the
+    jobs free up for a sibling plan — the tick's correlation pass
+    excludes terminal plans, so the rows would go on the next pass
+    anyway; clearing here keeps the one-claim rule honest at once.
+    Finished and other terminal plans are a no-op redirect."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status in ("draft", "active"):
+    if plan.status in ("draft", "active", "sales"):
+        from ..wallet import release_plan_ledger
+
+        await release_plan_ledger(db, plan)
         plan.status = "abandoned"
         plan.abandoned_at = utc_now()
         await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan_id))
@@ -1595,26 +1725,28 @@ async def plan_abandon(request: Request, db: DbDep, plan_id: int):
 
 @router.post("/plans/{plan_id}/complete")
 async def plan_complete(request: Request, db: DbDep, plan_id: int):
-    """Mark complete: the owner's manual close-out for work the tick's
-    pool observation missed (owner direction 2026-12-15 — the product
-    can leave the container between ticks, so the auto-completion
-    never sees it delivered). The same terminal state the tick
-    computes, with everything that state means: container claims
-    release (draft/active hold them), job claims FREEZE in place — the
-    correlation pass only rewrites draft/active, so unlike Abandon the
-    fee→plan association stays as the ledger record — and the plan
-    keeps accepting wallet tags (taxes, fees, sale income) for its
-    realized ledger. The lifecycle pass fires the same complete
+    """The complete ACTION (#387 — never a state): the owner's manual
+    ✓ moving an ACTIVE plan to sales — the build's work is done even
+    though the tick's timers read or pool observation missed it (the
+    product can leave the container between syncs). Everything the
+    transition means: container claims release (draft/active hold
+    them), job claims FREEZE in place — the correlation pass only
+    rewrites draft/active, so the fee→plan association stays as the
+    ledger record — and the plan keeps accepting wallet tags (taxes,
+    fees, sale income) for its realized ledger through the sell-down
+    and final tagging. The lifecycle pass fires the same complete
     notification the tick would (local import: the cycle break, the
-    bpo_ladder pattern). Terminal plans are a no-op redirect."""
+    bpo_ladder pattern). Active-only by design: a draft never built —
+    its close-out is Abandon; finished is the tick's sold-out step.
+    Other states are a no-op redirect."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status in ("draft", "active"):
+    if plan.status == "active":
         prior_status = plan.status
-        plan.status = "complete"
+        plan.status = "sales"
         plan.completed_at = utc_now()
         from ..lifecycle import lifecycle_pass
 
@@ -1626,19 +1758,21 @@ async def plan_complete(request: Request, db: DbDep, plan_id: int):
 
 @router.post("/plans/{plan_id}/archive")
 async def plan_archive(request: Request, db: DbDep, plan_id: int):
-    """Archive: the ledger's retirement (owner direction 2026-12-15) —
-    the plan completed, every wallet entry tagged, the P&L realized.
-    The record stays whole (every row, every tag); the plan leaves the
-    list and the tag picker. Complete-only by design: unfinished work
-    abandons instead. Reversible — Unarchive returns it to complete —
-    so no confirmation dialog (the confirm pattern is for terminal
-    actions). Terminal and non-complete plans are a no-op redirect."""
+    """Archive: the ledger's retirement — the plan sold out (finished,
+    #387), every wallet entry tagged, the P&L realized. The record
+    stays whole (every row, every tag); the plan leaves the list and
+    the tag picker. FINISHED-only by design and MANUAL-only by design
+    — sold-out moves a plan to finished automatically, but the final
+    retirement is always the owner's call; unfinished work abandons
+    instead. Reversible — Unarchive returns it to finished — so no
+    confirmation dialog (the confirm pattern is for terminal actions).
+    Other states are a no-op redirect."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status == "complete":
+    if plan.status == "finished":
         plan.status = "archived"
         plan.archived_at = utc_now()
         await db.commit()
@@ -1649,9 +1783,9 @@ async def plan_archive(request: Request, db: DbDep, plan_id: int):
 @router.post("/plans/{plan_id}/unarchive")
 async def plan_unarchive(request: Request, db: DbDep, plan_id: int):
     """Unarchive: the archive escape hatch — the plan returns to
-    complete, rejoining the list and the tag picker (a premature
-    archive never dead-ends the tagging workflow; archived_at clears
-    so it stamps the current state, never history). Non-archived
+    finished, rejoining the list and the tag picker (a premature
+    archive never dead-ends the final-tagging workflow; archived_at
+    clears so it stamps the current state, never history). Non-archived
     plans are a no-op redirect."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
@@ -1659,7 +1793,7 @@ async def plan_unarchive(request: Request, db: DbDep, plan_id: int):
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
     if plan.status == "archived":
-        plan.status = "complete"
+        plan.status = "finished"
         plan.archived_at = None
         await db.commit()
         invalidate_plan_schedule(plan.id)
@@ -1673,14 +1807,17 @@ async def plans_bulk(request: Request, db: DbDep):
     action applies to the applicable subset of the selection —
     Activate: drafts; Deactivate: active plans (the false-positive
     escape hatch — the tick never re-activates a previously activated
-    plan); Complete: drafts and active plans (the manual close-out,
-    the detail route's lifecycle pass included); Abandon: drafts and
-    active plans; Archive: complete plans; Unarchive: archived plans;
-    Delete: abandoned plans only, permanently (the snapshot rows
-    cascade away; a superseded-by pointer to a deleted plan nulls out,
-    never dangles). One claims pass plus a synchronous refresh per
-    activation, matching the detail page's Activate; abandonment clears
-    claims immediately. Terminal plans reject every action they don't
+    plan); Complete: active plans only (#387's complete action — a
+    draft never built, its close-out is Abandon; the detail route's
+    lifecycle pass included); Abandon: drafts, active, and sales
+    plans (never finished — the tags release with the P&L snapshot
+    pinned, the claims drop); Archive: finished plans (the manual
+    retirement); Unarchive: archived plans (back to finished); Delete:
+    abandoned plans only, permanently (the snapshot rows cascade away;
+    a superseded-by pointer to a deleted plan nulls out, never
+    dangles). One claims pass plus a synchronous refresh per
+    activation, matching the detail page's Activate; abandonment
+    clears claims immediately. Plans reject every action they don't
     apply to, and the server never trusts form construction."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
@@ -1710,22 +1847,25 @@ async def plans_bulk(request: Request, db: DbDep):
             activated.append(plan)
         elif action == "deactivate" and plan.status == "active":
             plan.status = "draft"
-        elif action == "complete" and plan.status in ("draft", "active"):
+        elif action == "complete" and plan.status == "active":
             prior_status = plan.status
-            plan.status = "complete"
+            plan.status = "sales"
             plan.completed_at = utc_now()
             from ..lifecycle import lifecycle_pass
 
             await lifecycle_pass(db, plan=plan, prior_status=prior_status)
-        elif action == "abandon" and plan.status in ("draft", "active"):
+        elif action == "abandon" and plan.status in ("draft", "active", "sales"):
+            from ..wallet import release_plan_ledger
+
+            await release_plan_ledger(db, plan)
             plan.status = "abandoned"
             plan.abandoned_at = utc_now()
             await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id))
-        elif action == "archive" and plan.status == "complete":
+        elif action == "archive" and plan.status == "finished":
             plan.status = "archived"
             plan.archived_at = utc_now()
         elif action == "unarchive" and plan.status == "archived":
-            plan.status = "complete"
+            plan.status = "finished"
             plan.archived_at = None
         elif action == "delete" and plan.status == "abandoned":
             await db.delete(plan)
@@ -1814,6 +1954,10 @@ async def plan_wave_bar_fragment(request: Request, db: DbDep, plan_id: int):
         now_hours=now_hours,
         phase_names={view["phase"]: view["name"] for view in views},
         observation=observation,
+        # #387 slice 2: the fragment renders the same realized read
+        # the page does — the fetch only runs while active, but a
+        # direct hit stays coherent with the page's bar.
+        realized=plan.status in POST_BUILD_STATUSES,
     )
     if state["bar"] is None:
         return Response(status_code=204)
@@ -1856,7 +2000,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     basis = parse_cost_basis(form)
     tab = _form_tab(form)
     view_pairs = cost_basis_pairs(basis)
-    if tab is not None and tab != DETAIL_TAB_DEFAULT:
+    if tab is not None and tab != _detail_default_tab(plan):
         view_pairs.append(("tab", tab))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""

@@ -981,15 +981,16 @@ async def test_completion_drops_the_released_claim_views(client, chain_db):  # n
     assert "Stage the purchase per facility" in html
     assert "Materials stage per facility" in html
 
-    # Completion releases the containers — the claim-language
-    # surfaces go with them; the claims stay on the row.
+    # The complete action (active plans) releases the containers — the
+    # claim-language surfaces go with them; the claims stay on the row.
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
     await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
     html = (await client.get(f"/plans/{plan_id}")).text
     assert "Home mfg:" not in html
     assert "Stage the purchase per facility" not in html
     assert "Materials stage per facility" not in html
     plan = await _reload_plan(chain_db, plan_id)
-    assert plan.status == "complete"
+    assert plan.status == "sales"
     assert json.loads(plan.owned_containers_json)
 
 
@@ -1013,7 +1014,7 @@ async def test_deactivate_returns_active_plans_to_draft(client, chain_db):  # no
     # never the deactivate escape.
     html = (await client.get(f"/plans/{plan_id}")).text
     assert f'action="/plans/{plan_id}/deactivate"' not in html
-    assert 'aria-label="Mark complete"' in html
+    assert 'aria-label="Complete the build"' in html
 
     response = await client.post(
         f"/plans/{plan_id}/deactivate", follow_redirects=False
@@ -1081,12 +1082,12 @@ def _claim_job_ids(rows) -> list[int]:
 
 @respx.mock
 async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
-    """Mark complete is the owner's close-out for work the pool
-    observation missed: terminal, stamps completed_at, and fires the
-    same complete notification the tick would — and unlike Abandon the
-    job claims SURVIVE (the fee→plan association is the ledger's
-    automatic half; abandon deletes the rows). Terminal states are a
-    no-op."""
+    """The complete action is the owner's close-out for work the
+    observation missed: it moves the plan into sales (the sell-down
+    tracking), stamps completed_at, and fires the same complete
+    notification the tick would — and unlike Abandon the job claims
+    SURVIVE (the fee→plan association is the ledger's automatic half;
+    abandon deletes the rows). Plans past the build are a no-op."""
     from app.models import BuildPlanJob, BuildPlanNotification
     from app.plans import refresh_job_claims
     from tests.test_plans_correlation import _job
@@ -1108,16 +1109,16 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
     # label — pinned with its accessibility contract (the aria-label
     # carries the words the glyph cannot).
     assert 'id="complete-open" class="icon-button next"' in html
-    assert 'aria-label="Mark complete"' in html
+    assert 'aria-label="Complete the build"' in html
     assert ">✓</button>" in html
 
     response = await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
     assert response.status_code == 303
     assert response.headers["location"] == f"/plans/{plan_id}"
     plan = await _reload_plan(chain_db, plan_id)
-    assert plan.status == "complete" and plan.completed_at is not None
+    assert plan.status == "sales" and plan.completed_at is not None
 
-    # Abandon deletes the claims; complete keeps them.
+    # Abandon deletes the claims; the complete action keeps them.
     assert _claim_job_ids(
         await _plan_rows(chain_db, plan_id, BuildPlanJob)
     ) == claims_before
@@ -1136,31 +1137,48 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
     )
     assert len(notifications) == 1
 
-    # Terminal: a second POST changes nothing.
+    # Past the build: a second POST changes nothing (sales is a
+    # resting state; the sold-out step is the tick's).
     completed_at = plan.completed_at
     await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
     plan = await _reload_plan(chain_db, plan_id)
-    assert plan.status == "complete" and plan.completed_at == completed_at
+    assert plan.status == "sales" and plan.completed_at == completed_at
 
-    # The completed detail offers Archive; Mark complete is gone.
+    # The sales detail offers no workflow glyph — the next step is the
+    # market's own (sold out finishes it; the archive glyph comes with
+    # finished).
     html = (await client.get(f"/plans/{plan_id}")).text
-    assert f'action="/plans/{plan_id}/archive"' in html
     assert f'action="/plans/{plan_id}/complete"' not in html
+    assert f'action="/plans/{plan_id}/archive"' not in html
+    assert 'class="icon-button next"' not in html
 
 
 @respx.mock
-async def test_archive_retires_the_completed_record(client, chain_db):  # noqa: F811
-    """Archive is the ledger's retirement: complete-only, the plan
-    leaves the working list (the toggle reaches it) and the tag
-    picker, the record stays readable, and Unarchive reverses it —
-    a premature archive never dead-ends the tagging workflow."""
+async def test_archive_retires_the_finished_record(client, chain_db):  # noqa: F811
+    """Archive is the ledger's retirement: finished-only (sold out; the
+    complete action's sales state is not there yet — #387's manual-only
+    step), the plan leaves the working list (the toggle reaches it) and
+    the tag picker, the record stays readable, and Unarchive reverses it
+    — a premature archive never dead-ends the final-tagging workflow."""
     from app.wallet import taggable_plans
 
     await _login(client)
     plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
     await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
-    assert (await _reload_plan(chain_db, plan_id)).status == "complete"
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
     assert plan_id in [row[0] for row in await taggable_plans(chain_db)]
+
+    # Archive from sales is a no-op — the sell-down has not sold out.
+    await client.post(f"/plans/{plan_id}/archive", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+
+    # Sold out (the tick's step, exercised by the lifecycle tests):
+    # finished is the archiveable state.
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.status = "finished"
+    plan.finished_at = plan.completed_at
+    await chain_db.commit()
 
     response = await client.post(f"/plans/{plan_id}/archive", follow_redirects=False)
     assert response.status_code == 303
@@ -1186,25 +1204,395 @@ async def test_archive_retires_the_completed_record(client, chain_db):  # noqa: 
     assert 'class="icon-button next"' not in detail
     assert "Tag an entry against this plan" not in detail
 
-    # Unarchive reverses: back to complete, archived_at cleared.
+    # Unarchive reverses: back to finished, archived_at cleared.
     await client.post(f"/plans/{plan_id}/unarchive", follow_redirects=False)
     plan = await _reload_plan(chain_db, plan_id)
-    assert plan.status == "complete" and plan.archived_at is None
+    assert plan.status == "finished" and plan.archived_at is None
     assert plan_id in [row[0] for row in await taggable_plans(chain_db)]
 
-    # Archive is complete-only: a draft is a no-op.
+    # Archive is finished-only: a draft is a no-op.
     draft_id = await _export(client)
     await client.post(f"/plans/{draft_id}/archive", follow_redirects=False)
     assert (await _reload_plan(chain_db, draft_id)).status == "draft"
 
 
 @respx.mock
+async def test_abandon_from_sales_releases_the_ledger(client, chain_db):  # noqa: F811
+    """#387's abandon-from-sales: the sell-down escape releases a
+    POPULATED ledger — the tags free for re-tagging with the P&L
+    totals pinned on the record, the job claims drop. Finished plans
+    refuse the abandon entirely (once finished, only archive)."""
+    from app.models import WalletEntryTag, WalletJournal
+    from app.wallet import tag_entry
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+
+    entry = WalletJournal(
+        owner_type="corporation",
+        owner_id=98000001,
+        division=1,
+        entry_id=700_001,
+        date=datetime(2026, 12, 16, 12, 0, 0),
+        ref_type="contract_price_payment_corp",
+        description="Contract",
+        reason=None,
+        amount=250_000_000.0,
+        balance=0.0,
+        context_id=None,
+        first_party_id=98000001,
+        second_party_id=None,
+    )
+    chain_db.add(entry)
+    await chain_db.commit()
+    await tag_entry(
+        chain_db, 98000001, division=1, entry_id=entry.entry_id, plan_id=plan_id
+    )
+    await chain_db.commit()
+
+    response = await client.post(f"/plans/{plan_id}/abandon", follow_redirects=False)
+    assert response.status_code == 303
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "abandoned"
+    # The snapshot pinned; the tags released.
+    assert plan.abandoned_pnl_json
+    assert json.loads(plan.abandoned_pnl_json)["tagged_revenue_total"] == 250_000_000.0
+    tags = (
+        (
+            await chain_db.execute(
+                select(WalletEntryTag).where(WalletEntryTag.plan_id == plan_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert tags == []
+
+    # Finished refuses: the plan sold out; only archive remains.
+    plan.status = "finished"
+    await chain_db.commit()
+    await client.post(f"/plans/{plan_id}/abandon", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "finished"
+
+
+@respx.mock
+def _section(html: str, section_id: str) -> str:
+    """One tab panel's markup, sliced from the full page — the panels
+    all stay in the DOM (the collapsible-sections rule), so tab-level
+    assertions need their own slice."""
+    start = html.index(f'id="{section_id}"')
+    start = html.rindex("<section", 0, start)
+    return html[start : html.index("</section>", start)]
+
+
+@respx.mock
+async def test_sales_plan_detail_reads_money_forward(client, chain_db):  # noqa: F811
+    """#387 slices 2-3: a sales plan's detail leads with the money —
+    the Market tab loads by default (first in the strip), the realized
+    ledger and the sell-down presence render before the estimate story
+    (which recedes behind a closed details), the tracking-era Wave
+    installs tab is gone, the wave bar reads delivered (the green
+    realized track), and the summary row carries the net realized
+    beside the estimate."""
+    from app.db import utc_now
+    from app.models import CorpMarketOrder
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+    # A live listing so the presence block carries its listed half.
+    chain_db.add(
+        CorpMarketOrder(
+            owner_type="corporation",
+            owner_id=98000001,
+            order_id=8_800,
+            region_id=10000002,
+            type_id=644,
+            location_id=60003760,
+            is_buy_order=False,
+            price=73_900_000.0,
+            volume_remain=10,
+            volume_total=10,
+            min_volume=1,
+            escrow=None,
+            range="station",
+            issued=utc_now(),
+            duration=90,
+            issued_by=1234,
+            wallet_division=1,
+        )
+    )
+    await chain_db.commit()
+
+    html = (await client.get(f"/plans/{plan_id}")).text
+
+    # The loading default is the Market panel: visible, the chain
+    # hidden behind it.
+    market = _section(html, "plan-tab-market")
+    assert 'id="plan-tab-market"' in market and "hidden" not in market.split("\n")[0]
+    chain = _section(html, "plan-tab-chain")
+    assert "hidden" in chain.split("\n")[0]
+    # The strip: Market first, the chain link carries its explicit tab
+    # param (it is no longer the default), no installs tab.
+    strip_start = html.index('<nav class="plan-tabs"')
+    strip = html[strip_start : html.index("</nav>", strip_start)]
+    assert strip.index(">Market</a>") < strip.index(">Reverse chain</a>")
+    assert f'href="/plans/{plan_id}?tab=chain"' in strip
+    assert ">Wave installs</a>" not in strip
+    # The money-forward order: ledger and presence lead, the estimate
+    # story recedes behind a closed details after them.
+    assert market.index('id="realized-ledger"') < market.index(
+        'id="market-presence"'
+    )
+    assert market.index('id="market-presence"') < market.index(
+        'class="estimate-story"'
+    )
+    assert "<details class=\"estimate-story\"" in market
+    assert "Build-vs-buy verdicts" in market  # the estimate story stays readable
+    # The tracking-era install surfaces never render.
+    assert "wave-installs" not in html
+    # The realized bar: the green whole-track read, no live chip.
+    assert 'class="wave-bar realized"' in html
+    assert "Wave progress — delivered" in html
+    assert 'class="chip-button wave-live"' not in html
+    # The summary row carries the realized P&L tile beside the
+    # estimate.
+    assert "Net realized" in html
+    # The tracking-era chain gating recedes (no instruction line, no
+    # gating spans on the frozen record).
+    assert "Purchase⇄Build chips amend nodes in place" not in chain
+    assert "node-gating" not in chain
+
+
+@respx.mock
+async def test_post_build_tab_state_survives_action_redirects(client, chain_db):  # noqa: F811
+    """The per-plan loading default (#387 slice 3): the chain tab on a
+    sales plan is an EXPLICIT view — a notification dismissed from it
+    lands back on it, never on the Market default; dismissed from the
+    default, the redirect carries no param (absence-means-default
+    keeps working with a different default)."""
+    from sqlalchemy import select as _select
+
+    from app.models import BuildPlanNotification
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    (notice,) = (
+        (
+            await chain_db.execute(
+                _select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id,
+                    BuildPlanNotification.kind == "complete",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # A second unread notice to dismiss from the default view.
+    chain_db.add(
+        BuildPlanNotification(
+            plan_id=plan_id,
+            kind="sold_out",
+            wave_index=0,
+            payload_json='{"target": "Typhoon", "units": 10, "sold": 10,'
+            ' "proceeds": 700000000.0}',
+        )
+    )
+    await chain_db.commit()
+    (notice2,) = (
+        (
+            await chain_db.execute(
+                _select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id,
+                    BuildPlanNotification.kind == "sold_out",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Dismissed while viewing the chain tab explicitly: back to chain.
+    response = await client.post(
+        f"/plans/{plan_id}/notifications/{notice.id}/read",
+        data={"tab": "chain"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}?tab=chain"
+
+    # Dismissed from the default (the Market tab): the bare detail —
+    # no param, the Market panel loads.
+    response = await client.post(
+        f"/plans/{plan_id}/notifications/{notice2.id}/read",
+        data={"tab": "market"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}"
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert "hidden" not in _section(html, "plan-tab-market").split("\n")[0]
+
+
+@respx.mock
+async def test_sales_plan_renders_the_realization_projection(client, chain_db):  # noqa: F811
+    """#387 slice 4 (owner direction 2026-12-17): the sell-down's
+    forward readout — the potential realized gain at full
+    sell-through, the wallet-basis cost recovery, and the rate-based
+    break-even and full-realization timelines — renders on the Market
+    tab (the loading default), and the summary row's P&L tile carries
+    the potential. Finished plans render no projection: the net is
+    the campaign's verdict."""
+    from datetime import timedelta as _td
+
+    from app.db import utc_now
+    from app.models import WalletTransaction
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+    # The campaign window: sales only count from the plan's export —
+    # age the plan a day so the seeded sales fall inside it.
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.created_at = utc_now() - _td(days=1)
+    await chain_db.commit()
+    # Ten Typhoons sold for the 73M average — the campaign's own
+    # price basis and rate.
+    now = utc_now()
+    chain_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=98000001,
+                division=1,
+                transaction_id=7_400 + i,
+                journal_ref_id=None,
+                type_id=644,
+                is_buy=False,
+                quantity=5,
+                unit_price=73_000_000.0,
+                client_id=None,
+                date=now - _td(hours=12 - i * 3),
+            )
+            for i in range(2)
+        ]
+    )
+    # A tagged expense gives the recovery curve its cost-basis
+    # reference (the second background).
+    from app.models import WalletJournal
+    from app.wallet import tag_entry
+
+    expense = WalletJournal(
+        owner_type="corporation",
+        owner_id=98000001,
+        division=1,
+        entry_id=710_000,
+        date=now - _td(hours=10),
+        ref_type="contract_price_payment_corp",
+        description="Contract",
+        reason="Multibuy materials",
+        amount=-10_000_000.0,
+        balance=0.0,
+        context_id=None,
+        first_party_id=98000001,
+        second_party_id=None,
+    )
+    chain_db.add(expense)
+    await chain_db.flush()
+    await tag_entry(
+        chain_db, 98000001, division=1, entry_id=expense.entry_id, plan_id=plan_id
+    )
+    await chain_db.commit()
+
+    html = (await client.get(f"/plans/{plan_id}")).text
+
+    assert 'id="realization-projection"' in html
+    assert "Realization projection" in html
+    # The potential: the full sell-through at the realized average
+    # minus the tagged cost basis.
+    assert "Potential realized gain" in html
+    assert "720.00 M" in html
+    assert "Cost recovery" in html
+    assert "Break even" in html
+    assert "passed" in html  # the wallet's sales cover the basis
+    assert "Fully realized" in html
+    # The summary tile carries the potential beside the net.
+    assert "of +720.00 M" in html
+    # The projection names its basis (the tagging bridge).
+    assert "TAGGED revenue" in html
+    # The over-time backgrounds (#387 slice 4): the sold tile and the
+    # cost-recovery tile carry the burn-down curves behind their
+    # instantaneous values — solid history, the dashed projection,
+    # the fixed 100% reference.
+    assert html.count('class="stat stat-chart"') == 2
+    assert html.count('class="stat-bg"') == 2
+    assert html.count('preserveAspectRatio="none"') == 2
+
+    # The likely-related marking: an offered entry whose transaction
+    # sells the plan's target inside the window carries the badge.
+    from app.models import WalletDivision, WalletJournal
+
+    chain_db.add(
+        WalletDivision(
+            owner_type="corporation",
+            owner_id=98000001,
+            division=1,
+            name=None,
+            reconcile=True,
+            baseline_at=None,
+        )
+    )
+    chain_db.add(
+        WalletJournal(
+            owner_type="corporation",
+            owner_id=98000001,
+            division=1,
+            entry_id=710_001,
+            date=now - _td(hours=9),
+            ref_type="market_transaction",
+            description="Market transaction",
+            reason=None,
+            amount=5 * 73_000_000.0,
+            balance=0.0,
+            context_id=None,
+            first_party_id=98000001,
+            second_party_id=None,
+        )
+    )
+    await chain_db.commit()
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert "1 likely this plan's sales" in html
+    assert ">likely related</span>" in html
+    assert 'class="likely"' in html
+
+    # Finished: no projection — the net realized is the verdict.
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.status = "finished"
+    plan.finished_at = plan.completed_at
+    await chain_db.commit()
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert 'id="realization-projection"' not in html
+    assert "of +720.00 M" not in html
+
+
+@respx.mock
 async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # noqa: F811
-    """The owner's 2026-12-16 workflow redesign: the detail shows the
-    current state (the badges) and ONE dynamic glyph for the preferred
-    NEXT workflow action, changing in place down the state machine —
-    ▶ activates a draft, ✓ completes an active plan, ⇲ archives a
-    completed one, archived shows none (revival lives in the plans
+    """The owner's 2026-12-16 workflow redesign, #387's chain: the
+    detail shows the current state (the badges) and ONE dynamic glyph
+    for the preferred NEXT workflow action, changing in place down the
+    state machine — ▶ activates a draft, ✓ completes an active plan
+    (into sales), sales shows none (the market's own step), ⇲ archives
+    a finished one, archived shows none (revival lives in the plans
     list's bulk bar). The word buttons are gone from every state; the
     refresh glyph and the plan-shaping glyphs stay."""
     await _login(client)
@@ -1223,15 +1611,26 @@ async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # n
     assert 'aria-label="Refresh"' in html
     assert ">↻</button>" in html
 
-    # Active: ✓ — the manual close-out, dialog-confirmed.
+    # Active: ✓ — the complete action, dialog-confirmed.
     await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
     html = (await client.get(f"/plans/{plan_id}")).text
     assert f'action="/plans/{plan_id}/complete"' in html
     assert ">✓</button>" in html
     assert f'action="/plans/{plan_id}/activate"' not in html
 
-    # Complete: ⇲ — the archive action, direct (reversible).
+    # Sales: no workflow glyph — the sell-down is the market's own
+    # step (sold out finishes it automatically).
     await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert 'class="icon-button next"' not in html
+    assert ">✓</button>" not in html
+    assert f'action="/plans/{plan_id}/archive"' not in html
+
+    # Finished: ⇲ — the archive action, direct (reversible).
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.status = "finished"
+    plan.finished_at = plan.completed_at
+    await chain_db.commit()
     html = (await client.get(f"/plans/{plan_id}")).text
     assert f'action="/plans/{plan_id}/archive"' in html
     assert ">⇲</button>" in html
@@ -1248,30 +1647,36 @@ async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # n
 
 @respx.mock
 async def test_bulk_complete_archive_round_trip(client, chain_db):  # noqa: F811
-    """The bulk bar's Complete applies to draft and active plans (the
-    lifecycle pass included — the notification fires for an active
-    plan), Archive to the completed result, Unarchive back; every
-    other state in the selection is untouched."""
+    """The bulk bar's Complete applies to active plans only (the
+    lifecycle pass included — the notification fires), Archive to the
+    finished result, Unarchive back; every other state in the
+    selection is untouched."""
     from app.models import BuildPlanNotification
 
     await _login(client)
     first_id = await _export(client)
     second_id = await _export(client)
     abandoned_id = await _export(client)
+    sales_id = await _export(client)
     await client.post(f"/plans/{first_id}/activate", follow_redirects=False)
     await client.post(f"/plans/{abandoned_id}/abandon", follow_redirects=False)
+    await client.post(f"/plans/{sales_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{sales_id}/complete", follow_redirects=False)
 
     response = await client.post(
         "/plans/bulk",
         data={
-            "plan_id": [str(first_id), str(abandoned_id), "999999"],
+            "plan_id": [
+                str(first_id), str(abandoned_id), str(sales_id), "999999"
+            ],
             "action": "complete",
         },
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert (await _reload_plan(chain_db, first_id)).status == "complete"
+    assert (await _reload_plan(chain_db, first_id)).status == "sales"
     assert (await _reload_plan(chain_db, abandoned_id)).status == "abandoned"
+    assert (await _reload_plan(chain_db, sales_id)).status == "sales"
     assert (await _reload_plan(chain_db, second_id)).status == "draft"
     notifications = (
         (
@@ -1287,22 +1692,29 @@ async def test_bulk_complete_archive_round_trip(client, chain_db):  # noqa: F811
     )
     assert len(notifications) == 1
 
-    # Archive applies to the completed plan only.
+    # Archive applies to the finished plans only — the sales plans in
+    # the same selection are untouched.
+    first = await _reload_plan(chain_db, first_id)
+    first.status = "finished"
+    first.finished_at = first.completed_at
+    await chain_db.commit()
     await client.post(
         "/plans/bulk",
-        data={"plan_id": [str(first_id), str(second_id)], "action": "archive"},
+        data={"plan_id": [str(first_id), str(second_id), str(sales_id)],
+              "action": "archive"},
         follow_redirects=False,
     )
     assert (await _reload_plan(chain_db, first_id)).status == "archived"
     assert (await _reload_plan(chain_db, second_id)).status == "draft"
+    assert (await _reload_plan(chain_db, sales_id)).status == "sales"
 
-    # Unarchive brings it back to complete.
+    # Unarchive brings it back to finished.
     await client.post(
         "/plans/bulk",
         data={"plan_id": [str(first_id)], "action": "unarchive"},
         follow_redirects=False,
     )
-    assert (await _reload_plan(chain_db, first_id)).status == "complete"
+    assert (await _reload_plan(chain_db, first_id)).status == "finished"
 
 
 def test_format_isk_compact():
@@ -1495,9 +1907,9 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     assert "Home mfg: __renamed home" in renamed.text
     assert "Home rxn: __renamed home" in renamed.text
 
-    # Completion releases the claim: the container returns to the
-    # pool (selectable, chip offering the claim to the next plan).
-    plan.status = "complete"
+    # The complete action releases the claim: the container returns to
+    # the pool (selectable, chip offering the claim to the next plan).
+    plan.status = "sales"
     await chain_db.commit()
     released = await client.get("/planner", params={"target": 644, "qty": 10})
     assert released.status_code == 200
@@ -1513,7 +1925,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
         '<input type="radio" name="home-reactions" value="container:9200"'
         in released.text
     )
-    # The completed plan's view drops the claim chips (owner direction
+    # The sales plan's view drops the claim chips (owner direction
     # 2026-12-15: released containers never read as live associations).
     completed_detail = await client.get(f"/plans/{plan_id}")
     assert "Home mfg:" not in completed_detail.text

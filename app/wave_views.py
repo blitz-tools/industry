@@ -573,7 +573,11 @@ def _tile_state(
 
 
 def _bar_view(
-    schedule: WaveSchedule, now_hours: float, phase_names: Mapping[int, str]
+    schedule: WaveSchedule,
+    now_hours: float,
+    phase_names: Mapping[int, str],
+    *,
+    realized: bool = False,
 ) -> dict | None:
     """The bar: one segment per phase (width = the span's share of the
     chain end), hatched dead segments in the gaps (a phase ending
@@ -586,11 +590,16 @@ def _bar_view(
     too (copies never join a phase span; the bar is the serial build
     timeline by the scheduler's own contract), and a T2 chain's copy
     ladder — one copy per window past every build — left the bar more
-    than half blank (plan 5, the owner's 2026-12-10 catch)."""
+    than half blank (plan 5, the owner's 2026-12-10 catch).
+
+    `realized` (#387 slice 2) parks the read at the end: every phase
+    segment reads done — the whole track delivered — with the
+    now-line at 100%. The tracking-era tones wait for the CSS
+    override (.wave-bar.realized greens the track)."""
     end = max((span.end_hours for span in schedule.phases), default=0.0)
     if end <= 0 or not schedule.phases:
         return None
-    now = min(max(now_hours, 0.0), end)
+    now = end if realized else min(max(now_hours, 0.0), end)
 
     segments: list[dict] = []
     ticks: list[dict] = []
@@ -664,11 +673,18 @@ def bar_surface(
     now_hours: float,
     phase_names: Mapping[int, str],
     observation: "WaveObservation | None",
+    realized: bool = False,
 ) -> dict | None:
     """The bar's own view state — the live-refresh fragment's surface
     (the wave surfaces' bar half, one derivation for both): the
     segments/ticks/now-line with #325's wait states, the work/dead
     split, and the position label. None when the schedule has no bar.
+
+    `realized` (#387 slice 2) is the post-build read — from sales
+    onward the whole track reads as delivered (green, the CSS class
+    carrying the tone) with the line parked at the end and no wait
+    states: the observation's waiting vocabulary is tracking-era and
+    never renders for a plan whose build is done.
 
     The wall readout denominates on the BUILD timeline — the last
     phase span's end, never schedule.end_hours: that value spans the
@@ -685,22 +701,25 @@ def bar_surface(
         default=schedule.end_hours,
     )
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
-    bar = _bar_view(schedule, now_hours, phase_names)
-    if bar is not None and observation is not None:
-        # The wait reads (#325, slice 3's surfaces): the line's state
-        # rides its class (muted while waiting), the caption names the
-        # wait from the observed anchor, and the hover carries the
-        # sync stamp — static facts, never live drift math.
-        bar["now"]["state"] = observation.state
-        if observation.state == "waiting":
-            bar["now"]["caption"] = (
-                f"{bar['now']['caption']} · {_wait_label(observation.waiting_since)}"
+    bar = _bar_view(schedule, now_hours, phase_names, realized=realized)
+    if bar is not None:
+        if realized:
+            bar["realized"] = True
+        elif observation is not None:
+            # The wait reads (#325, slice 3's surfaces): the line's state
+            # rides its class (muted while waiting), the caption names the
+            # wait from the observed anchor, and the hover carries the
+            # sync stamp — static facts, never live drift math.
+            bar["now"]["state"] = observation.state
+            if observation.state == "waiting":
+                bar["now"]["caption"] = (
+                    f"{bar['now']['caption']} · {_wait_label(observation.waiting_since)}"
+                )
+            bar["now"]["wait_title"] = _wait_title(
+                observation.waiting_since, observation.synced_at
             )
-        bar["now"]["wait_title"] = _wait_title(
-            observation.waiting_since, observation.synced_at
-        )
-        bar["now"]["waiting_since"] = observation.waiting_since
-        bar["now"]["synced_at"] = observation.synced_at
+            bar["now"]["waiting_since"] = observation.waiting_since
+            bar["now"]["synced_at"] = observation.synced_at
 
     # The work/dead split (the owner's 2026-12-04 direction): dead time
     # is the gap between consecutive phases (window-boundary waiting —
@@ -724,8 +743,12 @@ def bar_surface(
         "dead_hours": dead_hours,
         "dead_label": format_duration(int(dead_hours * 3600)),
         "progress_label": (
-            f"{day_label(now)} of {end / 24:.1f} d"
-            f" · {int(now / end * 100) if end > 0 else 0}%"
+            f"delivered · {end / 24:.1f} d"
+            if realized
+            else (
+                f"{day_label(now)} of {end / 24:.1f} d"
+                f" · {int(now / end * 100) if end > 0 else 0}%"
+            )
         ),
     }
 
@@ -810,6 +833,7 @@ async def wave_surface_view(
     bp_paths: Mapping[int, str] | None = None,
     home_paths: Mapping[str, str | None] | None = None,
     observation: WaveObservation | None = None,
+    realized: bool = False,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -842,6 +866,10 @@ async def wave_surface_view(
     and the wait state plus its observed anchors riding the bar's
     now-line. None keeps the projected read (drafts, the calculated
     page).
+    `realized` (#387 slice 2) is the post-build read: the realized
+    bar alone — the pager, cards, unscheduled, and copy readouts are
+    tracking-era surfaces that hide from sales onward (the Wave
+    installs tab is gone), so their computation goes with them.
     None when nothing
     waves, nothing is unschedulable, and nothing is unassigned — the
     honest empty state (a pre-9b plan with no assignment rows)."""
@@ -860,10 +888,40 @@ async def wave_surface_view(
         now_hours=now_hours,
         phase_names=phase_names,
         observation=observation,
+        realized=realized,
     )
     bar = state["bar"]
     end = state["end_hours"]
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
+
+    if realized:
+        # The post-build read (#387 slice 2): the bar alone — the
+        # pager, install cards, unscheduled, copy readout, and the
+        # slot-budget query they feed are tracking-era surfaces (the
+        # Wave installs tab hides from sales onward).
+        return {
+            "window_hours": state["window_hours"],
+            "window_label": state["window_label"],
+            "end_hours": state["end_hours"],
+            "end_label": state["end_label"],
+            "work_hours": state["work_hours"],
+            "work_label": state["work_label"],
+            "dead_hours": state["dead_hours"],
+            "dead_label": state["dead_label"],
+            "progress_label": state["progress_label"],
+            "bar": bar,
+            "pager": None,
+            "cards": [],
+            "unscheduled": [],
+            "copy_rows": [],
+            "inventions_by_blueprint": {},
+            "assignment_mode": assignment_mode,
+            "unassigned": [],
+            "total_jobs": sum(len(wave.jobs) for wave in schedule.waves),
+            "window_chips": list(window_chips) if window_chips else None,
+            "source_labels": list(source_labels) if source_labels else None,
+            "sources": list(sources) if sources else None,
+        }
 
     # Live slot budgets: the cards' header lines and the unscheduled
     # reasons both read them (one character_slots pass over everyone

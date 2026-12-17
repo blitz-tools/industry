@@ -521,16 +521,95 @@ a:hover {
 }
 
 /* The plan detail's realized ledger: the Market panel's realized
-   block, set off from the verdict table above it. */
+   block, set off from the verdict table above it. #387 slice 3: from
+   sales onward the ledger LEADS the panel (the money-forward detail)
+   — `leading` drops the above-the-table framing. */
 .realized-ledger {
   margin-top: 1.25rem;
   padding-top: 1rem;
   border-top: 1px solid var(--line);
 }
 
+.realized-ledger.leading {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 .realized-ledger h3 {
   margin: 0 0 0.5rem;
   font-size: 1rem;
+}
+
+/* #387 slice 4: the realization projection — the sell-down's forward
+   readout (potential, cost recovery, the break-even and
+   full-realization timelines), riding beside the presence block it
+   extends. */
+.realization-projection {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.realization-projection h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+
+/* #387 slice 4 (owner direction 2026-12-17): the over-time graphs
+   live behind the panels they belong to — an instantaneous value in
+   front, the history solid behind it, dashed to the fixed 100%
+   reference. The background stretches to its panel; the strokes
+   never scale (vector-effect in the SVG). */
+.stat.stat-chart {
+  position: relative;
+}
+
+.stat.stat-chart > .stat-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.55;
+}
+
+.stat.stat-chart > .stat-bg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.stat.stat-chart > .stat-value,
+.stat.stat-chart > .stat-label {
+  position: relative;
+}
+
+/* The likely-related offers (#387 slice 4): entries whose wallet
+   transactions sell this plan's target — a quiet green tint under
+   the row and the badge in the Item cell. Guidance, never a tag. */
+.tag-offers tr.likely td {
+  background: color-mix(in srgb, var(--green) 6%, transparent);
+}
+
+/* #387 slice 3: the estimate story recedes behind a closed details on
+   post-build plans — the money-forward blocks (the realized ledger
+   and the sell-down presence) lead the Market tab, the tracking-era
+   economics stay readable behind the summary. The open/closed state
+   remembers per browser (plan-sections.js keys on data-section). */
+.estimate-story {
+  margin-top: 1.25rem;
+}
+
+.estimate-story > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.estimate-story[open] > summary {
+  margin-bottom: 0.75rem;
 }
 
 .tag-offers summary {
@@ -2488,9 +2567,19 @@ button.primary:hover,
 .badge.warn { border-color: var(--yellow); color: var(--yellow); }
 
 /* Plan-state badge (M6, ported from the mockups' shared sheet):
-   draft reads yellow, active green. */
+   draft reads yellow, active green. #387's chain extends the set:
+   sales reads green FILL (the sell-down tracking state — solid,
+   distinct from active's outline), finished purple (final tagging
+   only), archived grey (the quiet record state). */
 .badge.plan-state { border-color: var(--yellow); color: var(--yellow); }
 .badge.plan-state.active { border-color: var(--green); color: var(--green); }
+.badge.plan-state.sales {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--bg);
+}
+.badge.plan-state.finished { border-color: var(--purple); color: var(--purple); }
+.badge.plan-state.archived { border-color: var(--muted); color: var(--muted); }
 
 /* The Save-plan form in the plan header (M6): a name input beside the
    export icon button, chip-scaled so the header row stays one line. */
@@ -3707,6 +3796,38 @@ main.is-loading::after {
     color-mix(in srgb, var(--muted) 40%, transparent) 3px,
     color-mix(in srgb, var(--muted) 40%, transparent) 5px
   );
+}
+
+/* #387's realized bar (slice 2): from sales onward the whole track
+   reads as delivered — GREEN (the completed-plan colour, distinct
+   from the tracking-era cyan), the phases and the dead zones alike,
+   the now-line parked solid at the chain end. The hatching and the
+   wait-muted tones are tracking-era and never render here. */
+.wave-bar.realized .wave-seg.done,
+.wave-bar.realized .wave-seg.current,
+.wave-bar.realized .wave-seg.ahead,
+.wave-bar.realized .wave-seg.dead {
+  background: color-mix(in srgb, var(--green) 50%, transparent);
+}
+
+.wave-bar.realized .wave-seg:hover {
+  outline-color: var(--green);
+}
+
+.wave-bar.realized .now-line {
+  border-left-color: var(--green);
+}
+
+.wave-bar.realized .now-caption {
+  color: var(--green);
+}
+
+.wave-bar.realized .wave-legend .swatch.done {
+  background: color-mix(in srgb, var(--green) 50%, transparent);
+}
+
+.wave-bar.realized .wave-legend .swatch.now {
+  border-left-color: var(--green);
 }
 
 /* Partial fill inside the current phase segment (elapsed share); the

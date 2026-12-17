@@ -513,16 +513,16 @@ async def test_markets_analytics_current_orders(client, chain_db):  # noqa: F811
 
 @respx.mock
 async def test_relist_suggestion_on_completed_plan(client, chain_db):  # noqa: F811
-    """#362's sell-price suggestion: a completed plan's presence block
-    carries the pricing facts at its pinned market — the floor ask,
-    the 30-day range, the realized average — fixed slots, the price
-    staying the owner's."""
+    """#362's sell-price suggestion: a plan past the build (sales, #387)
+    carries the pricing facts at its pinned market in the presence
+    block — the floor ask, the 30-day range, the realized average —
+    fixed slots, the price staying the owner's."""
     from app.models import MarketHistory, MarketOrder
 
     await _login_director(client)
     _mock_director()
     plan, fuel_job, expense, sale = await _seed_route_world(client, chain_db)
-    plan.status = "complete"
+    plan.status = "sales"
     # The campaign window: the plan exported three days back, so the
     # sale (two hours ago) falls inside it.
     plan.created_at = utc_now() - timedelta(days=3)

@@ -98,7 +98,14 @@ surface un-tags with the ✕ (un-dismiss is the same button), and
 fees never offer a tag — they associate automatically, and tagging one
 would double-count. The realized ledger composes both halves per plan:
 actual vs estimated install cost, tagged expenses and returns, and the
-net that has landed.
+net that has landed. Tagging stays open through the sell-down (sales)
+and the final tagging (finished); archiving retires it, and abandoning
+releases the plan's tags — the freed entries can be re-tagged against
+another plan, while the abandoned record keeps its pinned totals. From
+a plan's own Market tab, the offers mark entries **likely related** —
+entries whose wallet transactions sell that plan's target inside its
+campaign window (the burn-down's own association). Guidance only: the
+mark never tags, it points.
 
 The journal's and the ledger's **Item** column names what traded: the
 wallet transactions join their entries — by the transaction's journal
@@ -115,9 +122,9 @@ counterparty (rostered characters and synced corporations resolve by
 name; anyone else reads as `#<id>`). A change to any of them lands
 everywhere at once.
 
-Once a plan is completed its record freezes: the refresh tick stops
-re-measuring it, and the staging containers it claimed — released at
-completion — no longer show as its associations.
+Once a plan's build completes its record freezes: the refresh tick
+stops re-measuring it, and the staging containers it claimed —
+released at completion — no longer show as its associations.
 
 ## Loyalty
 

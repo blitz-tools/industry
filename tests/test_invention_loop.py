@@ -404,10 +404,10 @@ async def test_pass_cancelled_jobs_settle_at_zero(db_session):
 
 
 @pytest.mark.usefixtures("planner_db")
-async def test_pass_skips_draft_and_complete(db_session):
-    """Drafts never execute; complete plans are done — neither
-    materializes a ledger."""
-    for status in ("draft", "complete"):
+async def test_pass_skips_draft_and_sales(db_session):
+    """Drafts never execute; plans past the build (sales, #387) are
+    done building — neither materializes a ledger."""
+    for status in ("draft", "sales"):
         plan = await _plan(db_session, status=status)
         written = await invention_loop_pass(db_session, plan=plan)
         await db_session.commit()

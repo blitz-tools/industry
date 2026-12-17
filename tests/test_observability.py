@@ -5,7 +5,7 @@ the headroom query layer, and the Admin > Observability page. ESI is
 respx-mocked; the ETag mechanics reuse the world-sync suite's
 Past/Future-Expires pattern."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import httpx
@@ -13,7 +13,7 @@ import pytest
 import respx
 from sqlalchemy import func, select, text
 
-from app.charts import chart_data, line_chart, sparkline
+from app.charts import chart_data, line_chart, projection_sparkline, sparkline
 from app.db import utc_now
 from app.esi.assets import (
     KIND_CHAR_ASSETS,
@@ -792,6 +792,79 @@ def test_sparkline_renders_trend():
     # Flat and single-point series degrade to a centered line, not a crash.
     assert "<polyline" in sparkline([(now, 5.0)])
     assert sparkline([]) == ""
+
+
+def test_projection_sparkline_fixes_the_domain_and_dashes_to_target():
+    """#387 slice 4's panel background: a FIXED [0, target] domain (the
+    top hairline is the 100% — never auto-scaled), the solid history,
+    and the dashed projection from the last observation to the
+    crossing. The strokes never scale so the background stretches to
+    its panel; the figure is aria-hidden (the tile's text is the
+    accessible truth)."""
+    now = datetime(2026, 12, 17, 12, 0, 0)
+    history = [
+        (now - timedelta(hours=12), 2.0),
+        (now - timedelta(hours=8), 5.0),
+        (now - timedelta(hours=4), 8.0),
+    ]
+    svg = projection_sparkline(
+        history, target=10.0, projected_to=now + timedelta(hours=4)
+    )
+    assert 'preserveAspectRatio="none"' in svg
+    assert 'aria-hidden="true"' in svg
+    assert svg.count("vector-effect") == 3  # hairline + solid + dashed
+    # Exactly two lines: the observed history (solid) and the
+    # projection (dashed).
+    assert svg.count("<polyline") == 2
+    assert 'stroke-dasharray="4 3"' in svg
+    # The 100% reference sits at the plot top; the dashed segment
+    # ends ON it (the crossing at the domain's right edge).
+    assert 'x1="3" y1="3.0" x2="197" y2="3.0"' in svg  # the hairline
+    # The projection runs from the last observation (8 of 10 →
+    # y 11.4) to the crossing (197.0, 3.0).
+    assert '<polyline points="100.0,11.4 197.0,3.0"' in svg
+
+    # No projection: the history against the reference alone.
+    svg = projection_sparkline(history, target=10.0)
+    assert svg.count("<polyline") == 1
+    assert "stroke-dasharray" not in svg
+
+    # A projection at/before the last observation draws no dash (the
+    # line already arrived), and observed values past the target
+    # clamp to the reference.
+    svg = projection_sparkline(
+        history + [(now, 11.0)],
+        target=10.0,
+        projected_to=now - timedelta(hours=1),
+    )
+    assert "stroke-dasharray" not in svg
+    assert 'y1="3.0"' in svg
+
+
+def test_projection_sparkline_degrades_and_anchors():
+    """Empty history and non-positive targets render nothing; x_start
+    anchors the flat-zero opening (the campaign's honest
+    nothing-yet)."""
+    now = datetime(2026, 12, 17, 12, 0, 0)
+    assert projection_sparkline([], target=10.0) == ""
+    assert projection_sparkline([(now, 5.0)], target=0.0) == ""
+    # x_start opens the curve flat at zero: two points, the first at
+    # the bottom of the fixed domain (y_at(0) = height − pad = 45).
+    svg = projection_sparkline(
+        [(now, 4.0)], target=10.0, x_start=now - timedelta(hours=6)
+    )
+    assert svg.count("<polyline") == 1
+    start = svg.index('points="') + len('points="')
+    points = svg[start : svg.index('"', start)]
+    first, last = points.split(" ")
+    assert first.endswith(",45.0")
+    # The observation at 4 of a 10 target: y = 3 + (1 − 0.4) × 42.
+    assert last.endswith(",28.2")
+    # Without the anchor the curve is the observation alone.
+    svg = projection_sparkline([(now, 4.0)], target=10.0)
+    assert svg.count("<polyline") == 1
+    start = svg.index('points="') + len('points="')
+    assert svg[start : svg.index('"', start)].count(" ") == 0
 
 
 def test_line_chart_renders_series_grid_and_data_twin():

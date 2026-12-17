@@ -733,12 +733,13 @@ async def admin_sync_run(request: Request):
 # --- Webhooks (M16 slice 5b) ----------------------------------------------------
 
 # The notification kinds an endpoint can subscribe to (empty selection
-# = all). Mirrors the writers' vocabulary: lifecycle_pass's wave_ready
-# and complete, invention_loop_pass's invention_rearm and
-# invention_decision.
+# = all). Mirrors the writers' vocabulary: lifecycle_pass's wave_ready,
+# complete, and sold_out (#387's sell-down boundary),
+# invention_loop_pass's invention_rearm and invention_decision.
 WEBHOOK_EVENT_KINDS = (
     "wave_ready",
     "complete",
+    "sold_out",
     "invention_rearm",
     "invention_decision",
 )

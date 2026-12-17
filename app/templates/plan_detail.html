@@ -3,6 +3,7 @@
 {% import "_waves.html" as wave_macros %}
 {% import "_invention.html" as invention_macros %}
 {% import "_journal_cells.html" as jc %}
+{% import "_market_blocks.html" as market_blocks %}
 {% import "_source_chip.html" as source_chips %}
 
 {# The viewed state rides every marking form, so the action's
@@ -19,7 +20,7 @@
 <div class="page-header">
   <h1><img class="type-icon" style="width:32px;height:32px;" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""> {{ plan.name }}</h1>
   <div class="actions">
-    <span class="badge {{ status_badge }}" title="A plan activates when its first job installs, completes when every node is delivered — or by the owner's manual close-out when the pool observation misses the finished work.">{{ plan.status | capitalize }}</span>
+    <span class="badge {{ status_badge }}" title="The plan's lifecycle: activates when its first job installs; the complete action (every job's timer done — delivery may still be pending — or the owner's manual close-out) moves it to sales, where the sell-down tracks against the target counts; sold out finishes it (final tagging only); archive is the manual retirement.">{{ plan.status | capitalize }}</span>
     <span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan or Copy.">{{ pool_badge }}</span>
     {# The staging-home claim is the container's item id, so renaming it
        in-game only changes the label; the claim holds while the plan is
@@ -39,30 +40,33 @@
     <span class="badge" title="No market pinned — revenue and buy-side pricing read nothing. Pin one on the Market panel.">No market pinned</span>
     {% endif %}
     {# The workflow state machine in ONE glyph (owner direction
-       2026-12-16): the detail shows the plan's current state (the
-       badges) and the PREFERRED NEXT workflow action in a single
-       slot that changes with the state — ▶ activates a draft, ✓
-       completes an active plan, ⇲ archives a completed one. The
-       word buttons are gone: higher-level state changes (deactivate,
-       abandon, unarchive) live in the plans list's bulk bar, and the
-       glyph family carries the green-at-rest "your next step"
-       coloring (the assignment-toggle pattern, PR #384's ✓
-       generalized) with the full statement in the tooltip. The
-       terminal actions confirm through the dialog below (the ✓'s
+       2026-12-16; #387's chain): the detail shows the plan's current
+       state (the badges) and the PREFERRED NEXT workflow action in a
+       single slot that changes with the state — ▶ activates a draft,
+       ✓ completes an active plan (the complete ACTION: the build is
+       done, the sell-down tracking begins), ⇲ archives a finished
+       one (the manual retirement). Sales shows no glyph — the next
+       step is the market's own (sold out moves the plan to finished
+       automatically). The word buttons are gone: higher-level state
+       changes (deactivate, abandon, unarchive) live in the plans
+       list's bulk bar, and the glyph family carries the green-at-rest
+       "your next step" coloring (the assignment-toggle pattern, PR
+       #384's ✓ generalized) with the full statement in the tooltip.
+       The terminal actions confirm through the dialog below (the ✓'s
        pattern). #}
     {% if plan.status == 'draft' %}
     <form method="post" action="/plans/{{ plan.id }}/activate" class="inline-form">
       <button type="submit" class="icon-button next" title="Activate — the plan tracks its waves from the first install. Plans also activate automatically when their first job is detected." aria-label="Activate">▶</button>
     </form>
     {% elif plan.status == 'active' %}
-    {# The manual close-out (owner direction 2026-12-15): the work is
-       done even though the tick's pool observation missed it — the
-       product left the container between syncs. Terminal, so it
-       confirms through the dialog below. #}
+    {# The complete action (owner direction 2026-12-16): the build's
+       work is done even though the tick's timers or pool observation
+       missed it — the plan moves to sales, tracking its sell-down.
+       Confirms through the dialog below. #}
     <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
-      <button type="button" id="complete-open" class="icon-button next" title="Mark complete — the manual close-out for finished work the pool observation missed. Keeps the record and its job tags; frees the plan's containers. Terminal." aria-label="Mark complete">✓</button>
+      <button type="button" id="complete-open" class="icon-button next" title="Complete the build — the manual close-out for finished work the observation missed. The plan moves to sales: its sell-down tracks on the Market tab; the record and its job tags stay." aria-label="Complete the build">✓</button>
     </form>
-    {% elif plan.status == 'complete' %}
+    {% elif plan.status == 'finished' %}
     {# The ledger's retirement: tagging finished, the record stays. #}
     <form method="post" action="/plans/{{ plan.id }}/archive" class="inline-form">
       <button type="submit" class="icon-button next" title="Archive — the ledger's retirement. The plan leaves the list and the tag picker; every row stays. Reversible (Unarchive on the plans list)." aria-label="Archive">⇲</button>
@@ -143,17 +147,17 @@
 </dialog>
 {% endif %}
 
-{% if plan.status in ('draft', 'active') %}
-<!-- Mark-complete confirmation (the terminal-action pattern: it
+{% if plan.status == 'active' %}
+<!-- The complete-action confirmation (the terminal-action pattern: it
      confirms through an in-app dialog; the confirm submits the form
      natively) -->
 <dialog id="complete-dialog" class="app-dialog" aria-labelledby="complete-dialog-title">
-  <h3 id="complete-dialog-title">Mark plan complete</h3>
-  <p>Mark <b>{{ plan.name }}</b> complete?</p>
-  <p class="field-hint">For work the pool observation missed — the product left the container between syncs. Keeps the record and its job tags (the ledger's fee half), frees the plan's containers, and the plan keeps accepting wallet tags. Terminal.</p>
+  <h3 id="complete-dialog-title">Complete the build</h3>
+  <p>Move <b>{{ plan.name }}</b> to sales?</p>
+  <p class="field-hint">For work the observation missed — the product left the container between syncs, or a timer read lagged. Keeps the record and its job tags (the ledger's fee half), frees the plan's containers, and the plan tracks its sell-down on the Market tab — wallet tags keep landing until it sells out and finishes.</p>
   <div class="form-actions">
     <button type="button" id="complete-cancel">Cancel</button>
-    <button type="submit" form="complete-form" class="primary" id="complete-confirm">Mark complete</button>
+    <button type="submit" form="complete-form" class="primary" id="complete-confirm">Complete the build</button>
   </div>
 </dialog>
 {% endif %}
@@ -181,7 +185,7 @@
 {% for notice in notifications %}
 <div class="plan-notice">
   <div class="plan-notice-body">
-    <p>{% if notice.kind == 'complete' %}Plan complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }} delivered. Every needed node is satisfied; the plan has nothing left to install.{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, escalate decryptor, buy BPCs, or descope.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
+    <p>{% if notice.kind == 'complete' %}Build complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}. Every job's timer is done (the in-game delivery may still be pending); the plan now tracks its sell-down on the Market tab — sold out finishes it, then archive is yours.{% elif notice.kind == 'sold_out' %}Sold out — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}: {{ '{:,}'.format(notice.payload.sold) }} units sold through the market, {{ format_isk(notice.payload.proceeds) }} in proceeds. The plan is finished — final ledger tagging stays open (late proceeds, stragglers); archive when the books are final.{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, escalate decryptor, buy BPCs, or descope.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
     {% if notice.kind == 'wave_ready' %}<p class="plan-notice-who">{% for who in notice.payload.characters %}<span class="who">{{ who.name }}</span> — {{ who.jobs }} job{{ 's' if who.jobs != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   </div>
   <form method="post" action="/plans/{{ plan.id }}/notifications/{{ notice.id }}/read" class="inline-form">
@@ -201,9 +205,23 @@
     <p class="stat-value">{{ '{:,}'.format(totals.runs) }}</p>
     <p class="stat-label">Runs · {{ totals.jobs }} jobs</p>
   </div>
-  <div class="stat" title="{% if waves and waves.pager %}Wave-scheduled wall time — work {{ waves.work_label }} + dead {{ waves.dead_label }} (window-boundary waiting) · target job {{ format_duration(target_node.job_seconds) }}{% if observed_wall %} · actual — work {{ format_duration(observed_wall.work) }} + wait {{ format_duration(observed_wall.wait) }} over {{ format_duration(observed_wall.span) }} wall (activation → completion){% endif %}{% else %}Chain time, serial — no assignment to schedule · target job {{ format_duration(target_node.job_seconds) }}{% endif %}">
-    <p class="stat-value">{% if waves and waves.pager %}{{ waves.end_label }}{% else %}{{ format_duration(totals.seconds) }}{% endif %}</p>
-    <p class="stat-label">{% if waves and waves.pager %}Wall time{% else %}Chain time, serial{% endif %}</p>
+  {% if post_build %}
+  {# The P&L in the summary row (#387 slice 3): from sales onward the
+     realized read is the plan's point at a glance — the net realized
+     (what has landed: tagged revenue − install actual − tagged
+     expenses) against the estimate, the composition and the
+     estimated-vs-realized comparison in the hover. The sales state
+     adds the projection (#387 slice 4): the potential realized gain
+     at full sell-through in the label, the break-even and
+     full-realization timelines in the hover. #}
+  <div class="stat" title="Realized P&L — returns tagged {{ format_isk(realized.tagged_revenue_total) }} − install actual {{ format_isk(realized.install_actual) }} of {{ format_isk(realized.install_estimated) }} est. − tagged expenses {{ format_isk(realized.tagged_expense_total) }}{% if realized.abandoned %} · pinned at abandon — the tagged entries released; these totals stay as the record{% endif %}{% if market_panel and market_panel.profit is not none %} · estimated at calculation: {{ format_isk(market_panel.profit) }}{% endif %}{% if projection %} · potential at full sell-through: {{ format_isk(projection.potential_net) }}{% if projection.breakeven_passed %} · break even passed on the wallet's sales{% elif projection.breakeven_at %} · break even ≈{{ projection.breakeven_at.strftime('%b %d') }} ({{ '%.1f'|format(projection.breakeven_in_days) }} d at the current rate){% endif %}{% if projection.full_at %} · fully realized ≈{{ projection.full_at.strftime('%b %d') }}{% endif %}{% endif %}.">
+    <p class="stat-value isk"{% if realized.net_realized < 0 %} style="color: var(--pink);"{% elif realized.net_realized > 0 %} style="color: var(--green);"{% endif %} title="{{ format_isk(realized.net_realized) }} net realized">{% if realized.net_realized >= 0 %}+{% endif %}{{ format_isk_compact(realized.net_realized) }}</p>
+    <p class="stat-label">Net realized{% if projection %} · of {{ '+' if projection.potential_net >= 0 else '' }}{{ format_isk_compact(projection.potential_net) }} potential{% elif market_panel and market_panel.profit is not none %} · est. {{ format_isk_compact(market_panel.profit) }}{% endif %}</p>
+  </div>
+  {% endif %}
+  <div class="stat" title="{% if waves and (waves.pager or waves.bar) %}Wave-scheduled wall time — work {{ waves.work_label }} + dead {{ waves.dead_label }} (window-boundary waiting) · target job {{ format_duration(target_node.job_seconds) }}{% if observed_wall %} · actual — work {{ format_duration(observed_wall.work) }} + wait {{ format_duration(observed_wall.wait) }} over {{ format_duration(observed_wall.span) }} wall (activation → completion){% endif %}{% else %}Chain time, serial — no assignment to schedule · target job {{ format_duration(target_node.job_seconds) }}{% endif %}">
+    <p class="stat-value">{% if waves and (waves.pager or waves.bar) %}{{ waves.end_label }}{% else %}{{ format_duration(totals.seconds) }}{% endif %}</p>
+    <p class="stat-label">{% if waves and (waves.pager or waves.bar) %}Wall time{% else %}Chain time, serial{% endif %}</p>
   </div>
   <div class="stat" title="Estimated profit per wall-hour — the plan's estimated profit ÷ the wave-scheduled wall time.{% if isk_per_hour is none %} Waiting on prices or a schedule.{% endif %}">
     <p class="stat-value"{% if isk_per_hour is not none and isk_per_hour < 0 %} style="color: var(--pink);"{% elif isk_per_hour is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(isk_per_hour) }} per hour">{% if isk_per_hour is not none %}{{ format_isk_compact(isk_per_hour) }}<span class="per-hour">/h</span>{% else %}—{% endif %}</p>
@@ -285,8 +303,12 @@
 
 {# Suppliers shared with still-built nodes keep their full planned
    quantities — markings never shrink a quantity locally; a full
-   re-derivation is the waves model's job, not a marking's. #}
+   re-derivation is the waves model's job, not a marking's. The
+   marking instruction itself is tracking-era (#387 slice 2): from
+   sales onward the chips are the frozen record and never amend. #}
+{% if plan.status in ('draft', 'active') %}
 <p class="meta-line">Purchase⇄Build chips amend nodes in place: a purchased node drops out of phase progress and tracks the pool instead, and everything only it consumed turns unnecessary (greyed, its raw demands leave the acquisition table).</p>
+{% endif %}
 
 <div class="phase-tools">
   <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
@@ -346,8 +368,8 @@
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
         <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
         {% if job_views.get(node.id) %}
-        <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}{% if job_views[node.id].output_home %} · output → {{ job_views[node.id].output_home }}{% endif %}{% if job_views[node.id].output_mismatch %} · <span class="badge warn" title="This job's output landed somewhere other than its facility's home container. Informational only — the stock meters stay physical.">output landed elsewhere</span>{% endif %}</span>
-        {% elif gating_text(node, lp_types) %}
+        <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if plan.status in ('draft', 'active') %}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}{% endif %}{% if job_views[node.id].output_home %} · output → {{ job_views[node.id].output_home }}{% endif %}{% if job_views[node.id].output_mismatch %} · <span class="badge warn" title="This job's output landed somewhere other than its facility's home container. Informational only — the stock meters stay physical.">output landed elsewhere</span>{% endif %}</span>
+        {% elif plan.status in ('draft', 'active') and gating_text(node, lp_types) %}
         <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node, lp_types) }}</span>
         {% endif %}
         {% endif %}
@@ -816,6 +838,19 @@
 
 {% if market_panel %}
 <section class="plan-tab-panel" id="plan-tab-market"{% if active_tab != 'market' %} hidden{% endif %}>
+{% if post_build %}
+{# The money-forward detail (#387 slice 3): from sales onward the
+   Market tab IS the plan's point — the realized ledger and the
+   sell-down readout lead, and the estimate story (verdicts, totals,
+   drift — the tracking-era economics) recedes behind a closed
+   details: the record stays readable, the money stays in front. The
+   details remembers its open/closed state (the plan-sections
+   localStorage rule rides data-section). #}
+{{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build, likely=likely_offers) }}
+{{ market_blocks.presence_block(presence, projection) }}
+<details class="estimate-story" data-section="estimate-story">
+<summary>Estimated economics — the build-vs-buy verdicts, input totals, and sell-side drift at calculation ›</summary>
+{% endif %}
 {# Context moved out of the render (issue #252's verbosity call):
    prices are live reads, so the numbers re-check with every sync.
    The estimated profit counts the TOTAL input bill — every raw
@@ -964,226 +999,11 @@
 
 <p class="meta-line" style="margin: 0.5rem 0 0;">Totals: input {{ format_isk_compact(market_panel.input_total_cost) }} (total; {{ format_isk_compact(market_panel.input_cost) }} remaining) + install {{ format_isk_compact(market_panel.install_cost) }} against sell {{ format_isk_compact(market_panel.sell_value) }}{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per){% endif %}{% if market_panel.profit is not none %} — estimated profit {{ format_isk(market_panel.profit) }} ({{ format_isk(market_panel.profit_per) }} per), {{ '%+.1f'|format(market_panel.margin) }}% margin{% endif %}. The verdicts re-check as the market syncs; the chips stay authoritative.</p>
 
-{# The realized ledger (M16): the zeroed-render convention — absence
-   of data and absence of money read the same (realized_ledger's own
-   docstring), so a fresh activation shows the zeroed tiles and, with
-   them, the TAG-OFFERS picker. The picker used to sit behind "has
-   anything realized yet" — the chicken-and-egg the first fresh
-   activation since M16 hit: you could not start tagging until
-   something was already tagged. The tiles anchor the estimate
-   (install actual of est.); the offers anchor the first tag. #}
-{% if realized %}
-<div class="realized-ledger" id="realized-ledger">
-  <h3>Realized ledger</h3>
-  {# The P&L tiles (owner direction 2026-12-15): the realized
-     figures up front — the one dense line kept them buried. Exact
-     figures ride the tooltips, the compact form the tiles. #}
-  <div class="stats">
-    <div class="stat">
-      <p class="stat-value isk" title="{{ format_isk(realized.net_realized) }}">{{ format_isk_compact(realized.net_realized) }}</p>
-      <p class="stat-label">Net realized</p>
-    </div>
-    <div class="stat">
-      <p class="stat-value isk" title="{{ format_isk(realized.tagged_revenue_total) }}">{{ format_isk_compact(realized.tagged_revenue_total) }}</p>
-      <p class="stat-label">Returns tagged</p>
-    </div>
-    <div class="stat">
-      <p class="stat-value isk" title="{{ format_isk(realized.install_actual) }}">{{ format_isk_compact(realized.install_actual) }}</p>
-      <p class="stat-label">Install actual <span class="muted">of {{ format_isk_compact(realized.install_estimated) }} est.</span></p>
-    </div>
-    <div class="stat">
-      <p class="stat-value isk" title="{{ format_isk(realized.tagged_expense_total) }}">{{ format_isk_compact(realized.tagged_expense_total) }}</p>
-      <p class="stat-label">Tagged expenses</p>
-    </div>
-  </div>
-  <p class="meta-line" style="margin: 0 0 0.5rem;">Net counts what has landed — the sell estimate stands until revenue is tagged.{% if realized.fee_jobs %} {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% elif not realized.expenses and not realized.revenue %} Nothing realized yet — job fees join automatically as installs land; tag an entry below to begin.{% endif %}</p>
-  {% if realized.expenses or realized.revenue %}
-  <table class="asset-table">
-    <thead>
-      <tr>
-        <th>Date</th>
-        <th>Kind</th>
-        <th>Division</th>
-        <th>Ref type</th>
-        <th>Description</th>
-        <th>Item</th>
-        <th>Counterparty</th>
-        <th>Note</th>
-        <th class="num">Amount</th>
-        <th><span class="sr-only">Actions</span></th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in realized.expenses %}
-      <tr>
-        {{ jc.date_cell(row.date) }}
-        <td>Expense</td>
-        {{ jc.division_cell(row.division_label) }}
-        {{ jc.ref_type_cell(row.ref_type) }}
-        {{ jc.description_cell(row.description) }}
-        {{ jc.item_cell(row.tx_items) }}
-        {{ jc.counterparty_cell(row.counterparty_label) }}
-        <td>{{ row.note or row.reason or '—' }}</td>
-        <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
-        <td>
-          <form class="inline-form" method="post" action="/corp/wallets/untag">
-            <input type="hidden" name="division" value="{{ row.division }}">
-            <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
-            <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
-            <button class="icon-button" type="submit" title="Remove the tag" aria-label="Remove the tag">
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            </button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-      {% for row in realized.revenue %}
-      <tr>
-        {{ jc.date_cell(row.date) }}
-        <td>Revenue</td>
-        {{ jc.division_cell(row.division_label) }}
-        {{ jc.ref_type_cell(row.ref_type) }}
-        {{ jc.description_cell(row.description) }}
-        {{ jc.item_cell(row.tx_items) }}
-        {{ jc.counterparty_cell(row.counterparty_label) }}
-        <td>{{ row.note or row.reason or '—' }}</td>
-        <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
-        <td>
-          <form class="inline-form" method="post" action="/corp/wallets/untag">
-            <input type="hidden" name="division" value="{{ row.division }}">
-            <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
-            <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#realized-ledger">
-            <button class="icon-button" type="submit" title="Remove the tag" aria-label="Remove the tag">
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-            </button>
-          </form>
-        </td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-  {% if untagged %}
-  {# The offers block carries its own anchor + section memory: a tag
-     post's round trip lands HERE (not the market panel's top — the
-     2026-12-15 owner find, the #317 scroll-reset pattern's sibling),
-     and the details re-opens where the reader left off (the
-     plan-sections localStorage rule rides data-section). #}
-  <details class="tag-offers" id="tag-offers" data-section="tag-offers">
-    <summary>Tag an entry against this plan ({{ untagged|length }} offered)</summary>
-    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.</p>
-    <table class="asset-table">
-      <thead>
-        <tr>
-          <th>Date</th>
-          <th>Division</th>
-          <th>Ref type</th>
-          <th>Description</th>
-          <th>Item</th>
-          <th>Counterparty</th>
-          <th>Reason</th>
-          <th class="num">Amount</th>
-          <th><span class="sr-only">Actions</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in untagged %}
-        <tr>
-          {{ jc.date_cell(row.date) }}
-          {{ jc.division_cell(row.division_label) }}
-          {{ jc.ref_type_cell(row.ref_type) }}
-          {{ jc.description_cell(row.description) }}
-          {{ jc.item_cell(row.tx_items) }}
-          {{ jc.counterparty_cell(row.counterparty_label) }}
-          <td>{{ row.reason or '—' }}</td>
-          <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
-          <td>
-            <form class="inline-form" method="post" action="/corp/wallets/tag">
-              <input type="hidden" name="division" value="{{ row.division }}">
-              <input type="hidden" name="entry_id" value="{{ row.entry_id }}">
-              <input type="hidden" name="plan_id" value="{{ plan.id }}">
-              <input type="hidden" name="note" value="{{ row.reason or '' }}">
-              <input type="hidden" name="back" value="/plans/{{ plan.id }}?tab=market#tag-offers">
-              <button class="icon-button" type="submit" title="Tag this entry to {{ plan.name }}" aria-label="Tag this entry to {{ plan.name }}">
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8.5v-7h7l6 6-7 7z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="4.8" cy="4.8" r="1" fill="currentColor"/></svg>
-              </button>
-            </form>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </details>
-  {% endif %}
-</div>
-{% endif %}
-
-{% if presence %}
-{# The plan's market presence (#365): the listings + burn-down block
-   beside the ledger — what the output actually did on the market,
-   composed from the two synced halves. The sold half is the wallet
-   transactions' ground truth; the listed half is the corp-orders sync
-   kind. Sales join on the plan's pinned target type (the association
-   discipline: materials and incidental sales never enter the curve)
-   and are bounded at the plan's export (this campaign, not the
-   type's whole history). #}
-<div class="market-presence" id="market-presence">
-  <h3>Listings &amp; burn-down — {{ presence.type_name }}</h3>
-  <div class="stats">
-    <div class="stat">
-      <p class="stat-value">{{ format_qty(presence.sold) }} <span class="muted">of {{ format_qty(presence.units) }}</span></p>
-      <p class="stat-label">Sold since the plan exported{% if presence.sold %} · {{ format_isk_compact(presence.proceeds) }} proceeds{% endif %}</p>
-    </div>
-    <div class="stat">
-      <p class="stat-value">{{ format_qty(presence.listed_qty) }}</p>
-      <p class="stat-label">Listed now{% if presence.listings %} · {{ presence.listings|length }} order{{ 's' if presence.listings|length != 1 }}{% elif presence.sold_out %} · sold out{% endif %}</p>
-    </div>
-    <div class="stat">
-      <p class="stat-value">{% if presence.per_hour is not none %}{{ '%.1f'|format(presence.per_hour) }}/h{% else %}—{% endif %}</p>
-      <p class="stat-label">Realized sell rate{% if presence.sold %} · {{ format_qty(presence.sold) }} in {{ format_duration((presence.span_hours * 3600)|int) }}{% endif %}</p>
-    </div>
-    <div class="stat">
-      <p class="stat-value">{% if presence.days_to_clear is not none %}{{ '%.1f'|format(presence.days_to_clear) }} d{% else %}—{% endif %}</p>
-      <p class="stat-label">Listed clears in at this rate</p>
-    </div>
-  </div>
-  {% if presence.chart_svg %}{{ presence.chart_svg }}{% endif %}
-  {% if presence.listings %}
-  <table class="asset-table">
-    <thead>
-      <tr>
-        <th class="num">Price</th>
-        <th class="num">Remaining</th>
-        <th class="num">Of</th>
-        <th>Location</th>
-        <th>Issued</th>
-        <th>Expires</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in presence.listings %}
-      <tr>
-        <td class="num" title="{{ format_isk(row.price) }}">{{ format_isk(row.price) }}</td>
-        <td class="num">{{ '{:,}'.format(row.volume_remain) }}</td>
-        <td class="num muted">{{ '{:,}'.format(row.volume_total) }}</td>
-        <td>{{ row.location_label }}</td>
-        <td title="{{ row.issued.strftime('%Y-%m-%d %H:%M') }}">{{ format_age(row.issued) }}</td>
-        <td title="{{ row.expires_at.strftime('%Y-%m-%d %H:%M') }}">{{ 'in {:,} d'.format(row.expires_in_days) if row.expires_in_days >= 1 else 'any moment' }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% elif presence.sold %}
-  <p class="stat-note">Nothing of {{ presence.type_name }} is listed right now — the campaign's output either sold through or was never listed. New listings appear here as the corp-orders sync picks them up.</p>
-  {% endif %}
-  {% if presence.relist %}
-  {# The relist suggestion (#362's market-facing expansion): the
-     pricing facts at the plan's pinned market for a completed
-     campaign — fixed-template slots, the price stays the owner's. #}
-  <p class="meta-line" style="margin: 0.5rem 0 0;">Relist suggestion at <b>{{ presence.relist.hub_label }}</b>: floor ask {% if presence.relist.floor_ask is not none %}{{ format_isk(presence.relist.floor_ask) }}{% else %}— no ask on the book{% endif %}{% if presence.relist.range_low is not none %} · 30-day range {{ format_isk_compact(presence.relist.range_low) }} to {{ format_isk_compact(presence.relist.range_high) }}{% endif %}{% if presence.relist.realized_average is not none %} · realized average {{ format_isk(presence.relist.realized_average) }} per unit{% endif %} — the facts compose a suggestion; the price stays yours.</p>
-  {% endif %}
-  <p class="meta-line" style="margin: 0.5rem 0 0;">Sales read the synced wallet transactions of {{ presence.type_name }} — the burn-down's ground truth; listings read the corp-orders sync (live orders only). The rate divides the sold total by the span between the first and last sale, so a burst reads fast and a stall reads slow.</p>
-</div>
+{% if post_build %}
+</details>
+{% else %}
+{{ market_blocks.realized_ledger(realized, untagged, plan, likely=likely_offers) }}
+{{ market_blocks.presence_block(presence, projection) }}
 {% endif %}
 </section>
 {% endif %}

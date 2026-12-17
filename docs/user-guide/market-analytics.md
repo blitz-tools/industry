@@ -16,8 +16,11 @@ tooltips; the compact forms keep the tiles even.
 **Plan P&L over time** is the headline chart: what the plans earned
 and burned — the job fees and the tagged wallet entries, bucketed by
 the day they landed. Only plan-attributed money counts here; a
-dismissed entry never does, and archived or abandoned plans keep
-their records in the curve.
+dismissed entry never does, and archived plans keep their records in
+the curve (the retirement preserves the tags). Abandoning a plan
+releases its tagged entries back to the wallet — the entries stay in
+the wallet-flow lens below, and the abandoned record keeps its
+pinned totals on its own Market tab.
 
 **Wallet flow — every entry** sits below for comparison: the
 corporation wallet's total movement, plan-attributed or not. Read the
@@ -33,8 +36,9 @@ exact figures.
 
 One row per plan with any realized composition — claimed jobs,
 tagged expenses, or tagged returns — including archived plans (their
-rows are the historical record this page exists to read). Each row
-carries the plan's returns, install actual against its estimate,
+rows are the historical record this page exists to read) and
+abandoned plans (whose rows read the totals pinned at abandon). Each
+row carries the plan's returns, install actual against its estimate,
 tagged expenses, and net realized; the plan's name **drills into its
 own Market tab**, the per-plan granularity's home. The plan detail's
 *Realized ledger* tiles carry the same figures per plan, beside the

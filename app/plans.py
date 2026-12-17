@@ -946,10 +946,18 @@ async def snapshot_plan(
         )
 
     # The Re-run fork: the one auto-abandon path. An unknown or terminal
-    # source plan degrades to a fresh export.
+    # source plan degrades to a fresh export. The abandon's ledger half
+    # rides here too (#387): the source's tags release (its entries free
+    # for re-tagging against the fork) with its P&L snapshot pinned —
+    # one semantics for the abandoned state, every path through it.
+    # Local import: the wallet module reads this one's plan reads (the
+    # cycle break, the bpo_ladder pattern).
     if from_plan_id is not None:
         source = await db.get(BuildPlan, from_plan_id)
         if source is not None and source.status in ("draft", "active"):
+            from .wallet import release_plan_ledger
+
+            await release_plan_ledger(db, source)
             source.superseded_by_plan_id = plan.id
             source.status = "abandoned"
             source.abandoned_at = now
@@ -2367,14 +2375,18 @@ def pool_badge(plan: BuildPlan) -> str:
 
 
 def status_badge(plan: BuildPlan) -> str:
-    """The plan-state badge's class."""
+    """The plan-state badge's class (#387's vocabulary): draft neutral
+    (yellow), active green outline, sales green FILL (the sell-down
+    tracking — the money-forward state), finished purple (final
+    tagging only), abandoned muted, archived grey (the quiet record
+    state — neutral history)."""
     return {
         "draft": "plan-state",
         "active": "plan-state active",
-        "complete": "owned",
+        "sales": "plan-state sales",
+        "finished": "plan-state finished",
         "abandoned": "missing",
-        # The quiet record state — the badge reads as neutral history.
-        "archived": "plan-state",
+        "archived": "plan-state archived",
     }.get(plan.status, "plan-state")
 
 
@@ -3510,6 +3522,37 @@ async def plan_pool_on_hand(
     return on_hand
 
 
+# ESI job statuses whose timer has expired: the output is ready for
+# in-game delivery or already delivered (#387's complete-action basis —
+# the #325 all-windows-closed read; active/paused jobs hold a running
+# timer, and cancelled jobs never claim).
+_TIMERS_DONE_STATUSES = ("ready", "delivered")
+
+
+def _node_satisfied(node: BuildPlanNode, node_jobs: Sequence[IndustryJob]) -> bool:
+    """PURE: one node's completion read for the complete ACTION
+    (#387). A purchase node completes when the commodity sits in the
+    pool (available ≥ qty — the pool is its only observation). A build
+    node completes when DELIVERED (the refresh's sticky materialized
+    count, ≥ qty) OR its claimed jobs cover the node's planned runs
+    and every claim's timer has expired — status ready/delivered —
+    so the in-game delivery may still be pending (the owner's
+    direction: the product can leave the container between ticks, and
+    a never-installed run never completes: the claims must cover the
+    plan before their timers mean anything)."""
+
+    if node.sourcing == "purchase":
+        return node.available_qty >= node.qty
+    if node.delivered_qty >= node.qty:
+        return True
+    if not node_jobs:
+        return False
+    claimed_runs = sum(job.runs or 0 for job in node_jobs)
+    if claimed_runs < node.runs:
+        return False
+    return all(job.status in _TIMERS_DONE_STATUSES for job in node_jobs)
+
+
 async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
     """Materialize one plan's progress (the tick's six steps): fresh
     availability over the pinned source set, delivery and running
@@ -3647,12 +3690,16 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
     # deactivated) a plan, their control is sticky and the tick never
     # overrides it, so a deactivated plan stays draft while its jobs
     # still correlate (the false-positive escape hatch). active→
-    # complete when every still-needed node is satisfied — build nodes
-    # delivered, purchased nodes with the commodity actually sitting in
-    # the pool (available ≥ qty); dead nodes (a purchase upstream
-    # supplies their consumer) never block completion. No transition
-    # touches snapshot columns; abandoned is an owner action or the
-    # Re-plan fork, never computed here.
+    # sales — the complete ACTION, #387's state machine — when every
+    # still-needed node is satisfied: build nodes delivered OR their
+    # claimed jobs' timers all expired (the in-game delivery may still
+    # be pending — the #325 all-windows-closed read), purchased nodes
+    # with the commodity actually sitting in the pool (available ≥
+    # qty); dead nodes (a purchase upstream supplies their consumer)
+    # never block completion. No transition touches snapshot columns;
+    # abandoned is an owner action or the Re-plan fork, never computed
+    # here; sales→finished is the tick's sell-down pass (lifecycle),
+    # never this materialization.
     now = utc_now()
     if plan.status == "draft" and plan.activated_at is None and claims:
         plan.status = "active"
@@ -3662,14 +3709,12 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
         plan.status == "active"
         and nodes
         and all(
-            node.available_qty >= node.qty
-            if node.sourcing == "purchase"
-            else node.delivered_qty >= node.qty
+            _node_satisfied(node, jobs_by_node.get(node.id, []))
             for node in nodes
             if node.id in needed
         )
     ):
-        plan.status = "complete"
+        plan.status = "sales"
         plan.completed_at = now
     plan.refreshed_at = now
     plan.refresh_error = None
@@ -3754,6 +3799,36 @@ async def refresh_plans_tick(
                             await db.commit()
                 except Exception:
                     logger.exception("plan %s refresh-error write failed", plan_id)
+        # The sell-down pass (#387): every SALES plan checks its sold
+        # count against the target — sold out moves it to finished
+        # (automatic; the market presence's wallet-transactions join is
+        # the ground truth). No materialization here — the sales
+        # record's world is frozen at completion; only the boundary
+        # event moves. Own session per plan, same shape as the refresh
+        # loop, never raising past this tick.
+        sales_ids = [
+            plan_id
+            for (plan_id,) in (
+                await db.execute(
+                    select(BuildPlan.id).where(BuildPlan.status == "sales")
+                )
+            ).all()
+        ]
+        for plan_id in sales_ids:
+            try:
+                async with session_factory() as db:
+                    plan = await db.get(BuildPlan, plan_id)
+                    if plan is None or plan.status != "sales":
+                        continue
+                    # Local import: the lifecycle module reads this
+                    # module's economics walk (the cycle break — the
+                    # bpo_ladder pattern).
+                    from .lifecycle import sold_out_pass
+
+                    await sold_out_pass(db, plan)
+                    await db.commit()
+            except Exception as exc:
+                logger.warning("plan %s sell-down pass failed: %s", plan_id, exc)
         # The generation bump (#329, finding 1): every plan is
         # materialized, so the renders that follow re-derive against
         # the world this tick just wrote — one schedule per plan per

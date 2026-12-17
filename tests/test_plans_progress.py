@@ -305,10 +305,11 @@ async def test_blueprint_gate_refreshes_from_fresh_pool(chain_db):  # noqa: F811
 
 
 async def test_state_machine_completes_and_delivery_is_sticky(chain_db):  # noqa: F811
-    """Every node delivered → the plan completes (completed_at set).
-    Delivery is sticky: jobs going terminal afterwards never lower a
-    node's delivered_qty, so a complete plan stays complete even though
-    the wholesale claim rewrite drops its rows (the PR 6 discovery)."""
+    """Every node delivered → the complete action moves the plan to
+    SALES (completed_at set). Delivery is sticky: jobs going terminal
+    afterwards never lower a node's delivered_qty, so a sales plan
+    stays there even though the wholesale claim rewrite drops its rows
+    (the PR 6 discovery)."""
     plan = await _export(chain_db)
     for _type_id, (blueprint, activity, _ppr) in NODE_BLUEPRINTS.items():
         chain_db.add(
@@ -320,7 +321,7 @@ async def test_state_machine_completes_and_delivery_is_sticky(chain_db):  # noqa
     await _refresh(chain_db, plan)
 
     plan = await _reload(chain_db, plan.id)
-    assert plan.status == "complete" and plan.completed_at is not None
+    assert plan.status == "sales" and plan.completed_at is not None
     for type_id in NODE_BLUEPRINTS:
         node = await _node(chain_db, plan.id, type_id)
         assert node.state == "complete"
@@ -333,9 +334,60 @@ async def test_state_machine_completes_and_delivery_is_sticky(chain_db):  # noqa
     await _refresh(chain_db, plan)
 
     plan = await _reload(chain_db, plan.id)
-    assert plan.status == "complete"
+    assert plan.status == "sales"
     fuel = await _node(chain_db, plan.id, FUEL)
     assert fuel.state == "complete" and fuel.delivered_qty == fuel.qty
+
+
+async def test_complete_action_reads_expired_timers(chain_db):  # noqa: F811
+    """#387's complete-action basis: an active plan moves to SALES when
+    every still-needed build node's claimed jobs cover its planned runs
+    and every claim's timer has expired — status ready (the job
+    finished, the in-game delivery still pending) or delivered — even
+    though nothing has landed in the pool. A still-running timer holds
+    the plan active; a node whose runs never fully installed holds it
+    active too, timers notwithstanding."""
+    plan = await _export(chain_db)
+    # Every build node fully claimed, timers running: active.
+    for node in await _plan_nodes(chain_db, plan.id):
+        blueprint, activity = NODE_BLUEPRINTS[node.type_id][:2]
+        chain_db.add(
+            _job(
+                blueprint_type_id=blueprint, activity_id=activity,
+                runs=node.runs, status="active",
+                end_date=utc_now() + timedelta(hours=1),
+            )
+        )
+    await _refresh(chain_db, plan)
+    assert (await _reload(chain_db, plan.id)).status == "active"
+
+    # Every timer expires — ready, nothing delivered to the pool: the
+    # complete action fires on the timers alone.
+    jobs = (await chain_db.execute(select(IndustryJob))).scalars().all()
+    for job in jobs:
+        job.status = "ready"
+    await chain_db.commit()
+    await _refresh(chain_db, plan)
+    plan = await _reload(chain_db, plan.id)
+    assert plan.status == "sales" and plan.completed_at is not None
+
+    # The under-installed sibling: the completed plan's jobs cancel
+    # (claims wipe — cancelled jobs never claim), then one CPG run of
+    # the node's 158-run demand lands with its timer expired — the
+    # plan stays active (a run never installed never completes).
+    other = await _export(chain_db)
+    cpg = await _node(chain_db, other.id, CPG)
+    for job in jobs:
+        job.status = "cancelled"
+    chain_db.add(
+        _job(
+            blueprint_type_id=20411, activity_id=1, runs=1, status="ready",
+            end_date=utc_now() - timedelta(hours=1),
+        )
+    )
+    assert cpg.runs > 1  # the golden chain's CPG demand at ×10
+    await _refresh(chain_db, other)
+    assert (await _reload(chain_db, other.id)).status == "active"
 
 
 async def test_refresh_tick_never_raises(app, chain_db):  # noqa: F811
@@ -356,14 +408,14 @@ async def test_refresh_tick_never_raises(app, chain_db):  # noqa: F811
     assert healthy.refreshed_at is not None
 
 
-async def test_refresh_tick_freezes_completed_plans(app, chain_db):  # noqa: F811
-    """A completed plan's materialization freezes at completion (owner
-    direction 2026-12-15): the tick passes over it — the finished
-    record never re-measures against the live pool, which drifts as
-    products move out of the staging containers. A draft beside it
-    still refreshes."""
+async def test_refresh_tick_freezes_plans_past_the_build(app, chain_db):  # noqa: F811
+    """A plan past the build (sales, #387) has its materialization
+    frozen at completion (owner direction 2026-12-15, carried into the
+    sales state): the tick passes over it — the record never
+    re-measures against the live pool, which drifts as products move
+    out of the staging containers. A draft beside it still refreshes."""
     finished = await _export(chain_db)
-    finished.status = "complete"
+    finished.status = "sales"
     finished.completed_at = utc_now()
     draft = await _export(chain_db)
     await chain_db.commit()
@@ -534,7 +586,7 @@ async def test_purchased_nodes_complete_on_availability(chain_db):  # noqa: F811
     await chain_db.commit()
     await _refresh(chain_db, plan)
     plan = await _reload(chain_db, plan.id)
-    assert plan.status == "complete" and plan.completed_at is not None
+    assert plan.status == "sales" and plan.completed_at is not None
 
     # The rollup: the fuel node's phase has no build child — its
     # summary is the purchased split, not a stage state.
@@ -598,7 +650,7 @@ async def test_purchased_target_completes_on_availability(chain_db):  # noqa: F8
     await _refresh(chain_db, plan)
     assert (await _reload(chain_db, plan.id)).status == "active"
 
-    # The target lands in the pool: the plan completes.
+    # The target lands in the pool: the plan moves to sales.
     chain_db.add(
         Asset(
             owner_type="corporation", owner_id=CORP, item_id=9201,
@@ -611,7 +663,7 @@ async def test_purchased_target_completes_on_availability(chain_db):  # noqa: F8
     await chain_db.commit()
     await _refresh(chain_db, plan)
     plan = await _reload(chain_db, plan.id)
-    assert plan.status == "complete" and plan.completed_at is not None
+    assert plan.status == "sales" and plan.completed_at is not None
 
 
 @respx.mock

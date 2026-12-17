@@ -5,7 +5,7 @@
   <h1>Webhooks</h1>
 </div>
 
-<p class="meta-line" style="margin: 0 0 1rem;">Plan notifications (wave deliveries, plan complete, invention re-arms and decisions) delivered as signed JSON webhooks — Discord and Slack ingest both work. A failed delivery retries on the next tick; a delivered one never re-sends. Delivered is separate from the in-app read marker.</p>
+<p class="meta-line" style="margin: 0 0 1rem;">Plan notifications (wave deliveries, build complete, sold out, invention re-arms and decisions) delivered as signed JSON webhooks — Discord and Slack ingest both work. A failed delivery retries on the next tick; a delivered one never re-sends. Delivered is separate from the in-app read marker.</p>
 
 {% if invalid_url %}
 <div class="notify">
@@ -23,7 +23,8 @@
     <legend class="sr-only">Event kinds</legend>
     <span class="field-hint">Events:</span>
     <label class="chip-label"><input type="checkbox" name="kind-wave_ready" value="1"> Wave deliveries</label>
-    <label class="chip-label"><input type="checkbox" name="kind-complete" value="1"> Plan complete</label>
+    <label class="chip-label"><input type="checkbox" name="kind-complete" value="1"> Build complete</label>
+    <label class="chip-label"><input type="checkbox" name="kind-sold_out" value="1"> Sold out</label>
     <label class="chip-label"><input type="checkbox" name="kind-invention_rearm" value="1"> Invention re-arm</label>
     <label class="chip-label"><input type="checkbox" name="kind-invention_decision" value="1"> Invention decision</label>
     <span class="field-hint">(none checked = all events)</span>
