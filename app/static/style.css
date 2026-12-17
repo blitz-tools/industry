@@ -192,6 +192,11 @@ a:hover {
   margin-left: var(--sidebar-width);
   padding: 2rem;
   max-width: 84rem;
+  /* The viewport floor (owner direction 2026-12-17): the main view
+     locks at its target width — narrowing the window below it
+     scrolls horizontally instead of squeezing the layout, so the
+     tables, panels, and charts never reflow below the design. */
+  min-width: 84rem;
 }
 
 /* Pages whose content should use the whole viewport (roster cards). */
@@ -2665,11 +2670,23 @@ button.primary:hover,
 }
 /* The ore tab's context controls (the 2026-12-17 spacing/sizing
    cleanup): the planner facilities' field shape — label above, drop
-   beneath — with columns wide enough that the closed chip carries its
-   full value (the refinery and refiner names that truncated at the
-   old stacked-chip width). */
+   beneath. The follow-up (same day): content-sized chips in a
+   wrapping row — the refinery labels ("Amamake - Police Refinery --
+   Tatara (large refinery) (lowsec, T1 rig)") run far past any fixed
+   box, so each chip grows to its full value with a consistent 20rem
+   floor, and the row wraps when it fills rather than truncating. */
 .form-grid.ore-controls {
-  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.9rem 1.5rem;
+  margin-top: 0.75rem;
+}
+
+.ore-controls .facility-drop > .drop-chip {
+  width: max-content;
+  min-width: 20rem;
+  max-width: 100%;
 }
 
 .field {
