@@ -355,13 +355,16 @@ context.
   inline upgrade at per-change granularity below #294's
   per-release cutover. Seeded by the mid-edit 500 the owner hit
   during live testing)
-- [#314](https://github.com/blitz.tools/industry/issues/314) —
+- [#314](https://github.com/blitz-tools/industry/issues/314) —
   Purchase-marking kills its subtree silently, and locked/dead
-  chips read as broken toggles (open, size L — the live run hit it
-  three times from different angles; the sharpest edge landed via
-  PR #322, dead nodes rendering disabled chips naming the revival
-  path. Remaining: name the kill at the marking click, and grey
-  dead commodities out of the market tab's rows)
+  chips read as broken toggles
+  *(complete — 2026-12-17, PRs #322/#401: the dead chips naming the
+  revival path (#322), the marking action speaking its consequence —
+  the kill/revive counts as a one-shot notice on both the fetch path
+  and the 303 landing — and the locked chip carrying its reason
+  inline (the lock glyph + the unlock path). The market tab's
+  dead-rows-greying ask was superseded by #375's stronger treatment:
+  the necessity walk drops their moot verdicts entirely)*
 - [#316](https://github.com/blitz.tools/industry/issues/316) —
   Staging-home claims lost from URL state before save
   *(complete — 2026-12-15, PR #351: the approved autosave — the

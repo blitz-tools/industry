@@ -508,6 +508,84 @@ async def test_phase_bulk_toggles_both_directions(client, chain_db):  # noqa: F8
 
 
 @respx.mock
+async def test_marking_names_its_consequence(client, chain_db):  # noqa: F811
+    """#314's named consequence: the marking action speaks. A Purchase
+    flip that kills a subtree carries the count in the landing URL and
+    renders the one-shot notice; a Build flip carries the revival; a
+    flip that changes the necessity set not at all carries nothing;
+    the fetch path renders the notice in place with the counts in the
+    final URL; garbage params render nothing."""
+    await _login(client)
+    plan_id = await _export(client)
+    carbide = await _reload_node(chain_db, plan_id, CARBIDE)
+
+    # A no-consequence flip first: purchase-marking the fuel node
+    # leaves every node necessary (the node itself is acquired, and
+    # its suppliers are raw materials, not nodes).
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "killed=" not in response.headers["location"]
+    assert "revived=" not in response.headers["location"]
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "build"},
+        follow_redirects=False,
+    )
+
+    # The subtree kill: purchase-marking the reaction kills its fuel
+    # supplier — the count rides the landing URL and the notice
+    # renders on the landing page.
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": carbide.id, "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert "killed=1" in response.headers["location"]
+    landing = (await client.get(response.headers["location"])).text
+    assert "The Purchase marking also makes 1 node unnecessary" in landing
+    assert "The Build marking returns" not in landing
+
+    # The revival: un-marking brings the supplier back.
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": carbide.id, "sourcing": "build"},
+        follow_redirects=False,
+    )
+    assert "revived=1" in response.headers["location"]
+    landing = (await client.get(response.headers["location"])).text
+    assert "The Build marking returns 1 node to the plan" in landing
+
+    # The fetch path renders the notice in place with the counts in
+    # the final URL (the history entry stays honest).
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": carbide.id, "sourcing": "purchase"},
+        headers={"X-Requested-With": "fetch"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 200
+    assert "killed=1" in response.headers["X-Final-Url"]
+    assert "makes 1 node unnecessary" in response.text
+
+    # One-shot: a clean GET carries no notice, and garbage params
+    # render nothing (a plan with dead nodes reads the tree's
+    # "unnecessary" language, so the assertion keys on the notice's
+    # fixed template).
+    clean = (await client.get(f"/plans/{plan_id}")).text
+    assert "node unnecessary" not in clean
+    garbage = (
+        await client.get(f"/plans/{plan_id}", params={"killed": "abc"})
+    ).text
+    assert "node unnecessary" not in garbage
+
+
+@respx.mock
 async def test_locked_chip_on_blueprint_missing(client, chain_db):  # noqa: F811
     """Missing blueprint forces Purchase: the chip consults the FRESH
     gate (pool blueprint existence, as the refresh computes it — never
@@ -527,8 +605,13 @@ async def test_locked_chip_on_blueprint_missing(client, chain_db):  # noqa: F811
     await chain_db.commit()
 
     html = (await client.get(f"/plans/{plan_id}")).text
-    assert 'class="verdict-chip purchase" disabled' in html
+    assert 'class="verdict-chip purchase locked" disabled' in html
     assert "Purchase is forced" in html
+    # #314: the reason rides inline (the lock glyph + the unlock
+    # path), not tooltip-only — a dead disabled chip read as broken in
+    # the live run.
+    assert "🔒 Purchase" in html
+    assert "no blueprint in pool — move one in to unlock Build" in html
 
     cpg = await _reload_node(chain_db, plan_id, CPG)
     await client.post(

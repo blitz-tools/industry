@@ -205,7 +205,9 @@ async def test_sourcing_action_lands_on_the_acted_from_tab(
     ).scalar_one()
 
     # The fetch path: the direct render shows the acted-from tab, and
-    # the final URL names it (the history entry).
+    # the final URL names it (the history entry) — with #314's
+    # consequence counts riding beside the tab when the flip changed
+    # the necessity set.
     response = await client.post(
         f"/plans/{plan_id}/sourcing",
         data={"node": node.id, "sourcing": "purchase", "tab": "market"},
@@ -213,11 +215,16 @@ async def test_sourcing_action_lands_on_the_acted_from_tab(
         follow_redirects=False,
     )
     assert response.status_code == 200
-    assert response.headers["X-Final-Url"] == f"/plans/{plan_id}?tab=market"
+    assert (
+        response.headers["X-Final-Url"]
+        == f"/plans/{plan_id}?tab=market&killed=2"
+    )
+    assert "makes 2 nodes unnecessary" in response.text
     assert _panel_hidden(response.text, "plan-tab-market") is False
     assert _panel_hidden(response.text, "plan-tab-chain") is True
 
-    # The no-script path: the 303 carries the tab back.
+    # The no-script path: the 303 carries the tab back, and the
+    # revival counts ride it (the un-mark brings the nodes back).
     native = await client.post(
         f"/plans/{plan_id}/sourcing",
         data={"node": node.id, "sourcing": "build", "tab": "market"},
@@ -225,15 +232,18 @@ async def test_sourcing_action_lands_on_the_acted_from_tab(
     )
     assert native.status_code == 303
     assert native.headers["location"] == (
-        f"/plans/{plan_id}?tab=market#phase-row-{node.phase}"
+        f"/plans/{plan_id}?tab=market&revived=2#phase-row-{node.phase}"
     )
 
     # A stale form (no tab field) lands on the first tab — the chain
-    # serializes to nothing (absence-means-default).
+    # serializes to nothing (absence-means-default); the consequence
+    # counts still ride.
     stale = await client.post(
         f"/plans/{plan_id}/sourcing",
         data={"node": node.id, "sourcing": "purchase"},
         follow_redirects=False,
     )
     assert stale.status_code == 303
-    assert stale.headers["location"] == f"/plans/{plan_id}#phase-row-{node.phase}"
+    assert stale.headers["location"] == (
+        f"/plans/{plan_id}?killed=2#phase-row-{node.phase}"
+    )
