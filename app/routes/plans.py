@@ -482,11 +482,17 @@ async def _plan_detail_response(
     basis=None,
     wave: int | None = None,
     tab: str | None = None,
+    amend_notice: dict | None = None,
 ):
     """The detail page's full render (the GET route and the marking
     actions' fetch path share it — one round trip instead of a 303 the
     fetch would follow). None (a redirect) when unauthenticated or the
-    plan is unknown."""
+    plan is unknown.
+
+    `amend_notice` carries the marking action's named consequence
+    (#314) on the fetch path — the kill/revive counts computed by the
+    POST itself; the 303 landing path parses the same counts from the
+    URL's one-shot params."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     read = await plan_read(db, plan_id)
@@ -615,6 +621,19 @@ async def _plan_detail_response(
             "count": int(claims_state) if claims_state.isdigit() else 0,
             "drops": parsed_drops,
         }
+    # The marking action's named consequence (#314): the purchase
+    # collapse's kill/revive counts as a one-shot notice — the fetch
+    # path passes the POST's computed dict; the 303's landing parses
+    # the same counts from the URL (garbage and stale links render
+    # nothing, the same convention).
+    if amend_notice is None:
+        killed_state = (request.query_params.get("killed") or "").strip()
+        revived_state = (request.query_params.get("revived") or "").strip()
+        if killed_state.isdigit() or revived_state.isdigit():
+            amend_notice = {
+                "killed": int(killed_state) if killed_state.isdigit() else 0,
+                "revived": int(revived_state) if revived_state.isdigit() else 0,
+            }
     # The acquisition toggle lives on the materials tab, so its link
     # carries the tab (the land-where-you-acted rule's tab half).
     toggle_params = [("tab", "materials")]
@@ -1202,6 +1221,7 @@ async def _plan_detail_response(
             "assets_synced": await assets_synced_at(db),
             "sync_notice": sync_notice,
             "claims_notice": claims_notice,
+            "amend_notice": amend_notice,
             "corp_sync_issue": corp_sync_issue,
             "totals": {
                 "runs": sum(node.runs for node in nodes),
@@ -2079,9 +2099,32 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         selected = [node for node in selected if owned.get(node.blueprint_type_id)]
         if not selected:
             return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
+    # #314's named consequence: the necessity delta the flip causes,
+    # computed around the marking itself — the story the silent
+    # subtree kill never carried. Killed nodes only follow a Purchase
+    # flip (a purchase supplies the consumer, everything it would have
+    # consumed dies), revived only a Build flip; a flip that changes
+    # nothing carries no notice.
+    before_needed = necessary_nodes(nodes)
     for node in selected:
         node.sourcing = target
     await apply_sourcing_math(db, nodes, materials)
+    after_needed = necessary_nodes(nodes)
+    amend_notice = {
+        "killed": len(before_needed - after_needed),
+        "revived": len(after_needed - before_needed),
+    }
+    if amend_notice["killed"] or amend_notice["revived"]:
+        amend_pairs = list(view_pairs)
+        if amend_notice["killed"]:
+            amend_pairs.append(("killed", str(amend_notice["killed"])))
+        if amend_notice["revived"]:
+            amend_pairs.append(("revived", str(amend_notice["revived"])))
+        amend_qs = urlencode(amend_pairs)
+        amend_qs = f"?{amend_qs}" if amend_qs else ""
+    else:
+        amend_notice = None
+        amend_qs = view_qs
     await refresh_plan(db, plan)
     await db.commit()
     # The marking is the one mutation that redraws the calendar
@@ -2095,14 +2138,14 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     # pin). The no-script path keeps the anchor-landing redirect.
     if request.headers.get("X-Requested-With") == "fetch":
         response = await _plan_detail_response(
-            request, db, plan.id, basis=basis, tab=tab
+            request, db, plan.id, basis=basis, tab=tab, amend_notice=amend_notice
         )
         if not isinstance(response, RedirectResponse):
-            response.headers["X-Final-Url"] = f"/plans/{plan.id}{view_qs}"
+            response.headers["X-Final-Url"] = f"/plans/{plan.id}{amend_qs}"
             return response
     phase = selected[0].phase
     return RedirectResponse(
-        f"/plans/{plan.id}{view_qs}#phase-row-{phase}", status_code=303
+        f"/plans/{plan.id}{amend_qs}#phase-row-{phase}", status_code=303
     )
 
 

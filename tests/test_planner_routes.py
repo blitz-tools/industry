@@ -1590,8 +1590,12 @@ async def test_sourcing_fetch_path_renders_directly(client, chain_db):  # noqa: 
 
     # Direct render: 200 with the full detail page, the final URL in
     # the header, and the marked state already visible in the body.
+    # The URL carries #314's named-consequence counts when the flip
+    # changed the necessity set (this one kills two nodes) — the
+    # history entry stays the plan page, never the action URL.
     assert response.status_code == 200
-    assert response.headers["X-Final-Url"] == f"/plans/{plan_id}"
+    assert response.headers["X-Final-Url"] == f"/plans/{plan_id}?killed=2"
+    assert "makes 2 nodes unnecessary" in response.text
     assert f'href="/plans/{plan_id}?tab=market"' in response.text
     assert ">Purchase</span>" in response.text
     assert 'class="market-verdict"' in response.text
@@ -1714,19 +1718,26 @@ async def test_plan_detail_cost_basis_control(client, chain_db):  # noqa: F811
         follow_redirects=False,
     )
     assert applied.status_code == 303
+    # The 303 lands back at the same basis; #314's consequence counts
+    # ride the same URL when the flip changed the necessity set (the
+    # verdicts apply kills two nodes here).
     assert applied.headers["location"].startswith(
-        f"/plans/{plan_id}?basis=split#phase-row-"
+        f"/plans/{plan_id}?basis=split&killed="
     )
+    assert "#phase-row-" in applied.headers["location"]
 
-    # A plain action (no basis fields) redirects without the param —
-    # absence-means-default keeps links honest.
+    # A plain action (no basis fields) redirects without the basis
+    # param — absence-means-default keeps links honest. #314's named
+    # consequence still rides it: the reset revives the two nodes the
+    # verdict-apply killed.
     plain = await client.post(
         f"/plans/{plan_id}/sourcing",
         data={"apply": "reset", "sourcing": "build"},
         follow_redirects=False,
     )
     assert plain.status_code == 303
-    assert "?" not in plain.headers["location"]
+    assert "basis=" not in plain.headers["location"]
+    assert "revived=2" in plain.headers["location"]
 
 
 @respx.mock

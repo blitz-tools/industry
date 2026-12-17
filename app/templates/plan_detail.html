@@ -174,6 +174,14 @@
 {% if claims_notice %}
 <p class="meta-line" style="margin: 0 0 1rem;"><span class="badge owned">claims saved</span> {{ claims_notice.count }} staging-home claim{{ 's' if claims_notice.count != 1 else '' }} persisted — the Home badges below name the containers.{% for kind_label, reason in claims_notice.drops %}<br><span class="badge missing">claim dropped</span> {{ kind_label }} — {{ reason }}.{% endfor %}</p>
 {% endif %}
+{% if amend_notice %}
+{# #314's named consequence: the marking action speaks — a Purchase
+   flip that kills a subtree carries the count (the silent kill the
+   live run hit), a Build flip carries the revival. Fixed templates
+   with computed slots (the no-composed-prose rule); one-shot like
+   the claims notice. #}
+<p class="meta-line" style="margin: 0 0 1rem;">{% if amend_notice.killed %}<span class="badge missing">unnecessary</span> The Purchase marking also makes {{ amend_notice.killed }} node{{ 's' if amend_notice.killed != 1 }} unnecessary — their builds, verdicts, and input bills leave the plan; the phase tree greys them with the why.{% endif %}{% if amend_notice.revived %}{% if amend_notice.killed %}<br>{% endif %}<span class="badge owned">revived</span> The Build marking returns {{ amend_notice.revived }} node{{ 's' if amend_notice.revived != 1 }} to the plan — their builds and input bills are back.{% endif %}</p>
+{% endif %}
 
 {% if notifications %}
 <!-- Boundary-event notifications (the lifecycle variant): one box per
@@ -375,7 +383,13 @@
         {% endif %}
         {% if plan.status in ('draft', 'active') %}
         {% if node.id in locked_nodes %}
-        <button type="button" class="verdict-chip purchase" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">Purchase</button>
+        {# #314: the locked chip carries its reason inline (the lock
+           glyph + the unlock path), not tooltip-only — a disabled
+           button that does nothing on click read as broken in the
+           live run. The lock is actionable: moving a blueprint into
+           the pool re-derives the gate and unlocks Build. #}
+        <button type="button" class="verdict-chip purchase locked" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">🔒 Purchase</button>
+        <span class="node-gating">no blueprint in pool — move one in to unlock Build</span>
         {% else %}
         <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
           <input type="hidden" name="node" value="{{ node.id }}">
