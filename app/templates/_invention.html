@@ -26,6 +26,7 @@
   <span class="setup-field"><span class="setup-label">structure</span>{{ batch.setup.structure or '—' }}</span>
   <span class="setup-field"><span class="setup-label">decryptor</span>{{ batch.setup.decryptor_line or '—' }}</span>
   <span class="setup-field"><span class="setup-label">blueprint</span>{{ batch.setup.bp_path or '—' }}</span>
+  {% if batch.setup.supply %}<span class="setup-field"><span class="setup-label">supply</span>{{ batch.setup.supply }}</span>{% endif %}
   <span class="setup-field"><span class="setup-label">input</span>{{ batch.setup.in_path or '—' }}</span>
   <span class="setup-field"><span class="setup-label">output</span>{{ batch.setup.out_path or '—' }}</span>
 </div>
@@ -36,41 +37,35 @@
 <span class="slot-meta">{% if batch.status == 'settled' %}settled{% if batch.settled_day %} {{ batch.settled_day }}{% endif %}{% elif batch.status == 'installed' %}installed — {{ batch.in_flight }} attempt{{ 's' if batch.in_flight != 1 }} in flight{% elif batch.status == 'cancelled' %}cancelled{% if batch.cancelled_day %} {{ batch.cancelled_day }}{% endif %}{% else %}proposed — installs at the next login{% endif %}</span>
 {% endmacro %}
 
-{# The Wave installs tab's group: per invented blueprint, one tile per
-   batch plus the pending re-arm's cancellable card — the scheduled-
-   with-cause, cancellable wave of record (the settle decision: the
-   build wave numbering stays pure, so the re-arm presents here, never
-   in the pager). #}
+{# The Wave installs tab's group (the live run's navigation call,
+   2026-12-18): a compact READY REFERENCE per invented blueprint, not
+   the full batch cards — the setup, the batch ledger, the budget,
+   and the re-arm's cancel all live on the Invention tab, and the
+   reference links there. "Ready" means the (invention) copy tile
+   delivered its BPCs; until then the panel names the wait. The
+   full batch cards stay on the Invention tab's panel. #}
 {% macro installs_group(invention, active_tab) %}
+{% set ready_types = invention.get("copy_ready_types") or [] %}
 {% for bp in invention.blueprints %}
+{% set ready = bp.blueprint_type_id in ready_types %}
+{% set pending = bp.batches | selectattr("status", "equalto", "pending") | list %}
+{% set latest = (pending[0] if pending else (bp.batches[-1] if bp.batches else none)) %}
 <div class="slot-group-label">Invention — {{ bp.blueprint_name }}</div>
 <div class="slot-grid">
-  {% for batch in bp.batches %}{% if batch.status != 'pending' %}
-  <div class="slot {{ 'done' if batch.status == 'settled' else ('running' if batch.status == 'installed' else 'ready') }}">{{ _batch_body(bp, batch) }}</div>
-  {% endif %}{% endfor %}
-  {% for batch in bp.batches %}{% if batch.status == 'pending' %}
-  {% if batch.seq > 1 %}
-  <form method="post" action="{{ bp.cancel_href }}" class="slot rearm-pending" style="position: relative;">
-    <input type="hidden" name="tab" value="{{ active_tab }}">
-    {{ _batch_body(bp, batch) }}
-    <button type="submit" class="icon-button" style="position: absolute; top: 0.25rem; right: 0.25rem;" title="Cancel this re-arm — the loop halts (resumable from the Invention tab); the remaining need stays visible." aria-label="Cancel re-arm">✕</button>
-  </form>
-  {% else %}
-  <div class="slot ready">{{ _batch_body(bp, batch) }}</div>
-  {% endif %}
-  {% endif %}{% endfor %}
-  {% if bp.exhausted %}
-  <div class="slot">
-    <div class="slot-head"><img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt=""><span class="slot-name">Budget exhausted</span></div>
-    <span class="slot-meta">{{ '{:,}'.format(bp.budget.spent) }} of {{ '{:,}'.format(bp.budget.ceiling) }} attempts spent — {{ bp.totals.remaining_successes }} {{ 'success' if bp.totals.remaining_successes == 1 else 'successes' }} still needed.</span>
-    <span class="slot-meta">The decision is on the <a href="?tab=invention" data-panel="plan-tab-invention">Invention tab</a> — extend, buy BPCs, or descope.</span>
+  <div class="slot copy-invention{% if ready %} ready{% endif %}">
+    <div class="slot-head">
+      <img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt="">
+      <span class="activity-glyph invention" title="Invention">💡</span>
+      <span class="slot-name">Invention batches — the Invention tab</span>
+    </div>
+    {% if latest %}
+    <span class="slot-action">{{ '{:,}'.format(latest.attempts) }} attempt{{ 's' if latest.attempts != 1 }} — batch {{ latest.seq }} {{ latest.status }}</span>
+    <span class="slot-meta">{% if bp.exhausted %}budget exhausted — the decision is on the Invention tab{% elif bp.halted %}loop halted ({{ bp.halted }}) — the Invention tab carries it{% elif ready %}BPCs copied — ready to install at the next login{% else %}waiting on the BPC copy (the orange copy tile){% endif %}{% if latest.successes is not none %} · {{ latest.successes }} of {{ latest.successes_target }} {{ 'success' if latest.successes_target == 1 else 'successes' }}{% endif %}</span>
+    {% else %}
+    <span class="slot-action">the batch ledger lives on the Invention tab</span>
+    {% endif %}
+    <span class="slot-link"><a href="?tab=invention" data-panel="plan-tab-invention">→ the setup, the batch ledger, and the budget live on the Invention tab</a></span>
   </div>
-  {% elif bp.halted %}
-  <div class="slot">
-    <div class="slot-head"><img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt=""><span class="slot-name">Loop halted — {{ bp.halted }}</span></div>
-    <span class="slot-meta">Remaining need {{ '{:,}'.format(bp.totals.remaining_runs) }} run{{ 's' if bp.totals.remaining_runs != 1 }} stays visible on the <a href="?tab=invention" data-panel="plan-tab-invention">Invention tab</a>.</span>
-  </div>
-  {% endif %}
 </div>
 {% endfor %}
 {% endmacro %}

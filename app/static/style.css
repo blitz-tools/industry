@@ -3843,6 +3843,22 @@ main.is-loading::after {
   overflow: visible; /* let the now-line pierce the border */
 }
 
+/* The early-start glyph (the live run's bar ask): a small triangle
+   above a phase segment whose future waves hold input-ready jobs —
+   the same eligibility the tiles read as "Eligible for early
+   start". The hover lists the jobs; the glyph itself is the
+   bar-level whisper that the window can open early. */
+.wave-track .early-glyph {
+  position: absolute;
+  top: -1.15rem;
+  transform: translateX(-50%);
+  color: var(--yellow);
+  font-size: 0.65rem;
+  line-height: 1;
+  cursor: help;
+  z-index: 1;
+}
+
 .wave-seg {
   position: relative;
   height: 100%;
@@ -4255,6 +4271,39 @@ main.is-loading::after {
 
 .slot.ready {
   border-color: var(--green);
+}
+
+/* The invention copies' tint (the live run's conflation find): a
+   muted-orange background marks the tile whose BPCs feed the
+   invention ATTEMPTS — visually distinct from the node's own
+   (builds) copy of the same blueprint. The border keeps its
+   readiness semantics; only the background names the
+   destination. */
+.slot.copy-invention {
+  background: rgba(230, 129, 30, 0.13);
+}
+
+/* The ready reference: the copy delivered its BPCs — the green
+   border is the install-readiness signal on the orange tint. */
+.slot.copy-invention.ready {
+  border-color: var(--green);
+}
+
+.slot.copy-invention .slot-action {
+  color: #e6a55e;
+}
+
+.slot .slot-link {
+  font-size: 0.72rem;
+}
+
+.slot .slot-link a {
+  color: #e6a55e;
+  text-decoration: none;
+}
+
+.slot .slot-link a:hover {
+  text-decoration: underline;
 }
 
 .slot.running {

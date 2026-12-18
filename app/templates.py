@@ -65,12 +65,18 @@ templates.env.globals["maintenance_mode"] = maintenance_mode
 
 
 def format_duration(seconds: int) -> str:
-    """Seconds → the mockup's compact duration form (h / d)."""
+    """Seconds → the compact duration form (m / h / d) — the live
+    run's readability call (2026-12-18): raw seconds under the hour
+    read obtuse ("1793s to delivery"), so the minute is the floor
+    unit; sub-minute values keep their seconds (job durations rarely
+    go there, and the exactness is honest when they do)."""
     if seconds <= 0:
         return "—"
-    hours = seconds / 3600
-    if hours < 1:
+    if seconds < 60:
         return f"{seconds}s"
+    if seconds < 3600:
+        return f"{round(seconds / 60)}m"
+    hours = seconds / 3600
     if hours < 48:
         value = f"{hours:.1f}".rstrip("0").rstrip(".")
         return f"{value} h"

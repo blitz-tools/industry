@@ -33,8 +33,11 @@
     {% endif %}
   </div>
   <div class="wave-track">
+    {% set offset = namespace(x=0) %}
     {% for seg in waves.bar.segments %}
     <div class="wave-seg {{ seg.kind }}" style="width: {{ '%.1f'|format(seg.width) }}%;" title="{{ seg.title }}">{% if seg.fill is not none %}<div class="seg-fill" style="width: {{ '%.1f'|format(seg.fill) }}%;"></div>{% endif %}</div>
+    {% if seg.early_title %}<span class="early-glyph" style="left: {{ '%.1f'|format(offset.x + seg.width / 2) }}%;" title="{{ seg.early_title }}">▲</span>{% endif %}
+    {% set offset.x = offset.x + seg.width %}
     {% endfor %}
     <div class="now-line{{ ' ' ~ waves.bar.now.state if waves.bar.now.state }}" style="left: {{ '%.1f'|format(waves.bar.now.left) }}%;"{% if waves.bar.now.wait_title %} title="{{ waves.bar.now.wait_title }}"{% endif %}></div>
     <div class="now-caption{{ ' waiting' if waves.bar.now.state == 'waiting' }}" style="left: {{ '%.1f'|format(waves.bar.now.left) }}%;"{% if waves.bar.now.wait_title %} title="{{ waves.bar.now.wait_title }}"{% endif %}>{{ waves.bar.now.caption }}</div>
@@ -112,7 +115,7 @@
   <div class="slot-group-label">{{ group.label }}</div>
   <div class="slot-rows">
     {% for tile in group.tiles %}
-    <div class="slot {{ tile.state_class }}">
+    <div class="slot {{ tile.state_class }}{% if tile.copy_for_invention %} copy-invention{% endif %}">
       <div class="slot-head">
         <img src="{{ type_icon_url(tile.icon_type_id or tile.type_id, 32, tile.icon_kind) }}" alt="">
         {# The live review's action-type ask (2026-12-18): a glyph per
@@ -141,6 +144,9 @@
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
         {% endif %}
       </div>
+      {% endif %}
+      {% if tile.copy_for_invention and tile.invention_href %}
+      <span class="slot-link"><a href="{{ tile.invention_href }}" data-panel="plan-tab-invention">→ these BPCs feed the invention attempts — the setup lives on the Invention tab</a></span>
       {% endif %}
     </div>
     {% endfor %}

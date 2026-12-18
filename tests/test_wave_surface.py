@@ -115,6 +115,50 @@ async def _view(db, schedule, **overrides):  # noqa: ANN001
     return await wave_surface_view(db, **params)
 
 
+async def test_the_bar_whispers_early_start(chain_db):  # noqa: F811
+    """The early-start glyph (the live run's bar ask, 2026-12-18): a
+    future wave whose node's inputs are materialized-ready carries the
+    triangle above its phase segment — the same eligibility the tile
+    reads as "Eligible for early start" — with the jobs in the hover.
+    A node NOT ready, or a wave already current, carries nothing."""
+    schedule = schedule_waves(
+        [
+            _job(MAIN, 10, 1, 1, 4.0, name="Fuel"),
+            _job(MAIN, 11, 2, 1, 4.0, name="Hull"),
+        ],
+        ceilings={MAIN: {"manufacturing": 1, "reaction": 1}},
+        window_hours=4,
+    )
+    view = await _view(
+        chain_db,
+        schedule,
+        node_views={
+            (11, 2): {"state": "ready", "gating": None, "deliver_in": None},
+            (10, 1): {"state": "missing", "gating": None, "deliver_in": None},
+        },
+    )
+    eligible = [
+        seg for seg in view["bar"]["segments"] if seg.get("early_title")
+    ]
+    # Exactly the phase-2 segment: its future wave's node is ready;
+    # phase 1's node is missing (and its wave is current anyway).
+    assert len(eligible) == 1
+    assert "Hull ×1" in eligible[0]["early_title"]
+    assert "Early start possible" in eligible[0]["early_title"]
+    # The realized read never whispers — the build is done.
+    done = await _view(
+        chain_db,
+        schedule,
+        realized=True,
+        node_views={
+            (11, 2): {"state": "ready", "gating": None, "deliver_in": None},
+        },
+    )
+    assert not [
+        seg for seg in done["bar"]["segments"] if seg.get("early_title")
+    ]
+
+
 # --- The wave bar -----------------------------------------------------------------------
 
 
