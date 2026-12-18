@@ -21,8 +21,8 @@ Settle decisions at slice start (2026-12-05, all as recommended):
   refresh's delivered-only semantics elsewhere).
 - **The budget ceiling is the bought attempts × 2**: cumulative
   attempts (installed + the proposal) at which the loop stops and
-  surfaces the owner decision — extend, escalate decryptor, buy BPCs,
-  or descope; never auto-escalating spend. Extension needs no stored
+  surfaces the owner decision — extend, buy BPCs, or descope; spend
+  never escalates on its own. Extension needs no stored
   flag: the armed row beyond the ceiling IS the record, so a FURTHER
   shortfall after an extension is a new decision, not a silent one.
 - **The decision renders in the plan detail's Invention section**
@@ -99,7 +99,9 @@ INVENTION_BUDGET_FACTOR = 2
 
 # The owner decisions the exhaustion prompt offers (never
 # auto-applied), plus the resumable halt a cancelled re-arm leaves.
-DECISIONS = frozenset({"extend", "escalate", "buy", "descope", "resume"})
+# No escalation: re-arms follow the plan's pinned decryptor (owner
+# direction 2026-12-17 — one decryptor for the plan's life).
+DECISIONS = frozenset({"extend", "buy", "descope", "resume"})
 
 
 def job_key(job: IndustryJob) -> str:
@@ -223,7 +225,8 @@ def loop_totals(
 class ReArmProposal:
     """One re-arm's sizing: the attempts bought to the confidence
     target, the successes they cover, and the probability those
-    attempts run at (the plan's pin, or the escalated decryptor's)."""
+    attempts run at — the plan's pin (re-arms follow the same inputs
+    the export purchase used, owner direction 2026-12-17)."""
 
     attempts: int
     successes_target: int
@@ -236,17 +239,19 @@ def rearm_proposal(
     overlay: InventionPlan,
     *,
     remaining_runs: int,
-    decryptor: Decryptor | None = None,
 ) -> ReArmProposal:
     """The memoryless re-arm: the remaining need at the confidence
     target, the SAME binomial the export purchase used (successes ÷
-    runs-per-success, attempts to confidence) — the loop never
-    escalates on its own; spend escalation is the owner's decision at
-    the ceiling. Decryptors apply to T2 invention only (relic grades
-    carry their own probability and runs per success)."""
+    runs-per-success, attempts to confidence) — and the plan's PINNED
+    decryptor, never a different one (owner direction 2026-12-17: one
+    decryptor for the plan's life; every BPC the loop mints carries
+    the pinned runs/ME/TE, so the projection stays exact, the pool
+    stays homogeneous, and the bill's ME basis never shifts under the
+    deal). Decryptors apply to T2 invention only (relic grades carry
+    their own probability and runs per success)."""
 
     is_t2 = len(overlay.recipe.sources) == 1
-    dec = decryptor if is_t2 else None
+    dec = overlay.decryptor if is_t2 else None
     probability = effective_probability(overlay.source.probability, dec)
     runs_per_success = (
         invented_blueprint(overlay.source.runs_per_success, dec).runs
@@ -268,23 +273,6 @@ def budget_ceiling(overlay: InventionPlan) -> int:
     """The cumulative-attempts ceiling: twice the export-time attempt
     purchase (the settle decision of record)."""
     return overlay.attempts * INVENTION_BUDGET_FACTOR
-
-
-def escalation_decryptor(overlay: InventionPlan) -> Decryptor | None:
-    """The loop policy's escalation candidate: the highest-probability
-    decryptor the plan's pin is not already — probability buys the
-    attempt count down, the runaway's brake, at ME/TE/runs cost the
-    owner weighs at the prompt. None for relic grades (no decryptors
-    apply) or when the pin already is the best probability buy."""
-
-    if len(overlay.recipe.sources) != 1:
-        return None
-    current = overlay.decryptor.name if overlay.decryptor else None
-    best = max(
-        DECRYPTORS.values(),
-        key=lambda d: (d.probability_multiplier, d.runs_modifier),
-    )
-    return None if best.name == current else best
 
 
 def stranded_materials(
@@ -749,9 +737,7 @@ async def decide_loop(
     """The exhaustion prompt's choices, plus resume off a cancelled
     halt. Extend arms the blocked proposal beyond the ceiling (the
     armed row IS the extension's record — a further shortfall is a new
-    decision); escalate re-sizes the re-arm at the best-probability
-    decryptor the pin is not (T2 only — relic grades carry their own
-    probability); buy and descope halt the loop as decisions of record
+    decision); buy and descope halt the loop as decisions of record
     (the remaining need and stranded materials stay plan-visible);
     resume clears a cancelled halt and re-arms within the ceiling.
     False when the blueprint is not the plan's to decide. The caller
@@ -787,13 +773,9 @@ async def decide_loop(
     if totals.remaining_runs <= 0 or loop.pending is not None:
         return True  # nothing to arm — the halt (if any) is cleared
 
-    decryptor = escalation_decryptor(loop.overlay) if decision == "escalate" else None
-    if decision == "escalate" and decryptor is None:
-        return True  # the pin already is the best probability buy
     proposal = rearm_proposal(
         loop.overlay,
         remaining_runs=totals.remaining_runs,
-        decryptor=decryptor,
     )
     if decision == "resume" and (
         totals.attempts_total + proposal.attempts > budget_ceiling(loop.overlay)
@@ -803,7 +785,7 @@ async def decide_loop(
         # WITHIN the ceiling; extension is the past-ceiling choice).
         return True
     cause = _arm_cause(loop.rows)
-    if decision in ("extend", "escalate"):
+    if decision == "extend":
         cause = f"budget extended — {cause}" if cause else "budget extended"
     db.add(_arm_row(plan, loop, proposal, cause=cause))
     await db.flush()
@@ -1093,7 +1075,6 @@ async def invention_loop_view(
                     if exhausted and proposal is not None
                     else None
                 ),
-                "can_escalate": escalation_decryptor(overlay) is not None,
                 "stranded": [(_name(type_id), qty) for type_id, qty in stranded],
                 "peek": peeks.get(bp_type_id),
                 "provision": (

@@ -3819,6 +3819,15 @@ async def refresh_plans_tick(
                     from .invention_loop import invention_loop_pass
 
                     await invention_loop_pass(db, plan=plan)
+                    # The deal re-derivation (#333's remaining half):
+                    # the re-deal follows the loop — a settle and the
+                    # deal that reads its BPCs commit together. Local
+                    # import: the redeal module reads this module's
+                    # overlay loader (the cycle break, the bpo_ladder
+                    # pattern).
+                    from .redeal import redeal_pass
+
+                    await redeal_pass(db, plan=plan)
                     await db.commit()
             except Exception as exc:
                 logger.warning("plan %s refresh failed: %s", plan_id, exc)

@@ -1675,13 +1675,12 @@ async def plan_invention_decision(
     """The budget-exhaustion prompt's choices, from the Invention tab's
     decision row: extend (arm the blocked proposal beyond the ceiling —
     the armed row is the extension's record, so a further shortfall is
-    a new decision), escalate decryptor (re-size at the best-
-    probability decryptor the plan's pin is not; T2 only), buy BPCs /
-    descope (halt the loop as decisions of record — the remaining need
-    and stranded materials stay plan-visible), and resume (re-engage a
-    declined re-arm). Never auto-applied: the loop stops at the ceiling
-    and this route is the only way past it. Unknown decisions and
-    blueprints the plan's overlays do not carry are no-op redirects."""
+    a new decision), buy BPCs / descope (halt the loop as decisions of
+    record — the remaining need and stranded materials stay
+    plan-visible), and resume (re-engage a declined re-arm). Never
+    auto-applied: the loop stops at the ceiling and this route is the
+    only way past it. Unknown decisions and blueprints the plan's
+    overlays do not carry are no-op redirects."""
 
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)

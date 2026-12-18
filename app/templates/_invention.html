@@ -62,7 +62,7 @@
   <div class="slot">
     <div class="slot-head"><img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt=""><span class="slot-name">Budget exhausted</span></div>
     <span class="slot-meta">{{ '{:,}'.format(bp.budget.spent) }} of {{ '{:,}'.format(bp.budget.ceiling) }} attempts spent — {{ bp.totals.remaining_successes }} {{ 'success' if bp.totals.remaining_successes == 1 else 'successes' }} still needed.</span>
-    <span class="slot-meta">The decision is on the <a href="?tab=invention" data-panel="plan-tab-invention">Invention tab</a> — extend, escalate decryptor, buy BPCs, or descope.</span>
+    <span class="slot-meta">The decision is on the <a href="?tab=invention" data-panel="plan-tab-invention">Invention tab</a> — extend, buy BPCs, or descope.</span>
   </div>
   {% elif bp.halted %}
   <div class="slot">
@@ -85,7 +85,7 @@
    re-arm is the same purchase the export made, never an escalation;
    provisioned-but-unconsumed materials stay visible when the loop
    halts short. #}
-<p class="meta-line">The invention retry loop, counted from synced jobs — attempts install in batches; when a batch settles, the next re-arms to the remaining need at the confidence target, never escalating. The budget caps spend at twice the bought attempts: past it the loop stops and the decision is yours (extend, escalate decryptor, buy BPCs, descope). The target never silently shrinks; surplus BPC runs bank for future plans.</p>
+<p class="meta-line">The invention retry loop, counted from synced jobs — attempts install in batches; when a batch settles, the next re-arms to the remaining need at the confidence target, at the plan's pinned decryptor. The budget caps spend at twice the bought attempts: past it the loop stops and the decision is yours (extend, buy BPCs, descope). The target never silently shrinks; surplus BPC runs bank for future plans.</p>
 
 {% for bp in invention.blueprints %}
 {% set facts = bp.facts %}
@@ -138,9 +138,6 @@
   <form method="post" action="{{ bp.decision_href }}" class="inline-form" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
     <input type="hidden" name="tab" value="{{ active_tab }}">
     <button type="submit" name="decision" value="extend" class="chip-button" title="Arm the {{ '{:,}'.format(bp.blocked_proposal.attempts) }}-attempt re-arm beyond the ceiling — the armed batch is the extension's record; a further shortfall is a new decision.">Extend budget</button>
-    {% if bp.can_escalate %}
-    <button type="submit" name="decision" value="escalate" class="chip-button" title="Re-size the re-arm at the best-probability decryptor the plan's pin is not — probability buys attempts down, at ME/TE/runs cost.">Escalate decryptor</button>
-    {% endif %}
     <button type="submit" name="decision" value="buy" class="chip-button" title="Halt the loop; acquisition moves to the contract market{% if bp.peek and bp.peek.bpc_contracts %} — {{ bp.peek.bpc_contracts }} BPC contract{{ 's' if bp.peek.bpc_contracts != 1 }} from {{ format_isk_compact(bp.peek.lowest_price) }} ({{ bp.peek.regions | join(', ') }}){% endif %}. The remaining need and stranded materials stay visible.">Buy BPCs</button>
     <button type="submit" name="decision" value="descope" class="chip-button" title="Halt the loop and drop the invention target — the remaining need and stranded materials stay visible.">Descope</button>
   </form>
