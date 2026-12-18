@@ -377,8 +377,8 @@
         <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
         {% if job_views.get(node.id) %}
         <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if plan.status in ('draft', 'active') %}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}{% endif %}{% if job_views[node.id].output_home %} · output → {{ job_views[node.id].output_home }}{% endif %}{% if job_views[node.id].output_mismatch %} · <span class="badge warn" title="This job's output landed somewhere other than its facility's home container. Informational only — the stock meters stay physical.">output landed elsewhere</span>{% endif %}</span>
-        {% elif plan.status in ('draft', 'active') and gating_text(node, lp_types) %}
-        <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node, lp_types) }}</span>
+        {% elif plan.status in ('draft', 'active') and gating_text(node) %}
+        <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node) }}</span>
         {% endif %}
         {% endif %}
         {% if plan.status in ('draft', 'active') %}

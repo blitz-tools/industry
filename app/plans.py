@@ -2402,13 +2402,26 @@ def material_groups(
     return sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))
 
 
-def gating_text(node: BuildPlanNode, lp_types: set[int]) -> str | None:
+def gating_text(
+    node: BuildPlanNode,
+    lp_types: set[int],
+    invention_types: set[int] | None = None,
+) -> str | None:
     """A node's gating reason as the static template text. `lp_types` is
     the render's precomputed lp_offer_types set (the LP-front flavor
-    reads the synced offer catalog)."""
+    reads the synced offer catalog). `invention_types` is the plan's
+    overlay blueprint set (#333 slice 2): a blueprint-missing node the
+    chain invents reads the pending-invention story — the invention
+    plan sizes the attempts — never the plain not-owned line (the
+    calculated page's own phrasing, one vocabulary both sides)."""
     if node.state_reason is None:
         return None
     if node.state_reason == "blueprint-missing":
+        if invention_types and node.blueprint_type_id in invention_types:
+            return (
+                "BPCs pending invention — the invention plan sizes "
+                "the attempts"
+            )
         flavor = lp_gate_text(node.blueprint_type_id, lp_types)
         if flavor is not None:
             return flavor

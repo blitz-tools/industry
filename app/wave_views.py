@@ -529,6 +529,7 @@ def _tile_state(
     entry,
     node_view: Mapping | None,
     now_hours: float,
+    backed: bool | None = None,
 ) -> tuple[str, str, str | None]:
     """One install tile's state: the CSS class, the status line, and
     the countdown (a running job's time-to-delivery, when the
@@ -537,7 +538,14 @@ def _tile_state(
     clock); past waves read installed; a ready node in a future wave
     reads eligible for early start (the derived settle decision).
     Copy tiles (activity 5) never read the node views — a copy job's
-    readiness is its own (the BPC exists when the copy delivers)."""
+    readiness is its own (the BPC exists when the copy delivers).
+
+    `backed` (#333 slice 2) is the per-tile BPC supply verdict for a
+    copy-bound node: True/False when the node's pool backs (or
+    trails) this job's cumulative runs, None when the node isn't
+    copy-bound. An unbacked job is NEVER executable — the tile waits
+    on the loop's supply, the honest wall the installer would
+    otherwise hit in-game (the live plan-3 finding)."""
 
     future = entry.install_hours > now_hours + _EPSILON
     past = entry.end_hours <= now_hours + _EPSILON
@@ -560,6 +568,16 @@ def _tile_state(
             return "running", "running", countdown
     if past:
         return "done", f"installed {day_label(entry.install_hours)}", None
+    if backed is False and node_view is not None:
+        pool = node_view.get("bpc_pool_runs")
+        return (
+            "",
+            f"waiting on BPC supply — pool holds {pool:,} of the "
+            "node's runs"
+            if pool is not None
+            else "waiting on BPC supply",
+            None,
+        )
     if node_view is None:
         if future:
             return "", f"installs at wave start ({day_label(entry.install_hours)})", None
@@ -1079,6 +1097,26 @@ async def wave_surface_view(
         for entry in wave.jobs:
             wave_jobs.setdefault(entry.character_id, []).append(entry)
 
+        # The per-tile BPC backing (#333 slice 2): one cumulative
+        # walk over the node's entries in schedule order — a
+        # copy-bound node's pool (the redeal pass's maintained fact)
+        # backs the jobs whose cumulative runs it covers; the first
+        # job past the pool is the unbacked tail the wave gates.
+        # Entries of nodes without a pool fact carry None (never
+        # gated here — their own state machine owns the gating).
+        backing: dict[int, bool | None] = {}
+        cumulative: dict[tuple[int, int], int] = {}
+        for sched_wave in schedule.waves:
+            for entry in sched_wave.jobs:
+                node_view = node_views.get((entry.type_id, entry.phase))
+                pool = (node_view or {}).get("bpc_pool_runs")
+                if entry.activity_id != 5 and pool is not None:
+                    key = (entry.type_id, entry.phase)
+                    cumulative[key] = cumulative.get(key, 0) + entry.runs
+                    backing[id(entry)] = cumulative[key] <= pool
+                else:
+                    backing[id(entry)] = None
+
         def _tile_home(pool: str) -> str | None:
             """The tile's home path (issue #244): its slot pool's
             claimed container. The research pool's tiles are copy
@@ -1098,7 +1136,10 @@ async def wave_surface_view(
             for entry in wave_jobs.get(cid, ()):
                 pool = ACTIVITY_SLOT_POOLS.get(entry.activity_id, "")
                 state_class, status, countdown = _tile_state(
-                    entry, node_views.get((entry.type_id, entry.phase)), now
+                    entry,
+                    node_views.get((entry.type_id, entry.phase)),
+                    now,
+                    backed=backing.get(id(entry)),
                 )
                 groups.setdefault(pool, []).append(
                     {
