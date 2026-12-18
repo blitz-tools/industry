@@ -832,6 +832,21 @@ async def plan_observation(
     return observation.line_hours, observation
 
 
+def _short_path(path: str | None, station: str | None) -> str | None:
+    """The path's hangar·container tail (the live review's verbosity
+    call, 2026-12-18): every job executes at its tile's facility, so
+    the station renders once and the from/to lines carry only the
+    division and container. A path at a DIFFERENT station keeps its
+    full form — the exception reads honestly, never a silent
+    ambiguity."""
+    if not path or not station:
+        return path
+    if path.startswith(station):
+        tail = path[len(station):].lstrip(" ·")
+        return tail or station
+    return path
+
+
 async def wave_surface_view(
     db: AsyncSession,
     *,
@@ -1127,6 +1142,8 @@ async def wave_surface_view(
                 return (home_paths or {}).get(pool)
             return (home_paths or {}).get("manufacturing")
 
+        # The tile's paths (the verbosity call's hoist) compute
+        # per-entry, inside the tile loop below.
         for row in characters:
             cid = row["character_id"]
             install_list = schedule.install_lists.get(cid)
@@ -1141,13 +1158,32 @@ async def wave_surface_view(
                     now,
                     backed=backing.get(id(entry)),
                 )
+                # The tile's paths (the verbosity call's hoist): every
+                # job on the tile executes at one station, so the
+                # paths' COMMON leading segment renders once (the
+                # standalone facility line) and the from/to fields
+                # carry only the hangar·container tail. Paths at mixed
+                # stations keep their full form — the exception reads
+                # honestly, never a silent ambiguity.
+                raw_bp = bp_paths.get(entry.type_id) if bp_paths else None
+                raw_in = None if entry.activity_id == 5 else _tile_home(pool)
+                raw_out = _tile_home(pool)
+                present = [p for p in (raw_bp, raw_in, raw_out) if p]
+                firsts = {p.split(" · ")[0] for p in present}
+                common_station = (
+                    next(iter(firsts)) if len(firsts) == 1 else None
+                )
+                if common_station:
+                    raw_bp = _short_path(raw_bp, common_station)
+                    raw_in = _short_path(raw_in, common_station)
+                    raw_out = _short_path(raw_out, common_station)
                 groups.setdefault(pool, []).append(
                     {
                         "type_id": entry.type_id,
                         "name": entry.name or f"#{entry.type_id}",
                         "runs": entry.runs,
                         "duration": format_duration(int(entry.hours * 3600)),
-                        "facility": facility_labels.get(pool),
+                        "facility": common_station or facility_labels.get(pool),
                         "activity_id": entry.activity_id,
                         # The setup sheet (the plan-display design
                         # session): exactly how to configure the
@@ -1161,16 +1197,13 @@ async def wave_surface_view(
                         # copies feed the node's builds, the invention
                         # copies feed the attempts — so two copy jobs
                         # of one blueprint never read as the same ask.
+                        # The station renders once (the tile's
+                        # facility); the from/to paths carry only the
+                        # hangar·container tail.
                         "setup": {
-                            "bp_path": (
-                                bp_paths.get(entry.type_id) if bp_paths else None
-                            ),
-                            "in_path": (
-                                None
-                                if entry.activity_id == 5
-                                else _tile_home(pool)
-                            ),
-                            "out_path": _tile_home(pool),
+                            "bp_path": raw_bp,
+                            "in_path": raw_in,
+                            "out_path": raw_out,
                             "copy_purpose": (
                                 "the invention attempts' BPCs"
                                 if "(invention)" in (entry.name or "")

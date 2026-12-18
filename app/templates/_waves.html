@@ -123,7 +123,8 @@
         <span class="slot-name">{{ tile.name }}</span>
       </div>
       <span class="slot-action">{% if tile.activity_id == 5 %}1 copy · {{ tile.runs }} run{{ 's' if tile.runs != 1 }} on the BPC{% else %}{{ tile.runs }} run{{ 's' if tile.runs != 1 }}{% endif %}</span>
-      <span class="slot-meta">{{ tile.duration }}{% if tile.facility %} · {{ tile.facility }}{% endif %}</span>
+      <span class="slot-meta">{{ tile.duration }}</span>
+      {% if tile.facility %}<span class="slot-facility" title="Every job on this tile installs here — the from/to lines below carry only the hangar and container.">{{ tile.facility }}</span>{% endif %}
       {% if tile.status %}<span class="slot-status">{{ tile.status }}</span>{% endif %}
       {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
       {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path) %}

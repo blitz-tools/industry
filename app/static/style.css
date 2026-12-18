@@ -4215,6 +4215,16 @@ main.is-loading::after {
   font-size: 0.75rem;
 }
 
+/* The station's standalone line (the verbosity call): every job on
+   the tile installs here; the from/to setup lines carry only the
+   hangar·container tail. */
+.slot .slot-facility {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  opacity: 0.9;
+}
+
 /* The activity glyph (the action-type ask): a small sigil beside the
    type icon naming the KIND of effort — ⚒ manufacturing, ⧉ copying,
    💡 invention, ⚗ reaction. The row colour stays the readiness
