@@ -596,6 +596,7 @@ def _bar_view(
     phase_names: Mapping[int, str],
     *,
     realized: bool = False,
+    node_views: Mapping[tuple[int, int], Mapping] | None = None,
 ) -> dict | None:
     """The bar: one segment per phase (width = the span's share of the
     chain end), hatched dead segments in the gaps (a phase ending
@@ -618,6 +619,24 @@ def _bar_view(
     if end <= 0 or not schedule.phases:
         return None
     now = end if realized else min(max(now_hours, 0.0), end)
+
+    # The early-start glyphs (the live run's bar ask, 2026-12-18): a
+    # future wave whose node's inputs are materialized-ready can start
+    # before its window — the tile reads "Eligible for early start";
+    # the bar whispers it too, one triangle above the phase segment
+    # with the eligible jobs in the hover.
+    early_by_phase: dict[int, list[str]] = {}
+    if not realized:
+        for wave in schedule.waves:
+            if wave.install_hours <= now + _EPSILON:
+                continue  # early start is a future-wave read
+            for entry in wave.jobs:
+                nv = (node_views or {}).get((entry.type_id, entry.phase))
+                if (nv or {}).get("state") == "ready":
+                    label = f"{entry.name or f'#{entry.type_id}'} ×{entry.runs}"
+                    early_by_phase.setdefault(wave.phase, []).append(
+                        f"{label} — W{wave.index}"
+                    )
 
     segments: list[dict] = []
     ticks: list[dict] = []
@@ -669,6 +688,12 @@ def _bar_view(
                         f"{span.jobs} job{'s' if span.jobs != 1 else ''}"
                         f" · {wave_note}"
                     ),
+                    "early_title": (
+                        "Early start possible — "
+                        + "; ".join(early_by_phase.get(span.phase, ()))
+                        if early_by_phase.get(span.phase)
+                        else None
+                    ),
                 }
             )
             ticks.append({"width": width, "label": f"P{span.phase}"})
@@ -692,6 +717,7 @@ def bar_surface(
     phase_names: Mapping[int, str],
     observation: "WaveObservation | None",
     realized: bool = False,
+    node_views: Mapping[tuple[int, int], Mapping] | None = None,
 ) -> dict | None:
     """The bar's own view state — the live-refresh fragment's surface
     (the wave surfaces' bar half, one derivation for both): the
@@ -719,7 +745,13 @@ def bar_surface(
         default=schedule.end_hours,
     )
     now = min(max(now_hours, 0.0), end) if end > 0 else 0.0
-    bar = _bar_view(schedule, now_hours, phase_names, realized=realized)
+    bar = _bar_view(
+        schedule,
+        now_hours,
+        phase_names,
+        realized=realized,
+        node_views=node_views,
+    )
     if bar is not None:
         if realized:
             bar["realized"] = True
@@ -922,6 +954,7 @@ async def wave_surface_view(
         phase_names=phase_names,
         observation=observation,
         realized=realized,
+        node_views=node_views,
     )
     bar = state["bar"]
     end = state["end_hours"]

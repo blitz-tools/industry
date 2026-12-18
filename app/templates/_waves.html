@@ -33,8 +33,11 @@
     {% endif %}
   </div>
   <div class="wave-track">
+    {% set offset = namespace(x=0) %}
     {% for seg in waves.bar.segments %}
     <div class="wave-seg {{ seg.kind }}" style="width: {{ '%.1f'|format(seg.width) }}%;" title="{{ seg.title }}">{% if seg.fill is not none %}<div class="seg-fill" style="width: {{ '%.1f'|format(seg.fill) }}%;"></div>{% endif %}</div>
+    {% if seg.early_title %}<span class="early-glyph" style="left: {{ '%.1f'|format(offset.x + seg.width / 2) }}%;" title="{{ seg.early_title }}">▲</span>{% endif %}
+    {% set offset.x = offset.x + seg.width %}
     {% endfor %}
     <div class="now-line{{ ' ' ~ waves.bar.now.state if waves.bar.now.state }}" style="left: {{ '%.1f'|format(waves.bar.now.left) }}%;"{% if waves.bar.now.wait_title %} title="{{ waves.bar.now.wait_title }}"{% endif %}></div>
     <div class="now-caption{{ ' waiting' if waves.bar.now.state == 'waiting' }}" style="left: {{ '%.1f'|format(waves.bar.now.left) }}%;"{% if waves.bar.now.wait_title %} title="{{ waves.bar.now.wait_title }}"{% endif %}>{{ waves.bar.now.caption }}</div>

@@ -2085,6 +2085,13 @@ async def plan_wave_bar_fragment(request: Request, db: DbDep, plan_id: int):
         now_hours=now_hours,
         phase_names={view["phase"]: view["name"] for view in views},
         observation=observation,
+        # The early-start glyphs ride the live fragment too: the
+        # refresh's materialized node states, the same read the
+        # page's bar carries — the 30-second swap never drops them.
+        node_views={
+            (node.type_id, node.phase): {"state": node.state}
+            for node in nodes
+        },
         # #387 slice 2: the fragment renders the same realized read
         # the page does — the fetch only runs while active, but a
         # direct hit stays coherent with the page's bar.
