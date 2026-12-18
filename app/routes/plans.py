@@ -34,7 +34,9 @@ from ..invention import DECRYPTORS
 from ..invention_loop import (
     cancel_pending_rearm,
     decide_loop,
+    invention_current_bill,
     invention_loop_view,
+    read_loops,
 )
 from ..lifecycle import (
     market_drift,
@@ -1137,6 +1139,10 @@ async def _plan_detail_response(
         ore_panel=ore_panel,
         plan_status=plan.status,
     )
+    # #411's persistent rows carry the invention inputs at their
+    # ceiling — the ad hoc inve composition never re-adds a type the
+    # rows already bill (legacy plans keep it).
+    material_type_ids = {row.type_id for row in materials}
     return templates.TemplateResponse(
         request,
         "plan_detail.html",
@@ -1170,6 +1176,11 @@ async def _plan_detail_response(
                         (row["name"], row["gap"])
                         for row in invention_inputs
                         if row["gap"]
+                        # #411's persistent rows carry the invention
+                        # inputs at their ceiling — the ad hoc
+                        # composition never re-adds a type the rows
+                        # already bill (legacy plans keep it).
+                        and row["type_id"] not in material_type_ids
                     ]
                     if include_inputs
                     else ()
@@ -2107,7 +2118,13 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     before_needed = necessary_nodes(nodes)
     for node in selected:
         node.sourcing = target
-    await apply_sourcing_math(db, nodes, materials)
+    loops = await read_loops(db, plan)
+    await apply_sourcing_math(
+        db,
+        nodes,
+        materials,
+        invention_demands=invention_current_bill(loops),
+    )
     after_needed = necessary_nodes(nodes)
     amend_notice = {
         "killed": len(before_needed - after_needed),
@@ -2176,6 +2193,10 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
             db, plan, materials, ore_view, [("tab", "ore")]
         )
     invention_inputs = await _invention_input_rows(db, plan)
+    # #411's persistent rows carry the invention inputs at their
+    # ceiling — the ad hoc composition never re-adds a type the rows
+    # already bill (legacy plans keep it).
+    material_type_ids = {row.type_id for row in materials}
     return Response(
         plan_multibuy_body(
             materials,
@@ -2184,7 +2205,7 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
                 [
                     (row["name"], row["gap"])
                     for row in invention_inputs
-                    if row["gap"]
+                    if row["gap"] and row["type_id"] not in material_type_ids
                 ]
                 if invention_inputs and parse_invention_export(
                     request.query_params

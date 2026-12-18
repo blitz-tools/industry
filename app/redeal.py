@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .assignment import copy_bound_sizes, size_mix
 from .facilities import effective_rig_percent
 from .industry import owned_blueprints_for_types
+from .invention_loop import invention_current_bill, read_loops
 from .models import (
     BuildPlan,
     BuildPlanAssignment,
@@ -283,7 +284,9 @@ async def redeal_pass(
     if redealt:
         # The acquisition rows recompute through the marking amend's
         # own walk — the same lossless recompute a marking click runs,
-        # over the re-billed demands.
+        # over the re-billed demands, the invention inputs at their
+        # current basis (#411).
+        loops = await read_loops(db, plan)
         materials = (
             (
                 await db.execute(
@@ -295,5 +298,10 @@ async def redeal_pass(
             .scalars()
             .all()
         )
-        await apply_sourcing_math(db, list(nodes), list(materials))
+        await apply_sourcing_math(
+            db,
+            list(nodes),
+            list(materials),
+            invention_demands=invention_current_bill(loops),
+        )
     return written
