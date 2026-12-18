@@ -292,7 +292,7 @@
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
       <td>
         <div class="meter-cell">
-          <div class="meter"><div class="meter-fill{{ '' if row.meter == 'full' else ' ' + row.meter }}" style="width: {{ row.pct }}%"></div></div>
+          <div class="meter"><div class="meter-fill{{ '' if row.meter == 'full' else ' ' + row.meter }}" style="width: {{ [row.pct, 100]|min }}%"></div></div>
           <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
         </div>
       </td>

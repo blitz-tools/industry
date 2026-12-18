@@ -38,6 +38,7 @@ computed — the split the chain references settled).
 """
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from sqlalchemy import bindparam, text
@@ -54,6 +55,14 @@ BASE_INVENTED_TE = 4
 # The confidence target invention overlays buy attempts to when a plan
 # carries no explicit one (the Trimark chain's 80% planning posture).
 INVENTION_CONFIDENCE_DEFAULT = 0.80
+
+# The budget ceiling's factor over the export-time attempt purchase
+# (the settle decision of record): one full memoryless re-arm fits
+# inside; deeper under-delivery — the binomial running genuinely
+# unlucky — surfaces the owner decision instead of auto-escalating.
+# The acquisition bill bills the ceiling (#411): the haul target that
+# never needs a second trip under the loop's own worst case.
+INVENTION_BUDGET_FACTOR = 2
 
 
 @dataclass(frozen=True)
@@ -456,6 +465,57 @@ def plan_invention(
 
 
 # --- Mirror reads (the SDE invention shapes; DB below this line) -----------------
+
+
+def overlay_input_demands(overlay: InventionPlan, attempts: int) -> dict[int, int]:
+    """One overlay's per-attempt invention inputs billed at `attempts`
+    attempts (#411): the datacore set (the SDE activity-8 materials the
+    recipe consumes per attempt), the pinned decryptor (one per attempt
+    — a demand the SDE list omits, so it bills here; the analysis
+    walk's own rule), and the T3 relic (one per attempt for relic
+    grades). The T2 source-BPC runs stay out — stock or copy-layer
+    costs, never market buys (the analysis layer's precedent). Empty
+    for a non-positive attempt basis or a facts-less, decryptor-less
+    overlay (the degraded readout never bills what it cannot see)."""
+    demands: dict[int, int] = {}
+    if attempts <= 0:
+        return demands
+    if overlay.facts is not None:
+        for material in overlay.facts.materials:
+            demands[material.type_id] = (
+                demands.get(material.type_id, 0)
+                + material.quantity_per_run * attempts
+            )
+    if overlay.decryptor is not None:
+        demands[overlay.decryptor.type_id] = (
+            demands.get(overlay.decryptor.type_id, 0) + attempts
+        )
+    if len(overlay.recipe.sources) > 1:  # T3: one relic per attempt
+        demands[overlay.source.source_type_id] = (
+            demands.get(overlay.source.source_type_id, 0) + attempts
+        )
+    return demands
+
+
+def invention_ceiling_bill(
+    overlays: Iterable[InventionPlan],
+) -> dict[int, int]:
+    """The invention-input acquisition bill at the CEILING (#411): the
+    loop's own runaway brake — twice the confidence-sized attempt
+    purchase — so the producer moves materials into the home container
+    once, while invention runs, and the re-arm draws from held stock
+    instead of forcing a second trip. The loop's settle re-derives the
+    bill to the actual consumed attempts (invention_current_bill, the
+    loop module); the marking amend recomputes it additively
+    (apply_sourcing_math). Sums across a plan's overlays — a type two
+    overlays share bills once, added."""
+    demands: dict[int, int] = {}
+    for overlay in overlays:
+        for type_id, qty in overlay_input_demands(
+            overlay, overlay.attempts * INVENTION_BUDGET_FACTOR
+        ).items():
+            demands[type_id] = demands.get(type_id, 0) + qty
+    return demands
 
 
 async def invention_recipes(

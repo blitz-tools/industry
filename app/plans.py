@@ -62,13 +62,18 @@ from .industry import (
     active_skill_levels,
     activity_skills,
     compressed_ore_catalog,
+    material_categories,
     material_source_stock,
     necessary_nodes,
     owned_blueprints_for_types,
     select_material_sources,
     type_names,
 )
-from .invention import INVENTION_CONFIDENCE_DEFAULT, InventionPlan
+from .invention import (
+    INVENTION_CONFIDENCE_DEFAULT,
+    InventionPlan,
+    invention_ceiling_bill,
+)
 from .locations import LocationSpec, hangar_division_names, location_paths
 from .markets import (
     BASIS_ORE,
@@ -964,6 +969,39 @@ async def snapshot_plan(
                 available_qty=row.on_hand or 0,
             )
         )
+
+    # #411 — the invention inputs bill the worst case: the loop's own
+    # ceiling (twice the confidence-sized batch, its runaway brake) is
+    # the haul target, moved into the home container once while
+    # invention runs so the re-arm draws from held stock, never a
+    # second trip. Datacores and the pinned decryptor (and a T3 relic)
+    # are market lines; the T2 source-BPC runs stay out — the copy
+    # layer owns their provisioning (the analysis walk's own rule).
+    # The loop's settle re-derives the bill to the actual consumed
+    # attempts (rebill_invention_bill); the marking amend recomputes
+    # it additively (apply_sourcing_math). The post-export refresh
+    # measures stock; zero here is the pin.
+    invention_demands = invention_ceiling_bill(
+        (resolved.invention_overlays or {}).values()
+    )
+    if invention_demands:
+        names = await type_names(db, sorted(invention_demands))
+        classified = await material_categories(db, sorted(invention_demands))
+        for type_id, qty in sorted(invention_demands.items()):
+            category, group = classified.get(type_id, (None, None))
+            db.add(
+                BuildPlanMaterial(
+                    plan_id=plan.id,
+                    type_id=type_id,
+                    name=names.get(type_id, f"#{type_id}"),
+                    category_name=category,
+                    group_name=group,
+                    is_purchase_line=False,
+                    required_qty=qty,
+                    acquire_via="Market",
+                    available_qty=0,
+                )
+            )
 
     # The Re-run fork: the one auto-abandon path. An unknown or terminal
     # source plan degrades to a fresh export. The abandon's ledger half
@@ -2345,8 +2383,12 @@ def material_groups(
             {
                 "row": row,
                 "on_hand": row.available_qty,
+                # Un-clamped (#411): surplus stock reads as an honest
+                # over-100% — provisioned beyond the need — never a
+                # clamped full bar. The bar's width clamps at render;
+                # the number stays true.
                 "pct": (
-                    min(100, int(100 * row.available_qty / row.required_qty))
+                    int(100 * row.available_qty / row.required_qty)
                     if row.required_qty
                     else 0
                 ),
@@ -2416,21 +2458,28 @@ async def apply_sourcing_math(
     db: AsyncSession,
     nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
+    *,
+    invention_demands: Mapping[int, int] | None = None,
 ) -> None:
     """Amend the acquisition table after a marking change, BY RECOMPUTE:
     every raw row's required_qty = the demands of the nodes the current
     markings still need (the necessary build-marked nodes' snapshotted
     demands — recomputable from materials_json, so the amend is
-    lossless and un-marking is symmetric), and one purchase line per
-    still-needed purchase-marked node type carrying the needed
-    occurrences' combined qty. Dead nodes — purchased-away suppliers —
-    contribute nothing. Idempotent. Shared parents keep their full
-    quantities in v1 (the M9 waves model owns re-derivation — never a
-    local patch). The caller commits."""
+    lossless and un-marking is symmetric) plus the invention-input
+    demands at their current basis (#411: the ceiling while the loop is
+    open, the consumed attempts once closed — the caller passes
+    invention_current_bill's result; None recomputes as none, for
+    plans whose overlays carry no per-attempt facts), and one purchase
+    line per still-needed purchase-marked node type carrying the
+    needed occurrences' combined qty. Dead nodes — purchased-away
+    suppliers — contribute nothing. Idempotent. Shared parents keep
+    their full quantities in v1 (the M9 waves model owns re-derivation
+    — never a local patch). The caller commits."""
     needed = necessary_nodes(nodes)
     demands: dict[int, int] = {}
     purchase_qty: dict[int, int] = {}
     sample: dict[int, BuildPlanNode] = {}
+    invention = invention_demands or {}
     for node in nodes:
         if node.id not in needed:
             continue  # dead: a purchase upstream supplies its consumer
@@ -2450,7 +2499,9 @@ async def apply_sourcing_math(
             else:
                 await db.delete(row)  # no needed occurrence remains
         else:
-            row.required_qty = demands.get(row.type_id, 0)
+            row.required_qty = (
+                demands.get(row.type_id, 0) + invention.get(row.type_id, 0)
+            )
     for type_id, qty in purchase_qty.items():
         if type_id in known_types:
             continue

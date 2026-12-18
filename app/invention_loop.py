@@ -65,11 +65,13 @@ from .db import utc_now
 from .industry import type_names
 from .invention import (
     DECRYPTORS,
+    INVENTION_BUDGET_FACTOR,
     Decryptor,
     InventionPlan,
     attempts_for_confidence,
     effective_probability,
     invented_blueprint,
+    overlay_input_demands,
     probability_at_least,
     successes_for_runs,
 )
@@ -77,11 +79,13 @@ from .models import (
     BuildPlan,
     BuildPlanInventionBatch,
     BuildPlanInventionState,
+    BuildPlanMaterial,
+    BuildPlanNode,
     BuildPlanNotification,
     Character,
     IndustryJob,
 )
-from .plans import _load_overlays, contract_backfill
+from .plans import _load_overlays, apply_sourcing_math, contract_backfill
 from .templates import format_duration
 from .wave_views import day_label
 
@@ -90,12 +94,6 @@ from .wave_views import day_label
 # every attempt in the job failed); `cancelled` counts zero but never
 # blocks the loop.
 TERMINAL_JOB_STATUSES = frozenset({"delivered", "cancelled"})
-
-# The budget ceiling's factor over the export-time attempt purchase
-# (the settle decision of record): one full memoryless re-arm fits
-# inside; deeper under-delivery — the binomial running genuinely
-# unlucky — surfaces the owner decision instead of auto-escalating.
-INVENTION_BUDGET_FACTOR = 2
 
 # The owner decisions the exhaustion prompt offers (never
 # auto-applied), plus the resumable halt a cancelled re-arm leaves.
@@ -273,6 +271,70 @@ def budget_ceiling(overlay: InventionPlan) -> int:
     """The cumulative-attempts ceiling: twice the export-time attempt
     purchase (the settle decision of record)."""
     return overlay.attempts * INVENTION_BUDGET_FACTOR
+
+
+def invention_current_bill(loops: Mapping[int, "BlueprintLoop"]) -> dict[int, int]:
+    """The invention-input bill as it should read NOW (#411): the
+    ceiling while the loop is open (the haul target), the actual
+    consumed attempts once it closes — target met or owner-halted — so
+    the availability meters read provisioned ÷ needed and surplus
+    stock reads as an honest over-100% instead of a clamped full bar.
+    Pure over the loops read."""
+    demands: dict[int, int] = {}
+    for loop in loops.values():
+        overlay = loop.overlay
+        if overlay.attempts <= 0:
+            continue
+        totals = loop_totals(overlay, loop.rows, loop.assignment)
+        closed = (
+            totals.remaining_runs == 0 and totals.in_flight == 0
+        ) or loop.halted is not None
+        attempts = (
+            sum(row.attempts_installed or 0 for row in loop.rows)
+            if closed
+            else overlay.attempts * INVENTION_BUDGET_FACTOR
+        )
+        for type_id, qty in overlay_input_demands(overlay, attempts).items():
+            demands[type_id] = demands.get(type_id, 0) + qty
+    return demands
+
+
+async def rebill_invention_bill(db: AsyncSession, plan: BuildPlan) -> None:
+    """The bill follows the loop (#411): recompute the acquisition rows
+    through the marking amend's own walk, the invention demands at
+    their current basis. Idempotent; fires on the loop's transitions —
+    a settle, a withdrawn re-arm, a halt or resume — so a quiet tick
+    costs nothing and a closed loop's bill stays put. Plans exported
+    before the invention rows carry none: the walk recomputes their
+    node demands only and adds nothing (invention inputs are never
+    purchase lines). The caller commits."""
+    loops = await read_loops(db, plan)
+    demands = invention_current_bill(loops)
+    if not demands:
+        return
+    nodes = (
+        (
+            await db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    materials = (
+        (
+            await db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await apply_sourcing_math(
+        db, list(nodes), list(materials), invention_demands=demands
+    )
 
 
 def stranded_materials(
@@ -531,6 +593,10 @@ async def invention_loop_pass(
         return []
     loops = await read_loops(db, plan)
     written: list[BuildPlanNotification] = []
+    # #411: a settle or a withdrawn re-arm moves the loop's consumed
+    # attempts — the invention-input bill follows once, after the
+    # loop's own writes.
+    bill_transitioned = False
     now = utc_now()
     for bp_type_id, loop in loops.items():
         # The export purchase materializes lazily — drafts never
@@ -581,6 +647,7 @@ async def invention_loop_pass(
                     row.successes = batch_successes(jobs)
                     row.settled_at = now
                     row.job_keys_json = json.dumps([job_key(job) for job in jobs])
+                    bill_transitioned = True
 
         totals = loop_totals(loop.overlay, loop.rows, loop.assignment)
         pending = loop.pending
@@ -601,6 +668,7 @@ async def invention_loop_pass(
                 f"{pending.cause} — {note}" if pending.cause else note
             )
             pending = None
+            bill_transitioned = True
 
         # The re-arm check: under-delivered, nothing in flight (the
         # memoryless checkpoint — re-arming mid-batch double-spends),
@@ -685,6 +753,8 @@ async def invention_loop_pass(
 
     for row in written:
         db.add(row)
+    if bill_transitioned:
+        await rebill_invention_bill(db, plan)
     if written:
         # The payloads' blueprint names resolve against the mirror in
         # one read (the notification is self-contained at write time).
@@ -725,6 +795,9 @@ async def cancel_pending_rearm(
     state = _ensure_state(db, plan, loop)
     state.halted = "cancelled"
     state.halted_at = pending.cancelled_at
+    # The halt closes the loop: the invention-input bill re-derives to
+    # the consumed basis (#411).
+    await rebill_invention_bill(db, plan)
     return True
 
 
@@ -754,6 +827,9 @@ async def decide_loop(
         state = _ensure_state(db, plan, loop)
         state.halted = decision
         state.halted_at = now
+        # The halt closes the loop: the invention-input bill re-derives
+        # to the consumed basis (#411).
+        await rebill_invention_bill(db, plan)
         return True
 
     if decision == "resume":
@@ -765,6 +841,10 @@ async def decide_loop(
         if loop.state is not None:
             loop.state.halted = None
             loop.state.halted_at = None
+            # The cleared halt re-opens the loop's basis — the bill
+            # follows (#411; a still-met target stays at consumed, an
+            # open loop returns to the ceiling).
+            await rebill_invention_bill(db, plan)
 
     # The read is pre-materialization (the tick owns status
     # transitions); the arithmetic is the same derivation either way —
