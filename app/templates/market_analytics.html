@@ -3,11 +3,10 @@
 {% block title %}soliton — market analytics{% endblock %}
 
 {# The flow-chart block lives in _wallet_chart.html (owner direction
-   2026-12-17: one macro, two pages — the analytics dashboard and the
-   corporation wallets page both render the wallet's total-movement
-   lens; the analytics page keeps the plan-attributed P&L beside it).
-   The hover layer (wallet-chart.js) binds per [data-wallet-chart]
-   block. #}
+   2026-12-17: the wallet's total-movement graph lives on the
+   corporation wallets page; the analytics dashboard keeps the
+   plan-attributed P&L chart alone). The hover layer (wallet-chart.js)
+   binds per [data-wallet-chart] block. #}
 {% block content %}
 <div class="page-header">
   <h1>Market Analytics</h1>
@@ -264,20 +263,11 @@
   </div>
 </details>
 {% endif %}
-
-{% if chart %}
-<h2>Wallet flow — every entry</h2>
-{{ flow_chart(
-  chart,
-  "Wallet revenue, expenses and net over time",
-  "The wallet's total movement for comparison — every journal entry, plan-attributed or not. Hover or focus a column for the exact figures."
-) }}
-{% endif %}
 {% endblock %}
 
 {% block page_scripts %}
 <script src="/static/plan-sections.js?v={{ static_version }}"></script>
-{% if chart or pl_chart %}
+{% if pl_chart %}
 <script src="/static/wallet-chart.js?v={{ static_version }}"></script>
 {% endif %}
 {% endblock %}
