@@ -52,6 +52,8 @@ def _node(
     t_c=1.0,
     t_b=0.5,
     mpl=200,
+    copy_mpl=None,
+    blueprint_type_id=1010,
     dealt=((MAIN, (3, 3)),),
 ):
     """A copyable node's pure inputs with hand-derivable times: t_c
@@ -68,6 +70,8 @@ def _node(
         dealt=dealt,
         copy_per_run={character: t_c for character in characters},
         build_per_run={character: t_b for character in characters},
+        blueprint_type_id=blueprint_type_id,
+        copy_mpl=copy_mpl,
     )
 
 
@@ -76,21 +80,38 @@ def _node(
 
 def test_queue_fits_the_dead_zone_copies_everything():
     """Rule 1: 6 runs at 1h copy each on 1 BPO = 6h queue inside a
-    12h dead zone — copy everything, BPCs matching the dealt jobs."""
+    12h dead zone — copy everything. The BPC merge (#418): no copy
+    limit known → one BPC carrying the whole budget, never
+    one-per-dealt-job."""
     provision = provision_copy(_node(runs=6, dead_zone=12.0))
     assert provision.verdict == COPY
     assert provision.copy_runs == 6
     assert provision.direct_runs == 0
-    assert provision.bpcs == ((MAIN, 3), (MAIN, 3))
+    assert provision.bpcs == ((MAIN, 6),)
     assert provision.direct == ()
     assert provision.copy_hours == pytest.approx(6.0)
+
+
+def test_the_bpc_merge_splits_only_at_the_copy_limit():
+    """The BPC merge (#418): BPC count = ceil(copy_runs / the source's
+    maxProductionLimit) — the largest BPCs the copy job can make, the
+    install-economy shape (the live plan-3 finding: a pool-fill deal's
+    20×1 met a one-BPO supply and read as a dozen 1-run BPCs)."""
+    provision = provision_copy(
+        _node(runs=6, dead_zone=12.0, copy_mpl=4)
+    )
+    assert provision.bpcs == ((MAIN, 3), (MAIN, 3))
+    provision = provision_copy(
+        _node(runs=6, dead_zone=12.0, copy_mpl=10)
+    )
+    assert provision.bpcs == ((MAIN, 6),)
 
 
 def test_overflow_with_faster_builds_goes_hybrid():
     """Rule 2: 6 runs at 1h copy on 1 BPO overflow a 3.5h dead zone,
     and building (0.5h/run) beats copying per run — copy until T_in
-    (3 runs), direct for the remainder; the boundary cuts mid-job (a
-    dealt 3-run job splits into a partial BPC)."""
+    (3 runs), direct for the remainder; the boundary cuts mid-job
+    (the dealt 3-run job's uncovered tail builds direct)."""
     provision = provision_copy(
         _node(runs=6, dead_zone=3.5, t_c=1.0, t_b=0.5, dealt=((MAIN, (3, 3)),))
     )
@@ -138,7 +159,7 @@ def test_more_bpos_widen_the_dead_zone_capacity():
 NO_BUDGET = 2261
 
 
-def _copy_job(phase=3, runs=1, hours=3.0, character=MAIN, lock=1):
+def _copy_job(phase=3, runs=1, hours=3.0, character=MAIN, lock=1, lock_type=644):
     return SchedJob(
         character_id=character,
         type_id=644,
@@ -148,7 +169,7 @@ def _copy_job(phase=3, runs=1, hours=3.0, character=MAIN, lock=1):
         hours=hours,
         name="Copy — Typhoon",
         job_lock=lock,
-        lock_scope="copy",
+        lock_type_id=lock_type,
     )
 
 
@@ -206,10 +227,12 @@ def test_copy_track_locks_one_job_per_bpo():
     assert len(by_wave[2].jobs) == 1  # the third waits for a BPO
 
 
-def test_copy_and_direct_never_contend():
-    """Lock scopes: a direct build of the same type (scope "direct")
-    installs beside a running copy (scope "copy") — one BPO each in
-    its own domain, the hybrid rule's arithmetic."""
+def test_copy_and_direct_contend_on_one_bpo():
+    """The unified lock domain (#419): a direct build of the same
+    BLUEPRINT waits out a running copy — one physical BPO, one queue,
+    whichever track. The old scope separation placed both at hour 0,
+    which the game cannot do (the live plan-3 finding,
+    owner-verified)."""
     direct = SchedJob(
         character_id=MAIN,
         type_id=644,
@@ -219,15 +242,88 @@ def test_copy_and_direct_never_contend():
         hours=2.0,
         name="Typhoon",
         job_lock=1,
-        lock_scope="direct",
+        lock_type_id=644,
     )
     schedule = schedule_waves(
         [_copy_job(hours=6.0), direct],
         ceilings={MAIN: {"manufacturing": 1, "research": 1}},
         window_hours=6,
     )
-    # Both installed at hour 0 — no contention across scopes.
-    assert len(schedule.waves[0].jobs) == 2
+    by_wave = {wave.index: wave for wave in schedule.waves}
+    copy_entry = next(
+        entry for entry in by_wave[1].jobs if entry.activity_id == 5
+    )
+    direct_entry = next(
+        entry for entry in by_wave[2].jobs if entry.activity_id == 1
+    )
+    # The copy owns the BPO from hour 0; the direct build waits it out.
+    assert copy_entry.install_hours == pytest.approx(0.0)
+    assert direct_entry.install_hours == pytest.approx(6.0)
+
+
+def test_two_demands_copies_serialize_on_the_shared_bpo():
+    """The live plan-3 case (#419): a manufacturing node's copy jobs
+    and the invention-source copies draw on ONE original — different
+    product types, same blueprint — and serialize in one queue."""
+    invention_copy = _copy_job(
+        phase=10**9, runs=4, hours=4.0, lock=1, lock_type=644
+    )
+    node_copy = _copy_job(phase=4, runs=3, hours=3.0, lock=1, lock_type=644)
+    schedule = schedule_waves(
+        [node_copy, invention_copy],
+        ceilings={MAIN: {"research": 2}},
+        window_hours=3,
+    )
+    by_wave = {wave.index: wave for wave in schedule.waves}
+    first = by_wave[1].jobs[0]
+    second = by_wave[2].jobs[0]
+    # The gated copy (phase 4) wins the BPO first; the invention copy
+    # waits — deadline-first ordering preserved within one queue.
+    assert first.phase == 4 and first.install_hours == pytest.approx(0.0)
+    assert second.phase == 10**9 and second.install_hours == pytest.approx(3.0)
+
+
+def test_invention_copies_gate_the_consuming_phase():
+    """#420: the invention-source copies gate the phase whose builds
+    consume the invented BPCs — a slow copy queue pushes those builds,
+    never the reverse. The copy keeps its deadline-sentinel phase for
+    the copy track's ordering; the gate reads `gate_phase`."""
+    build = SchedJob(
+        character_id=MAIN,
+        type_id=900,
+        phase=5,
+        activity_id=1,
+        runs=1,
+        hours=1.0,
+        name="T2 Build",
+    )
+    copy = SchedJob(
+        character_id=MAIN,
+        type_id=901,
+        phase=10**9,
+        activity_id=5,
+        runs=4,
+        hours=50.0,
+        name="Copy — Source Blueprint (invention)",
+        job_lock=1,
+        lock_type_id=901,
+        gate_phase=5,
+    )
+    schedule = schedule_waves(
+        [build, copy],
+        ceilings={MAIN: {"manufacturing": 1, "research": 1}},
+        window_hours=0,
+    )
+    copy_entry = next(
+        entry for entry in schedule.waves[0].jobs if entry.activity_id == 5
+    )
+    build_entry = next(
+        entry for entry in schedule.waves[-1].jobs if entry.activity_id == 1
+    )
+    # The copy owns hour 0; the consuming build waits its release —
+    # continuous mode, no window grid to snap past it.
+    assert copy_entry.install_hours == pytest.approx(0.0)
+    assert build_entry.install_hours == pytest.approx(50.0)
 
 
 def test_copy_jobs_without_research_budget_surface():
@@ -246,7 +342,7 @@ def test_copy_jobs_without_research_budget_surface():
             hours=3.0,
             name="Copy — Typhoon",
             job_lock=1,
-            lock_scope="copy",
+            lock_type_id=644,
         ),
     )
 
@@ -334,6 +430,7 @@ def _copy_node_fixture(bpos=1, per_run=2.0):
         dealt=((MAIN, (1, 1, 1, 1, 1, 1, 1, 1, 1)),),
         copy_per_run={MAIN: per_run},
         build_per_run={MAIN: 1.0},
+        blueprint_type_id=1010,
     )
 
 
@@ -364,7 +461,7 @@ def test_copy_jobs_batch_one_per_class():
     assert len(jobs) == 1
     assert jobs[0].runs == 9  # total job runs
     assert jobs[0].hours == pytest.approx(18.0)  # nine per-run hours
-    assert jobs[0].job_lock == 1 and jobs[0].lock_scope == "copy"
+    assert jobs[0].job_lock == 1 and jobs[0].lock_type_id == 1010
 
 
 def test_copy_jobs_split_across_bpos_and_sizes():
@@ -745,7 +842,7 @@ def test_copy_track_orders_invention_behind_gated_copies():
         hours=2.0,
         name="Copy — Typhoon",
         job_lock=1,
-        lock_scope="copy",
+        lock_type_id=998,
     )
     invention = SchedJob(
         character_id=MAIN,
@@ -756,7 +853,7 @@ def test_copy_track_orders_invention_behind_gated_copies():
         hours=2.0,
         name="Copy — Typhoon Blueprint (invention)",
         job_lock=1,
-        lock_scope="copy",
+        lock_type_id=998,
     )
     schedule = schedule_waves(
         [gated, invention],
@@ -820,13 +917,17 @@ async def test_schedule_plan_provisions_invention_sources(db_session):
 
     schedule = await schedule_plan(db_session, plan=plan)
     (demand,) = schedule.inventions
-    assert demand.attempts == 12
+    # The ceiling basis (#411's doctrine, the BPC analog): the copy
+    # demand sizes at twice the batch-1 attempts — every re-arm within
+    # the budget draws BPC-runs the batch-1 provisioning never copied
+    # (the live plan-3 stress finding), netted against the owned pool.
+    assert demand.attempts == 24
     assert demand.pool_runs == 10
-    assert demand.copy_runs == 2
-    assert demand.bpcs == (2,)
+    assert demand.copy_runs == 14
+    assert demand.bpcs == (14,)
     assert demand.copy_seconds_total > 0
     # The copy jobs ride the track ungated (an invention wave exists),
-    # locking the source BPO in the shared copy scope.
+    # locking the source BPO on the blueprint's domain.
     invention_entries = [
         entry
         for wave in schedule.waves
@@ -834,7 +935,7 @@ async def test_schedule_plan_provisions_invention_sources(db_session):
         if entry.activity_id == 5
     ]
     assert len(invention_entries) == 1
-    assert invention_entries[0].runs == 2
+    assert invention_entries[0].runs == 14
     # The lifecycle guard: invention copy runs never count as builds.
     assert all(
         (entry.type_id, entry.phase) != (25895, INVENTION_DEADLINE_PHASE)

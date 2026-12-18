@@ -118,11 +118,17 @@ _EPSILON = 1e-9
 class SchedJob:
     """One job to place: its owner (a 9b assignment's dealt job), its
     node identity, and its duration in hours at the owner's skills.
-    `job_lock` caps the node's concurrent jobs across every character
-    (the blueprint job-lock; None = uncapped). `lock_scope` separates
-    the lock domains of one blueprint type: copy jobs ("copy") and
-    direct builds ("direct") each lock the BPOs separately, so a
-    hybrid node's copies never contend with its direct builds (9d)."""
+    `job_lock` caps the concurrent jobs sharing `lock_type_id` — the
+    BLUEPRINT type, the physical BPO item (owner-verified live
+    2026-12-18, plan 3's finding: the same BPO served a manufacturing
+    node's copies, its direct builds, and the invention-source copies
+    under three different lock domains, placing all three
+    concurrently — in-game one BPO runs one job). `lock_type_id`
+    defaults to `type_id` at the lock check (reactions lock by their
+    formula type); copy jobs and direct builds set it to the source
+    blueprint so every track drawing on one original merges its
+    queue. BPC-backed builds never lock — a BPC is a consumed input,
+    not a shared original."""
 
     character_id: int
     type_id: int
@@ -132,14 +138,20 @@ class SchedJob:
     hours: float
     name: str | None = None
     job_lock: int | None = None
-    lock_scope: str = ""
+    lock_type_id: int | None = None
+    # The phase whose start waits out this job (the copy track's
+    # gate): None means `phase` itself. The invention-source copies
+    # carry INVENTION_DEADLINE_PHASE as their queue ordering but gate
+    # the phase that consumes the invented BPCs (#420) — a slow copy
+    # queue pushes the consuming builds, never the reverse.
+    gate_phase: int | None = None
 
 
 @dataclass(frozen=True)
 class InstallEntry:
     """One placed job: the wave it installed in (1-based, the wave
     pager's numbering) and both clock points in hours from chain
-    start. `lock_scope` mirrors SchedJob's (the job-lock domain)."""
+    start. `lock_type_id` mirrors SchedJob's — the BPO lock domain."""
 
     character_id: int
     type_id: int
@@ -151,7 +163,8 @@ class InstallEntry:
     wave: int
     install_hours: float
     end_hours: float
-    lock_scope: str = ""
+    lock_type_id: int | None = None
+    gate_phase: int | None = None
 
 
 @dataclass(frozen=True)
@@ -235,19 +248,18 @@ def _pool_busy(
 def _node_busy(
     entries: Sequence[InstallEntry],
     tick: float,
-    type_id: int,
-    lock_scope: str = "",
+    lock_type_id: int,
 ) -> int:
-    """One node's installed jobs still running at `tick` — the blueprint
-    job-lock's occupancy, within one lock scope: copy jobs and direct
-    builds of the same type each lock the BPOs in their own domain
-    (9d), so a hybrid node's copies never contend with its builds."""
+    """The lock domain's installed jobs still running at `tick` — the
+    blueprint job-lock's occupancy over the PHYSICAL BPO type: copy
+    jobs and direct builds of one original share the queue (one BPO
+    runs one job, whichever activity — the live plan-3 finding that
+    retired the old scope separation)."""
     return sum(
         1
         for entry in entries
         if entry.end_hours > tick + _EPSILON
-        and entry.type_id == type_id
-        and entry.lock_scope == lock_scope
+        and (entry.lock_type_id or entry.type_id) == lock_type_id
     )
 
 
@@ -295,7 +307,9 @@ def _place_copy_track(
                 if (
                     head.job_lock is not None
                     and _node_busy(
-                        placed, tick, head.type_id, head.lock_scope
+                        placed,
+                        tick,
+                        head.lock_type_id or head.type_id,
                     )
                     >= head.job_lock
                 ):
@@ -312,7 +326,8 @@ def _place_copy_track(
                     wave=0,  # the merge assigns the real wave number
                     install_hours=tick,
                     end_hours=tick + job.hours,
-                    lock_scope=job.lock_scope,
+                    lock_type_id=job.lock_type_id,
+                    gate_phase=job.gate_phase,
                 )
                 installed.append(entry)
                 placed.append(entry)
@@ -369,8 +384,9 @@ def schedule_waves(
         copy_entries, copy_leftover = _place_copy_track(copy_jobs, ceilings)
         unscheduled.extend(copy_leftover)
         for entry in copy_entries:
-            copy_end[entry.phase] = max(
-                copy_end.get(entry.phase, 0.0), entry.end_hours
+            gate = entry.gate_phase or entry.phase
+            copy_end[gate] = max(
+                copy_end.get(gate, 0.0), entry.end_hours
             )
 
     # Split off the unschedulable first: they never join a queue, so
@@ -399,8 +415,14 @@ def schedule_waves(
         tick = start
         # Every placed entry, appended the moment it installs — the
         # occupancy counts read it live (a job occupies its slot and its
-        # node's job-lock from the instant it goes in).
-        placed: list[InstallEntry] = []
+        # node's job-lock from the instant it goes in). Seeded with the
+        # copy track's entries: a direct build drawing on the same BPO
+        # a copy is still running on waits it out — one physical
+        # original, one queue, whichever track (the live plan-3
+        # finding). The phase's OWN entries ride beside it: the span
+        # reads those alone, never the seeded copies.
+        placed: list[InstallEntry] = list(copy_entries)
+        phase_entries: list[InstallEntry] = []
         phase_wave_indices: list[int] = []
 
         while queues:
@@ -418,7 +440,9 @@ def schedule_waves(
                     if (
                         head.job_lock is not None
                         and _node_busy(
-                            placed, tick, head.type_id, head.lock_scope
+                            placed,
+                            tick,
+                            head.lock_type_id or head.type_id,
                         )
                         >= head.job_lock
                     ):
@@ -435,10 +459,12 @@ def schedule_waves(
                         wave=len(waves) + 1,
                         install_hours=tick,
                         end_hours=tick + job.hours,
-                        lock_scope=job.lock_scope,
+                        lock_type_id=job.lock_type_id,
+                        gate_phase=job.gate_phase,
                     )
                     installed.append(entry)
                     placed.append(entry)
+                    phase_entries.append(entry)
                     install_lists.setdefault(job.character_id, []).append(entry)
                 if not queue:
                     del queues[key]
@@ -473,13 +499,15 @@ def schedule_waves(
                         break
                     tick = min(later)
 
-        phase_end = max((entry.end_hours for entry in placed), default=start)
+        phase_end = max(
+            (entry.end_hours for entry in phase_entries), default=start
+        )
         phase_spans.append(
             PhaseSpan(
                 phase=phase,
                 start_hours=start,
                 end_hours=phase_end,
-                jobs=len(placed),
+                jobs=len(phase_entries),
                 waves=tuple(phase_wave_indices),
                 share=0.0,
             )
@@ -629,7 +657,7 @@ def _batched_copy_jobs(
                     hours=sum(member_hours for _, _, member_hours in sub),
                     name=job_fields[3],
                     job_lock=job_fields[4],
-                    lock_scope="copy",
+                    lock_type_id=job_fields[5],
                 )
             )
     return jobs, splits, bpos_for_cap
@@ -655,6 +683,7 @@ def _copy_sched_jobs(node, provision) -> tuple[list[SchedJob], object]:
         node.phase,
         name,
         lock,
+        node.blueprint_type_id,
     )
     classes: dict[int, list[tuple[int, int, float]]] = {}
     for character, runs in provision.bpcs:
@@ -746,7 +775,7 @@ def _direct_sched_jobs(node, provision) -> list[SchedJob]:
             hours=runs * node.build_per_run.get(character, 0.0),
             name=node.name,
             job_lock=node.bpos if node.bpos > 0 else None,
-            lock_scope="direct",
+            lock_type_id=node.blueprint_type_id,
         )
         for character, runs in merged
     ]
@@ -765,10 +794,12 @@ def _provisioned_jobs(
     for node in copyable:
         input = CopyNodeInput(
             type_id=node.type_id,
+            blueprint_type_id=node.blueprint_type_id,
             phase=node.phase,
             name=node.name,
             runs=node.runs,
             max_production_limit=node.mpl,
+            copy_mpl=getattr(node, "copy_mpl", None),
             bpos=node.bpos,
             dead_zone_hours=phase_starts.get(node.phase, 0.0),
             dealt=node.dealt,
@@ -820,9 +851,12 @@ async def _original_counts(
 async def _source_copy_facts(
     db: AsyncSession, source_type_ids: Sequence[int]
 ) -> dict[int, tuple[int | None, int | None]]:
-    """Per invention-source blueprint: the SDE copy duration and max
-    production limit, raw (the source is a blueprint type, not a
-    buildable product — recipe_headers cannot key it)."""
+    """Per source blueprint type: the SDE copy duration and the
+    maxProductionLimit (how many runs one copy job can put on a BPC —
+    the BPC merge's cap, #418), raw — the source is a blueprint type,
+    not a buildable product, so recipe_headers cannot key it. Serves
+    both the invention-source demands and the copyable nodes'
+    provisions; a type with no copy activity keys nothing."""
 
     if not source_type_ids:
         return {}
@@ -971,7 +1005,8 @@ def _invention_copy_jobs(
                             hours=hours,
                             name=f"Copy — {source_name} (invention)",
                             job_lock=lock,
-                            lock_scope="copy",
+                            lock_type_id=demand.source_type_id,
+                            gate_phase=demand.gate_phase,
                         )
                     )
             if class_hours > COPY_JOB_MAX_HOURS:
@@ -1012,6 +1047,7 @@ async def _invention_demands(
     corporation_id: int | None,
     participant_ids: Sequence[int],
     ceilings: Mapping[int, Mapping[str, int]],
+    consuming_phases: Mapping[int, int] | None = None,
 ) -> tuple[
     list,
     dict[int, tuple[int | None, int | None]],
@@ -1022,7 +1058,9 @@ async def _invention_demands(
     read (owned BPC runs against each overlay's attempt budget), the
     M8 sizing (the slot pool = the participants' free research
     budgets), and the shared reads the job builder needs (source
-    facts, BPO counts, type names)."""
+    facts, BPO counts, type names). `consuming_phases` maps an
+    invented blueprint type to the phase whose builds consume its
+    BPCs — the copy jobs' gate (#420)."""
 
     from .copyplan import invention_copy_demand
 
@@ -1031,6 +1069,11 @@ async def _invention_demands(
     )
     if not source_ids:
         return [], {}, {}, {}
+    # Local import: the factor lives beside the loop that owns the
+    # budget (the cycle break, the bpo_ladder pattern — #417's branch
+    # moves it to the invention module; the re-export keeps this
+    # import stable either way).
+    from .invention_loop import INVENTION_BUDGET_FACTOR
     facts = await _source_copy_facts(db, source_ids)
     pool = await _bpc_pool_runs(
         db, source_ids, corporation_id, participant_ids
@@ -1047,16 +1090,26 @@ async def _invention_demands(
         overlay = overlays[bp_type_id]
         source = overlay.source.source_type_id
         _a5, mpl = facts.get(source, (None, None))
+        # The copy demand sizes at the CEILING (#411's doctrine, the
+        # BPC analog): the loop's own budget bounds every re-arm, and
+        # the re-arm's attempts draw BPC-runs the batch-1 provisioning
+        # never copied — the owner stalled copying manually mid-run
+        # (the live plan-3 stress path). Provisioning the worst case
+        # once costs one batched copy job; the surplus BPC runs bank
+        # for the future, exactly like the unconsumed datacores.
         demands.append(
             invention_copy_demand(
                 source_type_id=source,
                 source_name=names.get(source, f"#{source}"),
                 blueprint_type_id=bp_type_id,
                 blueprint_name=names.get(bp_type_id, f"#{bp_type_id}"),
-                attempts=overlay.attempts,
+                attempts=overlay.attempts * INVENTION_BUDGET_FACTOR,
                 pool_runs=pool.get(source, 0),
                 slot_pool=slot_pool,
                 max_production_limit=mpl,
+                gate_phase=(consuming_phases or {}).get(
+                    bp_type_id, INVENTION_DEADLINE_PHASE
+                ),
             )
         )
     return demands, facts, bpos, names
@@ -1180,6 +1233,11 @@ async def schedule_chain(
             if plan.copy_facility is not None
             else "station"
         )
+        # The copy limits per SOURCE blueprint (how many runs one copy
+        # job can put on a BPC) — the BPC merge's cap (#418).
+        copy_limits = await _source_copy_facts(
+            db, sorted({node.blueprint_type_id for node in candidates})
+        )
         for node in candidates:
             split = split_by_key.get((node.type_id, node.phase))
             header = headers.get(node.type_id)
@@ -1198,10 +1256,12 @@ async def schedule_chain(
             copyable.append(
                 SimpleNamespace(
                     type_id=node.type_id,
+                    blueprint_type_id=node.blueprint_type_id,
                     phase=node.phase,
                     name=node.name,
                     runs=node.runs or 0,
                     mpl=node.max_production_limit,
+                    copy_mpl=(copy_limits.get(node.blueprint_type_id) or (None, None))[1],
                     bpos=bpos,
                     dealt=tuple(
                         (a.character_id, tuple(a.run_sizes))
@@ -1232,19 +1292,30 @@ async def schedule_chain(
     # The invention-source copies (9d slice 2, M8's earmarks): each
     # overlay's attempt budget netted against the owned source-BPC
     # pool, ungated on the copy track (deadline-first behind every
-    # gated copy), locking the shared BPOs in the copy scope.
+    # gated copy), locking the shared BPOs on the blueprint's domain.
+    # The copies gate the phase whose builds consume the invented
+    # BPCs (#420): a slow copy queue pushes those builds, never the
+    # reverse.
     inventions: tuple = ()
     if plan.invention_overlays:
         if not candidates:
             main = (
                 await db.execute(select(Character).where(Character.is_main))
             ).scalar_one_or_none()
+        consuming_phases: dict[int, int] = {}
+        for node in plan.chain.buildable_nodes:
+            bp = node.blueprint_type_id or 0
+            if bp in plan.invention_overlays:
+                consuming_phases[bp] = min(
+                    consuming_phases.get(bp, node.phase), node.phase
+                )
         demands, inv_facts, inv_bpos, inv_names = await _invention_demands(
             db,
             plan.invention_overlays,
             corporation_id=main.corporation_id if main is not None else None,
             participant_ids=ids,
             ceilings=ceilings,
+            consuming_phases=consuming_phases,
         )
         copy_structure = (
             plan.copy_facility.structure_type
@@ -1507,6 +1578,9 @@ async def _derive_plan_schedule(
         copy_structure = (facilities.get("copying") or {}).get(
             "structure_type"
         ) or "station"
+        copy_limits = await _source_copy_facts(
+            db, sorted({node.blueprint_type_id for node in copy_candidates})
+        )
         for node in copy_candidates:
             bpos = originals.get(node.blueprint_type_id, 0)
             if bpos <= 0:
@@ -1517,10 +1591,12 @@ async def _derive_plan_schedule(
             copyable.append(
                 SimpleNamespace(
                     type_id=node.type_id,
+                    blueprint_type_id=node.blueprint_type_id,
                     phase=node.phase,
                     name=node.name,
                     runs=node.runs,
                     mpl=node.max_production_limit,
+                    copy_mpl=(copy_limits.get(node.blueprint_type_id) or (None, None))[1],
                     bpos=bpos,
                     dealt=dealt,
                     copy_per_run={
@@ -1558,12 +1634,22 @@ async def _derive_plan_schedule(
         participant_ids = [
             row["character_id"] for row in json.loads(plan.participants_json)
         ]
+        # The invented BPCs' consuming phases (#420): the earliest
+        # build phase drawing on each invented blueprint.
+        consuming_phases: dict[int, int] = {}
+        for node in nodes:
+            bp = node.blueprint_type_id or 0
+            if bp in overlays:
+                consuming_phases[bp] = min(
+                    consuming_phases.get(bp, node.phase), node.phase
+                )
         demands, inv_facts, inv_bpos, inv_names = await _invention_demands(
             db,
             overlays,
             corporation_id=plan.corporation_id,
             participant_ids=participant_ids,
             ceilings=ceilings,
+            consuming_phases=consuming_phases,
         )
         copy_structure = (
             (facilities.get("copying") or {}).get("structure_type")
