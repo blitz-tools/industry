@@ -152,6 +152,13 @@ class SchedJob:
     # every other tile defaults to its own type at "icon".
     icon_type_id: int | None = None
     icon_kind: str = "icon"
+    # The copy jobs' in-game field entry (the owner's wording call,
+    # 2026-12-18): "Job Runs" (the copies the job produces) and
+    # "Runs Per Copy" (the runs each BPC carries) — the game's own
+    # vocabulary, so the tile reads straight into the install dialog.
+    # None on non-copy jobs.
+    job_runs: int | None = None
+    runs_per_copy: int | None = None
 
 
 @dataclass(frozen=True)
@@ -174,6 +181,8 @@ class InstallEntry:
     gate_phase: int | None = None
     icon_type_id: int | None = None
     icon_kind: str = "icon"
+    job_runs: int | None = None
+    runs_per_copy: int | None = None
 
 
 @dataclass(frozen=True)
@@ -339,6 +348,8 @@ def _place_copy_track(
                     gate_phase=job.gate_phase,
                     icon_type_id=job.icon_type_id,
                     icon_kind=job.icon_kind,
+                    job_runs=job.job_runs,
+                    runs_per_copy=job.runs_per_copy,
                 )
                 installed.append(entry)
                 placed.append(entry)
@@ -474,6 +485,8 @@ def schedule_waves(
                         gate_phase=job.gate_phase,
                         icon_type_id=job.icon_type_id,
                         icon_kind=job.icon_kind,
+                        job_runs=job.job_runs,
+                        runs_per_copy=job.runs_per_copy,
                     )
                     installed.append(entry)
                     placed.append(entry)
@@ -671,6 +684,8 @@ def _batched_copy_jobs(
                     name=job_fields[3],
                     job_lock=job_fields[4],
                     lock_type_id=job_fields[5],
+                    job_runs=len(sub),
+                    runs_per_copy=runs_per_copy,
                 )
             )
     return jobs, splits, bpos_for_cap
@@ -1022,6 +1037,8 @@ def _invention_copy_jobs(
                             gate_phase=demand.gate_phase,
                             icon_type_id=demand.blueprint_type_id,
                             icon_kind="bpc",
+                            job_runs=len(final_sub),
+                            runs_per_copy=runs,
                         )
                     )
             if class_hours > COPY_JOB_MAX_HOURS:

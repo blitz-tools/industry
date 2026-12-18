@@ -1185,6 +1185,19 @@ async def wave_surface_view(
                         "duration": format_duration(int(entry.hours * 3600)),
                         "facility": common_station or facility_labels.get(pool),
                         "activity_id": entry.activity_id,
+                        # The blueprint identity (the live run's
+                        # panel-filter ask): the tile names the
+                        # PRODUCT; the industry panel filters by the
+                        # BLUEPRINT's name and group — both ride here
+                        # so the installer finds the formula in-game.
+                        "blueprint_name": (
+                            node_views.get((entry.type_id, entry.phase)) or {}
+                        ).get("blueprint_name"),
+                        "product_group": (
+                            node_views.get((entry.type_id, entry.phase)) or {}
+                        ).get("product_group"),
+                        "job_runs": entry.job_runs,
+                        "runs_per_copy": entry.runs_per_copy,
                         # The setup sheet (the plan-display design
                         # session): exactly how to configure the
                         # install — the selected blueprint's live

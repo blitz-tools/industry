@@ -2309,6 +2309,28 @@ def type_facility_routes(nodes: list[BuildPlanNode]) -> dict[int, set[str]]:
     return routes
 
 
+def invention_input_routes(overlays) -> dict[int, set[str]]:
+    """The invention-input types' routing (the live review's staging
+    ask, 2026-12-18): the datacores, the pinned decryptor, and the
+    T3 relic stage at the INVENTION home — where the source BPCs are
+    copied and the attempts install from (the 'inv' claim kind,
+    #236). Their demand is overlay-driven; no node ever routes them,
+    so the raw-materials staging column read blank. The T2
+    source-BPC type stays out (the copy layer owns its provisioning —
+    the analysis walk's rule)."""
+    routes: dict[int, set[str]] = {}
+    for overlay in overlays:
+        for type_id, _qty in overlay.expected_materials:
+            routes.setdefault(type_id, set()).add("invention")
+        if overlay.decryptor is not None:
+            routes.setdefault(overlay.decryptor.type_id, set()).add("invention")
+        if len(overlay.recipe.sources) > 1:  # T3: the relic per attempt
+            routes.setdefault(overlay.source.source_type_id, set()).add(
+                "invention"
+            )
+    return routes
+
+
 async def unit_volumes(
     db: AsyncSession, type_ids: set[int]
 ) -> dict[int, float | None]:
