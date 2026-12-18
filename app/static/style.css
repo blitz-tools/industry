@@ -4192,10 +4192,43 @@ main.is-loading::after {
   white-space: nowrap;
 }
 
+/* The live review's readability ask (2026-12-18): the tile's ACTION
+   — exactly what to install — reads at full text weight and size,
+   never the small muted meta voice. The timing/status lines stay
+   muted beneath it. */
+.slot .slot-action {
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
 .slot .slot-meta {
   color: var(--muted);
   font-size: 0.72rem;
 }
+
+.slot .slot-status {
+  color: var(--text);
+  opacity: 0.85;
+  font-size: 0.75rem;
+}
+
+/* The activity glyph (the action-type ask): a small sigil beside the
+   type icon naming the KIND of effort — ⚒ manufacturing, ⧉ copying,
+   💡 invention, ⚗ reaction. The row colour stays the readiness
+   signal; the glyph is the effort's shape. */
+.slot .activity-glyph {
+  flex: none;
+  font-size: 0.8rem;
+  line-height: 1;
+  opacity: 0.75;
+}
+.slot .activity-glyph.mfg { color: var(--muted); }
+.slot .activity-glyph.copy { color: var(--cyan); }
+.slot .activity-glyph.invention { color: var(--yellow); }
+.slot .activity-glyph.reaction { color: var(--green); }
 
 .slot .slot-countdown {
   color: var(--cyan);

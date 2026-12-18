@@ -1156,6 +1156,11 @@ async def wave_surface_view(
                         # expectation (the tile's pool's claimed home
                         # container, per facility — issue #244; copying
                         # consumes only the BPO, so its input reads —).
+                        # The live review's clarity ask (2026-12-18):
+                        # copy tiles name their purpose — the node
+                        # copies feed the node's builds, the invention
+                        # copies feed the attempts — so two copy jobs
+                        # of one blueprint never read as the same ask.
                         "setup": {
                             "bp_path": (
                                 bp_paths.get(entry.type_id) if bp_paths else None
@@ -1166,7 +1171,16 @@ async def wave_surface_view(
                                 else _tile_home(pool)
                             ),
                             "out_path": _tile_home(pool),
+                            "copy_purpose": (
+                                "the invention attempts' BPCs"
+                                if "(invention)" in (entry.name or "")
+                                else "this node's build BPCs"
+                                if entry.activity_id == 5
+                                else None
+                            ),
                         },
+                        "icon_type_id": entry.icon_type_id,
+                        "icon_kind": entry.icon_kind,
                         "state_class": state_class,
                         "status": status,
                         "countdown": countdown,
