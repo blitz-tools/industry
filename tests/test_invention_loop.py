@@ -818,11 +818,13 @@ async def test_detail_renders_the_invention_surfaces(client, chain_db):  # noqa:
     body = response.text
     # The tab strip and the Invention panel.
     assert f'href="/plans/{plan.id}?tab=invention"' in body
-    assert "Invention — Large Trimark Armor Pump II Blueprint" in body
+    assert "Large Trimark Armor Pump II Blueprint" in body
     assert "p 0.34 → 0.34" in body
     assert f"budget {ATTEMPTS_3} of {ATTEMPTS_3 * 2} attempts" in body
     assert "batch 1 settled 2 of 3 successes" in body
-    # The cancellable re-arm card on the installs tab.
+    # The invention panel lives on the Invention tab alone (owner
+    # direction 2026-12-18: the Waves tab carries the job schedule
+    # only) — the re-arm's cancel rides the tab's pending row.
     assert f'action="/plans/{plan.id}/invention/{TRIMARK_T2_BP}/cancel"' in body
     assert 'aria-label="Cancel re-arm"' in body
     # The re-arm nudge's notification box.

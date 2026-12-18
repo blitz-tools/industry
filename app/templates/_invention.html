@@ -1,74 +1,12 @@
-{# M9's lifecycle variant, slice 2: the invention retry loop's surfaces,
-   shared between the Wave installs tab (`installs_group` — the batch
-   cards beside the install cards, the pending re-arm cancellable) and
-   the plan detail's Invention tab (`panel` — the overlay facts, the
-   batch ledger, the budget, and the exhaustion prompt's decision row).
-   The view dict is app/invention_loop.py's invention_loop_view output;
-   static scaffolding throughout — the text is fixed, the values ride
-   in (the no-editorial-prose rule). #}
-
-{# One batch card's body (no wrapper — the installs group's grid tile
-   and the cancellable pending card both wrap it): the proposal vs
-   what installed, the successes against the target, the p_eff
-   breakdown with the decryptor's multiplier (the display decision of
-   record), the per-job rows, and the status line. #}
-{% macro _batch_body(bp, batch) %}
-<div class="slot-head">
-  <img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt="">
-  <span class="activity-glyph invention" title="Invention">💡</span>
-  <span class="slot-name">{{ bp.blueprint_name }} — batch {{ batch.seq }}</span>
-</div>
-<span class="slot-action">{{ '{:,}'.format(batch.attempts) }} attempt{{ 's' if batch.attempts != 1 }} proposed{% if batch.attempts_installed and batch.attempts_installed != batch.attempts %} · {{ '{:,}'.format(batch.attempts_installed) }} installed{% endif %}{% if batch.successes is not none %} · {{ batch.successes }} of {{ batch.successes_target }} {{ 'success' if batch.successes_target == 1 else 'successes' }}{% endif %}</span>
-<span class="slot-meta">p {{ '%.2f' | format(batch.probability_base) }}{% if batch.probability_multiplier %} × {{ '%.1f' | format(batch.probability_multiplier) }}{% endif %} → {{ '%.2f' | format(batch.probability) }}{% if batch.confidence_pct is not none %} · P(≥{{ batch.successes_target }}) {{ batch.confidence_pct }}%{% endif %}</span>
-{% if batch.cause %}<span class="slot-meta">{{ batch.cause }}</span>{% endif %}
-{% if batch.setup %}
-<div class="slot-setup" title="How to configure the install — the run-in structure, the decryptor's yield line, the source BPC's pool, and the input/output expectation (the invention claim's home container).">
-  <span class="setup-field"><span class="setup-label">structure</span>{{ batch.setup.structure or '—' }}</span>
-  <span class="setup-field"><span class="setup-label">decryptor</span>{{ batch.setup.decryptor_line or '—' }}</span>
-  <span class="setup-field"><span class="setup-label">blueprint</span>{{ batch.setup.bp_path or '—' }}</span>
-  {% if batch.setup.supply %}<span class="setup-field"><span class="setup-label">supply</span>{{ batch.setup.supply }}</span>{% endif %}
-  <span class="setup-field"><span class="setup-label">input</span>{{ batch.setup.in_path or '—' }}</span>
-  <span class="setup-field"><span class="setup-label">output</span>{{ batch.setup.out_path or '—' }}</span>
-</div>
-{% endif %}
-{% if batch.jobs %}
-<span class="slot-meta">{{ batch.jobs | length }} job{{ 's' if batch.jobs | length != 1 }} — {% for job in batch.jobs %}{{ job.installer }} ×{{ '{:,}'.format(job.runs) }}{% if job.status == 'delivered' %} ✓ {{ job.successes or 0 }}{% elif job.status == 'cancelled' %} ✕{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
-{% endif %}
-<span class="slot-meta">{% if batch.status == 'settled' %}settled{% if batch.settled_day %} {{ batch.settled_day }}{% endif %}{% elif batch.status == 'installed' %}installed — {{ batch.in_flight }} attempt{{ 's' if batch.in_flight != 1 }} in flight{% elif batch.status == 'cancelled' %}cancelled{% if batch.cancelled_day %} {{ batch.cancelled_day }}{% endif %}{% else %}proposed — installs at the next login{% endif %}</span>
-{% endmacro %}
-
-{# The Wave installs tab's group (the live run's navigation call,
-   2026-12-18): a compact READY REFERENCE per invented blueprint, not
-   the full batch cards — the setup, the batch ledger, the budget,
-   and the re-arm's cancel all live on the Invention tab, and the
-   reference links there. "Ready" means the (invention) copy tile
-   delivered its BPCs; until then the panel names the wait. The
-   full batch cards stay on the Invention tab's panel. #}
-{% macro installs_group(invention, active_tab) %}
-{% set ready_types = invention.get("copy_ready_types") or [] %}
-{% for bp in invention.blueprints %}
-{% set ready = bp.blueprint_type_id in ready_types %}
-{% set pending = bp.batches | selectattr("status", "equalto", "pending") | list %}
-{% set latest = (pending[0] if pending else (bp.batches[-1] if bp.batches else none)) %}
-<div class="slot-group-label">Invention — {{ bp.blueprint_name }}</div>
-<div class="slot-grid">
-  <div class="slot copy-invention{% if ready %} ready{% endif %}">
-    <div class="slot-head">
-      <img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt="">
-      <span class="activity-glyph invention" title="Invention">💡</span>
-      <span class="slot-name">Invention batches — the Invention tab</span>
-    </div>
-    {% if latest %}
-    <span class="slot-action">{{ '{:,}'.format(latest.attempts) }} attempt{{ 's' if latest.attempts != 1 }} — batch {{ latest.seq }} {{ latest.status }}</span>
-    <span class="slot-meta">{% if bp.exhausted %}budget exhausted — the decision is on the Invention tab{% elif bp.halted %}loop halted ({{ bp.halted }}) — the Invention tab carries it{% elif ready %}BPCs copied — ready to install at the next login{% else %}waiting on the BPC copy (the orange copy tile){% endif %}{% if latest.successes is not none %} · {{ latest.successes }} of {{ latest.successes_target }} {{ 'success' if latest.successes_target == 1 else 'successes' }}{% endif %}</span>
-    {% else %}
-    <span class="slot-action">the batch ledger lives on the Invention tab</span>
-    {% endif %}
-    <span class="slot-link"><a href="?tab=invention" data-panel="plan-tab-invention">→ the setup, the batch ledger, and the budget live on the Invention tab</a></span>
-  </div>
-</div>
-{% endfor %}
-{% endmacro %}
+{# M9's lifecycle variant, slice 2: the invention retry loop's surface —
+   the plan detail's Invention tab (`panel`: the overlay facts, the
+   batch ledger, the budget, and the exhaustion prompt's decision
+   row; the batch cards' compact READY reference rides the provision
+   line). The Wave installs tab carries the job schedule only — the
+   invention panel lives here (owner direction 2026-12-18). The view
+   dict is app/invention_loop.py's invention_loop_view output; static
+   scaffolding throughout — the text is fixed, the values ride in
+   (the no-editorial-prose rule). #}
 
 {# The Invention tab's panel: per blueprint, the overlay's own facts,
    the batch ledger, the running totals with banked surplus and
@@ -86,7 +24,7 @@
 {% for bp in invention.blueprints %}
 {% set facts = bp.facts %}
 <h3 style="margin: 0.5rem 0 0.25rem;">{{ bp.blueprint_name }}</h3>
-<p class="meta-line" style="margin: 0 0 0.5rem;">Run need {{ '{:,}'.format(facts.runs_needed) }} · owned pool {{ '{:,}'.format(facts.owned_pool_runs) }} · shortfall {{ '{:,}'.format(facts.shortfall_runs) }} = {{ facts.successes_needed }} {{ 'success' if facts.successes_needed == 1 else 'successes' }} · source {{ bp.source_name }} (1 {{ bp.source_unit }} per attempt){% if bp.provision %}{% if bp.provision.copy_runs %} · source pool {{ '{:,}'.format(bp.provision.pool_runs) }} run{{ 's' if bp.provision.pool_runs != 1 }} · copy {{ '{:,}'.format(bp.provision.copy_runs) }} in {{ bp.provision.bpc_count }} BPC{{ 's' if bp.provision.bpc_count != 1 }} ({{ bp.provision.bpc_mix }}), lead {{ bp.provision.lead_label }}{% if bp.provision.cap_note %} · <span class="badge warn">{{ bp.provision.cap_note }}</span>{% endif %}{% else %} · source pool {{ '{:,}'.format(bp.provision.pool_runs) }} run{{ 's' if bp.provision.pool_runs != 1 }} — covered, nothing to copy{% endif %}{% endif %} · p {{ '%.2f' | format(facts.base_probability) }}{% if facts.decryptor_multiplier %} × {{ '%.1f' | format(facts.decryptor_multiplier) }} ({{ facts.decryptor }}){% endif %} → {{ '%.2f' | format(facts.probability) }}{% if facts.invented %} · BPC ME {{ facts.invented.me }} / TE {{ facts.invented.te }} / {{ facts.invented.runs }} run{{ 's' if facts.invented.runs != 1 }}{% endif %}{% if facts.window_label %} · {{ facts.window_label }} per attempt{% endif %}{% if facts.material_lines %} · per attempt: {% for name, quantity in facts.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %}{% endif %}</p>
+<p class="meta-line" style="margin: 0 0 0.5rem;">Run need {{ '{:,}'.format(facts.runs_needed) }} · owned pool {{ '{:,}'.format(facts.owned_pool_runs) }} · shortfall {{ '{:,}'.format(facts.shortfall_runs) }} = {{ facts.successes_needed }} {{ 'success' if facts.successes_needed == 1 else 'successes' }} · source {{ bp.source_name }} (1 {{ bp.source_unit }} per attempt){% if bp.provision %}{% if bp.provision.copy_runs %} · source pool {{ '{:,}'.format(bp.provision.pool_runs) }} run{{ 's' if bp.provision.pool_runs != 1 }} · copy {{ '{:,}'.format(bp.provision.copy_runs) }} in {{ bp.provision.bpc_count }} BPC{{ 's' if bp.provision.bpc_count != 1 }} ({{ bp.provision.bpc_mix }}), lead {{ bp.provision.lead_label }}{% if bp.blueprint_type_id in (invention.get('copy_ready_types') or []) %} · <span class="badge owned" title="The (invention) copy tile on the Wave installs tab has delivered its BPCs — the attempts can install.">BPCs copied — ready</span>{% endif %}{% if bp.provision.cap_note %} · <span class="badge warn">{{ bp.provision.cap_note }}</span>{% endif %}{% else %} · source pool {{ '{:,}'.format(bp.provision.pool_runs) }} run{{ 's' if bp.provision.pool_runs != 1 }} — covered, nothing to copy{% endif %}{% endif %} · p {{ '%.2f' | format(facts.base_probability) }}{% if facts.decryptor_multiplier %} × {{ '%.1f' | format(facts.decryptor_multiplier) }} ({{ facts.decryptor }}){% endif %} → {{ '%.2f' | format(facts.probability) }}{% if facts.invented %} · BPC ME {{ facts.invented.me }} / TE {{ facts.invented.te }} / {{ facts.invented.runs }} run{{ 's' if facts.invented.runs != 1 }}{% endif %}{% if facts.window_label %} · {{ facts.window_label }} per attempt{% endif %}{% if facts.material_lines %} · per attempt: {% for name, quantity in facts.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %}{% endif %}</p>
 
 <table class="asset-table">
   <thead>

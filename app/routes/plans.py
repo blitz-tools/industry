@@ -207,7 +207,6 @@ def _detail_tabs(
     tab: str | None,
     waves,
     invention,
-    invention_installs,
     market_panel,
     lp_view,
     ore_panel,
@@ -238,11 +237,9 @@ def _detail_tabs(
     # installs tab hides (the pager/cards read nothing for a done
     # build; the install sheets are history).
     post_build = plan_status in POST_BUILD_STATUSES
-    if not post_build and (
-        waves and (
-            waves.get("pager") or waves.get("unscheduled")
-            or waves.get("unassigned")
-        ) or invention_installs
+    if not post_build and waves and (
+        waves.get("pager") or waves.get("unscheduled")
+        or waves.get("unassigned")
     ):
         entries.append(
             {
@@ -1049,18 +1046,13 @@ async def _plan_detail_response(
     # loop has not started (its proposal lives on the Invention tab),
     # and from sales onward the whole installs tab hides (#387 slice
     # 2: the install sheets are tracking-era history).
-    invention_installs = (
-        invention
-        if invention and invention["has_batches"] and plan.status == "active"
-        else None
-    )
     # The copy → invention workflow link (the live run's navigation
-    # ask, 2026-12-18): the wave tab's invention group reads as a
-    # compact READY reference — the full batch cards live on the
-    # Invention tab — and "ready" means the (invention) copy tile has
-    # delivered its BPCs (the schedule's model clock; the observed
-    # line confirms on its own cadence).
-    if invention_installs is not None:
+    # call, 2026-12-18): the invention panel lives on the Invention
+    # tab alone — the Waves tab carries the job schedule only — and
+    # "ready" means the (invention) copy tile has delivered its BPCs
+    # (the schedule's model clock; the observed line confirms on its
+    # own cadence).
+    if invention is not None:
         copy_ready: set[int] = set()
         for sched_wave in schedule.waves:
             for entry in sched_wave.jobs:
@@ -1071,7 +1063,7 @@ async def _plan_detail_response(
                     and entry.end_hours <= now_hours
                 ):
                     copy_ready.add(entry.icon_type_id)
-        invention_installs["copy_ready_types"] = copy_ready
+        invention["copy_ready_types"] = copy_ready
     # The retrospective wait ledger (#325 slice 4): the observed wall
     # at completion — work (the union of the claimed jobs' actual
     # windows) + wait (everything else, the human-gated gaps the
@@ -1194,7 +1186,6 @@ async def _plan_detail_response(
         tab=tab,
         waves=waves,
         invention=invention,
-        invention_installs=invention_installs,
         market_panel=market_panel,
         lp_view=lp_view,
         ore_panel=ore_panel,
@@ -1323,7 +1314,6 @@ async def _plan_detail_response(
             "isk_per_hour": isk_per_hour,
             "notifications": notifications,
             "invention": invention,
-            "invention_installs": invention_installs,
             "tabs": tabs,
             "active_tab": active_tab,
         },
