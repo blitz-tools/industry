@@ -917,13 +917,17 @@ async def test_schedule_plan_provisions_invention_sources(db_session):
 
     schedule = await schedule_plan(db_session, plan=plan)
     (demand,) = schedule.inventions
-    assert demand.attempts == 12
+    # The ceiling basis (#411's doctrine, the BPC analog): the copy
+    # demand sizes at twice the batch-1 attempts — every re-arm within
+    # the budget draws BPC-runs the batch-1 provisioning never copied
+    # (the live plan-3 stress finding), netted against the owned pool.
+    assert demand.attempts == 24
     assert demand.pool_runs == 10
-    assert demand.copy_runs == 2
-    assert demand.bpcs == (2,)
+    assert demand.copy_runs == 14
+    assert demand.bpcs == (14,)
     assert demand.copy_seconds_total > 0
     # The copy jobs ride the track ungated (an invention wave exists),
-    # locking the source BPO in the shared copy scope.
+    # locking the source BPO on the blueprint's domain.
     invention_entries = [
         entry
         for wave in schedule.waves
@@ -931,7 +935,7 @@ async def test_schedule_plan_provisions_invention_sources(db_session):
         if entry.activity_id == 5
     ]
     assert len(invention_entries) == 1
-    assert invention_entries[0].runs == 2
+    assert invention_entries[0].runs == 14
     # The lifecycle guard: invention copy runs never count as builds.
     assert all(
         (entry.type_id, entry.phase) != (25895, INVENTION_DEADLINE_PHASE)

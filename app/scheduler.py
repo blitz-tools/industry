@@ -1069,6 +1069,11 @@ async def _invention_demands(
     )
     if not source_ids:
         return [], {}, {}, {}
+    # Local import: the factor lives beside the loop that owns the
+    # budget (the cycle break, the bpo_ladder pattern — #417's branch
+    # moves it to the invention module; the re-export keeps this
+    # import stable either way).
+    from .invention_loop import INVENTION_BUDGET_FACTOR
     facts = await _source_copy_facts(db, source_ids)
     pool = await _bpc_pool_runs(
         db, source_ids, corporation_id, participant_ids
@@ -1085,13 +1090,20 @@ async def _invention_demands(
         overlay = overlays[bp_type_id]
         source = overlay.source.source_type_id
         _a5, mpl = facts.get(source, (None, None))
+        # The copy demand sizes at the CEILING (#411's doctrine, the
+        # BPC analog): the loop's own budget bounds every re-arm, and
+        # the re-arm's attempts draw BPC-runs the batch-1 provisioning
+        # never copied — the owner stalled copying manually mid-run
+        # (the live plan-3 stress path). Provisioning the worst case
+        # once costs one batched copy job; the surplus BPC runs bank
+        # for the future, exactly like the unconsumed datacores.
         demands.append(
             invention_copy_demand(
                 source_type_id=source,
                 source_name=names.get(source, f"#{source}"),
                 blueprint_type_id=bp_type_id,
                 blueprint_name=names.get(bp_type_id, f"#{bp_type_id}"),
-                attempts=overlay.attempts,
+                attempts=overlay.attempts * INVENTION_BUDGET_FACTOR,
                 pool_runs=pool.get(source, 0),
                 slot_pool=slot_pool,
                 max_production_limit=mpl,
