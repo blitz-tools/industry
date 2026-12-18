@@ -112,7 +112,7 @@
   <div class="slot-group-label">{{ group.label }}</div>
   <div class="slot-rows">
     {% for tile in group.tiles %}
-    <div class="slot {{ tile.state_class }}">
+    <div class="slot {{ tile.state_class }}{% if tile.copy_for_invention %} copy-invention{% endif %}">
       <div class="slot-head">
         <img src="{{ type_icon_url(tile.icon_type_id or tile.type_id, 32, tile.icon_kind) }}" alt="">
         {# The live review's action-type ask (2026-12-18): a glyph per
@@ -141,6 +141,9 @@
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
         {% endif %}
       </div>
+      {% endif %}
+      {% if tile.copy_for_invention and tile.invention_href %}
+      <span class="slot-link"><a href="{{ tile.invention_href }}" data-panel="plan-tab-invention">→ these BPCs feed the invention attempts — the setup lives on the Invention tab</a></span>
       {% endif %}
     </div>
     {% endfor %}

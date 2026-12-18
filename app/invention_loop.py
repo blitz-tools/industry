@@ -1025,6 +1025,25 @@ async def invention_loop_view(
                             else None,
                             structure_name,
                         ),
+                        # The supply connection (the live run's
+                        # conflation find): the batch card names the
+                        # copied BPC-runs its attempts draw from —
+                        # the (invention) copy tile's output — so the
+                        # setup never reads against the node's
+                        # separate (builds) copy of the same
+                        # blueprint.
+                        "supply": (
+                            f"copy {demand.copy_runs} in {len(demand.bpcs)} "
+                            f"BPCs ({size_mix(demand.bpcs)}) — the "
+                            "(invention) copy tile's BPCs"
+                            if (demand := provisions.get(bp_type_id)) is not None
+                            and demand.copy_runs
+                            else (
+                                f"pool holds {demand.pool_runs} runs"
+                                if (demand := provisions.get(bp_type_id)) is not None
+                                else None
+                            )
+                        ),
                         "in_path": _short_path(home_path, structure_name),
                         "out_path": _short_path(home_path, structure_name),
                     },

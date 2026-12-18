@@ -1054,6 +1054,24 @@ async def _plan_detail_response(
         if invention and invention["has_batches"] and plan.status == "active"
         else None
     )
+    # The copy → invention workflow link (the live run's navigation
+    # ask, 2026-12-18): the wave tab's invention group reads as a
+    # compact READY reference — the full batch cards live on the
+    # Invention tab — and "ready" means the (invention) copy tile has
+    # delivered its BPCs (the schedule's model clock; the observed
+    # line confirms on its own cadence).
+    if invention_installs is not None:
+        copy_ready: set[int] = set()
+        for sched_wave in schedule.waves:
+            for entry in sched_wave.jobs:
+                if (
+                    entry.activity_id == 5
+                    and entry.gate_phase is not None
+                    and entry.icon_type_id is not None
+                    and entry.end_hours <= now_hours
+                ):
+                    copy_ready.add(entry.icon_type_id)
+        invention_installs["copy_ready_types"] = copy_ready
     # The retrospective wait ledger (#325 slice 4): the observed wall
     # at completion — work (the union of the claimed jobs' actual
     # windows) + wait (everything else, the human-gated gaps the

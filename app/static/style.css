@@ -4257,6 +4257,39 @@ main.is-loading::after {
   border-color: var(--green);
 }
 
+/* The invention copies' tint (the live run's conflation find): a
+   muted-orange background marks the tile whose BPCs feed the
+   invention ATTEMPTS — visually distinct from the node's own
+   (builds) copy of the same blueprint. The border keeps its
+   readiness semantics; only the background names the
+   destination. */
+.slot.copy-invention {
+  background: rgba(230, 129, 30, 0.13);
+}
+
+/* The ready reference: the copy delivered its BPCs — the green
+   border is the install-readiness signal on the orange tint. */
+.slot.copy-invention.ready {
+  border-color: var(--green);
+}
+
+.slot.copy-invention .slot-action {
+  color: #e6a55e;
+}
+
+.slot .slot-link {
+  font-size: 0.72rem;
+}
+
+.slot .slot-link a {
+  color: #e6a55e;
+  text-decoration: none;
+}
+
+.slot .slot-link a:hover {
+  text-decoration: underline;
+}
+
 .slot.running {
   border-color: var(--cyan);
 }

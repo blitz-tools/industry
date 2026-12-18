@@ -1198,6 +1198,23 @@ async def wave_surface_view(
                         ).get("product_group"),
                         "job_runs": entry.job_runs,
                         "runs_per_copy": entry.runs_per_copy,
+                        # The invention-copy distinction (the live
+                        # run's conflation find): a muted-orange
+                        # background and a link to the batch panel —
+                        # the tile feeding the ATTEMPTS never reads as
+                        # the node's own (builds) copy of the same
+                        # blueprint.
+                        "copy_for_invention": bool(
+                            entry.activity_id == 5
+                            and "(invention)" in (entry.name or "")
+                        ),
+                        "invention_href": (
+                            pager_base
+                            + ("&" if "?" in pager_base else "?")
+                            + "tab=invention"
+                        )
+                        if pager_base
+                        else None,
                         # The setup sheet (the plan-display design
                         # session): exactly how to configure the
                         # install — the selected blueprint's live

@@ -703,7 +703,7 @@ def _copy_sched_jobs(node, provision) -> tuple[list[SchedJob], object]:
     jobs collapse. Activity 5 on the research pool, locking the BPOs
     in the shared "copy" scope. Returns (jobs, provision) — the
     provision replaced with job_cap_splits / bpos_for_cap filled."""
-    name = f"Copy — {node.name or f'#{node.type_id}'}"
+    name = f"Copy — {node.name or f'#{node.type_id}'} (builds)"
     lock = node.bpos if node.bpos > 0 else None
     fields = (
         max(1, node.bpos),
