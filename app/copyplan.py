@@ -85,6 +85,11 @@ class CopyNodeInput:
     dealt: tuple[tuple[int, tuple[int, ...]], ...]  # (character, run sizes)
     copy_per_run: Mapping[int, float]
     build_per_run: Mapping[int, float]
+    # The source blueprint — the physical BPO item, the lock domain
+    # (#419) — and its maxProductionLimit: how many runs one copy job
+    # can put on a BPC, the BPC merge's cap (#418).
+    blueprint_type_id: int = 0
+    copy_mpl: int | None = None
 
 
 @dataclass(frozen=True)
@@ -151,19 +156,41 @@ def provision_copy(node: CopyNodeInput) -> CopyProvision:
     else:
         copy_runs = min(runs, int(node.dead_zone_hours * bpos / t_c))
 
-    # The BPC split: walk the dealt jobs in order; jobs inside the
-    # copy budget become BPCs (the boundary job carries the
-    # remainder), the rest build direct.
+    # The BPC split (#418): the copy budget merges into as FEW BPCs as
+    # the source's copy limit allows — each BPC at the largest
+    # runnable size, count = ceil(copy_runs / copy_mpl), never
+    # one-per-dealt-job. The old split walked the dealt jobs and made
+    # one BPC each (a pool-fill deal's 20×1 met a one-BPO supply and
+    # read as twelve 1-run BPCs: thirteen install actions where two
+    # serve — the live plan-3 finding, owner-verified). The consuming
+    # parallelism rides the BPC count the mpl leaves, no more; the
+    # BPCs deal round-robin over the dealt characters.
     bpcs: list[tuple[int, int]] = []
     direct: list[tuple[int, int]] = []
+    if copy_runs > 0:
+        limit = node.copy_mpl if node.copy_mpl and node.copy_mpl > 0 else copy_runs
+        count = max(1, -(-copy_runs // limit))
+        sizes = _even_split(copy_runs, count)
+        characters = sorted(
+            {character for character, _sizes in node.dealt},
+            key=lambda character: (
+                node.copy_per_run.get(character, float("inf")),
+                character,
+            ),
+        )
+        bpcs = [
+            (characters[index % len(characters)], size)
+            for index, size in enumerate(sizes)
+        ]
+    # The remainder builds direct, walking the dealt jobs past the
+    # copy budget (the boundary job carries the remainder).
     remaining = copy_runs
     for character, sizes in node.dealt:
         for size in sizes:
             if remaining >= size:
-                bpcs.append((character, size))
                 remaining -= size
             elif remaining > 0:
-                bpcs.append((character, remaining))
+                direct.append((character, size - remaining))
                 remaining = 0
             else:
                 direct.append((character, size))
@@ -226,6 +253,11 @@ class InventionCopyDemand:
     # demands the surfaces read.
     job_cap_splits: int = 0
     bpos_for_cap: int = 0
+    # The phase whose builds consume the invented BPCs (#420): the
+    # copy jobs gate it — a slow copy queue pushes the consuming
+    # builds, never the reverse. Defaults to the deadline sentinel
+    # (ungated) when the caller cannot resolve a consumer.
+    gate_phase: int = 10**9
 
 
 def _even_split(runs: int, jobs: int) -> list[int]:
@@ -248,6 +280,7 @@ def invention_copy_demand(
     pool_runs: int,
     slot_pool: int,
     max_production_limit: int | None,
+    gate_phase: int = INVENTION_DEADLINE_PHASE,
 ) -> InventionCopyDemand:
     """The M8 sizing over one overlay's source need. A pool that
     covers the budget copies nothing; the remaining attempts split
@@ -272,4 +305,5 @@ def invention_copy_demand(
         bpcs=tuple(
             _even_split(copy_runs, count)
         ),
+        gate_phase=gate_phase,
     )
