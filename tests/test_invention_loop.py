@@ -6,14 +6,15 @@ escalation candidate, residue both directions), the batch attribution
 installed batches), the tick's pass (the status ladder, the all-
 terminal settle decision, the re-arm and its quiet rules, exhaustion
 at the ceiling with the owner decision, oldest-plan attribution), the
-owner's actions (cancel, extend, escalate, buy, descope, resume), and
-the surfaces (the Invention tab, the Wave installs tab's batch cards,
+owner's actions (cancel, extend, buy, descope, resume), and the
+surfaces (the Invention tab, the Wave installs tab's batch cards,
 the notification boxes).
 
 Golden values: the Trimark recipe at p 0.34, confidence 0.80 — 3
 successes buy 12 attempts (P(≥3) 83%); the remaining-need re-arms are
 4 attempts for 1 success and 8 for 2; the ×2 budget ceiling is 24.
-The escalated decryptor (Optimized Attainment, ×1.9, +2 runs) runs at
+Re-arms follow the plan's pinned decryptor (owner direction
+2026-12-17): a pinned Optimized Attainment (×1.9, +2 runs) re-arms at
 p 0.646 banking 3 runs per success."""
 
 import json
@@ -26,16 +27,17 @@ from sqlalchemy import select
 
 from app.db import utc_now
 from app.invention import (
+    DECRYPTORS,
     ChainMaterial,
     InventionFacts,
     plan_invention,
 )
 from app.invention_loop import (
+    DECISIONS,
     assign_invention_batches,
     budget_ceiling,
     cancel_pending_rearm,
     decide_loop,
-    escalation_decryptor,
     invention_loop_pass,
     invention_loop_view,
     rearm_proposal,
@@ -49,7 +51,6 @@ from app.models import (
     IndustryJob,
 )
 from tests.test_invention import (
-    JACKDAW_RECIPE,
     TRIMARK_RECIPE,
     TRIMARK_T1_BP,
     TRIMARK_T2_BP,
@@ -170,17 +171,20 @@ def test_rearm_proposal_is_memoryless():
         assert proposal.decryptor is None
 
 
-def test_rearm_proposal_escalated_decryptor():
-    """An escalated re-arm runs at the decryptor's probability and banks
-    at its runs-per-success: Optimized Attainment (×1.9, +2 runs) at
-    p 0.646, 3 runs per success — 3 remaining runs need 1 success in 2
-    attempts."""
-    overlay = _overlay()
-    proposal = rearm_proposal(
-        overlay,
-        remaining_runs=3,
-        decryptor=escalation_decryptor(overlay),
+def test_rearm_proposal_follows_the_pinned_decryptor():
+    """The re-arm runs at the plan's PINNED decryptor, never a
+    different one (owner direction 2026-12-17 — one decryptor for the
+    plan's life): a pinned Optimized Attainment (×1.9, +2 runs) re-arms
+    at p 0.646 banking 3 runs per success — 3 remaining runs need 1
+    success in 2 attempts, the same binomial the export purchase
+    used."""
+    overlay = plan_invention(
+        TRIMARK_RECIPE,
+        runs_needed=3,
+        confidence=0.80,
+        decryptor=DECRYPTORS["Optimized Attainment"],
     )
+    proposal = rearm_proposal(overlay, remaining_runs=3)
     assert proposal.decryptor is not None
     assert proposal.decryptor.name == "Optimized Attainment"
     assert proposal.probability == pytest.approx(0.646)
@@ -196,21 +200,12 @@ def test_budget_ceiling_is_twice_the_purchase():
     assert budget_ceiling(_overlay()) == ATTEMPTS_3 * 2
 
 
-def test_escalation_decryptor_picks_probability():
-    """The escalation candidate is the best-probability decryptor the
-    pin is not — None when the pin already is it, and never for relic
-    grades (decryptors do not apply to T3)."""
-    assert escalation_decryptor(_overlay()).name == "Optimized Attainment"
-    pinned = plan_invention(
-        TRIMARK_RECIPE,
-        runs_needed=3,
-        confidence=0.80,
-        decryptor=escalation_decryptor(_overlay()),
-    )
-    assert escalation_decryptor(pinned) is None
-    assert (
-        escalation_decryptor(plan_invention(JACKDAW_RECIPE, runs_needed=60)) is None
-    )
+def test_escalate_decision_is_gone():
+    """The escalate option no longer exists (owner direction
+    2026-12-17: re-arms follow the plan's pinned decryptor, and the
+    exhaustion prompt never offers a different one) — decide_loop
+    reads it as unknown and refuses."""
+    assert "escalate" not in DECISIONS
 
 
 def test_stranded_materials_track_unconsumed_provision():
@@ -671,43 +666,6 @@ async def test_extend_arms_past_the_ceiling(db_session):
 
 
 @pytest.mark.usefixtures("planner_db")
-async def test_escalate_reizes_at_the_best_decryptor(db_session):
-    """Escalate re-sizes the blocked re-arm at the best-probability
-    decryptor the pin is not: the row carries the decryptor and its
-    runs-per-success — the batch banks at the escalated rate."""
-    plan = await _plan(db_session)
-    db_session.add(_job(plan, 11, runs=ATTEMPTS_3, successes=0))
-    await db_session.commit()
-    await invention_loop_pass(db_session, plan=plan)
-    await db_session.commit()
-    rows = await _batches(db_session, plan.id)
-    db_session.add(
-        _job(
-            plan,
-            12,
-            runs=ATTEMPTS_3,
-            successes=0,
-            start=rows[1].armed_at + timedelta(minutes=5),
-        )
-    )
-    await db_session.commit()
-    await invention_loop_pass(db_session, plan=plan)
-    await db_session.commit()
-    assert len(await _batches(db_session, plan.id)) == 2  # exhausted
-
-    assert await decide_loop(db_session, plan, TRIMARK_T2_BP, "escalate") is True
-    await db_session.commit()
-    rows = await _batches(db_session, plan.id)
-    escalated = rows[-1]
-    assert escalated.status == "pending"
-    assert escalated.decryptor == "Optimized Attainment"
-    assert escalated.runs_per_success == 3
-    # 3 remaining runs at 3 runs per success = 1 success at p 0.646.
-    assert escalated.successes_target == 1
-    assert escalated.attempts == 2
-
-
-@pytest.mark.usefixtures("planner_db")
 async def test_buy_and_descope_are_decisions_of_record(db_session):
     """Buy and descope halt the loop terminally — resume does not
     reverse a decision of record (a Re-run fork is that path), and the
@@ -874,8 +832,9 @@ async def test_detail_renders_the_invention_surfaces(client, chain_db):  # noqa:
 @respx.mock
 async def test_detail_renders_the_decision_row_when_exhausted(client, chain_db):  # noqa: F811
     """The exhaustion prompt renders in the Invention section with the
-    four recorded choices (escalate only when a better decryptor
-    exists), and the decision POST route acts."""
+    three recorded choices — escalate never renders (owner direction
+    2026-12-17: re-arms follow the plan's pinned decryptor) — and the
+    decision POST route acts."""
     plan = await _active_invention_plan(chain_db, successes=0)
     # The boundary re-arm (12 more, exactly on the 24 ceiling) also
     # delivers nothing: 24 spent, the next proposal passes the
@@ -908,7 +867,7 @@ async def test_detail_renders_the_decision_row_when_exhausted(client, chain_db):
     assert "Invention budget exhausted" in body
     assert f"{ATTEMPTS_3 * 2} attempts spent" in body
     assert 'value="extend"' in body
-    assert 'value="escalate"' in body
+    assert 'value="escalate"' not in body
     assert 'value="buy"' in body
     assert 'value="descope"' in body
     # The exhaustion nudge rides the notification boxes.
