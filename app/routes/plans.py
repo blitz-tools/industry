@@ -812,6 +812,12 @@ async def _plan_detail_response(
     # contract market's exact-contents matches. lp_types carries the
     # synced offer catalog's types for the LP-front gating flavor.
     lp_types = await lp_offer_types(db, list({node.blueprint_type_id for node in nodes}))
+    # The plan's overlay blueprint set (#333 slice 2): the
+    # invention-pending gating flavor keys on it.
+    invention_types = set(
+        int(bp_type_id)
+        for bp_type_id in (json.loads(plan.invention_json or "{}"))
+    )
     backfill = await contract_backfill(
         db,
         [
@@ -1053,7 +1059,17 @@ async def _plan_detail_response(
     node_views = {
         (node.type_id, node.phase): {
             "state": node.state,
-            "gating": gating_text(node, lp_types) if node.state == "missing" else None,
+            "gating": gating_text(
+                node,
+                lp_types,
+                # The plan's overlay set (#333 slice 2): the
+                # invention-pending flavor and the per-tile backing
+                # both key on it.
+                invention_types,
+            )
+            if node.state == "missing"
+            else None,
+            "bpc_pool_runs": node.bpc_pool_runs,
             "deliver_in": (
                 job_views[node.id]["deliver_in"]
                 if node.id in job_views
@@ -1220,7 +1236,9 @@ async def _plan_detail_response(
             # live read, keyed by blueprint type).
             "bp_paths": bp_paths,
             "status_badge": status_badge(plan),
-            "gating_text": gating_text,
+            "gating_text": lambda node: gating_text(
+                node, lp_types, invention_types
+            ),
             "lp_types": lp_types,
             "stage_text": stage_text,
             "job_views": job_views,
