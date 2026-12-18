@@ -590,6 +590,30 @@ def _tile_state(
     return "", node_view.get("gating") or "waiting on inputs", None
 
 
+def _lock_free(
+    schedule: WaveSchedule, entry, now_hours: float
+) -> bool:
+    """One copy job's BPO is free at `now` — no scheduled job on the
+    same lock domain straddles the clock (the model's own
+    serialization: the prior job on that original has ended, so the
+    early install is physically possible). The live run's bar ask
+    (2026-12-18): the wave-3 invention copy with the wave-1 node copy
+    finished reads eligible, exactly as a node-backed job with its
+    inputs materialized does."""
+    if entry.lock_type_id is None:
+        return False
+    for wave in schedule.waves:
+        for other in wave.jobs:
+            if (
+                other.lock_type_id == entry.lock_type_id
+                and other is not entry
+                and other.install_hours <= now_hours + _EPSILON
+                < other.end_hours
+            ):
+                return False
+    return True
+
+
 def _bar_view(
     schedule: WaveSchedule,
     now_hours: float,
@@ -624,13 +648,37 @@ def _bar_view(
     # future wave whose node's inputs are materialized-ready can start
     # before its window — the tile reads "Eligible for early start";
     # the bar whispers it too, one triangle above the phase segment
-    # with the eligible jobs in the hover.
+    # with the eligible jobs in the hover. Copy jobs key on their own
+    # rule — the BPO lock domain free at now (the model's
+    # serialization says the prior job ended) — and glyph the phase
+    # span CONTAINING their install point (the copy track never joins
+    # a phase span; the bar is the build timeline by contract).
     early_by_phase: dict[int, list[str]] = {}
     if not realized:
+        spans = list(schedule.phases)
+
+        def _containing_phase(hours: float) -> int | None:
+            for span in spans:
+                if span.start_hours - _EPSILON <= hours < span.end_hours:
+                    return span.phase
+            return None
+
         for wave in schedule.waves:
             if wave.install_hours <= now + _EPSILON:
                 continue  # early start is a future-wave read
             for entry in wave.jobs:
+                if entry.activity_id == 5:
+                    if _lock_free(schedule, entry, now):
+                        seg_phase = _containing_phase(entry.install_hours)
+                        if seg_phase is not None:
+                            label = (
+                                f"{entry.name or f'#{entry.type_id}'}"
+                                f" ×{entry.runs}"
+                            )
+                            early_by_phase.setdefault(seg_phase, []).append(
+                                f"{label} — W{wave.index}"
+                            )
+                    continue
                 nv = (node_views or {}).get((entry.type_id, entry.phase))
                 if (nv or {}).get("state") == "ready":
                     label = f"{entry.name or f'#{entry.type_id}'} ×{entry.runs}"

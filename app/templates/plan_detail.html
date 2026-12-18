@@ -410,12 +410,9 @@
 {% endfor %}
 </section>
 
-{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) or invention_installs %}
+{% if waves and (waves.pager or waves.unscheduled or waves.unassigned) %}
 <section class="plan-tab-panel" id="wave-installs"{% if active_tab != 'installs' %} hidden{% endif %}>
 {% if waves %}{{ wave_macros.installs_body(waves) }}{% endif %}
-{% if invention_installs %}
-{{ invention_macros.installs_group(invention_installs, active_tab) }}
-{% endif %}
 </section>
 {% endif %}
 
