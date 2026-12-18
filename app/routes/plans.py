@@ -75,10 +75,12 @@ from ..plans import (
     container_label,
     contract_backfill,
     gating_text,
+    invention_input_routes,
     invention_inputs_body,
     invention_structure_name,
     lp_acquisition,
     lp_offer_types,
+    material_categories,
     material_groups,
     necessary_nodes,
     node_home_map,
@@ -514,6 +516,17 @@ async def _plan_detail_response(
         for kind in HOME_KINDS
     }
     routes = type_facility_routes(nodes)
+    # The invention-input types join the routing (the live review's
+    # staging ask): the datacores and decryptor stage at the invention
+    # home — where the source BPCs are copied and the attempts install
+    # from — so their rows name the 'inv' container like every other
+    # material names its own.
+    from ..plans import _load_overlays as _load_plan_overlays
+
+    for type_id, kinds in invention_input_routes(
+        _load_plan_overlays(plan.invention_json).values()
+    ).items():
+        routes.setdefault(type_id, set()).update(kinds)
     volumes = await unit_volumes(db, {row.type_id for row in materials})
     # The staging homes, per facility kind (issue #244): each claimed
     # kind's container — the synced name at render, so an in-game
@@ -812,6 +825,16 @@ async def _plan_detail_response(
     # contract market's exact-contents matches. lp_types carries the
     # synced offer catalog's types for the LP-front gating flavor.
     lp_types = await lp_offer_types(db, list({node.blueprint_type_id for node in nodes}))
+    # The blueprint groups (the live run's panel-filter ask,
+    # 2026-12-18): each node's blueprint name and its invGroups group
+    # — the in-game industry panel filters by group, so the install
+    # tile names both the product AND the blueprint that makes it.
+    bp_groups = await material_categories(
+        db,
+        sorted(
+            {node.type_id for node in nodes}
+        ),
+    )
     # The plan's overlay blueprint set (#333 slice 2): the
     # invention-pending gating flavor keys on it.
     invention_types = set(
@@ -1070,6 +1093,10 @@ async def _plan_detail_response(
             if node.state == "missing"
             else None,
             "bpc_pool_runs": node.bpc_pool_runs,
+            "blueprint_name": node.blueprint_name,
+            "product_group": (
+                bp_groups.get(node.type_id) or (None, None)
+            )[1],
             "deliver_in": (
                 job_views[node.id]["deliver_in"]
                 if node.id in job_views

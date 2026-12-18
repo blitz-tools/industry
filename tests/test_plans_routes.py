@@ -3212,7 +3212,7 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     wave_text = waves.text
     assert 'class="slot-setup"' in wave_text
     # The fuel BPO sits at Amamake Prime in division 2 (its row's flag).
-    assert 'class="setup-label">blueprint</span>Amamake Prime · Div 2' in wave_text
+    assert 'class="setup-label">stored at</span>Amamake Prime · Div 2' in wave_text
     # The claimed home container's full path is the input and output
     # expectation on every manufacturing tile.
     assert (
