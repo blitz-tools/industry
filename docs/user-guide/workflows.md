@@ -432,3 +432,60 @@ the total — at base attributes (20/20), stated on the surface: no
 implants, boosters, or remap. The gap report's skill rows carry the
 same estimate (the best holder's walk to the requirement) with the
 pool total on the group row.
+
+## Run an invention build
+
+A blueprint the corporation does not own an original of is acquired
+by **invention**, and an invention-sourced build is as static a plan
+as probability allows: everything is pinned at calculation, and the
+only dynamic input is the invention **success count** — the binomial
+deciding how many attempts it takes to mint the target's BPCs. The
+planner surfaces that loop so the plan reads honestly before,
+during, and after the inventions run.
+
+**Pin the whole plan at calculation.** The target count, the
+decryptor (or none — the base invented BPC's ME/TE/runs are pinned
+per product), the confidence target, the roster, and the facilities
+are all set before Calculate. The invention plan sizes the attempt
+budget at that confidence: the batch card on the Invention tab
+reads the attempts, the success target, and the achieved
+probability, so the one knob that trades attempts for confidence is
+visible and deliberate.
+
+**Move the worst case once.** The acquisition table carries the
+invention inputs — the datacores and the pinned decryptor — at the
+loop's own budget ceiling: twice the confidence-sized attempt
+purchase, approximately the 99% binomial bound. Haul that much from
+the holding hangar into the plan's home containers **while the
+inventions run**, and the loop never forces a second trip: a re-arm
+draws from held stock, and whatever the loop does not consume stays
+visible as surplus (the availability meters read their true
+percentage — over 100% is honest residue, never a clamped bar).
+
+**Copy, then invent.** The source BPCs are copied from the owned
+original on the wave plan's copy track — the copy jobs serialize on
+the BPO (one original, one queue), and the copies provision the
+same ceiling the attempts budget sanctions. The invention attempts
+install in-game off those BPCs: one run per attempt, batched as the
+card's setup sheet reads them. Nothing downstream schedules until
+the copies deliver — the consuming phase's start waits them out.
+
+**The deal follows the successes.** When a batch settles, the plan's
+install deal re-derives against the BPCs that actually materialized
+— same characters, same target, the shape the pool backs. A settled
+shortfall shows on the wave: the unbacked job's tile reads *waiting
+on BPC supply* with the pool's count, never an executable tile with
+no copy behind it. The re-arm buys the remaining attempts at the
+pinned confidence and the same inputs (one decryptor for the plan's
+life — the loop never escalates on its own), and each delivery
+re-restores the backing, with the re-deal notice re-surfacing on
+the plan each time.
+
+**Residue reads honestly at the end.** Surplus BPC runs bank for
+future plans (the pool is measured inventory — the next plan nets
+against it), unconsumed invention inputs return to the visible
+surplus, and the acquisition rows re-derive to what the loop
+actually consumed once it closes. The projected wall carries the
+copy queue's lead — the price of provisioning the worst case up
+front — and the wave line's observation gate keeps the live read on
+what the sync actually sees, never the model's clock.
