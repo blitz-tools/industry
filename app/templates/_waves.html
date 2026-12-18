@@ -114,17 +114,29 @@
     {% for tile in group.tiles %}
     <div class="slot {{ tile.state_class }}">
       <div class="slot-head">
-        <img src="{{ type_icon_url(tile.type_id, 32) }}" alt="">
+        <img src="{{ type_icon_url(tile.icon_type_id or tile.type_id, 32, tile.icon_kind) }}" alt="">
+        {# The live review's action-type ask (2026-12-18): a glyph per
+           activity — copy ⧉, invention 💡, manufacturing ⚒, reaction ⚗
+           — so the kind of effort reads at a glance beside the type
+           icon, the row colour staying the readiness signal. #}
+        <span class="activity-glyph {{ {5: 'copy', 8: 'invention', 11: 'reaction'}.get(tile.activity_id, 'mfg') }}" title="{{ {5: 'Copy job', 8: 'Invention', 11: 'Reaction'}.get(tile.activity_id, 'Manufacturing') }}">{{ {5: '⧉', 8: '💡', 11: '⚗'}.get(tile.activity_id, '⚒') }}</span>
         <span class="slot-name">{{ tile.name }}</span>
       </div>
-      <span class="slot-meta">{% if tile.activity_id == 5 %}1 copy · {{ tile.runs }} run{{ 's' if tile.runs != 1 }} on the BPC{% else %}{{ tile.runs }} run{{ 's' if tile.runs != 1 }}{% endif %} · {{ tile.duration }}{% if tile.facility %} · {{ tile.facility }}{% endif %}</span>
-      {% if tile.status %}<span class="slot-meta">{{ tile.status }}</span>{% endif %}
+      <span class="slot-action">{% if tile.activity_id == 5 %}1 copy · {{ tile.runs }} run{{ 's' if tile.runs != 1 }} on the BPC{% else %}{{ tile.runs }} run{{ 's' if tile.runs != 1 }}{% endif %}</span>
+      <span class="slot-meta">{{ tile.duration }}</span>
+      {% if tile.facility %}<span class="slot-facility" title="Every job on this tile installs here — the from/to lines below carry only the hangar and container.">{{ tile.facility }}</span>{% endif %}
+      {% if tile.status %}<span class="slot-status">{{ tile.status }}</span>{% endif %}
       {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
       {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path) %}
       <div class="slot-setup" title="How to configure the install — the blueprint's live location and the input/output expectation (the facility's home container; a job that lands elsewhere reads as a delivery that didn't arrive).">
+        {% if tile.activity_id == 5 %}
+        <span class="setup-field"><span class="setup-label">copies from</span>{{ tile.setup.bp_path or '—' }}</span>
+        <span class="setup-field"><span class="setup-label">BPCs to</span>{{ tile.setup.out_path or '—' }}{% if tile.setup.copy_purpose %} <span class="muted">({{ tile.setup.copy_purpose }})</span>{% endif %}</span>
+        {% else %}
         <span class="setup-field"><span class="setup-label">blueprint</span>{{ tile.setup.bp_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">input</span>{{ tile.setup.in_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
+        {% endif %}
       </div>
       {% endif %}
     </div>

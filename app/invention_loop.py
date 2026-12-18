@@ -87,7 +87,7 @@ from .models import (
 )
 from .plans import _load_overlays, apply_sourcing_math, contract_backfill
 from .templates import format_duration
-from .wave_views import day_label
+from .wave_views import _short_path, day_label
 
 # A batch settles when every job is terminal — the settle decision of
 # record. `delivered` carries the outcome (`successful_runs` is 0 when
@@ -1019,13 +1019,14 @@ async def invention_loop_view(
                             if decryptor
                             else None
                         ),
-                        "bp_path": (
+                        "bp_path": _short_path(
                             bp_paths.get(overlay.source.source_type_id)
                             if bp_paths and not is_t3
-                            else None
+                            else None,
+                            structure_name,
                         ),
-                        "in_path": home_path,
-                        "out_path": home_path,
+                        "in_path": _short_path(home_path, structure_name),
+                        "out_path": _short_path(home_path, structure_name),
                     },
                     "attempts": row.attempts,
                     "attempts_installed": (

@@ -145,6 +145,13 @@ class SchedJob:
     # the phase that consumes the invented BPCs (#420) — a slow copy
     # queue pushes the consuming builds, never the reverse.
     gate_phase: int | None = None
+    # The tile head's icon (the live review's missing-icon find): the
+    # invention copies' type_id is a BLUEPRINT type, and the image
+    # server's plain /icon endpoint 400s on those — the tile carries
+    # its own icon type (the T2 BPC being invented) and kind, and
+    # every other tile defaults to its own type at "icon".
+    icon_type_id: int | None = None
+    icon_kind: str = "icon"
 
 
 @dataclass(frozen=True)
@@ -165,6 +172,8 @@ class InstallEntry:
     end_hours: float
     lock_type_id: int | None = None
     gate_phase: int | None = None
+    icon_type_id: int | None = None
+    icon_kind: str = "icon"
 
 
 @dataclass(frozen=True)
@@ -328,6 +337,8 @@ def _place_copy_track(
                     end_hours=tick + job.hours,
                     lock_type_id=job.lock_type_id,
                     gate_phase=job.gate_phase,
+                    icon_type_id=job.icon_type_id,
+                    icon_kind=job.icon_kind,
                 )
                 installed.append(entry)
                 placed.append(entry)
@@ -461,6 +472,8 @@ def schedule_waves(
                         end_hours=tick + job.hours,
                         lock_type_id=job.lock_type_id,
                         gate_phase=job.gate_phase,
+                        icon_type_id=job.icon_type_id,
+                        icon_kind=job.icon_kind,
                     )
                     installed.append(entry)
                     placed.append(entry)
@@ -1007,6 +1020,8 @@ def _invention_copy_jobs(
                             job_lock=lock,
                             lock_type_id=demand.source_type_id,
                             gate_phase=demand.gate_phase,
+                            icon_type_id=demand.blueprint_type_id,
+                            icon_kind="bpc",
                         )
                     )
             if class_hours > COPY_JOB_MAX_HOURS:
