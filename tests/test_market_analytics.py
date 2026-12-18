@@ -76,12 +76,13 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     # The totals tiles.
     assert "Net realized" in page.text
     assert "250.00 M" in page.text  # the tagged sale
-    # Both flow charts render (owner direction 2026-12-15): the
-    # plan-attributed P&L — the page's headline — and the wallet's
-    # total-movement lens for comparison.
-    assert page.text.count("data-wallet-chart") == 2
+    # The plan-attributed P&L chart renders — the page's headline
+    # (owner direction 2026-12-17: the wallet's total-movement graph
+    # moved to the corporation wallets page; the analytics dashboard
+    # keeps the plan-attributed lens alone).
+    assert page.text.count("data-wallet-chart") == 1
     assert "Plan P&L over time" in page.text
-    assert "Wallet flow — every entry" in page.text
+    assert "Wallet flow — every entry" not in page.text
     # The per-plan row drills into the plan's Market tab.
     assert (
         f'href="/plans/{plan.id}?tab=market#realized-ledger"' in page.text
@@ -95,8 +96,8 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     assert "Returns tagged" in detail.text
     assert "Tagged expenses" in detail.text
 
-    # The wallets page renders the same total-movement lens (owner
-    # direction 2026-12-17) — both pages carry the wallet flow.
+    # The wallets page carries the total-movement lens (owner
+    # direction 2026-12-17) — its only home since the analytics move.
     wallets = await client.get("/corp/wallets")
     assert "data-wallet-chart" in wallets.text
 
@@ -292,36 +293,36 @@ async def test_markets_analytics_empty_state(client, chain_db):  # noqa: F811
 
 
 @respx.mock
-async def test_markets_analytics_page_renders_the_flow_chart(
+async def test_corp_wallets_page_renders_the_flow_chart(
     client, db_session  # noqa: F811
 ):
-    """The chart migrated from /corp/wallets (owner direction
-    2026-12-15): the legend, the SVG with its hit lanes (aria labels
+    """The chart's home (owner direction 2026-12-17: the analytics
+    dashboard's total-movement graph moved back to the corporation
+    wallets page): the legend, the SVG with its hit lanes (aria labels
     carrying every series' value — the keyboard/screen-reader
-    readout), and the same buckets the wallets page used to render —
-    now under the Market nav's analytics dashboard. The wallets page
-    keeps the balances and journal, not the chart."""
+    readout), and the same buckets the wallets read always rendered.
+    The analytics page keeps the plan-attributed P&L chart only."""
     await _login_with_main(client, db_session)
     await _seed_wallet_world(db_session)
     _mock_common()
 
-    response = await client.get("/markets/analytics")
-
-    assert response.status_code == 200
-    assert "data-wallet-chart" in response.text
-    assert ">Revenue</span>" in response.text
-    # The fee day: 57.6M + 4.1M expenses, no revenue.
-    assert "net -61.7M Ƶ" in response.text
-    # The contract day: +250M revenue, -50M donation.
-    assert "net +200.0M Ƶ" in response.text
-    assert "/static/wallet-chart.js" in response.text
-
-    # The wallets page renders the same total-movement lens beside the
-    # balances (owner direction 2026-12-17) — the analytics page keeps
-    # the plan-attributed P&L as its headline.
     wallets = await client.get("/corp/wallets")
+
+    assert wallets.status_code == 200
     assert "data-wallet-chart" in wallets.text
+    assert ">Revenue</span>" in wallets.text
+    # The fee day: 57.6M + 4.1M expenses, no revenue.
+    assert "net -61.7M Ƶ" in wallets.text
+    # The contract day: +250M revenue, -50M donation.
+    assert "net +200.0M Ƶ" in wallets.text
     assert "/static/wallet-chart.js" in wallets.text
+
+    # The analytics page no longer carries the total-movement lens —
+    # with no plans realized there is no flow chart on it at all.
+    analytics = await client.get("/markets/analytics")
+    assert analytics.status_code == 200
+    assert "Wallet flow — every entry" not in analytics.text
+    assert "/static/wallet-chart.js" not in analytics.text
 
 
 # --- #363: the per-item attribution rule --------------------------------------

@@ -41,7 +41,6 @@ from ..wallet import (
     realized_pl_series,
     realized_plans_overview,
     wallet_flow_chart,
-    wallet_flow_series,
 )
 
 # The per-plan table's sortable columns in header order, with each
@@ -208,8 +207,6 @@ async def markets_analytics_page(request: Request, db: DbDep):
         rows.sort(
             key=_ANALYTICS_SORT_VALUE[sort], reverse=sort_desc
         )
-    series = await wallet_flow_series(db, corporation_id or 0)
-    chart = wallet_flow_chart(series) if series else None
     pl_series = await realized_pl_series(db, corporation_id or 0)
     pl_chart = wallet_flow_chart(pl_series) if pl_series else None
     per_item = await per_item_view(db, corporation_id or 0)
@@ -230,7 +227,6 @@ async def markets_analytics_page(request: Request, db: DbDep):
             "active": "market-analytics",
             "rows": rows,
             "totals": totals if rows else None,
-            "chart": chart,
             "pl_chart": pl_chart,
             "per_item": per_item,
             "orders": orders,
