@@ -113,15 +113,21 @@
       <span class="node-name">{{ node.name }}</span>
       <span class="node-qty">×{{ '{:,}'.format(node.qty) }}</span>
       <span class="node-runs">{{ '{:,}'.format(node.runs) }} run{{ 's' if node.runs != 1 }} · {{ node.jobs }} job{{ 's' if node.jobs != 1 }}{% if deal and deal.shape_note %} <span class="muted" title="{{ deal.shape_title }}">{{ deal.shape_note }}</span>{% endif %}</span>
-      <span class="node-right">
+      {# The same grid row as the detail page's chain rows (the
+         owner's alignment direction, 2026-12-18): blueprint, state,
+         gating each own a fixed column; the action column stays
+         empty here — the sourcing chips are the rendered plan's —
+         and the deal block spans the full row below. #}
+      <span class="node-blueprint">
         {% if entry.t1_root %}<span class="badge bpc" title="This build exists to feed the {{ entry.t1_root }} build, which consumes it as its T1 input.">T1 input — feeds the {{ entry.t1_root }} build</span>{% endif %}
         {% if node.calc.has_original %}<span class="badge owned">BPO{% if node.calc.selected.owner_name %} · {{ node.calc.selected.owner_name }}{% endif %}</span>
         {% elif node.calc.selected %}<span class="badge owned">BPC ×{{ '{:,}'.format(node.calc.bpc_pool_runs) }} runs</span>
         {% elif entry.invention %}<span class="badge bpc">BPCs · invented · {{ entry.invention.runs_per_success }} run{{ 's' if entry.invention.runs_per_success != 1 }} each</span>
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
-        <span class="stage-state {{ entry.state }}">{{ 'Ready to build' if entry.state == 'ready' else 'Missing inputs' }}</span>
-        {% if entry.gating %}<span class="node-gating">{{ entry.gating }}</span>{% endif %}
       </span>
+      <span class="stage-state {{ entry.state }}">{{ 'Ready to build' if entry.state == 'ready' else 'Missing inputs' }}</span>
+      <span class="node-gating">{% if entry.gating %}{{ entry.gating }}{% endif %}</span>
+      <span></span>
       {% if deal %}
       <div class="node-deal">
         <div class="deal-chips">
