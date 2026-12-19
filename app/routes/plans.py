@@ -23,7 +23,7 @@ from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
-from ..facilities import default_refinery
+from ..facilities import default_refinery, effective_rig_percent
 from ..industry import (
     material_source_stock,
     owned_blueprints_for_types,
@@ -62,7 +62,7 @@ from ..models import (
     BuildPlanNotification,
     Character,
 )
-from ..planner import chain_plan, job_split_overrides
+from ..planner import chain_plan, facility_material_multiplier, job_split_overrides
 from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
@@ -512,6 +512,36 @@ async def _plan_detail_response(
         kind: (facilities.get(kind) or {}).get("structure_name")
         for kind in HOME_KINDS
     }
+    # The modeled billing factors (#434, the live run's stale-pin
+    # find): the registered pins named beside the requirement, so a
+    # drifted rig reads at a glance — the registry is the one plan
+    # input with no live verification, and the pin freezes at export.
+    # Only the material-billing activities name factors: copying and
+    # invention consume fixed counts, never ME-discounted materials.
+    # The unpinned shape (a pre-pin export) reads station ×1.00 with
+    # no rig — exactly what the export computed.
+    security_labels = {"high": "highsec", "low": "lowsec", "null": "nullsec"}
+    bill_factors = []
+    for activity, label in (("manufacturing", "mfg"), ("reactions", "rxn")):
+        pin = facilities.get(activity) or {}
+        structure_type = pin.get("structure_type") or "station"
+        rig_tier = pin.get("me_rig") or "none"
+        security = pin.get("security_class") or ""
+        rig_percent = (
+            effective_rig_percent(activity, "me", rig_tier, security)
+            if rig_tier != "none"
+            else 0.0
+        )
+        bill_factors.append(
+            {
+                "label": label,
+                "structure": structure_type,
+                "hull": facility_material_multiplier(structure_type),
+                "rig_tier": rig_tier,
+                "rig_percent": rig_percent,
+                "security": security_labels.get(security, security),
+            }
+        )
     routes = type_facility_routes(nodes)
     # The invention-input types join the routing (the live review's
     # staging ask): the datacores and decryptor stage at the invention
@@ -1257,6 +1287,9 @@ async def _plan_detail_response(
             # entry per facility kind holding a claim — each facility's
             # materials stage and measure in its own container.
             "home_views": home_views,
+            # The modeled billing factors (#434): the pins the bills
+            # computed with, named so a stale registration reads.
+            "bill_factors": bill_factors,
             "source_labels": [source["label"] for source in sources_view],
             "sources": [
                 {
