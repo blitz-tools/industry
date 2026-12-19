@@ -23,7 +23,9 @@ import json
 import logging
 import sqlite3
 from datetime import timedelta
+from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from markupsafe import Markup
@@ -102,6 +104,7 @@ from ..sde import (
     set_paused,
 )
 from ..templates import templates
+from ..webhooks import sign_body
 
 router = APIRouter()
 
@@ -771,6 +774,14 @@ async def admin_webhooks_page(request: Request, db: DbDep):
         .unique()
         .all()
     )
+    test_result = None
+    if request.query_params.get("test_ok") is not None:
+        test_result = {
+            "ok": request.query_params.get("test_ok") == "1",
+            "url": request.query_params.get("test_url") or "",
+            "status": request.query_params.get("test_status") or None,
+            "error": request.query_params.get("test_error") or None,
+        }
     return templates.TemplateResponse(
         request,
         "admin_webhooks.html",
@@ -781,6 +792,7 @@ async def admin_webhooks_page(request: Request, db: DbDep):
             "deliveries": deliveries,
             "event_kinds": WEBHOOK_EVENT_KINDS,
             "invalid_url": request.query_params.get("invalid_url") == "1",
+            "test_result": test_result,
         },
     )
 
@@ -828,6 +840,90 @@ async def admin_webhooks_toggle(request: Request, db: DbDep, endpoint_id: int):
         endpoint.enabled = not endpoint.enabled
         await db.commit()
     return RedirectResponse("/admin/webhooks", status_code=303)
+
+
+@router.post("/admin/webhooks/{endpoint_id}/edit")
+async def admin_webhooks_edit(request: Request, db: DbDep, endpoint_id: int):
+    """Edit an endpoint: the URL (https enforced as at add — anything
+    else redirects with the flag and writes nothing), the event
+    filter, and the secret. The dialog never round-trips the stored
+    secret: a blank field keeps it, the explicit clear checkbox
+    removes it."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    endpoint = await db.get(WebhookEndpoint, endpoint_id)
+    if endpoint is None:
+        return RedirectResponse("/admin/webhooks", status_code=303)
+    form = await request.form()
+    url = str(form.get("url") or "").strip()
+    if not url.startswith("https://"):
+        return RedirectResponse("/admin/webhooks?invalid_url=1", status_code=303)
+    endpoint.url = url
+    if form.get("remove_secret") == "1":
+        endpoint.secret = None
+    else:
+        secret = str(form.get("secret") or "").strip()
+        if secret:
+            endpoint.secret = secret
+    endpoint.event_kinds = " ".join(
+        kind for kind in WEBHOOK_EVENT_KINDS if form.get(f"kind-{kind}") == "1"
+    )
+    await db.commit()
+    return RedirectResponse("/admin/webhooks", status_code=303)
+
+
+@router.post("/admin/webhooks/{endpoint_id}/test")
+async def admin_webhooks_test(request: Request, db: DbDep, endpoint_id: int):
+    """Send one test delivery on demand: the exact wire shape a sweep
+    sends — the JSON body, the X-Signature header when a secret is
+    set — carrying a `test` event. Nothing touches the delivery log;
+    the result rides the redirect back to the page's banner, so a dead
+    endpoint (a 400 naming what the receiver wants, a typo'd secret,
+    a missing key parameter) reads at a glance instead of nineteen
+    silent retries."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+
+    endpoint = await db.get(WebhookEndpoint, endpoint_id)
+    if endpoint is None:
+        return RedirectResponse("/admin/webhooks", status_code=303)
+    payload = {
+        "event": "test",
+        "plan_id": None,
+        "plan_name": None,
+        "wave_index": None,
+        "payload": {
+            "note": (
+                "soliton webhook test — your receiver accepted the "
+                "exact wire shape of a real delivery"
+            )
+        },
+    }
+    body = json.dumps(payload).encode()
+    headers = {"Content-Type": "application/json"}
+    if endpoint.secret:
+        headers["X-Signature"] = sign_body(endpoint.secret, body)
+    ok, status, error = False, None, None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                endpoint.url, content=body, headers=headers
+            )
+        ok = response.status_code < 400
+        status = response.status_code
+        error = None if ok else (response.text or "")[:300]
+    except httpx.HTTPError as exc:
+        error = str(exc)[:300]
+    params = urlencode(
+        {
+            "test_url": endpoint.url,
+            "test_status": "" if status is None else str(status),
+            "test_ok": "1" if ok else "0",
+            "test_error": error or "",
+        }
+    )
+    return RedirectResponse(f"/admin/webhooks?{params}", status_code=303)
 
 
 @router.post("/admin/webhooks/{endpoint_id}/delete")
