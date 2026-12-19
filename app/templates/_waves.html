@@ -87,6 +87,18 @@
     {% else %}
     <button class="icon-button" type="button" aria-label="Next wave" title="No later wave" disabled>›</button>
     {% endif %}
+    {# The current-wave chip (the live run's navigation ask,
+       2026-12-18): paging deep into the waves left no way back to
+       the wave the plan is waiting on — the chip jumps there; on the
+       current wave itself it reads pressed, the orientation beside
+       the pager's label. #}
+    {% if waves.pager.current_chip %}
+    {% if waves.pager.current_chip.is_current %}
+    <span class="chip-button selected" aria-current="true" title="This is the plan's current wave — the one it's waiting on; the default view when no wave is selected.">⟳ current</span>
+    {% else %}
+    <a class="chip-button" href="{{ waves.pager.current_chip.href }}" title="Jump to the plan's current wave — the one it's waiting on; the default view when no wave is selected.">⟳ current</a>
+    {% endif %}
+    {% endif %}
   </div>
   <span class="meta-line">{{ waves.pager.state_line }}</span>
 </div>

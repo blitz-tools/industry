@@ -1155,6 +1155,21 @@ async def wave_surface_view(
                 if next_wave is not None
                 else None
             ),
+            # The current-wave chip (the live run's navigation ask,
+            # 2026-12-18): paging deep into the waves left no way back
+            # to the wave the plan is waiting on — the chip jumps
+            # there, and reads pressed when the paged wave already IS
+            # the current one, so the affordance never appears and
+            # disappears mid-paging (the default view when no wave is
+            # selected stays exactly this wave).
+            "current_chip": (
+                {
+                    "href": _pager_href(pager_base, current),
+                    "is_current": page == current,
+                }
+                if current
+                else None
+            ),
             "wave": {
                 "phase": wave.phase,
                 "phase_label": (

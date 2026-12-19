@@ -635,6 +635,11 @@ async def test_pager_defaults_to_the_open_wave(chain_db):  # noqa: F811
     assert view["pager"]["index"] == 3
     assert view["pager"]["current"] == 3
     assert view["pager"]["meta"] == "current"
+    # The current-wave chip reads pressed on the open wave itself.
+    assert view["pager"]["current_chip"] == {
+        "href": "/plans/9?wave=3",
+        "is_current": True,
+    }
     # W3 is open with nothing installed: the counts read honestly.
     assert view["pager"]["observed"] == {
         "expected": 1,
@@ -663,6 +668,10 @@ async def test_pager_defaults_to_the_open_wave(chain_db):  # noqa: F811
         observation=observation,
     )
     assert view["pager"]["meta"] == "past"
+    assert view["pager"]["current_chip"] == {
+        "href": "/plans/9?wave=3",
+        "is_current": False,
+    }
     assert view["pager"]["observed"]["delivered"] == 1
     assert view["pager"]["state_line"] == "landed — deliveries confirmed"
     assert view["pager"]["progress_label"] == "1 of 1 delivered"
@@ -740,6 +749,10 @@ async def test_pager_defaults_to_current_and_clamps(chain_db):  # noqa: F811
     assert view["pager"]["meta"] == "current"
     assert view["pager"]["prev"]["href"] == "/plans/9?wave=1"
     assert view["pager"]["next"]["href"] == "/plans/9?wave=3"
+    assert view["pager"]["current_chip"] == {
+        "href": "/plans/9?wave=2",
+        "is_current": True,
+    }
 
     # Out of range falls back to the current wave, never errors.
     view = await _view(chain_db, schedule, now_hours=7.0, wave_page=99)
@@ -749,6 +762,11 @@ async def test_pager_defaults_to_current_and_clamps(chain_db):  # noqa: F811
     assert view["pager"]["index"] == 1
     assert view["pager"]["meta"] == "past"
     assert view["pager"]["prev"] is None
+    # Paged away from the current wave, the chip is the jump back.
+    assert view["pager"]["current_chip"] == {
+        "href": "/plans/9?wave=2",
+        "is_current": False,
+    }
 
     view = await _view(chain_db, schedule, now_hours=7.0, wave_page=3)
     assert view["pager"]["index"] == 3
@@ -760,6 +778,7 @@ async def test_pager_defaults_to_current_and_clamps(chain_db):  # noqa: F811
         chain_db, schedule, now_hours=7.0, pager_base="/plans/9?all=1"
     )
     assert view["pager"]["prev"]["href"] == "/plans/9?all=1&wave=1"
+    assert view["pager"]["current_chip"]["href"] == "/plans/9?all=1&wave=2"
 
 
 # --- The per-character install cards ----------------------------------------------------
