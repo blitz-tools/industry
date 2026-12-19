@@ -3825,6 +3825,16 @@ main.is-loading::after {
   color: var(--cyan);
 }
 
+/* The invented lock (the live run's find, 2026-12-18): an
+   invention-sourced node's chip wears the loop's muted-orange —
+   invention's own tone, distinct from both Build's green and
+   Purchase's cyan, so the three sourcing paths read apart at a
+   glance. */
+.verdict-chip.invented {
+  border-color: #e6a55e;
+  color: #e6a55e;
+}
+
 /* The Market panels' Verdict column: a fixed width so flipping
    markings never shifts the table — every state renders as one chip
    plus a short percent, the verbose comparisons ride the tooltips. */

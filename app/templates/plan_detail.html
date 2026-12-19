@@ -318,6 +318,13 @@
 <p class="meta-line">Purchase⇄Build chips amend nodes in place: a purchased node drops out of phase progress and tracks the pool instead, and everything only it consumed turns unnecessary (greyed, its raw demands leave the acquisition table).</p>
 {% endif %}
 
+{# The invention-sourced blueprint types (the locked chip's wording,
+   the live run's find 2026-12-18): a locked node whose blueprint the
+   invention loop supplies never reads "Purchase" — the plan's actual
+   path is invention, so the chip names the path and the note points
+   at the loop instead of the move-a-blueprint-in unlock. #}
+{% set invented_type_ids = (invention.blueprints | map(attribute='blueprint_type_id') | list) if invention else [] %}
+
 <div class="phase-tools">
   <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
 </div>
@@ -391,7 +398,11 @@
         {% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node) }}
         {% endif %}
         {% if plan.status in ('draft', 'active') and node.id in locked_nodes %}
+        {% if node.blueprint_type_id in invented_type_ids %}
+        the invention loop supplies the BPCs — the setup lives on the Invention tab
+        {% else %}
         no blueprint in pool — move one in to unlock Build
+        {% endif %}
         {% endif %}
       </span>
       {% else %}
@@ -400,6 +411,15 @@
       {% endif %}
       {% if plan.status in ('draft', 'active') %}
       {% if node.id in locked_nodes %}
+      {% if node.blueprint_type_id in invented_type_ids %}
+      {# The invented lock (the live run's find, 2026-12-18): the node
+         IS a build node — the pool fills through the loop's
+         successes, never a moved-in blueprint — so the chip names the
+         actual path instead of the forced-Purchase vocabulary. The
+         toggle returns when the gate re-derives on a filled pool.
+         #}
+      <button type="button" class="verdict-chip invented" disabled title="Invention-sourced — the blueprint arrives through the invention loop's BPCs (the batches live on the Invention tab); the sourcing gate re-derives as the loop's successes land in the pool, and the Build/Purchase toggle returns then.">💡 Invented</button>
+      {% else %}
       {# #314: the locked chip carries its reason inline (the lock
          glyph + the unlock path), not tooltip-only — a disabled
          button that does nothing on click read as broken in the
@@ -408,6 +428,7 @@
          rides the gating column; the chip holds the action column.
          #}
       <button type="button" class="verdict-chip purchase locked" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">🔒 Purchase</button>
+      {% endif %}
       {% else %}
       <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
         <input type="hidden" name="node" value="{{ node.id }}">
