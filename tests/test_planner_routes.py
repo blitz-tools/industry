@@ -248,7 +248,7 @@ async def test_plan_page_renders_chain_surfaces(client, chain_db):  # noqa: F811
     # owner's 2026-12-07 call).
     assert "Raw materials — acquisition" in response.text
     assert "Tritanium" in response.text
-    assert "short 66,582,789" in response.text
+    assert "short 66,582,845" in response.text
     # The counted office stock still renders under the material name
     # (the raw location id — no named location in this fixture); the
     # office whole's path IS the structure.
@@ -311,7 +311,7 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     # call: the Raw materials shape, numbers-free until Calculate).
     assert "Phase 1 — Fuel Block" in response.text
     assert "Phase 4 — Battleship" in response.text
-    assert "Phase 3 — Capital Component" in response.text
+    assert "Phase 3 — Capital Construction Components" in response.text
     # ceil(55 × 10 × 0.9 × 0.99 × 0.962) per job (the 2026-12-16
     # supersession of #332's per-run rounding)
     assert "Capital Power Generator 472" in response.text
@@ -319,7 +319,7 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     assert "<th>Runs</th>" not in response.text
     # Tier 3: full-chain terminators by category.
     assert "Minerals" in response.text and "Ice products" in response.text
-    assert "68,582,789" in response.text
+    assert "68,582,845" in response.text
 
 
 @respx.mock
@@ -352,7 +352,7 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     default = await client.get("/planner/plan", params={"target": 644, "qty": 10})
     assert default.status_code == 200
     assert "measured against nothing" in default.text
-    assert "short 68,582,789" in default.text
+    assert "short 68,582,845" in default.text
     assert "— not counted)" not in default.text
 
     # The office pinned: the covered stock renders, the gap shrinks.
@@ -362,7 +362,7 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     )
     assert office.status_code == 200
     assert "measured against 1 selected source" in office.text
-    assert "short 66,582,789" in office.text
+    assert "short 66,582,845" in office.text
 
     # Opting a personal hangar in beside the office: the gap shrinks
     # by exactly it.
@@ -375,7 +375,7 @@ async def test_material_sources_selector_and_breakdown(client, chain_db):  # noq
     )
     assert main_in.status_code == 200
     assert "measured against 2 selected sources" in main_in.text
-    assert "short 65,582,789" in main_in.text
+    assert "short 65,582,845" in main_in.text
 
     # The selection serializes into the planner's state (Calculate
     # carries it), and the empty sentinel still measures nothing.
@@ -514,7 +514,7 @@ async def test_container_sources_label_by_custom_name(client, chain_db):  # noqa
     assert response.status_code == 200
     assert "measured against 1 selected source" in response.text
     assert "250,000 #8000 · Div 1 · __typhoon build" in response.text
-    assert "short 68,332,789" in response.text  # 68,582,789 − 250,000
+    assert "short 68,332,845" in response.text  # 68,582,845 − 250,000
 
 
 @respx.mock

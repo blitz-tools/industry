@@ -166,7 +166,16 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
         "manufacturing", "copying", "invention", "reactions"
     }
     assert facilities["manufacturing"]["structure_name"] == "Amamake - Test Azbel"
-    assert facilities["manufacturing"]["me_rig"] == "t1"
+    # #436's pin shape: the fitted rig set frozen as decoded facts
+    # (identity + bases + the rig's own security modifiers — an SDE
+    # re-balance never moves an exported plan).
+    pinned_rigs = facilities["manufacturing"]["rigs"]
+    assert [rig["type_id"] for rig in pinned_rigs] == [37166, 43718]
+    assert pinned_rigs[0]["family"] == "ship-large"
+    assert pinned_rigs[0]["me_base"] == 2.0
+    assert pinned_rigs[0]["security"] == {"high": 1.0, "low": 1.9, "null": 2.1}
+    assert pinned_rigs[1]["family"] == "component-capital"
+    assert "me_rig" not in facilities["manufacturing"]
     assert facilities["manufacturing"]["tax_rate"] == 0.005
     assert facilities["reactions"]["structure_name"] == "Amamake - Test Tatara"
     assert facilities["copying"] is None and facilities["invention"] is None
@@ -236,7 +245,7 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     # measured against the default source set.
     materials = await _materials(chain_db, plan_id)
     assert set(materials) == {TRITANIUM, ICE}
-    assert materials[TRITANIUM].required_qty == 68_582_789
+    assert materials[TRITANIUM].required_qty == 68_582_845
     assert materials[TRITANIUM].available_qty == 2_000_000
     assert materials[TRITANIUM].acquire_via == "Mining / reprocessing / market"
     assert materials[TRITANIUM].is_purchase_line is False
@@ -308,11 +317,13 @@ async def test_export_bills_the_dealt_job_shapes(client, chain_db, db_session): 
 
     # The acquisition rows total the same dealt-billed chain:
     # Tritanium = the Typhoon's bill + the fuel block's (1 run,
-    # ceil(1500 × 0.95238) = 1,429) + the reaction's (15 runs × 5,000
-    # at factor 1 — the Tatara carries no material bonus).
+    # ceil(1500 × 0.99) = 1,485 — #436: the fuel block classifies to
+    # no family, so the fit never discounts it) + the reaction's
+    # (15 runs × 5,000 at factor 1 — the Tatara carries no material
+    # bonus).
     materials = await _materials(chain_db, plan_id)
     assert materials[TRITANIUM].required_qty == (
-        685_713_600 + 1_429 + 75_000
+        685_713_600 + 1_485 + 75_000
     )
     assert materials[ICE].required_qty == 10
 
@@ -524,7 +535,10 @@ async def test_export_serializes_facility_overrides(client, chain_db):  # noqa: 
     plan = await _plan_row(chain_db, plan_id)
     facilities = json.loads(plan.facilities_json)
     assert facilities["manufacturing"]["registration_id"] == registration_id
-    assert facilities["manufacturing"]["me_rig"] == "none"
+    # An unfitted structure pins an empty rig set — a valid new-shape
+    # pin (not the legacy tier strings).
+    assert facilities["manufacturing"]["rigs"] == []
+    assert "me_rig" not in facilities["manufacturing"]
     assert plan.source_query == (
         f"?target=644&qty=10&manufacturing={registration_id}"
     )

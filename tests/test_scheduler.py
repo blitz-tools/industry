@@ -463,19 +463,20 @@ async def test_schedule_chain_over_the_calculated_plan(chain_db):  # noqa: F811
     for entry in result.install_lists[MAIN]:
         assert entry.end_hours == pytest.approx(entry.install_hours + entry.hours)
     # The duration basis: the fuel node's per-run time is un-skilled
-    # at the facility (1,200s SDE × Azbel 0.80 hull × T1 TE rig 38% in
-    # lowsec = 595.2 → 595s), and MAIN's placed job runs it at their
-    # live 0.68 manufacturing multiplier.
+    # at the facility (1,200s SDE × Azbel 0.80 hull — #436: the fuel
+    # block classifies to no family, so the fit's TE rig never reaches
+    # it: 960s), and MAIN's placed job runs it at their live 0.68
+    # manufacturing multiplier.
     fuel_calc = next(
         node for node in plan.chain.buildable_nodes if node.type_id == FUEL
     ).calc
-    assert fuel_calc.per_run_seconds == 595
+    assert fuel_calc.per_run_seconds == 960
     fuel_entries = [
         entry for entry in result.install_lists[MAIN] if entry.type_id == FUEL
     ]
     assert len(fuel_entries) == 1
     assert fuel_entries[0].runs == 1
-    assert fuel_entries[0].hours == pytest.approx(595 * 0.68 / 3600)
+    assert fuel_entries[0].hours == pytest.approx(960 * 0.68 / 3600)
 
 
 async def test_schedule_plan_over_pinned_assignments(chain_db):  # noqa: F811

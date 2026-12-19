@@ -37,7 +37,6 @@
         <tr>
           <th>Structure</th>
           <th>System</th>
-          <th>Rigs</th>
           <th class="num">Tax</th>
           <th>Default</th>
           <th></th>
@@ -46,7 +45,7 @@
       <tbody>
         {% for activity_key, activity_label, rows in groups %}
         <tr class="group-row">
-          <td colspan="6"><span class="activity-tag {{ 'mfg' if activity_key == 'manufacturing' else ('copy' if activity_key == 'copying' else ('inv' if activity_key == 'invention' else 'rxn')) }}">{{ activity_key }}</span>
+          <td colspan="5"><span class="activity-tag {{ 'mfg' if activity_key == 'manufacturing' else ('copy' if activity_key == 'copying' else ('inv' if activity_key == 'invention' else 'rxn')) }}">{{ activity_key }}</span>
             &nbsp;{{ rows | length }} registration{{ 's' if rows | length != 1 }}</td>
         </tr>
         {% for row in rows %}
@@ -75,7 +74,6 @@
             {% if row.fw_space %}<span class="badge fw" title="Faction Warfare system — industry jobs' gross cost −30% while the system sits in the war (the synced fw-systems list)">fw</span>{% endif %}
             {% elif row.security_class %}<span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ row.security_class }} · no system</span>
             {% else %}<span class="muted">—</span>{% endif %}</td>
-          <td class="muted">{% if row.me_rig == 'none' and row.te_rig == 'none' %}none{% else %}{{ 'ME ' + row.me_rig.upper() if row.me_rig != 'none' }}{{ ' · ' if row.me_rig != 'none' and row.te_rig != 'none' }}{{ 'TE ' + row.te_rig.upper() if row.te_rig != 'none' }}{% endif %}</td>
           <td class="num">{% if row.tax_rate is none %}<span class="muted">NPC-set</span>{% else %}{{ '{:.2f}'.format(row.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}</td>
           <td>{% if row.is_default %}<span class="badge bpo">default</span>{% else %}<span class="muted">—</span>{% endif %}</td>
           <td style="text-align: right; white-space: nowrap;">
@@ -89,7 +87,7 @@
         </tr>
         {% endfor %}
         {% else %}
-        <tr><td colspan="6" class="muted">Nothing registered yet — add the first structure below.</td></tr>
+        <tr><td colspan="5" class="muted">Nothing registered yet — add the first structure below.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -201,23 +199,6 @@
 
         <div class="field">
           <span class="field-label">Rigs</span>
-          <div class="rig-subfield" id="rig-me-row">
-            <label class="field-hint" for="rig-me">Material efficiency</label>
-            <select class="form-select" id="rig-me" name="me_rig">
-              {% for tier_key, tier_label in rig_tiers.items() %}
-              <option value="{{ tier_key }}" {{ 'selected' if (form_values.me_rig if form_values else (form_registration.me_rig if form_registration else 'none')) == tier_key }}>{{ tier_label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="rig-subfield" id="rig-te-row">
-            <label class="field-hint" for="rig-te">Time efficiency</label>
-            <select class="form-select" id="rig-te" name="te_rig">
-              {% for tier_key, tier_label in rig_tiers.items() %}
-              <option value="{{ tier_key }}" {{ 'selected' if (form_values.te_rig if form_values else (form_registration.te_rig if form_registration else 'none')) == tier_key }}>{{ tier_label }}</option>
-              {% endfor %}
-            </select>
-            <span class="field-hint" id="rig-te-hint">reactions use reaction rigs; invention's is the Invention Accelerator</span>
-          </div>
           <div class="rig-subfield" id="rig-refinery-row"
                {{ 'hidden' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) not in ('athanor', 'tatara') }}>
             <label class="field-hint" for="rig-refinery">Reprocessing</label>
@@ -228,8 +209,8 @@
             </select>
             <span class="field-hint">the Ore panel's pick rates at this tier</span>
           </div>
-          <span class="field-hint" id="rigs-none" hidden>No rig affects this activity.</span>
-          <span class="field-hint">only the rigs this activity and structure type use</span>
+          <span class="field-hint" id="rigs-none" hidden>Reprocessing rigs are a refinery-hull fact.</span>
+          <span class="field-hint">industry ME/TE rigs read from the structure's fitted rig set — the fitting editor arrives with the registry rebuild; this form keeps the reprocessing tier</span>
         </div>
 
         <div class="field">

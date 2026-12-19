@@ -58,8 +58,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import copy_bound_sizes, size_mix
-from .facilities import effective_rig_percent
-from .industry import owned_blueprints_for_types
+from .industry import owned_blueprints_for_types, product_families
 from .invention_loop import invention_current_bill, read_loops
 from .models import (
     BuildPlan,
@@ -75,6 +74,7 @@ from .planner import (
     bpc_capacities_for,
     bpc_pool_runs,
     facility_material_multiplier,
+    pinned_family_factors,
 )
 from .plans import _load_overlays, apply_sourcing_math
 
@@ -84,24 +84,19 @@ DEAL_REDEALT = "deal_redealt"
 
 
 def _rebill_node(
-    node: BuildPlanNode, facilities: dict, sizes: list[int]
+    node: BuildPlanNode, hull: float, rig_me: float, sizes: list[int]
 ) -> None:
     """The bill follows the deal: every material row re-bills per
     #378's per-job rounding over the re-dealt sizes — the same factor
     chain the resolver billed at export (pinned ME × the pinned
-    facility's hull and rig), so the acquisition covers the shape the
-    install sheets name. Base quantities and the buildable flags never
-    move; only required_qty does."""
-    pin = (facilities or {}).get("manufacturing")
-    hull = facility_material_multiplier(
-        (pin or {}).get("structure_type") or "station"
-    )
-    rig_me = effective_rig_percent(
-        "manufacturing",
-        "me",
-        (pin or {}).get("me_rig") or "none",
-        (pin or {}).get("security_class") or "",
-    )
+    facility's hull and per-family rig), so the acquisition covers the
+    shape the install sheets name. Base quantities and the buildable
+    flags never move; only required_qty does. `hull` and `rig_me` are
+    the pinned manufacturing facility's material multiplier and the
+    node's resolved family ME percent (pinned_family_factors + the
+    node's classification), resolved by the caller — new-shape pins
+    bill per family, legacy pins keep their exported generic
+    verbatim."""
     materials = json.loads(node.materials_json)
     for material in materials:
         material["required_qty"] = adjusted_material_quantity(
@@ -213,6 +208,20 @@ async def redeal_pass(
         db, sorted({node.blueprint_type_id for node in candidates})
     )
     facilities = json.loads(plan.facilities_json or "{}")
+    # The pinned manufacturing facility's factors (#436): per-family
+    # for new-shape pins, the exported generic as the default for
+    # legacy pins — plus the candidates' family classification so each
+    # node re-bills with exactly the factors it exported with.
+    mfg_pin = facilities.get("manufacturing") or {}
+    mfg_hull = facility_material_multiplier(
+        mfg_pin.get("structure_type") or "station"
+    )
+    mfg_factors, mfg_default = pinned_family_factors(
+        facilities.get("manufacturing"), "manufacturing"
+    )
+    redeal_families = await product_families(
+        db, sorted({node.type_id for node in candidates})
+    )
     written: list[BuildPlanNotification] = []
     redealt = False
     for node in candidates:
@@ -264,7 +273,15 @@ async def redeal_pass(
         node.jobs = len(sizes)
         node.bpc_pool_runs = pool
         if shape_changed:
-            _rebill_node(node, facilities, sizes)
+            node_family = redeal_families.get(node.type_id)
+            _rebill_node(
+                node,
+                mfg_hull,
+                mfg_factors.get(node_family, mfg_default)[0]
+                if node_family is not None
+                else mfg_default[0],
+                sizes,
+            )
         written.append(
             await _upsert_notification(
                 db,

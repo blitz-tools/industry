@@ -2279,6 +2279,125 @@ async def material_categories(
     return categories
 
 
+# --- #436: the rig-family classification (the demand walk's input) ------------
+#
+# The fitted-rig registry bills per product family; this is the
+# product-side classification. Keys align with
+# app.facilities.RIG_FAMILY_COVERAGE's product families. Keyed on SDE
+# GROUP/CATEGORY IDS (stable across SDE releases; the names ride the
+# comments), verified against the live mirror 2026-12-19.
+
+# The capital ship groups (category 6 Ship): decoded but UNTRUSTED —
+# the XL-Set Ship rig's capital boundary verifies live before it
+# bills, so capitals classify apart from "ship" and only the Capital
+# Ship rig covers them (Titan 30, Dreadnought 485, Carrier 547,
+# Supercarrier 659, Capital Industrial Ship 883, Force Auxiliary
+# 1538).
+CAPITAL_SHIP_GROUPS = frozenset({30, 485, 547, 659, 883, 1538})
+
+# Manufacturing families by SDE group id: 334 "Construction
+# Components" — the T2 advanced set (PAU 57478, the twelve-point
+# series anchor); 873 "Capital Construction Components" — the capital
+# set (Capital Armor Plates). The T1 basic "components" (Construction
+# Blocks & co.) are PI commodities (Refined Commodities groups) and
+# cover nothing.
+RIG_FAMILY_BY_GROUP: dict[int, str] = {
+    334: "component-advanced",
+    873: "component-capital",
+}
+
+# Manufacturing families by SDE category id: 6 Ship (Typhoon 644,
+# group 27 Battleship — flat, the issue's rule); 18 Drone and 87
+# Fighter (Hammerhead II 2185, group 100 Combat Drone — the #436
+# regression anchor; the L-Set Drone and Fighter rig covers both).
+RIG_FAMILY_BY_CATEGORY: dict[int, str] = {
+    6: "ship",
+    18: "drone",
+    87: "drone",
+}
+
+# Reaction families by the FORMULA's SDE group id (the product types
+# themselves sit in the undifferentiated Composite/Material groups —
+# Tungsten Carbide 16672 is group 429 "Composite", so the reactor
+# class reads off the producing formula): 1888 Composite Reaction
+# Formulas → reactor-composite, 1889 Polymer Reaction Formulas →
+# reactor-hybrid, 1890 Biochemical Reaction Formulas →
+# reactor-biochemical. The molecular-forged (4097) and erratic-ore
+# formulas stay outside the trusted set (they match no rig family the
+# registry decodes).
+RIG_REACTION_FAMILY_BY_FORMULA_GROUP: dict[int, str] = {
+    1888: "reactor-composite",
+    1889: "reactor-hybrid",
+    1890: "reactor-biochemical",
+}
+
+
+async def product_families(
+    db: AsyncSession, type_ids: list[int]
+) -> dict[int, str | None]:
+    """The manufacturing-side rig family per product type (#436's
+    demand-walk input): ship / drone / component-*, else None — no
+    rig, the conservative direction (the bill errs high, never short).
+    Capital ships decode to "ship-capital", which only the Capital
+    Ship rig covers: the XL-Set Ship rig's capital boundary needs live
+    verification before it bills."""
+    if not type_ids:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT t.typeID, c.categoryID, g.groupID
+                FROM sde_invTypes t
+                LEFT JOIN sde_invGroups g ON g.groupID = t.groupID
+                LEFT JOIN sde_invCategories c ON c.categoryID = g.categoryID
+                WHERE t.typeID IN :type_ids
+                """
+            ).bindparams(bindparam("type_ids", expanding=True)),
+            {"type_ids": list(type_ids)},
+        )
+    ).all()
+    families: dict[int, str | None] = {type_id: None for type_id in type_ids}
+    for type_id, category_id, group_id in rows:
+        if group_id in CAPITAL_SHIP_GROUPS:
+            families[type_id] = "ship-capital"
+        elif group_id in RIG_FAMILY_BY_GROUP:
+            families[type_id] = RIG_FAMILY_BY_GROUP[group_id]
+        elif category_id in RIG_FAMILY_BY_CATEGORY:
+            families[type_id] = RIG_FAMILY_BY_CATEGORY[category_id]
+    return families
+
+
+async def reactor_families(
+    db: AsyncSession, type_ids: list[int]
+) -> dict[int, str | None]:
+    """The reaction-side family per product type: the reactor class
+    (composite / hybrid / biochemical) its formula runs in, read from
+    the formula's SDE group — the walk's per-family rig lookup key for
+    reaction nodes. None for non-reaction products and formulas outside
+    the three trusted reactor classes."""
+    if not type_ids:
+        return {}
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT p.productTypeID, g.groupID
+                FROM sde_industryActivityProducts p
+                JOIN sde_invTypes f ON f.typeID = p.typeID
+                LEFT JOIN sde_invGroups g ON g.groupID = f.groupID
+                WHERE p.activityID = 11 AND p.productTypeID IN :type_ids
+                """
+            ).bindparams(bindparam("type_ids", expanding=True)),
+            {"type_ids": list(type_ids)},
+        )
+    ).all()
+    families: dict[int, str | None] = {type_id: None for type_id in type_ids}
+    for type_id, group_id in rows:
+        families[type_id] = RIG_REACTION_FAMILY_BY_FORMULA_GROUP.get(group_id)
+    return families
+
+
 # --- #188: the compressed-ore catalog (M1) -----------------------------------
 
 

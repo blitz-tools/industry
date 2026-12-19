@@ -21,6 +21,24 @@ pass is a table edit here, never a code change elsewhere:
   cannot run in highsec). The family split was caught on re-verification
   — a first pass applying the EC factors to reactor rigs was wrong.
 
+**Superseded by the fitted-rig decode (#436, 2026-12-19)**: the single-tier
+rig fields above model a generic rig the game does not have. ME coverage
+is per family (Ship / Drone and Fighter / Equipment / Ammunition /
+Advanced Component / Basic Capital Component / Structure — each with
+Material and Time variants), a structure fits at most 3 rigs, and ONE
+rig item carries BOTH the ME and TE bases (the M-Set splits them into
+separate items; L/XL merge them). The registry now records the FITTED
+RIG SET (structure_rigs: SDE type ids) and every rig fact — family,
+size, tier, effect bases, calibration, and the security modifiers,
+which read PER RIG ITEM (the Thukker faction variants scale
+×0.1/×1.9/×0.1, not the standard ×1.0/×1.9/×2.1) — decodes from the
+SDE mirror at read time. The single-tier constants below survive for
+one reader: pre-#436 plan pins, whose exported tier strings must keep
+resolving exactly as exported. The two structural discoveries recorded
+for M4 (2026-11-23) stand: structure rigs are per material category
+(now the decode's family table), and supercapital construction stays
+a structure-level curated flag.
+
 Two structural discoveries recorded for M4 (2026-11-23): structure rigs
 are **per material category** ("Basic Large Ship", "Equipment",
 "Advanced Component", … each with Material/Time variants) — the
@@ -31,13 +49,21 @@ registry's single-tier rig fields are a deliberate simplification; and
 assumption; the capability flag stays structure-level and curated.
 """
 
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import select, text
+from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .esi.client import ESIClient
-from .models import FwSystem, Structure, StructureRegistration, UniverseLocation
+from .models import (
+    FwSystem,
+    Structure,
+    StructureRegistration,
+    StructureRig,
+    UniverseLocation,
+)
 
 # --- Registry vocabulary ----------------------------------------------------
 
@@ -147,7 +173,10 @@ FACTION_WARFARE_COST_BONUS = 0.30
 # (0.75% facility tax + 4% SCC), exact).
 SCC_SURCHARGE = 0.04
 
-# Rig base reductions in percent, before security scaling.
+# LEGACY (pre-#436 pins only): the single-tier rig model's base
+# reductions in percent, before security scaling — read solely by
+# effective_rig_percent for exported plan pins. The live registry
+# reads per-item bases from the SDE (the decode below).
 RIG_BASE_PERCENT: dict[tuple[str, str], dict[str, float]] = {
     ("manufacturing", "me"): {"t1": 2.0, "t2": 2.4},
     ("manufacturing", "te"): {"t1": 20.0, "t2": 24.0},
@@ -156,13 +185,10 @@ RIG_BASE_PERCENT: dict[tuple[str, str], dict[str, float]] = {
     ("reactions", "te"): {"t1": 20.0, "t2": 24.0},
 }
 
-# Rig effectiveness scales with system security class — differently by
-# rig family (live ESI dogma attributes 2355/2356/2357 —
-# hiSecModifier/lowSecModifier/nullSecModifier — cross-confirmed by
-# everef's database and fuzzwork's calculator): engineering-complex
-# rigs ×1.0/×1.9/×2.1; refinery reactor rigs ×1.0 low / ×1.1 null with
-# no highsec modifier (reactions cannot run in highsec — a hisec
-# refinery registers for reprocessing, not reactors).
+# LEGACY (pre-#436 pins only): the single-tier model's per-ACTIVITY
+# security scaling — it cannot express the Thukker faction's
+# ×0.1/×1.9/×0.1, which is why the live read is per RIG ITEM (dogma
+# 2355/2356/2357, the decode below).
 SECURITY_RIG_FACTOR: dict[str, dict[str, float]] = {
     "manufacturing": {"high": 1.0, "low": 1.9, "null": 2.1},
     "copying": {},
@@ -172,14 +198,363 @@ SECURITY_RIG_FACTOR: dict[str, dict[str, float]] = {
 
 
 def effective_rig_percent(activity: str, field: str, tier: str, security: str) -> float:
-    """A rig tier's actual reduction at a security class (base × the
-    activity's security factor; no rig, no factor for the class, or no
-    security known → 0)."""
+    """LEGACY (pre-#436 plan pins only): a single-tier rig's reduction
+    at a security class (base × the activity's security factor). The
+    live registry reads the fitted-rig decode below — this arithmetic
+    survives so an exported pin's tier strings keep billing exactly as
+    they did at export."""
     base = RIG_BASE_PERCENT.get((activity, field), {}).get(tier, 0.0)
     if not base:
         return 0.0
     factor = SECURITY_RIG_FACTOR.get(activity, {}).get(security, 1.0)
     return base * factor
+
+
+# --- The fitted rig set (#436) ------------------------------------------------
+#
+# The registry mirrors the fitting window: at most three rigs against a
+# 400-point calibration budget, size-matched to the hull. Every fact
+# about a rig item decodes from the SDE mirror at read time — a CCP
+# balance pass is an SDE re-import, never a code change here.
+
+# Dogma attribute ids (the mirror lacks the attribute-name and
+# market-group-applicability tables — decode by id, verified against
+# live rows 2026-12-19; see the module docstring for provenance).
+RIG_DOGMA_ME = 2594  # engineering/lab rigs' ME base (−2 t1 / −2.4 t2)
+RIG_DOGMA_TE = 2593  # the same rigs' TE base (−20 t1 / −24 t2)
+REACTOR_DOGMA_ME = 2714  # refinery reactor rigs' ME base (RefRigMatBonus)
+REACTOR_DOGMA_TE = 2713  # reactor TE base (RefRigTimeBonus)
+RIG_DOGMA_CALIBRATION = 1153  # 100 t1 / 150 t2 / 100 Thukker
+RIG_DOGMA_SECURITY = {"high": 2355, "low": 2356, "null": 2357}
+RIG_DOGMA_META = 1692  # 4 = the Thukker faction variants
+
+# The fitting budget (dogma 1132 capacity / 1137 slots — uniform across
+# every industry hull, verified 2026-12-19).
+RIG_CALIBRATION_CAPACITY = 400
+RIG_SLOT_COUNT = 3
+
+# Rig size class → the structure types it fits (the {M|L|XL}-Set name
+# prefix; the Thukker variants share their size class). NPC stations
+# fit no rigs.
+RIG_SIZES: dict[str, tuple[str, ...]] = {
+    "M": ("raitaru", "athanor"),
+    "L": ("azbel", "tatara"),
+    "XL": ("sotiyo",),
+}
+
+# Family decode: exact match on the normalized name core — everything
+# between the `Standup {size}-Set ` prefix and the trailing tier
+# marker, with the Thukker prefix stripped and the M-Set's ME/TE item
+# split folded onto one key (the dogma says which effect an item
+# carries: 2594 vs 2593). The lab family is size-split in the names —
+# XL-Set Laboratory Optimization, L-Set Invention Optimization, M-Set
+# Invention Accelerator — all TE-only and all mapping here. Combat,
+# moon-drilling, grading, and cost-optimization sets match nothing and
+# stay out of the registry's vocabulary: the registry records the
+# industry fit the planner multiplies.
+_RIG_FAMILY_BY_CORE: dict[str, str] = {
+    "Ship Manufacturing Efficiency": "ship",
+    "Basic Small Ship Manufacturing Efficiency": "ship-small",
+    "Basic Medium Ship Manufacturing Efficiency": "ship-medium",
+    "Basic Large Ship Manufacturing Efficiency": "ship-large",
+    "Advanced Small Ship Manufacturing Efficiency": "ship-advanced-small",
+    "Advanced Medium Ship Manufacturing Efficiency": "ship-advanced-medium",
+    "Advanced Large Ship Manufacturing Efficiency": "ship-advanced-large",
+    "Capital Ship Manufacturing Efficiency": "ship-capital",
+    "Drone and Fighter Manufacturing Efficiency": "drone",
+    "Equipment and Consumable Manufacturing Efficiency": "equipment",
+    "Equipment Manufacturing Efficiency": "equipment",
+    "Ammunition Manufacturing Efficiency": "ammunition",
+    "Structure and Component Manufacturing Efficiency": "structure-component",
+    "Advanced Component Manufacturing Efficiency": "component-advanced",
+    "Basic Capital Component Manufacturing Efficiency": "component-capital",
+    "Structure Manufacturing Efficiency": "structure",
+    "Laboratory Optimization": "lab",
+    "Invention Optimization": "lab-invention",
+    "Invention Accelerator": "lab-invention",
+    "Reactor Efficiency": "reactor",
+    "Composite Reactor Efficiency": "reactor-composite",
+    "Hybrid Reactor Efficiency": "reactor-hybrid",
+    "Biochemical Reactor Efficiency": "reactor-biochemical",
+}
+
+# What each rig family bills — the WALK-TRUSTED set (#436's rule: the
+# bill errs high, never short). Ship covers category Ship FLAT (the
+# issue's recorded rule — the size/tech sub-split boundaries verify
+# live before they narrow; nobody fits a split set today), with
+# capital ships the one carve-out: they classify separately and only
+# the Capital Ship rig covers them (the XL-Set Ship rig's capital
+# boundary is an unverified edge — capitals bill undiscounted until
+# quoted). Decoded but untrusted: equipment, ammunition, and the
+# structure family — each verifies live against an in-game quote
+# before it bills. The family keys on the product side
+# (app/industry.py's classification) ship / drone / component-* /
+# reactor-*; the lab families are time-only and key by activity
+# (copy / invention).
+RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
+    "ship": frozenset({"ship"}),
+    "ship-small": frozenset({"ship"}),
+    "ship-medium": frozenset({"ship"}),
+    "ship-large": frozenset({"ship"}),
+    "ship-advanced-small": frozenset({"ship"}),
+    "ship-advanced-medium": frozenset({"ship"}),
+    "ship-advanced-large": frozenset({"ship"}),
+    "ship-capital": frozenset({"ship-capital"}),
+    "drone": frozenset({"drone"}),
+    # The component families are live-verified: the PAU twelve-point
+    # series and the Thukker AIPS quote (35/35/86 — the exact 6/7
+    # factor) both bill at the Sotiyo's Structure-and-Component fit.
+    "component-advanced": frozenset({"component-advanced"}),
+    "component-capital": frozenset({"component-capital"}),
+    "structure-component": frozenset({"component-advanced", "component-capital"}),
+    "equipment": frozenset(),
+    "ammunition": frozenset(),
+    "structure": frozenset(),
+    # Lab: the XL Laboratory Optimization covers copy and invention
+    # time; the M/L invention rigs cover invention only (copying has
+    # no rig at those sizes — the pre-#436 stance). RECORDED BOUNDARY:
+    # the walk does not APPLY these yet — the pinned copy model
+    # (industry.copy_mpl_factor) is the measurement of record, taken
+    # against live jobs that carry no visible rig discount, and the
+    # invention attempt durations read raw SDE seconds. The families
+    # decode and display (the registry's coverage read); applying them
+    # waits on a live quote at the current fit.
+    "lab": frozenset({"copy", "invention"}),
+    "lab-invention": frozenset({"invention"}),
+    # Reactors: the Tatara's L-Set covers every reactor class; the
+    # Athanor's M-Set splits composite / hybrid / biochemical.
+    "reactor": frozenset(
+        {"reactor-composite", "reactor-hybrid", "reactor-biochemical"}
+    ),
+    "reactor-composite": frozenset({"reactor-composite"}),
+    "reactor-hybrid": frozenset({"reactor-hybrid"}),
+    "reactor-biochemical": frozenset({"reactor-biochemical"}),
+}
+
+
+# Short labels for the fit read (RigFit.short_name) — family first,
+# the decode's effect marker appended per item.
+_RIG_FAMILY_SHORT: dict[str, str] = {
+    "ship": "Ship",
+    "ship-small": "Small Ship",
+    "ship-medium": "Medium Ship",
+    "ship-large": "Large Ship",
+    "ship-advanced-small": "Advanced Small Ship",
+    "ship-advanced-medium": "Advanced Medium Ship",
+    "ship-advanced-large": "Advanced Large Ship",
+    "ship-capital": "Capital Ship",
+    "drone": "Drone & Fighter",
+    "equipment": "Equipment",
+    "ammunition": "Ammunition",
+    "structure-component": "Structure & Component",
+    "component-advanced": "Advanced Component",
+    "component-capital": "Capital Component",
+    "structure": "Structure",
+    "lab": "Lab Optimization",
+    "lab-invention": "Invention",
+    "reactor": "Reactor",
+    "reactor-composite": "Composite Reactor",
+    "reactor-hybrid": "Hybrid Reactor",
+    "reactor-biochemical": "Biochemical Reactor",
+}
+
+
+@dataclass(frozen=True)
+class RigFit:
+    """One decoded rig item: everything the registry display, the
+    picker, and the per-family demand walk need, read from the SDE."""
+
+    type_id: int
+    name: str
+    # Key into RIG_FAMILY_COVERAGE.
+    family: str
+    # "M" | "L" | "XL" — which hulls the rig fits (RIG_SIZES).
+    size: str
+    # "t1" | "t2" — the Thukker faction maps t1 (the resolved gate-1
+    # mapping: 2594 reads −2, the 2653 −3.7 attribute does not apply).
+    tier: str
+    faction: bool
+    # Effect bases in percent, positive; 0 = the item carries no such
+    # effect (the M-Set splits ME and TE across two items).
+    me_base: float
+    te_base: float
+    calibration: int
+    # Security class → the rig's OWN modifier (dogma 2355/2356/2357 —
+    # the Thukker ×0.1/×1.9/×0.1, standard ×1.0/×1.9/×2.1, reactors
+    # ×1.0 low/×1.1 null with no highsec row). A class the rig has no
+    # modifier for is absent, never assumed.
+    security: dict[str, float]
+
+    def effective_percent(self, field: str, security_class: str) -> float:
+        """The effect's security-scaled percent at a class: base × the
+        rig's own modifier; no base or no modifier for the class
+        reads 0."""
+        base = self.me_base if field == "me" else self.te_base
+        if not base:
+            return 0.0
+        factor = self.security.get(security_class)
+        return base * factor if factor is not None else 0.0
+
+    @property
+    def short_name(self) -> str:
+        """The compact fit label (the panel grid's rig read): family
+        short name, an ME/TE marker for the M-Set's split items (L/XL
+        items carry both effects and take no marker), the Thukker
+        faction prefix, and the tier as the game's own roman numeral —
+        e.g. "Ship I", "Thukker Structure & Component", "Lab
+        Optimization I", "Ammunition ME I"."""
+        label = _RIG_FAMILY_SHORT.get(self.family, self.family)
+        if self.me_base and not self.te_base:
+            label += " ME"
+        elif self.te_base and not self.me_base and not self.family.startswith("lab"):
+            label += " TE"
+        if self.faction:
+            return f"Thukker {label}"
+        return f"{label} {'II' if self.tier == 't2' else 'I'}"
+
+
+def _decode_rig_name(type_id: int, name: str) -> tuple[str, str, str, str, bool] | None:
+    """(name, family, size, tier, faction) for one Standup industry
+    set, or None for everything outside the vocabulary (blueprints,
+    combat/moon/grading/cost sets, renamed future items)."""
+    match = re.fullmatch(r"Standup (M|L|XL)-Set (.+)", name)
+    if match is None:
+        return None
+    size, core = match.group(1), match.group(2)
+    faction = core.startswith("Thukker ")
+    if faction:
+        core = core[len("Thukker "):]
+    tier = "t1"
+    if core.endswith(" II"):
+        tier = "t2"
+        core = core[: -len(" II")]
+    elif core.endswith(" I"):
+        core = core[: -len(" I")]
+    # Fold the M-Set's ME/TE item split onto one family key.
+    core = core.replace(" Material Efficiency", " Efficiency").replace(
+        " Time Efficiency", " Efficiency"
+    )
+    family = _RIG_FAMILY_BY_CORE.get(core)
+    if family is None:
+        return None
+    return name, family, size, tier, faction
+
+
+async def rig_universe(db: AsyncSession) -> dict[int, RigFit]:
+    """Every industry-relevant Standup rig in the SDE mirror, decoded.
+    One name read over the {M|L|XL}-Set families, one dogma read for
+    the matched items (bases, calibration, security modifiers) — the
+    universe is bounded (~90 items) and only moves when the SDE
+    re-imports."""
+    name_rows = (
+        await db.execute(
+            text(
+                "SELECT typeID, typeName FROM sde_invTypes"
+                " WHERE typeName LIKE 'Standup M-Set %'"
+                "    OR typeName LIKE 'Standup L-Set %'"
+                "    OR typeName LIKE 'Standup XL-Set %'"
+            )
+        )
+    ).all()
+    decoded: dict[int, tuple[str, str, str, str, bool]] = {}
+    for type_id, name in name_rows:
+        parsed = _decode_rig_name(type_id, name)
+        if parsed is not None:
+            decoded[type_id] = parsed
+    fits: dict[int, RigFit] = {}
+    if not decoded:
+        return fits
+    attribute_ids = (
+        RIG_DOGMA_ME,
+        RIG_DOGMA_TE,
+        REACTOR_DOGMA_ME,
+        REACTOR_DOGMA_TE,
+        RIG_DOGMA_CALIBRATION,
+        *RIG_DOGMA_SECURITY.values(),
+    )
+    attr_rows = (
+        await db.execute(
+            text(
+                "SELECT typeID, attributeID, COALESCE(valueFloat, valueInt) AS value"
+                " FROM sde_dgmTypeAttributes"
+                " WHERE typeID IN :type_ids AND attributeID IN :attribute_ids"
+            ).bindparams(
+                bindparam("type_ids", expanding=True),
+                bindparam("attribute_ids", expanding=True),
+            ),
+            {"type_ids": list(decoded), "attribute_ids": list(attribute_ids)},
+        )
+    ).all()
+    dogma: dict[int, dict[int, float]] = {}
+    for type_id, attribute_id, value in attr_rows:
+        dogma.setdefault(type_id, {})[attribute_id] = float(value)
+    for type_id, (name, family, size, tier, faction) in decoded.items():
+        facts = dogma.get(type_id, {})
+        reactor = family.startswith("reactor")
+        me_attr = REACTOR_DOGMA_ME if reactor else RIG_DOGMA_ME
+        te_attr = REACTOR_DOGMA_TE if reactor else RIG_DOGMA_TE
+        fits[type_id] = RigFit(
+            type_id=type_id,
+            name=name,
+            family=family,
+            size=size,
+            tier=("t1" if faction else tier),
+            faction=faction,
+            me_base=abs(facts.get(me_attr, 0.0)),
+            te_base=abs(facts.get(te_attr, 0.0)),
+            calibration=int(facts.get(RIG_DOGMA_CALIBRATION, 0)),
+            security={
+                security_class: facts[attribute_id]
+                for security_class, attribute_id in RIG_DOGMA_SECURITY.items()
+                if attribute_id in facts
+            },
+        )
+    return fits
+
+
+def family_factors(
+    rigs: Sequence[RigFit], security_class: str | None
+) -> dict[str, tuple[float, float]]:
+    """Product family → (ME percent, TE percent) from the fitted
+    covering rigs at a security class — the demand walk's per-family
+    lookup. A family no fitted rig covers reads absent (the caller's
+    .get default is 0 — the conservative direction); two rigs covering
+    one family never stack, the strongest wins (defensive: the trusted
+    coverage set has no real overlap)."""
+    out: dict[str, tuple[float, float]] = {}
+    for fit in rigs:
+        for family in RIG_FAMILY_COVERAGE.get(fit.family, ()):
+            me = fit.effective_percent("me", security_class or "")
+            te = fit.effective_percent("te", security_class or "")
+            previous = out.get(family, (0.0, 0.0))
+            out[family] = (max(previous[0], me), max(previous[1], te))
+    return out
+
+
+async def fitted_rigs(
+    db: AsyncSession, structure_ids: Sequence[int]
+) -> dict[int, list[RigFit]]:
+    """The fitted rig set per structure (position-ordered), decoded
+    against the SDE universe. A rig the mirror no longer knows (removed
+    from the game, SDE re-import pending) drops out of the read — the
+    row stays for the registry UI to surface as an unknown item."""
+    if not structure_ids:
+        return {}
+    universe = await rig_universe(db)
+    rows = (
+        await db.execute(
+            select(StructureRig)
+            .where(StructureRig.structure_id.in_(structure_ids))
+            .order_by(StructureRig.position, StructureRig.id)
+        )
+    ).scalars().all()
+    out: dict[int, list[RigFit]] = {structure_id: [] for structure_id in structure_ids}
+    for rig in rows:
+        fit = universe.get(rig.rig_type_id)
+        if fit is not None:
+            out.setdefault(rig.structure_id, []).append(fit)
+    return out
+
 
 
 # --- Registry reads -----------------------------------------------------------
@@ -200,8 +575,12 @@ class RegistrationRow:
     system_id: int | None
     system_name: str | None
     security_class: str | None
-    me_rig: str
-    te_rig: str
+    # The structure's fitted rig set (#436), decoded from the SDE —
+    # rigs are a structure-level physical fact (one fitting window,
+    # one calibration budget), denormalized onto every registration
+    # row of the structure. The per-family demand walk reads it via
+    # family_factors; tax and the default flag stay per-activity.
+    rigs: list[RigFit]
     tax_rate: float | None
     is_default: bool
     supercapital_assembly: bool
@@ -253,6 +632,8 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             )
         )
     ).all()
+    structure_ids = sorted({structure.id for _registration, structure in rows})
+    rigs_by_structure = await fitted_rigs(db, structure_ids)
     return [
         RegistrationRow(
             registration_id=registration.id,
@@ -263,8 +644,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             system_id=structure.system_id,
             system_name=structure.system_name,
             security_class=structure.security_class,
-            me_rig=registration.me_rig,
-            te_rig=registration.te_rig,
+            rigs=rigs_by_structure.get(structure.id, []),
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
@@ -290,6 +670,8 @@ async def activity_registrations(
             .order_by(Structure.name, Structure.id)
         )
     ).all()
+    structure_ids = sorted({structure.id for _registration, structure in rows})
+    rigs_by_structure = await fitted_rigs(db, structure_ids)
     return [
         RegistrationRow(
             registration_id=registration.id,
@@ -300,8 +682,7 @@ async def activity_registrations(
             system_id=structure.system_id,
             system_name=structure.system_name,
             security_class=structure.security_class,
-            me_rig=registration.me_rig,
-            te_rig=registration.te_rig,
+            rigs=rigs_by_structure.get(structure.id, []),
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,

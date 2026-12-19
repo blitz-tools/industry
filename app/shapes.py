@@ -64,7 +64,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import ChainAllocation, job_sizes, sized_jobs
 from .config import get_settings
-from .industry import adjusted_prices, cost_index, recipe_headers
+from .facilities import family_factors
+from .industry import adjusted_prices, cost_index, product_families, recipe_headers
 from .planner import (
     SDE_ACTIVITY_KEYS,
     ChainResult,
@@ -73,7 +74,6 @@ from .planner import (
     facility_material_multiplier,
     install_cost,
     job_count,
-    rig_percent,
 )
 
 # The deal re-dealt over the re-resolved chain until the shapes stop
@@ -554,6 +554,17 @@ async def build_shape_inputs(
             }
         ),
     )
+    # #436: the manufacturing candidates' per-family rig read (the
+    # same classification the walk used — candidates are
+    # activity 1, manufacturing, so one facility and one family map).
+    mfg_families = await product_families(
+        db, sorted({node.type_id for node in candidates})
+    )
+    mfg_registration = facilities.get("manufacturing")
+    mfg_factors = family_factors(
+        mfg_registration.rigs if mfg_registration is not None else [],
+        mfg_registration.security_class if mfg_registration is not None else None,
+    )
 
     inputs: dict[tuple[int, int], ShapeInput] = {}
     for node in candidates:
@@ -567,7 +578,8 @@ async def build_shape_inputs(
             registration.structure_type if registration else "station"
         )
         hull = facility_material_multiplier(structure_type)
-        rig_me = rig_percent(registration, "me")
+        node_family = mfg_families.get(node.type_id)
+        rig_me = mfg_factors.get(node_family, (0.0, 0.0))[0] if node_family else 0.0
         # The product-keyed lookup (see the headers read above).
         header = headers.get(node.type_id)
         copy_facts: CopyFacts | None = None

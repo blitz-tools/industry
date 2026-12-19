@@ -79,11 +79,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import ACTIVITY_SLOT_POOLS, ACTIVITY_TIME_KEYS, ChainAllocation
 from .copyplan import INVENTION_DEADLINE_PHASE, CopyNodeInput, provision_copy
-from .facilities import effective_rig_percent
 from .industry import (
     active_skill_levels,
     character_slots,
     necessary_nodes,
+    product_families,
+    reactor_families,
     recipe_headers,
     type_names,
 )
@@ -98,6 +99,7 @@ from .planner import (
     SDE_ACTIVITY_KEYS,
     copy_time_seconds,
     job_time_seconds,
+    pinned_family_factors,
     skill_time_multiplier,
 )
 
@@ -1542,26 +1544,44 @@ async def _derive_plan_schedule(
     }
 
     # Per-run un-skilled facility time per node: the SDE duration at
-    # the export's pinned facility, the node's pinned TE.
+    # the export's pinned facility, the node's pinned TE (#436: the
+    # rig TE follows the node's product family for new-shape pins;
+    # legacy pins keep the exported generic for every node).
     facilities = json.loads(plan.facilities_json or "{}")
     headers = await recipe_headers(db, [node.type_id for node in nodes]) if nodes else {}
+    sched_mfg_families = (
+        await product_families(db, sorted({node.type_id for node in nodes}))
+        if nodes
+        else {}
+    )
+    sched_rxn_families = (
+        await reactor_families(db, sorted({node.type_id for node in nodes}))
+        if nodes
+        else {}
+    )
+    pinned_te: dict[str, tuple[dict[str, tuple[float, float]], tuple[float, float]]] = {}
     per_run: dict[tuple[int, int], float] = {}
     for node in nodes:
         header = headers.get(node.type_id)
         activity_key = SDE_ACTIVITY_KEYS.get(node.activity_id, "manufacturing")
-        pin = facilities.get(activity_key) or {}
-        rig_te = effective_rig_percent(
-            activity_key,
-            "te",
-            pin.get("te_rig") or "none",
-            pin.get("security_class") or "",
+        pin = facilities.get(activity_key)
+        if activity_key not in pinned_te:
+            pinned_te[activity_key] = pinned_family_factors(pin, activity_key)
+        node_family = (
+            sched_rxn_families if activity_key == "reactions" else sched_mfg_families
+        ).get(node.type_id)
+        family_map, default = pinned_te[activity_key]
+        rig_te = (
+            family_map.get(node_family, default)[1]
+            if node_family is not None
+            else default[1]
         )
         per_run[(node.type_id, node.phase)] = (
             job_time_seconds(
                 header.duration_seconds,
                 1,
                 te_percent=node.te,
-                structure_type=pin.get("structure_type") or "station",
+                structure_type=(pin or {}).get("structure_type") or "station",
                 activity_key=activity_key,
                 rig_te_percent=rig_te,
             )

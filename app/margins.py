@@ -51,8 +51,14 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .analysis import _quote_demands, chain_economics, ore_path_unit_costs
-from .facilities import default_facilities
-from .industry import adjusted_prices, cost_index, owned_blueprints_for_types
+from .facilities import default_facilities, family_factors
+from .industry import (
+    adjusted_prices,
+    cost_index,
+    owned_blueprints_for_types,
+    product_families,
+    reactor_families,
+)
 from .invention import (
     INVENTION_CONFIDENCE_DEFAULT,
     InventionPlan,
@@ -79,7 +85,6 @@ from .planner import (
     facility_material_multiplier,
     install_cost,
     resolve_chain,
-    rig_percent,
     select_blueprint,
 )
 
@@ -187,22 +192,30 @@ async def catalog_margins(
         facts_by_source.update(await invention_facts(db, chunk))
 
     facilities = await default_facilities(db)
-    material_factors: dict[str, tuple[float, float]] = {}
+    # Per-activity family factors (#436): the default facilities'
+    # fitted rig sets, per product family — the same reads chain_plan
+    # uses (station defaults when no registration exists).
+    material_factors: dict[str, tuple[float, dict[str, float]]] = {}
     index_cache: dict[str, float | None] = {}
     structure_by_activity: dict[str, object | None] = {}
     for activity_key in ("manufacturing", "reactions"):
         facility = facilities.get(activity_key)
         structure_by_activity[activity_key] = facility
-        # The planner module's own factor helpers (station defaults
-        # when no registration exists — chain_plan's None-facility
-        # branch).
         material_factors[activity_key] = (
             facility_material_multiplier(
                 facility.structure_type if facility else "station"
             ),
-            rig_percent(facility, "me"),
+            {
+                family: me
+                for family, (me, _te) in family_factors(
+                    facility.rigs if facility is not None else [],
+                    facility.security_class if facility is not None else None,
+                ).items()
+            },
         )
         index_cache[activity_key] = await _cost_index_at(db, facility)
+    mfg_families = await product_families(db, list(catalog.headers))
+    rxn_families = await reactor_families(db, list(catalog.headers))
 
     demand_type_ids = sorted(
         {material.type_id for mats in catalog.materials.values()
@@ -256,7 +269,10 @@ async def catalog_margins(
 
     cyclic = _cyclic_types(catalog)
     adjustments = ChainAdjustments(
-        me_percent=me_percent, material_factors=material_factors
+        me_percent=me_percent,
+        material_factors=material_factors,
+        product_families=mfg_families,
+        reactor_families=rxn_families,
     )
     outcomes: dict[int, MarginOutcome] = {}
     for type_id in product_ids:

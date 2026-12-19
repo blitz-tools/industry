@@ -310,7 +310,7 @@ def test_adjusted_walk_applies_node_me_and_facility():
         10,
         CATALOG,
         adjustments=ChainAdjustments(
-            me_percent={100: 10}, material_factors={"manufacturing": (0.95, 0.0)}
+            me_percent={100: 10}, material_factors={"manufacturing": (0.95, {})}
         ),
     )
     (adj_target,) = nodes_by_type(adjusted, 100)
@@ -329,6 +329,97 @@ def test_adjusted_walk_applies_node_me_and_facility():
     assert adj_component.qty == 18 and adj_component.runs == 6
     (component,) = nodes_by_type(result, 110)
     assert component.qty == 20 and component.runs == 7
+
+
+def test_the_walk_applies_rigs_per_product_family():
+    """#436's demand walk: a node's rig discount comes from the fitted
+    rig COVERING its product family — the same facility bills a
+    covered node and an uncovered one differently (the Hammerhead
+    lesson: the generic tier never applies)."""
+
+    # One manufacturing facility: hull ×0.99, a ship rig at −3.8%.
+    factors = {"manufacturing": (0.99, {"ship": 3.8, "component-advanced": 3.8})}
+    families = {100: "ship", 110: "component-advanced", 120: "drone"}
+
+    covered = resolve_chain(
+        100, 10, CATALOG,
+        adjustments=ChainAdjustments(material_factors=factors, product_families=families),
+    )
+    (target,) = nodes_by_type(covered, 100)
+    demands = {d.type_id: d for d in target.demands}
+    # 50/run × 10 × 1.0 (no ME) × 0.99 × (1−0.038) = 476.19 → 477.
+    assert demands[1].required_qty == 477
+
+    # A drone node at the same facility: the family map carries no
+    # drone key, so the drone bills hull only — the Hammerhead II
+    # regression shape (3/run at every count, undiscounted).
+    drone_catalog = ChainCatalog(
+        headers={120: header(120, 190, 1, 1)},
+        materials={120: [mat(1, 3)]},
+        names={120: "Hammerhead II"},
+    )
+    drone = resolve_chain(
+        120, 10, drone_catalog,
+        adjustments=ChainAdjustments(
+            material_factors=factors, product_families=families
+        ),
+    )
+    (drone_node,) = nodes_by_type(drone, 120)
+    drone_demands = {d.type_id: d for d in drone_node.demands}
+    # 3/run × 10 × 0.99 — no rig key, no discount: 29.7 → 30; the
+    # one-per-run floor holds small counts exact (3 at 1 run).
+    assert drone_demands[1].required_qty == 30
+    # #436's gate 3, the full series: 3 per run at EVERY count 1–10 —
+    # the per-job ceiling rounds 3 × 0.99 back up to 3 every time, so
+    # the undiscounted drone reads exactly the run count (the live
+    # 2026-12-19 regression series).
+    for count in range(1, 11):
+        series = resolve_chain(
+            120, count, drone_catalog,
+            adjustments=ChainAdjustments(
+                material_factors=factors, product_families=families
+            ),
+        )
+        (series_node,) = nodes_by_type(series, 120)
+        assert (
+            {d.type_id: d for d in series_node.demands}[1].required_qty
+            == 3 * count
+        )
+
+
+def test_the_walk_classifies_reactions_by_formula_group():
+    """The reaction side: a reactor node's family is its formula's
+    reactor class (composite/hybrid/biochemical), so a Tatara's
+    all-reactor rig covers it while an Athanor's split rig covers only
+    its own class."""
+    reactor_catalog = ChainCatalog(
+        headers={200: header(200, 280, 11, 1)},
+        materials={200: [mat(1, 100)]},
+        names={200: "Tungsten Carbide"},
+    )
+    # The Tatara's L-Set Reactor Efficiency covers every class.
+    tatara = {"reactions": (1.0, {"reactor-composite": 2.0})}
+    resolved = resolve_chain(
+        200, 10, reactor_catalog,
+        adjustments=ChainAdjustments(
+            material_factors=tatara, reactor_families={200: "reactor-composite"}
+        ),
+    )
+    (node,) = nodes_by_type(resolved, 200)
+    # 100/run × 10 × (1−0.02): 980.
+    assert {d.type_id: d for d in node.demands}[1].required_qty == 980
+
+    # An Athanor fitted with only the composite rig: the hybrid
+    # reaction bills undiscounted (the family key misses).
+    athanor = {"reactions": (1.0, {"reactor-composite": 2.0})}
+    resolved = resolve_chain(
+        200, 10, reactor_catalog,
+        adjustments=ChainAdjustments(
+            material_factors=athanor, reactor_families={200: "reactor-hybrid"}
+        ),
+    )
+    (node,) = nodes_by_type(resolved, 200)
+    assert {d.type_id: d for d in node.demands}[1].required_qty == 1000
 
 
 def test_terminator_target_resolves_as_single_raw():
@@ -673,17 +764,18 @@ async def test_chain_plan_resolves_miniature_chain(chain_db):
     assert reaction_demands[FUEL].required_qty == 4
 
     # Phase 1: the fuel block — 4 required at 40/run → 1 over-delivering
-    # run; demands back at the Azbel: 1,500 × 0.99 × 0.962 = 1,429 and
-    # 10 × 0.99 × 0.962 = 9.52 → 10.
+    # run; demands back at the Azbel. #436: the fuel block classifies to
+    # NO family (a Commodity), so it bills hull only — the fit's rigs
+    # never reach it: 1,500 × 0.99 = 1,485 and 10 × 0.99 = 9.9 → 10.
     fuel = _node(chain, FUEL, phase=1)
     assert fuel.runs == 1 and fuel.jobs == 1
     fuel_demands = {m.type_id: m for m in fuel.calc.materials}
-    assert fuel_demands[TRITANIUM].required_qty == 1_429
+    assert fuel_demands[TRITANIUM].required_qty == 1_485
     assert fuel_demands[ICE].required_qty == 10
 
     # Terminators summed across every phase.
     totals = {row.type_id: row.qty for row in chain.raw_totals}
-    assert totals[TRITANIUM] == 68_571_360 + 10_000 + 1_429
+    assert totals[TRITANIUM] == 68_571_360 + 10_000 + 1_485
     assert totals[ICE] == 10
 
 
@@ -720,12 +812,14 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
     assert carbide.calc.install.taxes == pytest.approx(1_350.4, rel=1e-9)
     assert carbide.calc.install.total == pytest.approx(1_539.456, rel=1e-9)
 
-    # The fuel block: owned original, gate held, time at 0.68.
+    # The fuel block: owned original, gate held, time at 0.68 — and
+    # #436's read: no covering family, so NO rig TE (the pre-rebuild
+    # model wrongly discounted it with the generic tier).
     # EIV 4,055 (1,500 trit × 2.7 + 10 ice × 0.5) → gross
     # 4,055 × 0.0046 × 0.96 = 17.90688, taxes 4,055 × 4.5% = 182.475.
     fuel = _node(chain, FUEL, phase=1)
     assert fuel.calc.has_original and fuel.calc.holds_gate
-    assert fuel.calc.job_seconds == 405  # 1,200 × 0.8 × 0.62 × 0.68
+    assert fuel.calc.job_seconds == 653  # 1,200 × 0.8 × 0.68
     assert fuel.calc.install.total == pytest.approx(200.38188, rel=1e-9)
 
     # The target's install is the EIV-composition golden (base
@@ -741,7 +835,7 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
     # Chain totals roll up from the nodes.
     assert chain.total_runs == 10 + 158 + 2 + 1
     assert chain.total_jobs == 4
-    assert chain.total_seconds == 48_568 + 159_871 + 2_700 + 405
+    assert chain.total_seconds == 48_568 + 159_871 + 2_700 + 653
     assert chain.install_total == pytest.approx(
         10_676_573.88 + 15_615.456 + 1_539.456 + 200.38188, rel=1e-9
     )
@@ -888,7 +982,7 @@ async def test_chain_plan_participants_and_copy_time(chain_db):
     # Gated onto the Typhoon, the CPG, and the fuel block — not the
     # level-5 reaction gate.
     assert main.nodes_gated == 3
-    assert main.gated_total_seconds == 48_568 + 159_871 + 405
+    assert main.gated_total_seconds == 48_568 + 159_871 + 653
     assert main.holds_target_gate  # the fixture's level-3 stand-in
 
     mate = by_name["Corp Mate"]
@@ -929,10 +1023,11 @@ async def test_chain_plan_surfaces_self_reference_cycle(chain_db):
         (4200, 4200)
     ]
     # The self-reference never counts as a raw to acquire; the array's
-    # real input lands adjusted (100 × Azbel 0.99 × 0.962 = 95.24 →
-    # 96, per-job ceil).
+    # real input lands adjusted (100 × Azbel 0.99 — the assembly array
+    # classifies to no family, so the fit's rigs never reach it:
+    # 99, per-job ceil).
     totals = {row.type_id: row.qty for row in chain.raw_totals}
-    assert totals == {TRITANIUM: 96}
+    assert totals == {TRITANIUM: 99}
 
 
 # --- Invention overlays (M8: chain_plan over T2/T3 targets) ---------------------

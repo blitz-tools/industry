@@ -15,10 +15,10 @@ window.initStructuresPage = () => {
   const activityTypes = JSON.parse(typeSelect.dataset.activityTypes || "{}");
   // The rig slot's sub-fields (the 2026-12-12 layout stability pass):
   // the grid slots never hide — the conditional rig selects live inside
-  // the Rigs slot. The activity-to-rigs map serializes straight from
-  // app.facilities.ACTIVITY_RIG_FIELDS (data-rig-fields) — the old
-  // hardcoded copy had already drifted (it missed refining's no-rig
-  // rule and fell back to showing ME/TE for it).
+  // the Rigs slot. #436's interim form carries only the reprocessing
+  // tier (the ME/TE selects are gone with the single-tier model; the
+  // fitting editor lands with the rebuilt registry), so every rig-row
+  // reference is null-guarded until then.
   const rigRows = {
     me: form.querySelector("#rig-me-row"),
     te: form.querySelector("#rig-te-row"),
@@ -128,17 +128,19 @@ window.initStructuresPage = () => {
     // ACTIVITY_RIG_FIELDS: manufacturing and reactions use both rigs,
     // invention only time, copying and refining none.
     const uses = new Set(activityRigs[activity] ?? ["me", "te"]);
-    rigRows.me.hidden = !uses.has("me");
-    rigRows.te.hidden = !uses.has("te");
+    if (rigRows.me) rigRows.me.hidden = !uses.has("me");
+    if (rigRows.te) rigRows.te.hidden = !uses.has("te");
     // The reprocessing rig follows the structure TYPE (refinery
     // hulls), independently of the activity — live, not just at the
     // server's initial render (the pre-pass gap: a JS type change
     // never revealed it until a server round-trip).
-    rigRows.refinery.hidden = !refineryTypes.has(typeSelect.value);
+    if (rigRows.refinery) {
+      rigRows.refinery.hidden = !refineryTypes.has(typeSelect.value);
+    }
     if (rigsNone) {
-      rigsNone.hidden = !(
-        rigRows.me.hidden && rigRows.te.hidden && rigRows.refinery.hidden
-      );
+      const allHidden = ["me", "te", "refinery"].every(
+        (key) => !rigRows[key] || rigRows[key].hidden);
+      rigsNone.hidden = !allHidden;
     }
     if (defaultLabel) {
       defaultLabel.textContent =

@@ -73,7 +73,7 @@ from ..facilities import (
     ACTIVITIES,
     ACTIVITY_LABELS,
     STRUCTURE_TYPES,
-    effective_rig_percent,
+    family_factors,
 )
 from ..industry import (
     ACTIVITY_SLOT_POOLS,
@@ -101,6 +101,7 @@ from ..markets import (
 )
 from ..models import AssetName, Character, UniverseCorporation, UniverseLocation
 from ..planner import (
+    SDE_ACTIVITY_KEYS,
     ChainPlan,
     ChainResult,
     apply_sourcing_amendments,
@@ -734,26 +735,57 @@ def _missing_blueprint_types(chain) -> list[int]:
     ]
 
 
+# The per-family display labels (#436's readouts — the multiplies
+# line and the bill-factors line share the vocabulary).
+_FAMILY_LABELS = {
+    "ship": "ships",
+    "ship-capital": "capital ships",
+    "drone": "drones",
+    "component-advanced": "advanced components",
+    "component-capital": "capital components",
+    "reactor-composite": "composite reactions",
+    "reactor-hybrid": "hybrid reactions",
+    "reactor-biochemical": "biochemical reactions",
+}
+
+
 def _multiplies_lines(plan: ChainPlan, chosen: dict[str, object | None]) -> list[dict]:
     """The 'This plan multiplies' readout's computed slots, per walk
-    activity with a chosen facility: the rig and hull numbers behind
-    the material, time, and install-cost math."""
+    activity with a chosen facility: the per-family rig and hull
+    numbers behind the material, time, and install-cost math (#436:
+    family-scoped — an uncovered family reads no discount, and the
+    line says so)."""
     lines = []
     for activity in ("manufacturing", "reactions"):
         facility = chosen.get(activity)
         if facility is None:
             continue
+        factors = family_factors(facility.rigs, facility.security_class)
+        families_map = (
+            plan.reactor_families if activity == "reactions" else plan.product_families
+        )
+        present: dict[str, None] = {}
+        for node in plan.chain.buildable_nodes:
+            if SDE_ACTIVITY_KEYS.get(node.activity_id, "manufacturing") != activity:
+                continue
+            family = families_map.get(node.type_id)
+            if family is not None:
+                present.setdefault(family)
+        families = [
+            {
+                "label": _FAMILY_LABELS.get(family, family),
+                "me": factors.get(family, (0.0, 0.0))[0],
+                "te": factors.get(family, (0.0, 0.0))[1],
+            }
+            for family in present
+        ]
+        families.sort(key=lambda row: (row["me"] <= 0, -row["me"], row["label"]))
         lines.append(
             {
                 "activity": activity,
                 "activity_label": ACTIVITY_LABELS[activity],
                 "facility": facility,
-                "rig_me": effective_rig_percent(
-                    activity, "me", facility.me_rig, facility.security_class or ""
-                ),
-                "rig_te": effective_rig_percent(
-                    activity, "te", facility.te_rig, facility.security_class or ""
-                ),
+                "families": families,
                 "hull_time": facility_time_multiplier(facility.structure_type, activity),
                 "security": facility.security_class,
                 "index": plan.chain.target_node.calc.install.system_index

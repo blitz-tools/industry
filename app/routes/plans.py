@@ -23,10 +23,12 @@ from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
-from ..facilities import default_refinery, effective_rig_percent
+from ..facilities import RIG_FAMILY_COVERAGE, default_refinery
 from ..industry import (
     material_source_stock,
     owned_blueprints_for_types,
+    product_families,
+    reactor_families,
     select_material_sources,
     type_names,
 )
@@ -62,7 +64,14 @@ from ..models import (
     BuildPlanNotification,
     Character,
 )
-from ..planner import chain_plan, facility_material_multiplier, job_split_overrides
+from ..planner import (
+    SDE_ACTIVITY_KEYS,
+    chain_plan,
+    facility_material_multiplier,
+    job_split_overrides,
+    pinned_family_factors,
+    pinned_rig_fits,
+)
 from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
@@ -512,36 +521,101 @@ async def _plan_detail_response(
         kind: (facilities.get(kind) or {}).get("structure_name")
         for kind in HOME_KINDS
     }
-    # The modeled billing factors (#434, the live run's stale-pin
-    # find): the registered pins named beside the requirement, so a
-    # drifted rig reads at a glance — the registry is the one plan
-    # input with no live verification, and the pin freezes at export.
-    # Only the material-billing activities name factors: copying and
-    # invention consume fixed counts, never ME-discounted materials.
-    # The unpinned shape (a pre-pin export) reads station ×1.00 with
-    # no rig — exactly what the export computed.
+    # The modeled billing factors (#434's stale-pin find, #436's
+    # per-family extension): the registered pins named beside the
+    # requirement, so a drifted rig reads at a glance — the registry is
+    # the one plan input with no live verification, and the pin freezes
+    # at export. Only the material-billing activities name factors:
+    # copying and invention consume fixed counts, never ME-discounted
+    # materials. The unpinned shape (a pre-pin export) reads station
+    # ×1.00 with no rig — exactly what the export computed.
+    #
+    # New-shape pins name PER FAMILY (#436): every family the plan's
+    # build nodes classify into, with its covering rig and the
+    # security-scaled percent — an uncovered family (the Hammerhead
+    # lesson: drones at a Sotiyo) reads "no covering rig", so the
+    # full-price bill explains itself. Legacy single-tier pins keep
+    # the old one-line read verbatim.
     security_labels = {"high": "highsec", "low": "lowsec", "null": "nullsec"}
+    family_labels = {
+        "ship": "ships",
+        "ship-capital": "capital ships",
+        "drone": "drones",
+        "component-advanced": "advanced components",
+        "component-capital": "capital components",
+        "reactor-composite": "composite reactions",
+        "reactor-hybrid": "hybrid reactions",
+        "reactor-biochemical": "biochemical reactions",
+    }
+    build_nodes_by_activity: dict[str, list[int]] = {
+        "manufacturing": [],
+        "reactions": [],
+    }
+    for node in nodes:
+        if node.sourcing == "build":
+            activity_key = SDE_ACTIVITY_KEYS.get(node.activity_id, "manufacturing")
+            if activity_key in build_nodes_by_activity:
+                build_nodes_by_activity[activity_key].append(node.type_id)
+    family_map_cache: dict[str, dict[int, str | None]] = {}
+    if any(build_nodes_by_activity.values()):
+        family_map_cache["manufacturing"] = await product_families(
+            db, build_nodes_by_activity["manufacturing"]
+        )
+        family_map_cache["reactions"] = await reactor_families(
+            db, build_nodes_by_activity["reactions"]
+        )
     bill_factors = []
     for activity, label in (("manufacturing", "mfg"), ("reactions", "rxn")):
         pin = facilities.get(activity) or {}
         structure_type = pin.get("structure_type") or "station"
-        rig_tier = pin.get("me_rig") or "none"
+        factors, default = pinned_family_factors(facilities.get(activity), activity)
         security = pin.get("security_class") or ""
-        rig_percent = (
-            effective_rig_percent(activity, "me", rig_tier, security)
-            if rig_tier != "none"
-            else 0.0
-        )
-        bill_factors.append(
-            {
-                "label": label,
-                "structure": structure_type,
-                "hull": facility_material_multiplier(structure_type),
-                "rig_tier": rig_tier,
-                "rig_percent": rig_percent,
-                "security": security_labels.get(security, security),
-            }
-        )
+        entry = {
+            "label": label,
+            "structure": structure_type,
+            "hull": facility_material_multiplier(structure_type),
+            "security": security_labels.get(security, security),
+            "families": [],
+            "unclassified": False,
+            "legacy": "rigs" not in pin,
+            "rig_tier": pin.get("me_rig") or "none",
+            "rig_percent": default[0] if "rigs" not in pin else 0.0,
+        }
+        if not entry["legacy"]:
+            present: dict[str, None] = {}
+            unclassified = False
+            for type_id in build_nodes_by_activity[activity]:
+                family = family_map_cache[activity].get(type_id)
+                if family is None:
+                    unclassified = True
+                else:
+                    present.setdefault(family)
+            entry["unclassified"] = unclassified
+            entry["unclassified"] = unclassified
+            rig_by_family = {}
+            for fit in pinned_rig_fits(facilities.get(activity)) or []:
+                for family in RIG_FAMILY_COVERAGE.get(fit.family, ()):
+                    rig_by_family.setdefault(family, fit)
+            for family in present:
+                covering = rig_by_family.get(family)
+                entry["families"].append(
+                    {
+                        "family": family,
+                        "label": family_labels.get(family, family),
+                        "rig": covering.name if covering is not None else None,
+                        "rig_percent": (
+                            factors.get(family, (0.0, 0.0))[0]
+                        ),
+                    }
+                )
+            entry["families"].sort(
+                key=lambda row: (
+                    row["rig_percent"] <= 0,
+                    -row["rig_percent"],
+                    row["label"],
+                )
+            )
+        bill_factors.append(entry)
     routes = type_facility_routes(nodes)
     # The invention-input types join the routing (the live review's
     # staging ask): the datacores and decryptor stage at the invention

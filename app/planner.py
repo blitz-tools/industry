@@ -62,7 +62,9 @@ from .facilities import (
     HULL_BONUSES,
     SCC_SURCHARGE,
     RegistrationRow,
+    RigFit,
     effective_rig_percent,
+    family_factors,
 )
 from .industry import (
     BlueprintRow,
@@ -78,6 +80,8 @@ from .industry import (
     material_categories,
     material_source_stock,
     owned_blueprints_for_types,
+    product_families,
+    reactor_families,
     recipe_headers,
     select_material_sources,
     type_names,
@@ -187,18 +191,52 @@ def facility_cost_multiplier(structure_type: str) -> float:
     return HULL_BONUSES.get(structure_type, {}).get("cost", 1.0)
 
 
-def rig_percent(registration: RegistrationRow | None, rig_field: str) -> float:
-    """A registration's effective rig reduction for one field ("me" or
-    "te"), security-scaled; no registration or no rig reads 0. The rig
-    applies as registered — the registry's single-tier fields are the
-    owner's declaration for that activity (per-material-category rig
-    qualification is recorded future work)."""
-    if registration is None:
-        return 0.0
-    tier = registration.me_rig if rig_field == "me" else registration.te_rig
-    return effective_rig_percent(
-        registration.activity, rig_field, tier, registration.security_class or ""
-    )
+def pinned_rig_fits(pin: Mapping | None) -> list[RigFit] | None:
+    """A facilities_json pin's frozen rig set as RigFits — None for
+    legacy pins (no "rigs" key; their tier strings resolve through the
+    legacy constants instead)."""
+    pin = pin or {}
+    if "rigs" not in pin:
+        return None
+    fits: list[RigFit] = []
+    for rig in pin["rigs"]:
+        facts = dict(rig)
+        facts["security"] = dict(facts.get("security") or {})
+        fits.append(RigFit(**facts))
+    return fits
+
+
+def pinned_family_factors(
+    pin: Mapping | None, activity: str
+) -> tuple[dict[str, tuple[float, float]], tuple[float, float]]:
+    """(family → (ME%, TE%), the default for families the map does not
+    carry) from one facilities_json pin — the frozen-at-export read
+    the re-deal and the scheduler bill pinned-plan nodes with.
+
+    New-shape pins (#436) carry the decoded rig set frozen at export:
+    identity plus the effect bases and the rig's OWN security
+    modifiers, so an SDE re-balance never moves an exported plan. The
+    map covers only the trusted families; nodes that classify to no
+    family read the 0 default — the conservative walk, exactly as the
+    export billed.
+
+    Legacy pins (no "rigs" key) keep their exported single-tier
+    behavior verbatim: the generic tier percent is the DEFAULT for
+    every node, classified or not — the number the export computed
+    with."""
+    pin = pin or {}
+    security_class = pin.get("security_class") or ""
+    fits = pinned_rig_fits(pin)
+    if fits is None:
+        return {}, (
+            effective_rig_percent(
+                activity, "me", pin.get("me_rig") or "none", security_class
+            ),
+            effective_rig_percent(
+                activity, "te", pin.get("te_rig") or "none", security_class
+            ),
+        )
+    return family_factors(fits, security_class), (0.0, 0.0)
 
 
 def adjusted_material_quantity(
@@ -316,8 +354,16 @@ def copy_time_seconds(
     (industry.copy_mpl_factor — the flat SDE base is contradicted by
     the synced job history; the factor is the measurement of record)
     × runs × hull time × the copying skill multiplier (Advanced
-    Industry's −3%/level; no rig affects copying, and blueprint TE does
-    not apply to copy jobs)."""
+    Industry's −3%/level; blueprint TE does not apply to copy jobs).
+
+    #436's recorded boundary: the lab-family rigs' copy-time TE is
+    deliberately NOT applied — the pinned factor was measured against
+    live copy jobs at the fitted Sotiyo (2026-09/11) that reproduce
+    with hull × skill and no rig discount, so multiplying a rig TE on
+    top would double-count whatever the factor already absorbed. The
+    taxonomy row ("Laboratory Optimization — copy/invention/research
+    TE") waits on a live copy quote at the current fit before it
+    bills; the family decodes and displays, never discounts here."""
     product = (
         Decimal(copy_duration_seconds)
         * Decimal(str(copy_mpl_factor(max_production_limit)))
@@ -534,10 +580,10 @@ class ChainCatalog:
 class ChainAdjustments:
     """Per-node multiplier inputs the walk applies when demanding
     inputs: the pool's blueprint ME per product type, and per activity
-    the facility's (hull material multiplier, rig ME percent) — kept
-    separate so the walk's arithmetic is identical to M4's material
-    chain (one Decimal rounding at the end). Empty (the default) is the
-    unadjusted golden walk — ME 0, no facility.
+    the facility's (hull material multiplier, family → rig ME percent)
+    — kept separate so the walk's arithmetic is identical to M4's
+    material chain (one Decimal rounding at the end). Empty (the
+    default) is the unadjusted golden walk — ME 0, no facility.
 
     `job_splits` (#378) overrides a node's job shape for the BILL:
     (type_id, level) → the dealt run sizes. The deal is a scheduling
@@ -548,9 +594,21 @@ class ChainAdjustments:
     depth−1−level), stable across the converge-at-export passes."""
 
     me_percent: dict[int, int] = field(default_factory=dict)
-    material_factors: dict[str, tuple[float, float]] = field(
+    # Per-activity facility factors for the walk (#436: per PRODUCT
+    # FAMILY): activity → (hull material multiplier, family → ME
+    # percent). The family keys are the classification's — ship /
+    # drone / component-* for manufacturing, reactor-* for reactions —
+    # and a family no fitted rig covers simply reads absent (no
+    # discount, the conservative direction: the bill errs high, never
+    # short).
+    material_factors: dict[str, tuple[float, dict[str, float]]] = field(
         default_factory=dict
     )
+    # The classification maps (#436): node product type → rig family,
+    # manufacturing side (category/group classification) and reaction
+    # side (the formula's reactor class) separately.
+    product_families: Mapping[int, str | None] = field(default_factory=dict)
+    reactor_families: Mapping[int, str | None] = field(default_factory=dict)
     job_splits: Mapping[tuple[int, int], Sequence[int]] | None = None
 
 
@@ -1030,9 +1088,20 @@ def resolve_chain(
             runs = runs_for_units(qty, header.products_per_run)
             me = adjustments.me_percent.get(type_id, 0)
             activity_key = SDE_ACTIVITY_KEYS.get(header.activity_id, "manufacturing")
-            hull_material, rig_me = adjustments.material_factors.get(
-                activity_key, (1.0, 0.0)
+            hull_material, family_me = adjustments.material_factors.get(
+                activity_key, (1.0, {})
             )
+            # #436's per-family demand walk: classify the node's
+            # product, apply only the fitted rig covering it. A family
+            # no fitted rig covers — or a node that classifies to
+            # None (the conservative default for everything beyond
+            # ship / drone / component) — bills no rig.
+            family = (
+                adjustments.reactor_families
+                if activity_key == "reactions"
+                else adjustments.product_families
+            ).get(type_id)
+            rig_me = family_me.get(family, 0.0) if family else 0.0
             sizes = row_by_type[type_id].job_sizes
             demands: list[NodeDemand] = []
             for material in catalog.materials.get(type_id, []):
@@ -1261,6 +1330,12 @@ class ChainPlan:
     copy_total_seconds: int | None
     source_stock: list[MaterialSource] = field(default_factory=list)
     material_source_refs: list[str] | None = None
+    # #436: the walk's classification maps (node product type → rig
+    # family, manufacturing and reaction sides) — surfaced so the
+    # planner's "This plan multiplies" readout names exactly the
+    # families the chain builds, per family.
+    product_families: Mapping[int, str | None] = field(default_factory=dict)
+    reactor_families: Mapping[int, str | None] = field(default_factory=dict)
     # M8: per invention-sourced blueprint type (keyed by blueprint type
     # id), the run-pool arithmetic and attempts-to-buy overlay; the
     # owned decryptor stock measured with the coverage meters (type id
@@ -1472,16 +1547,31 @@ async def chain_plan(
     if te_override is not None:
         te_percent[target_type_id] = te_override
 
-    # Per-activity facility material factors for the walk.
-    material_factors: dict[str, tuple[float, float]] = {}
+    # Per-activity facility factors for the walk (#436: per product
+    # family — the fitted rig set covers families, never a generic
+    # tier; a family no fitted rig covers reads no discount, the
+    # conservative direction). The TE halves feed the node durations
+    # below; the classification maps key every node the chain can
+    # build (the catalog's headers) once, consumed per node by family.
+    material_factors: dict[str, tuple[float, dict[str, float]]] = {}
+    family_te: dict[str, dict[str, float]] = {}
     for activity_key in ("manufacturing", "reactions"):
         facility = facilities.get(activity_key)
+        factors = family_factors(
+            facility.rigs if facility is not None else [],
+            facility.security_class if facility is not None else None,
+        )
         material_factors[activity_key] = (
             facility_material_multiplier(
                 facility.structure_type if facility else "station"
             ),
-            rig_percent(facility, "me"),
+            {family: me for family, (me, _te) in factors.items()},
         )
+        family_te[activity_key] = {
+            family: te for family, (_me, te) in factors.items()
+        }
+    mfg_families = await product_families(db, list(catalog.headers))
+    rxn_families = await reactor_families(db, list(catalog.headers))
 
     result = resolve_chain(
         target_type_id,
@@ -1490,6 +1580,8 @@ async def chain_plan(
         adjustments=ChainAdjustments(
             me_percent=me_percent,
             material_factors=material_factors,
+            product_families=mfg_families,
+            reactor_families=rxn_families,
             job_splits=job_splits,
         ),
     )
@@ -1679,7 +1771,17 @@ async def chain_plan(
         activity_key = SDE_ACTIVITY_KEYS.get(header.activity_id, "manufacturing")
         facility = facilities.get(activity_key)
         structure_type = facility.structure_type if facility else "station"
-        rig_te = rig_percent(facility, "te")
+        # #436: the TE rig follows the same per-family coverage as ME
+        # — the node's own product classifies, only a covering rig
+        # discounts its duration.
+        node_family = (
+            rxn_families if activity_key == "reactions" else mfg_families
+        ).get(node.type_id)
+        rig_te = (
+            family_te.get(activity_key, {}).get(node_family, 0.0)
+            if node_family
+            else 0.0
+        )
         required = skills_by_bp.get((header.blueprint_type_id, header.activity_id), [])
         holders = _gate_holders(required)
         best_multiplier = min(
@@ -1818,6 +1920,9 @@ async def chain_plan(
             gated += 1
             activity_key = SDE_ACTIVITY_KEYS.get(header.activity_id, "manufacturing")
             facility = facilities.get(activity_key)
+            node_family = (
+                rxn_families if activity_key == "reactions" else mfg_families
+            ).get(node.type_id)
             per_job = (
                 job_time_seconds(
                     header.duration_seconds,
@@ -1827,7 +1932,11 @@ async def chain_plan(
                         facility.structure_type if facility else "station"
                     ),
                     activity_key=activity_key,
-                    rig_te_percent=rig_percent(facility, "te"),
+                    rig_te_percent=(
+                        family_te.get(activity_key, {}).get(node_family, 0.0)
+                        if node_family
+                        else 0.0
+                    ),
                     skill_multiplier=skill_time_multiplier(activity_key, char_levels),
                 )
                 if header.duration_seconds
@@ -1862,7 +1971,9 @@ async def chain_plan(
         )
 
     # Copy time for the target's blueprint at the copy facility (M4's
-    # readout, unchanged: best pool multiplier, hull time only).
+    # readout, unchanged: best pool multiplier, hull time — the
+    # lab-family copy TE is #436's recorded boundary, not applied;
+    # see copy_time_seconds).
     target_header = catalog.headers[target_type_id]
     target_node = result.target_node
     copy_facility = facilities.get("copying")
@@ -1903,6 +2014,8 @@ async def chain_plan(
         participants=participant_rows,
         target_owned=owned_map.get(target_header.blueprint_type_id, []),
         copy_facility=copy_facility,
+        product_families=mfg_families,
+        reactor_families=rxn_families,
         copy_seconds_per_run=copy_seconds_per_run,
         copy_total_seconds=copy_total_seconds,
         source_stock=source_stock,
