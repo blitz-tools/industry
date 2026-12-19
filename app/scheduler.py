@@ -159,6 +159,15 @@ class SchedJob:
     # None on non-copy jobs.
     job_runs: int | None = None
     runs_per_copy: int | None = None
+    # The BPC-backed build's BPC size (the copy provision's delivery,
+    # the live run's BPC-vs-BPO legibility find 2026-12-18): a hybrid
+    # node splits its runs between copied BPCs and direct BPO builds,
+    # and both shapes used to read as "the BPO" on the wave tile —
+    # the BPC job carries no lock (a BPC is a consumed input, not a
+    # shared original), so the lock alone can't tell the surfaces
+    # which blueprint the job runs against. Set only by the BPC build
+    # builder; None on direct builds, copies, and everything else.
+    bpc_runs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -183,6 +192,7 @@ class InstallEntry:
     icon_kind: str = "icon"
     job_runs: int | None = None
     runs_per_copy: int | None = None
+    bpc_runs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -350,6 +360,7 @@ def _place_copy_track(
                     icon_kind=job.icon_kind,
                     job_runs=job.job_runs,
                     runs_per_copy=job.runs_per_copy,
+                    bpc_runs=job.bpc_runs,
                 )
                 installed.append(entry)
                 placed.append(entry)
@@ -487,6 +498,7 @@ def schedule_waves(
                         icon_kind=job.icon_kind,
                         job_runs=job.job_runs,
                         runs_per_copy=job.runs_per_copy,
+                        bpc_runs=job.bpc_runs,
                     )
                     installed.append(entry)
                     placed.append(entry)
@@ -746,6 +758,7 @@ def _bpc_sched_jobs(node, provision) -> list[SchedJob]:
             runs=runs,
             hours=runs * node.build_per_run.get(character, 0.0),
             name=node.name,
+            bpc_runs=runs,
         )
         for character, runs in provision.bpcs
     ]

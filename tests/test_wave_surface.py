@@ -820,6 +820,98 @@ async def test_install_cards_tiles_and_queue(chain_db):  # noqa: F811
     assert "0 in use" in pilot["slots_line"]
 
 
+async def test_build_tiles_name_the_blueprint_kind(chain_db):  # noqa: F811
+    """The BPC-vs-BPO legibility (the live run's plan-3 find,
+    2026-12-18): a hybrid node's jobs split between a copied BPC and
+    the original BPO — the tile's blueprint field names WHICH one the
+    job runs against. The BPC-backed build carries no lock (a BPC is
+    a consumed input) and links the copy wave that produced it; the
+    direct build names the original and its location. The old field
+    showed the BPO's location on both, so a hybrid node's two jobs
+    read as the same ask — the wave-5 "17 runs" looked unbacked by any
+    copy."""
+    schedule = schedule_waves(
+        [
+            # The builds copy: one 3-run BPC off the original, riding
+            # the copy track from hour 0. The lock domain is the
+            # BLUEPRINT type (1010) — always distinct from the product
+            # (10), the production shape: a BPC build's lock check
+            # falls back to its PRODUCT type and must never collide
+            # with the BPO's queue.
+            SchedJob(
+                character_id=MAIN,
+                type_id=10,
+                phase=2,
+                activity_id=5,
+                runs=3,
+                hours=2.8,
+                name="Copy — Widget (builds)",
+                job_lock=1,
+                lock_type_id=1010,
+                job_runs=1,
+                runs_per_copy=3,
+            ),
+            # The BPC-backed build: unlocked — the BPC is consumed.
+            SchedJob(
+                character_id=MAIN,
+                type_id=10,
+                phase=2,
+                activity_id=1,
+                runs=3,
+                hours=0.2,
+                name="Widget",
+                bpc_runs=3,
+            ),
+            # The direct build: the original under the job-lock,
+            # waiting out the copy queue's end.
+            SchedJob(
+                character_id=MAIN,
+                type_id=10,
+                phase=2,
+                activity_id=1,
+                runs=17,
+                hours=0.7,
+                name="Widget",
+                job_lock=1,
+                lock_type_id=1010,
+            ),
+        ],
+        ceilings={MAIN: {"manufacturing": 2, "research": 1}},
+    )
+    # The copy installs at hour 0 (its own wave); both builds follow
+    # its delivery at 2.8h.
+    assert [wave.index for wave in schedule.waves] == [1, 2]
+    assert schedule.waves[0].is_copy
+
+    view = await _view(
+        chain_db,
+        schedule,
+        wave_page=2,
+        bp_paths={10: "Test Station · Div 4 (BPOs)"},
+    )
+    tiles = view["cards"][0]["groups"][0]["tiles"]
+    by_runs = {tile["runs"]: tile for tile in tiles}
+    assert sorted(by_runs) == [3, 17]
+
+    # The BPC-backed build names its BPC and the copy wave behind it —
+    # never the BPO's location (that path is not its blueprint).
+    bpc = by_runs[3]
+    assert bpc["setup"]["bp_kind"] == "bpc"
+    assert bpc["setup"]["bpc_runs"] == 3
+    assert bpc["setup"]["copy_wave"] == 1
+    assert bpc["setup"]["copy_href"] == "/plans/9?wave=1"
+    assert bpc["setup"]["bp_path"] is None
+
+    # The direct build names the original it runs against (the station
+    # hoists to the tile's facility line, the path keeps the tail).
+    direct = by_runs[17]
+    assert direct["setup"]["bp_kind"] == "bpo"
+    assert direct["setup"]["bp_path"] == "Div 4 (BPOs)"
+    assert direct["facility"] == "Test Station"
+    assert direct["setup"]["bpc_runs"] is None
+    assert direct["setup"]["copy_wave"] is None
+
+
 async def test_early_start_states_derive_from_readiness(chain_db):  # noqa: F811
     """The settle decision: early start is DERIVED, never a control —
     a future wave's job whose node's inputs are materialized-ready

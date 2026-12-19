@@ -1223,6 +1223,24 @@ async def wave_surface_view(
                 return (home_paths or {}).get(pool)
             return (home_paths or {}).get("manufacturing")
 
+        # The builds-copy wave per (product, phase): the BPC build
+        # tile's link back to the copy job that produced its BPC (the
+        # live run's BPC-vs-BPO legibility ask, 2026-12-18 — a build
+        # against a copied BPC names its provenance, so a hybrid
+        # node's two jobs never read as the same ask). Invention
+        # copies are excluded: their consumer is the Invention tab,
+        # never a build tile. The first wave wins — a multi-job copy
+        # queue anchors where it starts.
+        copy_waves: dict[tuple[int, int], int] = {}
+        for sched_wave in schedule.waves:
+            for entry in sched_wave.jobs:
+                if entry.activity_id == 5 and "(invention)" not in (
+                    entry.name or ""
+                ):
+                    copy_waves.setdefault(
+                        (entry.type_id, entry.phase), sched_wave.index
+                    )
+
         # The tile's paths (the verbosity call's hoist) compute
         # per-entry, inside the tile loop below.
         for row in characters:
@@ -1246,7 +1264,17 @@ async def wave_surface_view(
                 # carry only the hangar·container tail. Paths at mixed
                 # stations keep their full form — the exception reads
                 # honestly, never a silent ambiguity.
-                raw_bp = bp_paths.get(entry.type_id) if bp_paths else None
+                # A BPC-backed build runs against its copied BPC, never
+                # the original — the BPO's path is not its blueprint
+                # location (the tile names the BPC and the copy wave
+                # that produced it instead).
+                raw_bp = (
+                    None
+                    if entry.bpc_runs
+                    else bp_paths.get(entry.type_id)
+                    if bp_paths
+                    else None
+                )
                 raw_in = None if entry.activity_id == 5 else _tile_home(pool)
                 raw_out = _tile_home(pool)
                 present = [p for p in (raw_bp, raw_in, raw_out) if p]
@@ -1320,6 +1348,41 @@ async def wave_surface_view(
                                 if "(invention)" in (entry.name or "")
                                 else "this node's build BPCs"
                                 if entry.activity_id == 5
+                                else None
+                            ),
+                            # The blueprint kind (the live run's
+                            # BPC-vs-BPO find, 2026-12-18): a BPC-
+                            # backed build — the copy provision's
+                            # delivery, no BPO lock — names the BPC
+                            # and the copy wave that produced it; a
+                            # locked build names the original it runs
+                            # direct on. The unlocked third shape
+                            # (invention-supplied T2 builds) keeps
+                            # "stored at —": its state line owns the
+                            # BPC-supply story, and no copy wave ever
+                            # produced its blueprints.
+                            "bp_kind": (
+                                "bpc"
+                                if entry.bpc_runs
+                                else "bpo"
+                                if entry.activity_id == 1
+                                and entry.lock_type_id
+                                else None
+                            ),
+                            "bpc_runs": entry.bpc_runs,
+                            "copy_wave": (
+                                copy_waves.get((entry.type_id, entry.phase))
+                                if entry.bpc_runs
+                                else None
+                            ),
+                            "copy_href": (
+                                _pager_href(
+                                    pager_base,
+                                    copy_waves[(entry.type_id, entry.phase)],
+                                )
+                                if entry.bpc_runs
+                                and pager_base
+                                and (entry.type_id, entry.phase) in copy_waves
                                 else None
                             ),
                         },
