@@ -539,8 +539,6 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
         StructureRegistration(
             structure_id=tatara.id,
             activity="reactions",
-            me_rig="none",
-            te_rig="none",
             tax_rate=0.01,
             is_default=True,
         )

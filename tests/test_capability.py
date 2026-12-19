@@ -508,7 +508,7 @@ async def test_match_target_reactions_facility_blocks(planner_db):  # noqa: F811
     await planner_db.flush()
     planner_db.add(
         StructureRegistration(structure_id=tatara.id, activity="reactions",
-                              me_rig="t1", te_rig="t1", is_default=True)
+                              is_default=True)
     )
     await planner_db.commit()
 

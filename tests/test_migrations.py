@@ -261,15 +261,17 @@ def test_0052_stamps_the_completion_declaration():
             conn.close()
 
 
-def test_0053_seeds_the_fitted_rig_set():
-    """#436's migration: the structure_rigs table lands (one row per
-    fitted rig, unique per structure × rig item) and the owner's
-    VERIFIED Sotiyo fit seeds by name — the three XL rigs at 100
-    calibration each (Ship ME I, the Thukker Structure and Component,
-    Laboratory Optimization I). A registry without that structure
-    seeds nothing, and the single-tier me_rig/te_rig columns survive
-    this migration (the old form still writes them; the walk has
-    stopped reading them — 0054 drops them with the rebuilt UI)."""
+def test_0053_and_0054_the_fitted_rig_set_lands_and_the_tier_columns_drop():
+    """#436's migrations: 0053 lands structure_rigs (one row per fitted
+    rig, unique per structure × rig item) and seeds the owner's
+    VERIFIED Sotiyo fit by name — the three XL rigs at 100 calibration
+    each (Ship ME I, the Thukker Structure and Component, Laboratory
+    Optimization I); a registry without that structure seeds nothing.
+    The single-tier me_rig/te_rig columns survive 0053 (the old form
+    still wrote them) and drop with 0054 (the rebuilt registry's
+    whole-structure save), returning as empty 'none' columns on
+    downgrade — the tier strings they carried are not reconstructible
+    from the fitted set."""
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "structure_rigs.db"
         env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}"}
@@ -297,8 +299,9 @@ def test_0053_seeds_the_fitted_rig_set():
             conn.commit()
         finally:
             conn.close()
+        # 0053: the table lands, the seed runs, the tier columns stay.
         subprocess.run(
-            ["python", "-m", "alembic", "upgrade", "head"],
+            ["python", "-m", "alembic", "upgrade", "0053"],
             env=env,
             cwd=REPO_ROOT,
             check=True,
@@ -326,7 +329,6 @@ def test_0053_seeds_the_fitted_rig_set():
                 ("Amamake - Police Weapons Facility", 45548, 2),
                 ("Amamake - Police Weapons Facility", 37183, 3),
             ]
-            # The single-tier columns survive this migration.
             registration_columns = [
                 row[1]
                 for row in conn.execute(
@@ -337,7 +339,50 @@ def test_0053_seeds_the_fitted_rig_set():
             assert "te_rig" in registration_columns
         finally:
             conn.close()
-        # The downgrade: the fitted set drops, the tier columns stay.
+        # 0054: the tier columns drop; the fitted set stays.
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "head"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            registration_columns = [
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(structure_registrations)"
+                )
+            ]
+            assert "me_rig" not in registration_columns
+            assert "te_rig" not in registration_columns
+            assert conn.execute(
+                "SELECT COUNT(*) FROM structure_rigs"
+            ).fetchone()[0] == 3
+        finally:
+            conn.close()
+        # The 0054 downgrade restores empty 'none' tier columns; the
+        # 0053 downgrade drops the fitted set entirely.
+        subprocess.run(
+            ["python", "-m", "alembic", "downgrade", "0053"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            registration_columns = [
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(structure_registrations)"
+                )
+            ]
+            assert "me_rig" in registration_columns
+            assert "te_rig" in registration_columns
+        finally:
+            conn.close()
         subprocess.run(
             ["python", "-m", "alembic", "downgrade", "0052"],
             env=env,

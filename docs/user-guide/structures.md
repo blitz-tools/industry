@@ -2,31 +2,67 @@
 
 The facility registry under **Industry → Structures**: where industry
 happens, and what multiplies. Every planner calculation is per-facility —
-material and time bonuses from rigs and hulls, tax on install cost — so
-the registry is the user-state side of that math (the SDE and market syncs
-supply the rest).
+material and time bonuses from the fitted rigs and the hull, tax on
+install cost — so the registry is the user-state side of that math (the
+SDE and market syncs supply the rest).
+
+The page is a **panel grid**: one panel per structure, the
+fitting-window read — an oversized hull icon with the fitted rig slots
+beside it and the live calibration budget (`300 / 400 · 3 / 3 slots`)
+— above an information box: the system with its security class (and
+the `fw` chip when the synced war list carries the system), one row
+per activity registration with its tax and default badge, and a
+per-family coverage strip.
 
 ## Registrations, not structures
 
-A structure registers **per activity** (manufacturing, copying, invention,
-reactions): an engineering complex can host manufacturing and copying at
-once, so it appears in more than one group. Structure-level facts — name,
-type, system, the supercapital-assembly capability — live on the structure;
-the per-activity dials — rigs, tax, the default flag — live on the
-registration.
+A structure registers **per activity** (manufacturing, copying,
+invention, reactions, refining): an engineering complex can host
+manufacturing and copying at once, so its panel lists both rows.
+Structure-level facts — name, type, system, the supercapital-assembly
+capability, the fitted rig set — live on the structure; the
+per-activity dials — tax, the default flag — live on the registration.
 
 Exactly **one default per activity** is enforced (setting a new default
 demotes the previous one; unchecking leaves the activity default-less).
 The planner pre-selects the default and the build plan can override per
 job.
 
+## Fitted rigs and the per-family bill
+
+The registry mirrors the in-game fitting window: at most **three rig
+slots** against a **400-point calibration budget** (t1 items cost 100,
+t2 150, the Thukker faction 100), and every rig is **size-matched** to
+its hull — M → Raitaru/Athanor, L → Azbel/Tatara, XL → Sotiyo. One rig
+item carries **both** the ME and TE effect (the M-Set splits them into
+two items), and every rig fact — family, tier, effect bases,
+calibration, and the per-rig security modifiers — decodes from the SDE
+at read time, so a CCP balance pass is a re-import, never a code
+change.
+
+Rigs bill **per product family**: ships, drones, the two component
+families, and the three reactor classes. A family no fitted rig
+covers gets **no discount** — the bill errs high, never short — and
+the panel's coverage strip names every family the structure's
+registered activities bill, covered (with the security-scaled percent)
+or not. An uncovered family distinguishes *not fitted* from
+*structurally impossible* (a Sotiyo can never cover drones — no XL
+drone rig exists) on the tooltip.
+
+The **Thukker faction** variants bill the t1 value (their dogma carries
+the t1 base; the extra −3.7 attribute does not apply to manufacturing
+ME — verified against a live install quote).
+
+The **reprocessing rig** stays a curated tier on refinery hulls: it is
+a yield factor the Ore panel reads, outside the ME/TE demand walk.
+
 ## Systems and security
 
 Pick a solar system from the type-ahead (the systems your syncs have
 resolved — ESI's search endpoint is gone, so anything else lands when a
 sync observes it). The security class derives from it at save time via
-ESI and is stored on the structure; the hand-set control only exists for
-registrations without a system, where rig effectiveness still needs a
+ESI and is stored on the structure; the hand-set control only exists
+for registrations without a system, where rig effectiveness still needs a
 class.
 
 The **supercapital assembly** flag is validated, not trusted:
@@ -34,6 +70,25 @@ engineering complexes in nullsec systems only. Community documentation
 additionally points at sovereignty plus the *Supercapital Construction
 Facilities* infrastructure-hub upgrade — an unconfirmed pin; the flag
 gates the final hull job only, never the component builds.
+
+## The edit dialog
+
+Add and edit open a **pop-over dialog** (the same in-app dialog chrome
+as the delete confirmations) that saves the whole structure at once:
+
+- **Identity** — name, structure type, the system type-ahead with its
+  derived security chips.
+- **The fitting editor** — three slot selects filtered to the hull's
+  size class and grouped by family, with the calibration budget shown
+  live (an over-budget fit blocks the save, as do size mismatches and
+  duplicate items).
+- **The registration matrix** — one row per activity: check to
+  register, uncheck to remove; each row carries its own tax and
+  default flag. A save with nothing checked is rejected — deleting the
+  structure is the panel's explicit ✕.
+
+Existing plans never move: their exported facility pins froze at
+export, so registry edits only change what the *next* export computes.
 
 ## Import from sync
 
@@ -48,7 +103,8 @@ character can dock) stay listed until a sync resolves them.
 ## What the planner multiplies
 
 The reference card on the page shows the lookup layer the planner reads —
-hull bonuses, rig tiers scaled by system security, tax plus the system
-cost index. Values are pinned from live ESI dogma and fuzzwork's
-industry calculator; provenance lives in `app/facilities.py`, and a CCP
-balance pass is a data edit there, not a code change.
+hull bonuses, the fitted rigs' per-family bases scaled by their own
+security modifiers, the fitting budget, tax plus the system cost index.
+Values decode from the SDE mirror and live ESI dogma; provenance lives
+in `app/facilities.py`, and a CCP balance pass is a re-import, never a
+code change.

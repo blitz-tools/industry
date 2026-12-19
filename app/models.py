@@ -488,14 +488,14 @@ class StructureRig(Base, TimestampMixin):
 
 
 class StructureRegistration(Base, TimestampMixin):
-    """One structure × activity registration (M3): the tax and default
-    flag are per-activity dials, so they live here rather than on the
-    structure. Exactly one default per activity is enforced by a
-    partial unique index; setting a new default demotes the previous
-    one in the save path (app/routes/structures.py). The rig tiers
-    (me_rig/te_rig) are the pre-#436 single-tier model — dead the
-    moment the fitted-rig walk reads structure_rigs, and dropped by
-    migration 0054 with the rebuilt registry UI."""
+    """One structure × activity registration (M3, rebuilt #436): the
+    tax and default flag are per-activity dials, so they live here
+    rather than on the structure. Exactly one default per activity is
+    enforced by a partial unique index; setting a new default demotes
+    the previous one in the save path (app/routes/structures.py). The
+    pre-#436 single-tier rig columns (me_rig/te_rig) are gone — the
+    fitted rig set lives in structure_rigs and every rig fact decodes
+    from the SDE at read time."""
 
     __tablename__ = "structure_registrations"
     __table_args__ = (
@@ -514,9 +514,6 @@ class StructureRegistration(Base, TimestampMixin):
     )
     # Key into app.facilities.ACTIVITIES.
     activity: Mapped[str] = mapped_column(String(16), nullable=False)
-    # Rig tiers: "none" | "t1" | "t2" (keys into facilities.RIG_TIERS).
-    me_rig: Mapped[str] = mapped_column(String(4), nullable=False, default="none")
-    te_rig: Mapped[str] = mapped_column(String(4), nullable=False, default="none")
     # Industry tax as a fraction (0.005 = 0.5%); None = NPC-set.
     tax_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

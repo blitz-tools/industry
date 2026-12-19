@@ -2553,8 +2553,6 @@ async def test_invention_claims_its_own_home_kind(client, chain_db):  # noqa: F8
         StructureRegistration(
             structure_id=sotiyo.id,
             activity="invention",
-            me_rig="none",
-            te_rig="t1",
             is_default=True,
         )
     )

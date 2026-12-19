@@ -121,11 +121,17 @@ domain; each issue holds its full context.
   re-checked against the real local books the same day, Hammerhead
   II the lead)
 - [#436](https://github.com/blitz-tools/industry/issues/436) —
-  The facility registry rebuild (open, size L — fitted rig sets,
+  The facility registry rebuild (size L — fitted rig sets,
   the fitting-window panel grid, and the per-family demand walk;
   the self-contained brief carries the decoded rig taxonomy, the
   dogma attributes, the calibration model, the Thukker's verified
-  tier, and the completion gates. Closes #434)
+  tier, and the completion gates. Landed 2026-12-19 in two slices —
+  PRs #439/#440: the rig-set model, per-family walk, export pin and
+  reference mirror (gates 1–3, the per-family bill-factors read),
+  then the panel grid, pop-over fitting editor, registration matrix
+  and the tier-column drop. Closes #434; the lab-family
+  copy/invention TE is the recorded boundary — decoded, not applied
+  until a live copy quote at the current fit)
 
 ### Buy-side & haul logistics
 

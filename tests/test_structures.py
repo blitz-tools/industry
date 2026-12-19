@@ -13,7 +13,13 @@ from httpx import Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from app.models import FwSystem, Structure, StructureRegistration, UniverseLocation
+from app.models import (
+    FwSystem,
+    Structure,
+    StructureRegistration,
+    StructureRig,
+    UniverseLocation,
+)
 from tests.conftest import token_response
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
@@ -104,29 +110,75 @@ async def seed_structure(db_session, **overrides) -> Structure:
     return structure
 
 
-def form_for(structure=None, activity="manufacturing", **fields) -> dict:
+def form_for(structure=None, activities=("manufacturing",), **fields) -> dict:
+    """The whole-structure save's payload (#436): identity plus the
+    registration matrix — one (activity, tax, default) triple per
+    CHECKED activity; unchecked activities don't post and their
+    registrations delete."""
     data = {
-        "activity": activity,
         "name": "Amamake - Police Weapons Facility",
         "structure_type": "azbel",
-        "me_rig": "t1",
-        "te_rig": "t1",
-        "tax_rate": "0.5%",
-        "is_default": "on",
         "system_id": "30004482",
+        "refinery_rig": "none",
     }
+    for activity in activities:
+        data[f"activity_{activity}"] = "on"
+        data[f"tax_{activity}"] = "0.5%"
+        data[f"default_{activity}"] = "on"
     if structure is not None:
         data["structure_id"] = str(structure.id)
         data["name"] = structure.name
         data["structure_type"] = structure.structure_type
+        data["system_id"] = str(structure.system_id or "")
     data.update(fields)
     return data
 
 
+async def seed_rig_item(
+    db_session, type_id, name, *, me=2.0, te=20.0, calibration=100,
+    security=(1.0, 1.9, 2.1), faction=False,
+):
+    """One Standup rig in the SDE mirror — the decode's raw material
+    (name + dogma rows; the reactor rigs carry no hisec modifier)."""
+    from sqlalchemy import text
+
+    rows = [
+        (type_id, 1153, calibration, None),
+        (type_id, 2594, -me, None),
+        (type_id, 2593, -te, None),
+    ]
+    attribute_security = {2355: security[0], 2356: security[1], 2357: security[2]}
+    for attribute_id, value in attribute_security.items():
+        rows.append(
+            (type_id, attribute_id, None, value)
+            if value is not None else None
+        )
+    rows = [row for row in rows if row is not None]
+    if faction:
+        rows.append((type_id, 1692, 4, None))
+    await db_session.execute(
+        text("INSERT OR REPLACE INTO sde_invTypes VALUES"
+             " (:t, :n, 0.01, 0.01, 999, 1, NULL)"),
+        {"t": type_id, "n": name},
+    )
+    marks = ", ".join(f"(:t, :a{i}, :i{i}, :f{i})" for i in range(len(rows)))
+    params = {"t": type_id}
+    for i, (_t, attribute, value_int, value_float) in enumerate(rows):
+        params[f"a{i}"] = attribute
+        params[f"i{i}"] = value_int
+        params[f"f{i}"] = value_float
+    await db_session.execute(
+        text(f"INSERT OR REPLACE INTO sde_dgmTypeAttributes VALUES {marks}"),
+        params,
+    )
+    await db_session.commit()
+
+
 async def test_create_structure_with_registration(app, client, db_session):
-    """The M3 validation scenario, part 1: an Azbel with T1/T1 rigs in a
-    known system creates with its registration, security derived from
-    ESI at save time, one default."""
+    """The M3 validation scenario, part 1: an Azbel in a known system
+    creates with its registration (the matrix's checked activity),
+    security derived from ESI at save time, one default, no rigs
+    fitted."""
     with respx.mock:
         respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
             json=AMAMAKE
@@ -148,15 +200,20 @@ async def test_create_structure_with_registration(app, client, db_session):
         await db_session.execute(select(StructureRegistration))
     ).scalar_one()
     assert registration.activity == "manufacturing"
-    assert (registration.me_rig, registration.te_rig) == ("t1", "t1")
     assert registration.tax_rate == pytest.approx(0.005)
     assert registration.is_default
+    # No rig slots posted: the fitted set is empty (the panel renders
+    # three dashed slots and a 0/400 budget).
+    rigs = (
+        await db_session.execute(select(StructureRig))
+    ).scalars().all()
+    assert rigs == []
 
 
 async def test_second_registration_same_structure(app, client, db_session):
-    """The M3 validation scenario, part 2: registering the same Azbel
-    for invention adds a second registration (rigs not relevant there
-    by choice), one structure."""
+    """The M3 validation scenario, part 2: the matrix save carries the
+    structure's WHOLE registration set — posting manufacturing and
+    invention together leaves both registered on one structure."""
     structure = await seed_structure(db_session)
     db_session.add(
         StructureRegistration(
@@ -172,7 +229,8 @@ async def test_second_registration_same_structure(app, client, db_session):
         response = await (await _login(client)).post(
             "/structures",
             data=form_for(
-                structure, activity="invention", me_rig="none", is_default="on"
+                structure,
+                activities=("manufacturing", "invention"),
             ),
         )
     assert response.status_code == 303, response.text
@@ -204,7 +262,7 @@ async def test_default_demotion(app, client, db_session):
         )
         response = await (await _login(client)).post(
             "/structures",
-            data=form_for(second, name="Second", is_default="on"),
+            data=form_for(second, name="Second"),
         )
     assert response.status_code == 303, response.text
     defaults = (
@@ -277,7 +335,7 @@ async def test_supercapital_requires_ec_and_system(app, client):
             "/structures",
             data=form_for(
                 supercapital_assembly="on",
-                activity="reactions",
+                activities=("reactions",),
                 structure_type="tatara",
                 system_id="",
                 security_class="null",
@@ -344,15 +402,16 @@ async def test_reactions_only_in_refineries(app, client):
             json=AMAMAKE
         )
         response = await (await _login(client)).post(
-            "/structures", data=form_for(activity="reactions")
+            "/structures", data=form_for(activities=("reactions",))
         )
         assert response.status_code == 422
         assert "cannot host" in response.text
 
         response = await (await _login(client)).post(
             "/structures",
-            data=form_for(activity="reactions", structure_type="tatara",
-                          me_rig="none", te_rig="t2"),
+            data=form_for(
+                activities=("reactions",), structure_type="tatara"
+            ),
         )
         assert response.status_code == 303, response.text
 
@@ -465,7 +524,11 @@ async def test_registry_page_groups_and_import_card(app, client, db_session):
     assert "manufacturing" in body
     assert "1 registration" in body
     assert "Lirerim - Chlorohus" in body
-    assert "Registered One" not in body  # registered sightings don't re-import
+    # Registered sightings don't re-import: the import card's region
+    # excludes them (the panel grid legitimately shows the registered
+    # structure itself).
+    import_card = body.split("Seen in asset sync", 1)[1]
+    assert "Registered One" not in import_card
     assert "Structure #1000000000002" in body  # restricted stays listed
 
 
@@ -501,7 +564,11 @@ async def test_import_prefills_form(app, client, db_session):
 
 
 @respx.mock
-async def test_delete_registration_keeps_structure(app, client, db_session):
+async def test_unchecking_removes_the_registration(app, client, db_session):
+    """The matrix save is the WHOLE registration set: a save that
+    leaves copying unchecked deletes its registration and keeps the
+    rest (the per-registration delete endpoint is gone with the flat
+    form — unchecking is the removal path)."""
     structure = await seed_structure(db_session)
     keep = StructureRegistration(structure_id=structure.id,
                                  activity="manufacturing")
@@ -510,9 +577,10 @@ async def test_delete_registration_keeps_structure(app, client, db_session):
     await db_session.commit()
 
     response = await (await _login(client)).post(
-        f"/structures/{structure.id}/{drop.id}/delete"
+        "/structures",
+        data=form_for(structure, activities=("manufacturing",)),
     )
-    assert response.status_code == 303
+    assert response.status_code == 303, response.text
     remaining = (
         await db_session.execute(select(StructureRegistration))
     ).scalars().all()
@@ -523,18 +591,46 @@ async def test_delete_registration_keeps_structure(app, client, db_session):
 
 
 @respx.mock
-async def test_last_registration_deletes_structure(app, client, db_session):
+async def test_no_activities_checked_rejects_the_save(app, client, db_session):
+    """A save with every activity unchecked is a validation error, not
+    a silent structure removal — deleting the structure is the panel's
+    explicit ✕."""
     structure = await seed_structure(db_session)
-    registration = StructureRegistration(structure_id=structure.id,
-                                         activity="reactions")
-    db_session.add(registration)
+    db_session.add(
+        StructureRegistration(structure_id=structure.id, activity="manufacturing")
+    )
     await db_session.commit()
 
     response = await (await _login(client)).post(
-        f"/structures/{structure.id}/{registration.id}/delete"
+        "/structures", data=form_for(structure, activities=())
+    )
+    assert response.status_code == 422
+    assert "at least one activity" in response.text
+    assert (
+        await db_session.execute(select(StructureRegistration))
+    ).scalars().all()  # nothing deleted
+
+
+@respx.mock
+async def test_deleting_the_structure_removes_everything(app, client, db_session):
+    """The panel's ✕: the structure, its registrations, and its fitted
+    rig set all go together."""
+    structure = await seed_structure(db_session)
+    db_session.add_all([
+        StructureRegistration(structure_id=structure.id, activity="reactions"),
+        StructureRig(structure_id=structure.id, rig_type_id=46496, position=0),
+    ])
+    await db_session.commit()
+
+    response = await (await _login(client)).post(
+        f"/structures/{structure.id}/delete"
     )
     assert response.status_code == 303
     assert (await db_session.execute(select(Structure))).scalars().all() == []
+    assert (
+        await db_session.execute(select(StructureRegistration))
+    ).scalars().all() == []
+    assert (await db_session.execute(select(StructureRig))).scalars().all() == []
 
 
 async def test_unauthenticated_redirects(client):
@@ -577,42 +673,42 @@ def test_effective_rig_percent_by_family():
 
 @respx.mock
 async def test_add_form_defaults_and_markup(app, client):
-    """The blank add form's script contract: manufacturing checked by
-    default (so the type list and rigs populate), the type-ahead
-    attributes render as single-quoted parseable JSON (double quotes
-    inside a double-quoted attribute broke the HTML and killed the
-    script), the tax field is a percent number input, and no field
-    renders a bare None."""
+    """The blank add dialog's script contract: the data attributes
+    render as single-quoted parseable JSON (double quotes inside a
+    double-quoted attribute broke the HTML and killed the script),
+    the tax fields are percent number inputs, the rig picker carries
+    every slot with its calibration, and no field renders a bare
+    None. The registry page's activity list includes REFINING (the
+    #188 Ore panel's default-refinery registration — planner surfaces
+    never see it)."""
     import json as jsonlib
     import re
 
     client = await _login(client)
-    response = await client.get("/structures")
+    response = await client.get("/structures", params={"form": "add"})
     assert response.status_code == 200
     text = response.text
-    # Manufacturing pre-selected on a blank form.
-    assert re.search(r'value="manufacturing"[\s\S]{0,80}?checked', text)
-    # Single-quoted, parseable JSON attributes. The registry page's
-    # activity list includes REFINING (the #188 Ore panel's
-    # default-refinery registration, the 2026-12-10 owner direction —
-    # planner surfaces never see it; the Ore tab reads the flag).
+    # Single-quoted, parseable JSON attributes.
     match = re.search(r"data-activity-types='([^']*)'", text)
     assert match, "activity-types attribute must be single-quoted"
     assert sorted(jsonlib.loads(match.group(1))) == [
         "copying", "invention", "manufacturing", "reactions", "refining"
     ]
     assert re.search(r"data-activity-labels='([^']*)'", text)
-    # Tax as a percent number input; no bare None anywhere.
-    assert re.search(r'id="tax" type="number"[^>]*min="0"', text)
+    # Tax as percent number inputs; the rig slots' selects; no bare
+    # None anywhere.
+    assert re.search(r'type="number" name="tax_manufacturing"', text)
+    assert 'name="slot_0"' in text and 'name="slot_2"' in text
+    assert 'data-calibration-capacity="400"' in text
     assert 'value="None"' not in text
 
 
 @respx.mock
-async def test_form_panel_hidden_by_default_and_revealed(app, client, db_session):
-    """The add/edit panel is hidden until a link asks for it (?form=add,
-    a row's Edit link, or an import). The Edit link's query param is
-    `structure` — it must bind: an earlier name mismatch (the route read
-    `structure_id`) left Edit silently reloading a blank form."""
+async def test_dialog_closed_by_default_and_opened_on_request(app, client, db_session):
+    """The edit dialog opens only when a link asks for it (?form=add,
+    a panel's Edit link, or an import). The Edit link's query param is
+    `structure` — it must bind: an earlier name mismatch (the route
+    read `structure_id`) left Edit silently reloading a blank form."""
     structure = await seed_structure(db_session)
     db_session.add(
         StructureRegistration(structure_id=structure.id, activity="manufacturing")
@@ -621,27 +717,27 @@ async def test_form_panel_hidden_by_default_and_revealed(app, client, db_session
     client = await _login(client)
 
     default = await client.get("/structures")
-    assert 'id="structure-form" hidden' in default.text
+    assert 'data-open="0"' in default.text
 
     add = await client.get("/structures", params={"form": "add"})
-    assert 'id="structure-form" hidden' not in add.text
+    assert 'data-open="1"' in add.text
 
     edit = await client.get(
         "/structures",
-        params={"structure": structure.id, "activity": "manufacturing"},
+        params={"structure": structure.id, "form": "edit"},
     )
-    assert 'id="structure-form" hidden' not in edit.text
-    # The edit form is populated — the param bound and the structure
+    assert 'data-open="1"' in edit.text
+    # The edit dialog is populated — the param bound and the structure
     # loaded.
     assert f'value="{structure.name}"' in edit.text
 
 
 @respx.mock
-async def test_add_registration_mode_and_cross_links(app, client, db_session):
-    """Multi-activity structures are discoverable: registry rows show a
-    structure's other registrations plus a "+ activity" control, and the
-    add-registration form (?structure=<id>&form=add) starts on the first
-    unregistered activity with the registered chips marked."""
+async def test_edit_dialog_carries_the_whole_matrix(app, client, db_session):
+    """Multi-activity structures are one dialog: the edit state checks
+    every registered activity (with its tax and default) and leaves
+    the unregistered ones free — the flat form's activity-chip dance
+    and the "+ activity" cross-link are gone."""
     import re as re_mod
 
     structure = await seed_structure(db_session)
@@ -651,16 +747,16 @@ async def test_add_registration_mode_and_cross_links(app, client, db_session):
     await db_session.commit()
     client = await _login(client)
 
-    page = await client.get("/structures")
-    assert "+ activity" in page.text
-
     form = await client.get(
-        "/structures", params={"structure": structure.id, "form": "add"}
+        "/structures", params={"structure": structure.id, "form": "edit"}
     )
-    assert 'id="structure-form" hidden' not in form.text
-    # First unregistered activity preselected; the registered one marked.
-    assert re_mod.search(r'value="copying"[\s\S]{0,80}?checked', form.text)
-    assert "Manufacturing ✓" in form.text
+    assert 'data-open="1"' in form.text
+    # The registered activity arrives checked; an unregistered one
+    # does not.
+    assert re_mod.search(
+        r'name="activity_manufacturing"[^>]*checked', form.text)
+    assert not re_mod.search(
+        r'name="activity_copying"[^>]*checked', form.text)
 
 
 @respx.mock
@@ -689,8 +785,7 @@ async def test_default_promotion_lower_id_does_not_crash(app, client, db_session
     response = await (await _login(client)).post(
         "/structures",
         data=form_for(first, name="Alpha Tatara", structure_type="tatara",
-                      activity="reactions", me_rig="none", te_rig="t2",
-                      is_default="on"),
+                      activities=("reactions",)),
     )
     assert response.status_code == 303, response.text
     defaults = (
@@ -714,7 +809,7 @@ async def test_tax_rate_two_decimal_places(app, client, db_session):
             json=AMAMAKE
         )
         response = await (await _login(client)).post(
-            "/structures", data=form_for(tax_rate="0.25%")
+            "/structures", data=form_for(tax_manufacturing="0.25%")
         )
     assert response.status_code == 303, response.text
     registration = (
@@ -724,11 +819,10 @@ async def test_tax_rate_two_decimal_places(app, client, db_session):
 
     page = await (await _login(client)).get("/structures")
     assert "0.25%" in page.text
-    # The edit form echoes the value without padding zeros.
+    # The edit dialog echoes the value without padding zeros.
     form = await (await _login(client)).get(
         "/structures",
-        params={"structure": registration.structure_id,
-                "activity": "manufacturing"},
+        params={"structure": registration.structure_id, "form": "edit"},
     )
     assert 'value="0.25"' in form.text
 
@@ -780,11 +874,9 @@ async def test_refining_registration_default(app, client, db_session):
             "/structures",
             data=form_for(
                 first,
-                activity="refining",
+                activities=("refining",),
                 structure_type="athanor",
                 refinery_rig="t1",
-                me_rig="none",
-                te_rig="none",
             ),
         )
     assert response.status_code == 303, response.text
@@ -799,11 +891,9 @@ async def test_refining_registration_default(app, client, db_session):
             "/structures",
             data=form_for(
                 second,
-                activity="refining",
+                activities=("refining",),
                 structure_type="tatara",
                 refinery_rig="t2",
-                me_rig="none",
-                te_rig="none",
             ),
         )
     assert response.status_code == 303, response.text
@@ -819,12 +909,10 @@ async def test_refining_registration_default(app, client, db_session):
             "/structures",
             data=form_for(
                 second,
-                activity="refining",
+                activities=("refining",),
                 structure_type="tatara",
                 refinery_rig="t2",
-                me_rig="none",
-                te_rig="none",
-                is_default="",
+                default_refining="",
             ),
         )
     assert response.status_code == 303, response.text
@@ -891,7 +979,6 @@ async def test_second_edit_of_nullsec_system_still_passes_supercap(
             structure_type="sotiyo",
             security_class="null",
             supercapital_assembly="on",
-            is_default="on",
         ),
     )
     assert response.status_code == 303, response.text
@@ -927,13 +1014,13 @@ async def test_double_submit_create_adopts_the_existing_facility(
     client = await _login(client)
     first = form_for()
     # The first click: a plain create, default UNSET.
-    first["is_default"] = ""
+    first["default_manufacturing"] = ""
     response = await client.post("/structures", data=first)
     assert response.status_code == 303, response.text
     assert resolve_route.call_count == 1
     # The second click: the same form data, default NOW set.
     second = dict(first)
-    second["is_default"] = "on"
+    second["default_manufacturing"] = "on"
     response = await client.post("/structures", data=second)
     assert response.status_code == 303, response.text
     # The adopted row carries the same system — no re-resolve.
@@ -959,3 +1046,232 @@ async def test_double_submit_create_adopts_the_existing_facility(
         )
     ).all()
     assert registrations == [(structure_rows[0][0], "manufacturing", True)]
+
+
+# --- #436 slice 2: the fitted-rig save and the panel grid -----------------------
+
+
+async def _seed_sotiyo_rigs(db_session):
+    """The owner's verified fit as SDE rows (the structures tests'
+    empty mirror gets just the three XL items)."""
+    await seed_rig_item(
+        db_session, 37180, "Standup XL-Set Ship Manufacturing Efficiency I"
+    )
+    await seed_rig_item(
+        db_session,
+        45548,
+        "Standup XL-Set Thukker Structure and Component Manufacturing Efficiency",
+        security=(0.1, 1.9, 0.1),
+        faction=True,
+    )
+    await seed_rig_item(
+        db_session,
+        37183,
+        "Standup XL-Set Laboratory Optimization I",
+        me=0.0,
+    )
+
+
+@respx.mock
+async def test_save_fits_the_rig_set(app, client, db_session):
+    """The fitting editor's save: three slot selects land as the
+    structure's fitted set in slot order, and the panel renders the
+    fitting-window read — the rig labels, the live calibration budget
+    (300/400 · 3/3), and the per-family coverage strip (the Thukker
+    mapped t1 at lowsec: ships and components −3.8%; drones read 'no
+    rig' with the structurally-impossible marker — no XL drone rig
+    exists)."""
+    await _seed_sotiyo_rigs(db_session)
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await (await _login(client)).post(
+            "/structures",
+            data=form_for(
+                structure_type="sotiyo",
+                activities=("manufacturing", "copying", "invention"),
+                slot_0="37180",
+                slot_1="45548",
+                slot_2="37183",
+            ),
+        )
+    assert response.status_code == 303, response.text
+    rigs = (
+        await db_session.execute(
+            select(StructureRig.rig_type_id, StructureRig.position)
+            .order_by(StructureRig.position)
+        )
+    ).all()
+    assert rigs == [(37180, 0), (45548, 1), (37183, 2)]
+
+    page = (await (await _login(client)).get("/structures")).text
+    # The fit read: hull icon, rig labels, budget.
+    assert "types/35827/icon" in page  # the Sotiyo render
+    assert "Ship I" in page
+    assert "Thukker Structure &amp; Component" in page
+    assert "Lab Optimization I" in page
+    assert "300 / 400" in page
+    assert "3 / 3 slots" in page
+    # The coverage strip: both component families and ships covered at
+    # the t1 lowsec value; drones structurally impossible at XL.
+    assert "ships −3.8%" in page
+    assert "advanced components −3.8%" in page
+    assert "capital components −3.8%" in page
+    assert "drones no rig" in page
+    assert "no drones rig exists at this structure size" in page
+    # The lab line reads its decoded TE.
+    assert "copy / invention TE −38.0%" in page
+
+
+@respx.mock
+async def test_rig_fit_validations(app, client, db_session):
+    """The fit rules, enforced server-side against the SDE decode:
+    the size class must match the hull (an XL rig never fits an
+    Azbel), the calibration budget is hard (three T2 items at 150
+    exceed 400), and the same item cannot fill two slots."""
+    await _seed_sotiyo_rigs(db_session)
+    await seed_rig_item(
+        db_session, 46497, "Standup L-Set Reactor Efficiency II",
+        me=2.4, te=24.0, calibration=150, security=(None, 1.0, 1.1),
+    )
+    client = await _login(client)
+
+    # Size mismatch: the XL ship rig on an Azbel.
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(structure_type="azbel", slot_0="37180"),
+        )
+    assert response.status_code == 422
+    assert "does not fit" in response.text
+
+    # Over budget: three distinct XL T2 items — 3 × 150 = 450 > 400.
+    await seed_rig_item(
+        db_session, 37181,
+        "Standup XL-Set Ship Manufacturing Efficiency II",
+        me=2.4, te=24.0, calibration=150,
+    )
+    await seed_rig_item(
+        db_session, 37179,
+        "Standup XL-Set Equipment and Consumable Manufacturing Efficiency II",
+        me=2.4, te=24.0, calibration=150,
+    )
+    await seed_rig_item(
+        db_session, 43705,
+        "Standup XL-Set Structure and Component Manufacturing Efficiency II",
+        me=2.4, te=24.0, calibration=150,
+    )
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(
+                structure_type="sotiyo",
+                slot_0="37181",
+                slot_1="37179",
+                slot_2="43705",
+            ),
+        )
+    assert response.status_code == 422
+    assert "450 calibration" in response.text
+
+    # The same item twice (two different slots): the dedup rule.
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(structure_type="sotiyo", slot_0="37180", slot_1="37180"),
+        )
+    assert response.status_code == 422
+    assert "fitted twice" in response.text
+
+    # A valid Tatara fit with the T2 reactor rig saves within budget.
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(
+                structure_type="tatara",
+                activities=("reactions",),
+                slot_0="46497",
+            ),
+        )
+    assert response.status_code == 303, response.text
+
+
+async def test_refit_replaces_the_rig_set(app, client, db_session):
+    """Editing a fitted structure replaces the whole set: the old rows
+    go, the new slots land in order, and an emptied slot count drops."""
+    await _seed_sotiyo_rigs(db_session)
+    structure = await seed_structure(
+        db_session, name="Amamake - Police Weapons Facility",
+        structure_type="sotiyo",
+    )
+    db_session.add_all([
+        StructureRig(structure_id=structure.id, rig_type_id=37180, position=0),
+        StructureRig(structure_id=structure.id, rig_type_id=45548, position=1),
+        StructureRig(structure_id=structure.id, rig_type_id=37183, position=2),
+    ])
+    await db_session.commit()
+
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await (await _login(client)).post(
+            "/structures",
+            data=form_for(
+                structure,
+                structure_type="sotiyo",
+                slot_0="37180",
+                slot_1="45548",
+            ),
+        )
+    assert response.status_code == 303, response.text
+    rigs = (
+        await db_session.execute(
+            select(StructureRig.rig_type_id, StructureRig.position)
+            .order_by(StructureRig.position)
+        )
+    ).all()
+    assert rigs == [(37180, 0), (45548, 1)]
+
+
+@respx.mock
+async def test_unfitted_panel_reads_the_empty_fit(app, client, db_session):
+    """An unfitted structure renders the empty fitting window — three
+    dashed slots, a 0/400 budget — and its registrations still read
+    (the coverage strip names every walk family 'no rig', the
+    not-fitted marker, never the impossible one — the L-sized hull
+    CAN fit ship and drone rigs, they just aren't)."""
+    await seed_rig_item(
+        db_session, 37166,
+        "Standup L-Set Basic Large Ship Manufacturing Efficiency I",
+    )
+    await seed_rig_item(
+        db_session, 43712,
+        "Standup L-Set Drone and Fighter Manufacturing Efficiency I",
+    )
+    structure = await seed_structure(db_session)
+    db_session.add(
+        StructureRegistration(structure_id=structure.id, activity="manufacturing")
+    )
+    await db_session.commit()
+
+    page = (await (await _login(client)).get("/structures")).text
+    assert "0 / 400" in page
+    assert "0 / 3 slots" in page
+    assert "drones no rig" in page
+    assert "no covering rig fitted" in page
+    # The impossible marker never reads for a hull that CAN fit a rig.
+    assert "no drones rig exists" not in page

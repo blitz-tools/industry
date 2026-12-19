@@ -4,14 +4,15 @@
 <div class="page-header">
   <h1>Structures</h1>
   <div class="actions">
-    <a class="button primary" href="/structures?form=add#structure-form">Add structure</a>
+    <a class="button primary" href="/structures?form=add#structure-dialog-anchor">Add structure</a>
   </div>
 </div>
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
   Where your industry runs — each facility changes materials, time, and
   cost, so every calculation is per-facility. One <b>default per
   activity</b>: the planner pre-selects it and the build plan can
-  override per job.
+  override per job. Rigs bill <b>per product family</b> — a family no
+  fitted rig covers gets no discount.
 </p>
 
 {% if form_errors %}
@@ -22,236 +23,102 @@
 </div>
 {% endif %}
 
-<!-- Registry (.registry scopes the quiet grey chip vocabulary — the
-     per-item color read confusing in this dense area, the 2026-12-10
-     owner direction) -->
-<div class="card registry">
-  <div class="card-body">
-    <h2>Registered structures</h2>
-    <p class="card-sub">Grouped by activity — the planner's facility question is
-      always "which facility for <i>this</i> activity", so registrations are
-      per structure × activity and defaults are enforced one per group.</p>
+<!-- The panel grid: one panel per STRUCTURE — the fitting-window read
+     (hull icon, the three rig slots, the calibration budget) above an
+     information box (system/security, the per-activity registrations,
+     the per-family coverage strip). -->
+<div class="structure-grid" id="structure-grid">
+  {% for panel in panels %}
+  <div class="card structure-panel">
+    <div class="card-body">
+      <div class="panel-actions">
+        <a class="icon-button" href="/structures?structure={{ panel.structure.id }}&amp;form=edit#structure-dialog-anchor"
+           aria-label="Edit" title="Edit the structure, its fit, and its registrations">✎</a>
+        <form method="post" action="/structures/{{ panel.structure.id }}/delete" class="inline-form delete-form"
+              data-structure-name="{{ panel.structure.name }}"
+              data-registrations="{{ panel.registrations | length }}">
+          <button class="icon-button danger" type="submit" aria-label="Delete" title="Delete the structure">✕</button>
+        </form>
+      </div>
 
-    <table class="asset-table">
-      <thead>
-        <tr>
-          <th>Structure</th>
-          <th>System</th>
-          <th class="num">Tax</th>
-          <th>Default</th>
-          <th></th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for activity_key, activity_label, rows in groups %}
-        <tr class="group-row">
-          <td colspan="5"><span class="activity-tag {{ 'mfg' if activity_key == 'manufacturing' else ('copy' if activity_key == 'copying' else ('inv' if activity_key == 'invention' else 'rxn')) }}">{{ activity_key }}</span>
-            &nbsp;{{ rows | length }} registration{{ 's' if rows | length != 1 }}</td>
-        </tr>
-        {% for row in rows %}
-        <tr>
-          <td class="type-name"><b>{{ row.structure_name }}</b>
-            <span class="muted">· {{ structure_types[row.structure_type] }}</span>
-            {# The informational capability chips ride the bottom row, LEFT
-               (the 2026-12-10 owner direction), so the activity chips grow
-               naturally to the right of them. The FW fact is a SYSTEM
-               fact (the same-day follow-up): it reads as a short brown
-               chip beside the security class, not a capability chip
-               here — the −30% detail rides its tooltip. #}
-            <div class="row-activity-links">
-              {%- if row.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
-              {%- if row.structure_type in ('athanor', 'tatara') and row.refinery_rig and row.refinery_rig != 'none' %}<span class="badge capability">{{ (rig_tiers[row.refinery_rig] if row.refinery_rig in rig_tiers else row.refinery_rig) | lower }} reprocessing rig</span>{% endif %}
-              {%- for other in structure_activities[row.structure_id] if other != row.activity %}
-              <a class="chip-button mini" href="/structures?structure={{ row.structure_id }}&amp;activity={{ other }}#structure-form"
-                 title="Edit the {{ other }} registration">{{ activity_labels[other] | lower }}</a>
-              {%- endfor %}
-              <a class="chip-button mini add" href="/structures?structure={{ row.structure_id }}&amp;form=add#structure-form"
-                 title="Register this structure for another activity">+ activity</a>
-            </div>
-          </td>
-          <td>{% if row.system_name %}{{ row.system_name }}
-            <span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ {'high': 'high', 'low': 'low', 'null': 'null'}[row.security_class] }}</span>
-            {% if row.fw_space %}<span class="badge fw" title="Faction Warfare system — industry jobs' gross cost −30% while the system sits in the war (the synced fw-systems list)">fw</span>{% endif %}
-            {% elif row.security_class %}<span class="badge {{ 'hisec' if row.security_class == 'high' else ('lowsec' if row.security_class == 'low' else 'nullsec') }}">{{ row.security_class }} · no system</span>
-            {% else %}<span class="muted">—</span>{% endif %}</td>
-          <td class="num">{% if row.tax_rate is none %}<span class="muted">NPC-set</span>{% else %}{{ '{:.2f}'.format(row.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}</td>
-          <td>{% if row.is_default %}<span class="badge bpo">default</span>{% else %}<span class="muted">—</span>{% endif %}</td>
-          <td style="text-align: right; white-space: nowrap;">
-            <a class="icon-button" href="/structures?structure={{ row.structure_id }}&amp;activity={{ row.activity }}#structure-form" aria-label="Edit" title="Edit">✎</a>
-            <form method="post" action="/structures/{{ row.structure_id }}/{{ row.registration_id }}/delete" class="inline-form delete-form"
-                  data-structure-name="{{ row.structure_name }}"
-                  data-activity="{{ activity_label | lower }}">
-              <button class="icon-button danger" type="submit" aria-label="Delete" title="Delete">✕</button>
-            </form>
-          </td>
-        </tr>
-        {% endfor %}
+      <div class="fit-row">
+        {% set icon_id = structure_icon_ids.get(panel.structure.structure_type) %}
+        {% if icon_id %}
+        <img class="structure-icon" src="{{ type_icon_url(icon_id, 64) }}" alt="{{ structure_types[panel.structure.structure_type] }}">
         {% else %}
-        <tr><td colspan="5" class="muted">Nothing registered yet — add the first structure below.</td></tr>
+        <span class="structure-icon structure-icon-none" title="{{ structure_types[panel.structure.structure_type] }}"></span>
+        {% endif %}
+        <div class="rig-slots">
+          {%- for fit in panel.rigs %}
+          <span class="rig-slot filled" title="{{ fit.name }}{% if fit.faction %} (faction — bills the t1 value){% endif %} · ME −{{ '%.1f'|format(fit.effective_percent('me', panel.structure.security_class or '')) }}% · TE −{{ '%.1f'|format(fit.effective_percent('te', panel.structure.security_class or '')) }}% · calibration {{ fit.calibration }}">
+            <img src="{{ type_icon_url(fit.type_id, 32) }}" alt=""><span class="rig-slot-label">{{ fit.short_name }}</span>
+          </span>
+          {%- endfor %}
+          {%- for _ in range(slot_count - (panel.rigs | length)) %}
+          <span class="rig-slot empty"><span class="rig-slot-label">—</span></span>
+          {%- endfor %}
+        </div>
+        <div class="calibration-line{% if panel.calibration > calibration_capacity %} over{% endif %}">
+          <span class="num">{{ panel.calibration }} / {{ calibration_capacity }}</span>
+          <span class="muted">{{ panel.rigs | length }} / {{ slot_count }} slots</span>
+        </div>
+      </div>
+
+      <h3 class="panel-name">{{ panel.structure.name }}</h3>
+      <div class="panel-meta">
+        {% if panel.structure.system_name %}{{ panel.structure.system_name }}
+        <span class="badge {{ 'hisec' if panel.structure.security_class == 'high' else ('lowsec' if panel.structure.security_class == 'low' else 'nullsec') }}">{{ panel.structure.security_class }}</span>
+        {% if panel.fw_space %}<span class="badge fw" title="Faction Warfare system — industry jobs' gross cost −30% while the system sits in the war (the synced fw-systems list)">fw</span>{% endif %}
+        {% elif panel.structure.security_class %}<span class="badge {{ 'hisec' if panel.structure.security_class == 'high' else ('lowsec' if panel.structure.security_class == 'low' else 'nullsec') }}">{{ panel.structure.security_class }} · no system</span>
+        {% else %}<span class="muted">no system</span>{% endif %}
+        {% if panel.structure.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
+        {% if panel.structure.structure_type in ('athanor', 'tatara') and panel.structure.refinery_rig and panel.structure.refinery_rig != 'none' %}
+        <span class="badge capability">{{ (rig_tiers[panel.structure.refinery_rig] if panel.structure.refinery_rig in rig_tiers else panel.structure.refinery_rig) | lower }} reprocessing rig</span>
+        {% endif %}
+      </div>
+
+      <div class="panel-registrations">
+        {% for row in panel.registrations %}
+        <div class="panel-registration">
+          <span class="activity-tag {{ 'mfg' if row.activity == 'manufacturing' else ('copy' if row.activity == 'copying' else ('inv' if row.activity == 'invention' else 'rxn')) }}">{{ activity_labels[row.activity] | lower }}</span>
+          <span class="num">{% if row.tax_rate is none %}<span class="muted">NPC-set</span>{% else %}{{ '{:.2f}'.format(row.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}</span>
+          {% if row.is_default %}<span class="badge bpo">default</span>{% endif %}
+        </div>
+        {% else %}
+        <div class="panel-registration muted">no registrations</div>
         {% endfor %}
-      </tbody>
-    </table>
-
-    <p class="sync-source">
-      {{ counts.registrations }} registration{{ 's' if counts.registrations != 1 }} ·
-      {{ counts.structures }} structure{{ 's' if counts.structures != 1 }} ·
-      exactly one default per activity enforced
-    </p>
-  </div>
-</div>
-
-<!-- Add / edit form: hidden until the Add structure button, a row's
-     Edit link, or an import asks for it. -->
-<div class="card overflow-visible" id="structure-form"{% if not show_form %} hidden{% endif %}>
-  <div class="card-body">
-    <h2>{{ ('Edit — ' + form_structure.name) if form_structure else 'Add structure' }}</h2>
-    <p class="card-sub">{% if form_structure and form_registration %}
-      Editing the {{ activity_labels[form_activity] | lower }} registration; the
-      activity chips can also point the same form at an activity this structure
-      doesn't host yet (that registers it).
-      {% elif form_structure %}
-      Registering {{ form_structure.name }} for a further activity.
-      {% else %}
-      The add and edit forms are the same fields — a structure plus one
-      registration per save; register further activities by re-opening the form
-      from any row.
-      {% endif %}</p>
-
-    <form method="post" action="/structures" class="structure-form"
-          data-activity-labels='{{ activity_labels | tojson }}'
-          data-rig-fields='{{ rig_fields | tojson }}'>
-      {% if form_structure %}<input type="hidden" name="structure_id" value="{{ form_structure.id }}">{% endif %}
-      {% if imported %}<input type="hidden" name="location_id" value="{{ imported.location_id }}">{% endif %}
-
-      <!-- The panel's slot map (the 2026-12-12 layout stability pass):
-           the grid NEVER reflows between activities — every grid slot is
-           permanent, and everything conditional lives INSIDE a slot
-           (the rig selects inside Rigs, the supercapital flag inside
-           Flags). Before, hiding the unused rig fields re-flowed every
-           field after them, so a chip click rearranged the whole panel:
-
-             R1: Activity | Structure name | Structure type | Tax rate
-             R2: Solar system | Rigs | Flags | System security
-
-           Rigs holds all three possible rig selects, material / time /
-           reprocessing, showing only the ones the selected activity and
-           structure type use (ACTIVITY_RIG_FIELDS — serialized into
-           data-rig-fields, never duplicated in JS) and a note when
-           none apply. -->
-      <div class="form-grid">
-        <div class="field">
-          <span class="field-label">Activity</span>
-          <div class="chip-row" role="radiogroup" aria-label="Activity">
-            {% for activity_key in activities %}
-            <label class="chip-button{{ ' selected' if (form_values.activity if form_values else form_activity) == activity_key }}">
-              <input type="radio" name="activity" value="{{ activity_key }}"
-                     data-activity="{{ activity_key }}"
-                     {{ 'checked' if (form_values.activity if form_values else form_activity) == activity_key }}>
-              {{ activity_labels[activity_key] }}{{ ' ✓' if form_structure and activity_key in registered_activities }}
-            </label>
-            {% endfor %}
-          </div>
-          <span class="field-hint">drives the structure-type list: engineering complexes for manufacturing / copying / invention, refineries for reactions and refining — the refining registration's Default flag is the Ore tab's default refinery{% if form_structure %} — ✓ marks this structure's registered activities: picking one edits it, another registers it{% endif %}</span>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="struct-name">Structure name</label>
-          <input class="form-input" id="struct-name" type="text" name="name" required
-                 value="{{ form_values.name if form_values else (form_structure.name if form_structure else (imported.name if imported else '')) }}">
-          <span class="field-hint">free text, display only</span>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="struct-type">Structure type</label>
-          <select class="form-select" id="struct-type" name="structure_type"
-                  data-activity-types='{{ activity_types | tojson }}'>
-            {% for type_key, type_label in structure_types.items() %}
-            <option value="{{ type_key }}"
-                    {{ 'selected' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) == type_key }}>
-              {{ type_label }}</option>
-            {% endfor %}
-          </select>
-          <span class="field-hint">filtered to what the selected activity can host</span>
-        </div>
-
-        <div class="field">
-          <label class="field-label" for="tax">Tax rate (%)</label>
-          <input class="form-input" id="tax" type="number" name="tax_rate" inputmode="decimal"
-                 min="0" max="100" step="0.01"
-                 value="{{ form_values.tax_rate if form_values else ('{:.2f}'.format(form_registration.tax_rate * 100).rstrip('0').rstrip('.') if form_registration and form_registration.tax_rate is not none else '') }}"
-                 placeholder="NPC-set">
-          <span class="field-hint">multiplier on the install-cost base, alongside the system cost index; empty = NPC-set</span>
-        </div>
-
-        <div class="field">
-          <span class="field-label">Solar system</span>
-          <div class="search-wrap">
-            <input class="form-input search-input" id="system-query" type="text" autocomplete="off"
-                   aria-label="Search systems"
-                   value="{{ form_system_name if form_system_name is defined else '' }}"
-                   placeholder="type to search resolved systems">
-            <div class="autocomplete" id="system-autocomplete" hidden></div>
-          </div>
-          <input type="hidden" name="system_id" id="system-id"
-                 value="{{ form_values.system_id if form_values else (form_structure.system_id if form_structure and form_structure.system_id else (imported.system_id if imported else '')) }}">
-          <span class="field-hint">systems the syncs have resolved; the security class derives from it at save (ESI)</span>
-        </div>
-
-        <div class="field">
-          <span class="field-label">Rigs</span>
-          <div class="rig-subfield" id="rig-refinery-row"
-               {{ 'hidden' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) not in ('athanor', 'tatara') }}>
-            <label class="field-hint" for="rig-refinery">Reprocessing</label>
-            <select class="form-select" id="rig-refinery" name="refinery_rig">
-              {% for tier_key, tier_label in rig_tiers.items() %}
-              <option value="{{ tier_key }}" {{ 'selected' if (form_values.refinery_rig if form_values else (form_structure.refinery_rig if form_structure and form_structure.refinery_rig else 'none')) == tier_key }}>{{ tier_label }}</option>
-              {% endfor %}
-            </select>
-            <span class="field-hint">the Ore panel's pick rates at this tier</span>
-          </div>
-          <span class="field-hint" id="rigs-none" hidden>Reprocessing rigs are a refinery-hull fact.</span>
-          <span class="field-hint">industry ME/TE rigs read from the structure's fitted rig set — the fitting editor arrives with the registry rebuild; this form keeps the reprocessing tier</span>
-        </div>
-
-        <div class="field">
-          <span class="field-label">Flags</span>
-          <div class="form-check" id="scap-field"
-               {{ 'hidden' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) not in ('raitaru', 'azbel', 'sotiyo') }}>
-            <input type="checkbox" id="flag-scap" name="supercapital_assembly"
-                   {{ 'checked' if (form_values.supercapital_assembly if form_values else (form_structure.supercapital_assembly if form_structure else False)) }}>
-            <label for="flag-scap">Supercapital assembly capability</label>
-          </div>
-          <div class="form-check">
-            <input type="checkbox" id="flag-default" name="is_default"
-                   {{ 'checked' if (form_values.is_default if form_values else (form_registration.is_default if form_registration else False)) }}>
-            <label for="flag-default" id="default-label">Default for {{ activity_labels[form_values.activity if form_values else form_activity] if (form_values.activity if form_values else form_activity) else 'this activity' }}</label>
-          </div>
-          <span class="field-hint">unchecking leaves the activity default-less; setting a default elsewhere demotes the previous one</span>
-          <span class="field-hint">supercapital assembly: nullsec engineering complexes only (pin — CCP docs point at sov + the Supercapital Construction Facilities upgrade)</span>
-        </div>
-
-        <div class="field field-security">
-          <span class="field-label">System security</span>
-          <div class="chip-row" role="radiogroup" aria-label="System security" id="security-chips">
-            {% for class_key, class_label in [('high', 'high'), ('low', 'low'), ('null', 'null')] %}
-            <label class="chip-button security-chip {{ 'hisec' if class_key == 'high' else ('lowsec' if class_key == 'low' else 'nullsec') }}{{ ' selected' if (form_values.security_class if form_values else form_security_class or '') == class_key }}">
-              <input type="radio" name="security_class" value="{{ class_key }}"
-                     {{ 'checked' if (form_values.security_class if form_values else form_security_class or '') == class_key }}>
-              {{ class_label }}
-            </label>
-            {% endfor %}
-          </div>
-          <span class="field-hint">derives from the selected system (the chip lights on pick); hand-set only when no system is chosen</span>
-        </div>
       </div>
 
-      <div class="form-actions">
-        <button class="primary" type="submit">{{ 'Save changes' if form_structure else 'Save structure' }}</button>
-        <a class="button-link" href="/structures">Cancel</a>
+      {% if panel.coverage or panel.lab_te %}
+      <div class="coverage-line">
+        {% for entry in panel.coverage %}
+        <span class="coverage-entry{% if entry.covered %} covered{% elif entry.impossible %} impossible{% endif %}"
+              {% if not entry.covered %}title="{% if entry.impossible %}no {{ entry.label }} rig exists at this structure size — coverage is structurally impossible{% else %}no covering rig fitted — the bill reads full{% endif %}"{% endif %}>
+          {{ entry.label }} {% if entry.covered %}−{{ '%.1f'|format(entry.me) }}%{% else %}no rig{% endif %}
+        </span>
+        {% endfor %}
+        {% if panel.lab_te %}
+        <span class="coverage-entry covered" title="the lab-family rig's TE — decoded; the walk does not apply it yet (the pinned copy model is the measurement of record)">
+          {{ panel.lab_te[0] }} TE −{{ '%.1f'|format(panel.lab_te[1]) }}%
+        </span>
+        {% endif %}
       </div>
-    </form>
+      {% endif %}
+    </div>
   </div>
+  {% else %}
+  <div class="card"><div class="card-body">
+    <h2>Registered structures</h2>
+    <p class="muted">Nothing registered yet — add the first structure.</p>
+  </div></div>
+  {% endfor %}
 </div>
+
+<p class="sync-source">
+  {{ counts.registrations }} registration{{ 's' if counts.registrations != 1 }} ·
+  {{ counts.structures }} structure{{ 's' if counts.structures != 1 }} ·
+  exactly one default per activity enforced
+</p>
 
 <!-- Import from sync -->
 <div class="card">
@@ -273,7 +140,7 @@
           </td>
           <td style="text-align: right;">
             {% if candidate.restricted %}<span class="muted">—</span>
-            {% else %}<a class="chip-button" href="/structures?import={{ candidate.location_id }}#structure-form">Import</a>{% endif %}
+            {% else %}<a class="chip-button" href="/structures?import={{ candidate.location_id }}#structure-dialog-anchor">Import</a>{% endif %}
           </td>
         </tr>
         {% else %}
@@ -307,20 +174,164 @@
         {% endfor %}
       </tbody>
     </table>
-    <!-- Pinned 2026-11-23 from live ESI dogma (hulls, rigs) and
-         fuzzwork's industry calculator (security scaling); provenance
-         and license credit in THIRD_PARTY_NOTICES.md and
-         app/facilities.py. -->
-    <p class="sync-source">values pinned 2026-11-23</p>
+    <!-- Pinned from live ESI dogma and the SDE mirror; provenance and
+         license credit in THIRD_PARTY_NOTICES.md and app/facilities.py. -->
+    <p class="sync-source">values pinned 2026-11-23 · rig facts decode per item from the SDE (#436, 2026-12-19)</p>
   </div>
 </div>
 
+<!-- Add / edit dialog: the whole structure in one save — identity, the
+     fitted rig set, the registration matrix (the delete-dialog pattern:
+     native <dialog>, server-rendered state, opened when a link asked). -->
+<a id="structure-dialog-anchor"></a>
+<dialog id="structure-dialog" class="app-dialog wide" aria-labelledby="structure-dialog-title"
+        data-open="{{ '1' if show_form else '0' }}">
+  <form method="post" action="/structures" class="structure-form"
+          data-activity-labels='{{ activity_labels | tojson }}'
+          data-activity-types='{{ activity_types | tojson }}'
+          data-structure-sizes='{{ {"raitaru": "M", "azbel": "L", "sotiyo": "XL", "athanor": "M", "tatara": "L"} | tojson }}'
+          data-calibration-capacity="{{ calibration_capacity }}">
+    <h3 id="structure-dialog-title">{{ ('Edit — ' + form_structure.name) if form_structure else (imported.name if imported else 'Add structure') }}</h3>
+    {% if form_structure %}<input type="hidden" name="structure_id" value="{{ form_structure.id }}">{% endif %}
+    {% if imported %}<input type="hidden" name="location_id" value="{{ imported.location_id }}">{% endif %}
+    <input type="hidden" name="system_name" value="{{ form_system_name }}">
+
+    <div class="form-grid">
+      <div class="field">
+        <label class="field-label" for="struct-name">Structure name</label>
+        <input class="form-input" id="struct-name" type="text" name="name" required
+               value="{{ form_values.name if form_values else (form_structure.name if form_structure else (imported.name if imported else '')) }}">
+        <span class="field-hint">free text, display only</span>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="struct-type">Structure type</label>
+        <select class="form-select" id="struct-type" name="structure_type">
+          {% for type_key, type_label in structure_types.items() %}
+          <option value="{{ type_key }}"
+                  {{ 'selected' if (form_values.structure_type if form_values else (form_structure.structure_type if form_structure else '')) == type_key }}>
+            {{ type_label }}</option>
+          {% endfor %}
+        </select>
+        <span class="field-hint">drives which activities can register and which rig sizes fit</span>
+      </div>
+
+      <div class="field">
+        <span class="field-label">Solar system</span>
+        <div class="search-wrap">
+          <input class="form-input search-input" id="system-query" type="text" autocomplete="off"
+                 aria-label="Search systems"
+                 value="{{ form_system_name }}"
+                 placeholder="type to search resolved systems">
+          <div class="autocomplete" id="system-autocomplete" hidden></div>
+        </div>
+        <input type="hidden" name="system_id" id="system-id"
+               value="{{ form_values.system_id if form_values else (form_structure.system_id if form_structure and form_structure.system_id else (imported.system_id if imported else '')) }}">
+        <span class="field-hint">systems the syncs have resolved; the security class derives from it at save (ESI)</span>
+      </div>
+
+      <div class="field field-security">
+        <span class="field-label">System security</span>
+        <div class="chip-row" role="radiogroup" aria-label="System security" id="security-chips">
+          {% for class_key, class_label in [('high', 'high'), ('low', 'low'), ('null', 'null')] %}
+          <label class="chip-button security-chip {{ 'hisec' if class_key == 'high' else ('lowsec' if class_key == 'low' else 'nullsec') }}{{ ' selected' if (form_values.security_class if form_values else form_security_class or '') == class_key }}">
+            <input type="radio" name="security_class" value="{{ class_key }}"
+                   {{ 'checked' if (form_values.security_class if form_values else form_security_class or '') == class_key }}>
+            {{ class_label }}
+          </label>
+          {% endfor %}
+        </div>
+        <span class="field-hint">derives from the selected system (the chip lights on pick); hand-set only when no system is chosen</span>
+      </div>
+    </div>
+
+    <div class="dialog-section" id="fitting-section">
+      <h4>Fitted rigs <span class="calibration-live" id="calibration-live"></span></h4>
+      <p class="field-hint">the fitting window, mirrored: at most {{ slot_count }} rigs, {{ calibration_capacity }} calibration, size-matched to the hull. One rig carries both ME and TE; the M-Set splits them into two items.</p>
+      <div class="rig-picker">
+        {% for slot in range(slot_count) %}
+        <div class="rig-picker-slot">
+          <label class="field-hint" for="slot-{{ slot }}">Slot {{ slot + 1 }}</label>
+          <select class="form-select rig-select" id="slot-{{ slot }}" name="slot_{{ slot }}">
+            <option value="" data-calibration="0">— empty —</option>
+            {% for group in rig_options %}
+            <optgroup label="{{ group.label }}">
+              {% for item in group.options %}
+              <option value="{{ item.type_id }}" data-size="{{ item.size }}" data-calibration="{{ item.calibration }}"
+                      {{ 'selected' if form_rig_ids[slot] == item.type_id | string }}>
+                {{ item.label }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="dialog-section">
+      <h4>Registrations</h4>
+      <p class="field-hint">one row per activity: check to register, uncheck to remove. Tax and the default flag are per activity; one default per activity across the registry.</p>
+      <div class="registration-matrix">
+        {% for activity_key in activities %}
+        {% set hostable = activity_types[activity_key] %}
+        <div class="registration-row" data-activity="{{ activity_key }}" data-hostable="{{ hostable | join(',') }}">
+          {% set checked = form_values.activities[activity_key][0] if form_values else (activity_key in form_registrations) %}
+          {% set tax_value = form_values.activities[activity_key][1] if form_values else ('{:.2f}'.format(form_registrations[activity_key].tax_rate * 100).rstrip('0').rstrip('.') if activity_key in form_registrations and form_registrations[activity_key].tax_rate is not none else '') %}
+          {% set defaulted = form_values.activities[activity_key][2] if form_values else (form_registrations[activity_key].is_default if activity_key in form_registrations else False) %}
+          <label class="form-check">
+            <input type="checkbox" name="activity_{{ activity_key }}" {{ 'checked' if checked }}>
+            <span class="activity-tag {{ 'mfg' if activity_key == 'manufacturing' else ('copy' if activity_key == 'copying' else ('inv' if activity_key == 'invention' else 'rxn')) }}">{{ activity_labels[activity_key] | lower }}</span>
+          </label>
+          <label class="tax-cell">
+            <input class="form-input" type="number" name="tax_{{ activity_key }}" inputmode="decimal"
+                   min="0" max="100" step="0.01" placeholder="NPC-set" value="{{ tax_value }}">
+            <span class="field-hint">% tax</span>
+          </label>
+          <label class="form-check default-cell">
+            <input type="checkbox" name="default_{{ activity_key }}" {{ 'checked' if defaulted }}>
+            <span class="field-hint">default</span>
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="form-grid">
+      <div class="field">
+        <span class="field-label">Flags</span>
+        <div class="form-check" id="scap-field">
+          <input type="checkbox" id="flag-scap" name="supercapital_assembly"
+                 {{ 'checked' if (form_values.supercapital_assembly if form_values else (form_structure.supercapital_assembly if form_structure else False)) }}>
+          <label for="flag-scap">Supercapital assembly capability</label>
+        </div>
+        <span class="field-hint">nullsec engineering complexes only (pin — CCP docs point at sov + the Supercapital Construction Facilities upgrade)</span>
+      </div>
+
+      <div class="field" id="refinery-field">
+        <span class="field-label">Reprocessing rig</span>
+        <select class="form-select" id="rig-refinery" name="refinery_rig">
+          {% for tier_key, tier_label in rig_tiers.items() %}
+          <option value="{{ tier_key }}" {{ 'selected' if (form_values.refinery_rig if form_values else (form_structure.refinery_rig if form_structure and form_structure.refinery_rig else 'none')) == tier_key }}>{{ tier_label }}</option>
+          {% endfor %}
+        </select>
+        <span class="field-hint">the Ore panel's pick rates at this tier — a curated yield fact, outside the ME/TE walk</span>
+      </div>
+    </div>
+
+    <div class="form-actions">
+      <button class="primary" type="submit">{{ 'Save changes' if form_structure else 'Save structure' }}</button>
+      <button type="button" id="structure-cancel">Cancel</button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Delete confirmation (an in-app dialog, not the browser popup) -->
 <dialog id="delete-dialog" class="app-dialog" aria-labelledby="delete-dialog-title">
-  <h3 id="delete-dialog-title">Remove registration</h3>
-  <p>Remove the <b data-role="activity"></b> registration for
-    <b data-role="structure"></b>?</p>
-  <p class="field-hint">Removing a structure's last registration removes the structure itself.</p>
+  <h3 id="delete-dialog-title">Remove structure</h3>
+  <p>Remove <b data-role="structure"></b> and its
+    <b data-role="registrations"></b>?</p>
+  <p class="field-hint">The fitted rig set and the reprocessing tier go with it. Existing plans keep their pinned snapshots.</p>
   <div class="form-actions">
     <button type="button" id="delete-cancel">Cancel</button>
     <button type="button" class="danger" id="delete-confirm">Remove</button>

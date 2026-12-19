@@ -516,7 +516,6 @@ async def test_export_serializes_facility_overrides(client, chain_db):  # noqa: 
     chain_db.add(
         StructureRegistration(
             structure_id=rig.id, activity="manufacturing",
-            me_rig="none", te_rig="none",
         )
     )
     await chain_db.commit()

@@ -690,6 +690,29 @@ Two consequences worth stating outright:
   BPCs transported to the build site, so copying and invention can
   diverge per plan. Landed on the Typhoon reference set; fans out to
   the other sets with each chain's real facility usage.
+  **Rigs bill per product family (#436, 2026-12-19)**: the registry
+  records the structure's FITTED RIG SET (≤ 3 slots, 400 calibration,
+  size-matched; one rig item carries both ME and TE bases; every rig
+  fact — family, tier, effect bases, calibration, and the per-rig
+  security modifiers, the Thukker faction's ×0.1/×1.9/×0.1 included —
+  decodes from the SDE at read time), and the demand walk classifies
+  each node (ship / drone / the two component families; reactions by
+  their formula's reactor class) and applies only the fitted rig
+  covering it. A family no fitted rig covers — or a node that
+  classifies to nothing — bills undiscounted: the bill errs high,
+  never short (the live run's Hammerhead lesson: a Sotiyo can never
+  cover drones, no XL drone rig exists). The single-tier me_rig/te_rig
+  model is gone (migration 0054); exported plans keep their pinned
+  snapshot behavior verbatim, and new exports freeze the decoded rig
+  set so an SDE re-balance never moves an old plan. The registry page
+  is a panel grid (the fitting-window read) with a pop-over editor —
+  the whole structure in one save. **Recorded boundary**: the
+  lab-family copy/invention TE decodes but is deliberately not
+  applied — the pinned copy model is the measurement of record, taken
+  against live jobs with no visible rig discount; a live copy quote
+  at the current fit wires it. The ship family covers category Ship
+  flat; the size/tech split boundaries (and capital ships, equipment,
+  ammunition, structures) verify live before they bill.
 - **The planner selects a sell-side market** (2026-11-22): a
   market-location selector (trade hubs + player markets) on the
   planner sets the estimated sell price and the profit readout on

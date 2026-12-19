@@ -1,16 +1,22 @@
-"""Structures section (M3): the facility registry the planner
-multiplies against.
+"""Structures section (M3, rebuilt #436): the facility registry the
+planner multiplies against.
 
-One page renders the registry grouped by activity, the sync-import
-card, the multiplier reference, and the add/edit form (the mockup's
-single-form design: the form is always "this structure's registration
-for the selected activity" — creating a structure, editing a
-registration, and registering a further activity on an existing
-structure are the same form in different states). Saves are
-server-rendered form posts with redirects; the system type-ahead is
-the one JSON endpoint. Page renders stay DB-pure — ESI (the system
-lookup) happens at save time only, through the cached public client.
+One page renders the registry as a PANEL GRID — one panel per
+structure, the fitting-window read (an oversized hull icon, the
+fitted rig slots, the live calibration budget) above an information
+box (system/security, the per-activity registrations with their tax
+and default badges, the per-family coverage strip). Add/edit lives in
+a pop-over dialog (the delete-dialog pattern): the whole structure in
+one save — identity, the fitted rig set (three slot selects filtered
+to the hull's size class, grouped by family, the 400-calibration
+budget shown live), and the registration matrix (an activity checkbox
+with its own tax and default flag per row). Saves are server-rendered
+form posts with redirects; the system type-ahead is the one JSON
+endpoint. Page renders stay DB-pure — ESI (the system lookup) happens
+at save time only, through the cached public client.
 """
+
+from dataclasses import dataclass
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -19,18 +25,27 @@ from sqlalchemy import select
 from ..deps import DbDep, EsiDep, is_authenticated
 from ..facilities import (
     ACTIVITY_LABELS,
-    ACTIVITY_RIG_FIELDS,
     ACTIVITY_STRUCTURE_TYPES,
     ENGINEERING_COMPLEXES,
     REGISTRY_ACTIVITIES,
+    RIG_CALIBRATION_CAPACITY,
+    RIG_FAMILY_COVERAGE,
+    RIG_SLOT_COUNT,
     RIG_TIERS,
+    STRUCTURE_TYPE_IDS,
     STRUCTURE_TYPES,
+    RigFit,
+    family_factors,
+    fitted_rigs,
+    fw_system_ids,
     import_candidates,
     registration_rows,
     resolve_system,
+    rig_universe,
+    structure_rig_size,
     system_suggestions,
 )
-from ..models import Structure, StructureRegistration, UniverseLocation
+from ..models import Structure, StructureRegistration, StructureRig, UniverseLocation
 from ..templates import templates
 
 router = APIRouter()
@@ -79,6 +94,84 @@ _MULTIPLIER_ROWS = [
     ),
 ]
 
+# The rig picker's optgroup order and labels — families roll up to
+# their display group (the ship size/tech splits share "Ships").
+_RIG_GROUP_ORDER: tuple[tuple[str, str], ...] = (
+    ("ship", "Ships"),
+    ("drone", "Drones & Fighters"),
+    ("equipment", "Equipment"),
+    ("ammunition", "Ammunition"),
+    ("component-advanced", "Advanced Components"),
+    ("component-capital", "Capital Components"),
+    ("structure-component", "Structure & Component"),
+    ("structure", "Structures"),
+    ("lab", "Laboratory"),
+    ("reactor", "Reactors"),
+)
+_RIG_GROUP_BY_FAMILY: dict[str, str] = {
+    family: group
+    for group, _label in _RIG_GROUP_ORDER
+    for family in (
+        {
+            "ship": (
+                "ship", "ship-small", "ship-medium", "ship-large",
+                "ship-advanced-small", "ship-advanced-medium",
+                "ship-advanced-large", "ship-capital",
+            ),
+            "drone": ("drone",),
+            "equipment": ("equipment",),
+            "ammunition": ("ammunition",),
+            "component-advanced": ("component-advanced",),
+            "component-capital": ("component-capital",),
+            "structure-component": ("structure-component",),
+            "structure": ("structure",),
+            "lab": ("lab", "lab-invention"),
+            "reactor": (
+                "reactor", "reactor-composite", "reactor-hybrid",
+                "reactor-biochemical",
+            ),
+        }
+    )
+}
+
+# The coverage strip's family labels (the planner readouts share the
+# vocabulary — routes/planner.py's multiplies line).
+_FAMILY_LABELS = {
+    "ship": "ships",
+    "ship-capital": "capital ships",
+    "drone": "drones",
+    "component-advanced": "advanced components",
+    "component-capital": "capital components",
+    "reactor-composite": "composite reactions",
+    "reactor-hybrid": "hybrid reactions",
+    "reactor-biochemical": "biochemical reactions",
+}
+_STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
+    "manufacturing": ("ship", "drone", "component-advanced", "component-capital"),
+    "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
+}
+
+
+@dataclass
+class _Panel:
+    """One grid panel: the structure with its registrations, fitted
+    rigs, and the derived coverage read."""
+
+    structure: Structure
+    registrations: list
+    rigs: list[RigFit]
+    calibration: int
+    # The coverage strip: one entry per walk family the structure's
+    # registered activities bill, covered or not.
+    coverage: list[dict]
+    # The lab-family TE line ("copy / invention TE −38%"), None when
+    # no lab rig is fitted or nothing lab-registered.
+    lab_te: tuple[str, float] | None
+    # Faction Warfare membership, DERIVED from the synced snapshot
+    # (the same read registration_rows carries — the panel reads it
+    # for structures with no registrations too).
+    fw_space: bool = False
+
 
 def _login() -> RedirectResponse:
     return RedirectResponse("/", status_code=302)
@@ -105,89 +198,137 @@ async def _form_structure(
     ).scalar_one_or_none()
 
 
-@router.get("/structures")
-async def structures_page(
+def _picker_options(universe: dict[int, RigFit]) -> list[dict]:
+    """The rig picker's optgroups: display group → the universe's
+    items, name-ordered inside each group. Every item carries its size
+    class and calibration so the client filters to the picked hull and
+    keeps the budget live."""
+    grouped: dict[str, list[RigFit]] = {}
+    for fit in sorted(universe.values(), key=lambda fit: fit.name):
+        grouped.setdefault(_RIG_GROUP_BY_FAMILY.get(fit.family, fit.family), [])
+        grouped[_RIG_GROUP_BY_FAMILY.get(fit.family, fit.family)].append(fit)
+    return [
+        {
+            "group": group,
+            "label": label,
+            "options": [
+                {
+                    "type_id": fit.type_id,
+                    "name": fit.name,
+                    "label": f"{fit.short_name} · {fit.calibration}",
+                    "size": fit.size,
+                    "calibration": fit.calibration,
+                }
+                for fit in grouped.get(group, [])
+            ],
+        }
+        for group, label in _RIG_GROUP_ORDER
+        if grouped.get(group)
+    ]
+
+
+def _coverage_strip(
+    structure: Structure,
+    registrations: list,
+    rigs: list[RigFit],
+    universe: dict[int, RigFit],
+) -> tuple[list[dict], tuple[str, float] | None]:
+    """The panel's per-family read: every walk family the structure's
+    registered activities bill, covered or not, plus the lab-family TE
+    line. An uncovered family distinguishes 'not fitted' from 'no rig
+    exists at this size' (a Sotiyo can never cover drones) via the
+    universe scan."""
+    factors = family_factors(rigs, structure.security_class)
+    activities = {row.activity for row in registrations}
+    # What any rig of each size class could ever cover.
+    possible: dict[tuple[str, str], bool] = {}
+    for fit in universe.values():
+        for family in RIG_FAMILY_COVERAGE.get(fit.family, ()):
+            possible[(fit.size, family)] = True
+    size = structure_rig_size(structure.structure_type) or ""
+    entries: list[dict] = []
+    for activity, families in _STRIP_FAMILIES.items():
+        if activity not in activities:
+            continue
+        for family in families:
+            me = factors.get(family, (0.0, 0.0))[0]
+            entries.append(
+                {
+                    "label": _FAMILY_LABELS.get(family, family),
+                    "me": me,
+                    "covered": me > 0,
+                    "impossible": not possible.get((size, family), False),
+                }
+            )
+    lab_te: tuple[str, float] | None = None
+    if activities & {"copying", "invention"}:
+        for fit in rigs:
+            if fit.family == "lab":
+                te = fit.effective_percent("te", structure.security_class or "")
+                if te:
+                    lab_te = ("copy / invention", te)
+                    break
+            if fit.family == "lab-invention":
+                te = fit.effective_percent("te", structure.security_class or "")
+                if te:
+                    lab_te = ("invention", te)
+                    break
+    return entries, lab_te
+
+
+async def _page_context(
     request: Request,
     db: DbDep,
     esi: EsiDep,
-    structure: int | None = None,
-    activity: str | None = None,
-):
-    """The registry page. The import prefill resolves the sighting's
-    system security through the cached ESI client — an action-triggered
-    render (the Import chip was just clicked), like the roster's
-    metadata fetches, not a passive page load."""
-    if not is_authenticated(request):
-        return _login()
-    # The import card links with ?import=<location id> ("import" is a
-    # reserved word, so it can't be a parameter name).
-    import_raw = request.query_params.get("import", "")
-    import_location = int(import_raw) if import_raw.isdigit() else None
-
+    structure_id: int | None,
+    import_location: int | None,
+) -> dict:
+    """The registry page's render state: the panel grid, the import
+    card, the multiplier reference, and the edit dialog's state (a
+    structure being edited, an import prefill, or the blank add form)
+    plus the rig picker's options."""
     rows = await registration_rows(db)
-    # Per-structure registered activities: the registry rows cross-link
-    # a structure's other registrations and offer "+ activity".
-    structure_activities: dict[int, list[str]] = {}
+    by_structure: dict[int, list] = {}
     for row in rows:
-        structure_activities.setdefault(row.structure_id, []).append(row.activity)
-    groups = [
-        (activity_key, ACTIVITY_LABELS[activity_key],
-         [row for row in rows if row.activity == activity_key])
-        for activity_key in REGISTRY_ACTIVITIES
-    ]
+        by_structure.setdefault(row.structure_id, []).append(row)
+    fw_ids = await fw_system_ids(db)
+    universe = await rig_universe(db)
+    panels: list[_Panel] = []
+    for structure in (
+        await db.execute(select(Structure).order_by(Structure.name))
+    ).scalars():
+        registrations = by_structure.get(structure.id, [])
+        rigs = registrations[0].rigs if registrations else (
+            await fitted_rigs(db, [structure.id])
+        ).get(structure.id, [])
+        coverage, lab_te = _coverage_strip(
+            structure, registrations, rigs, universe
+        )
+        panels.append(
+            _Panel(
+                structure=structure,
+                registrations=registrations,
+                rigs=rigs,
+                calibration=sum(fit.calibration for fit in rigs),
+                coverage=coverage,
+                lab_te=lab_te,
+                fw_space=structure.system_id in fw_ids,
+            )
+        )
 
-    # The form's edit state: (structure, activity) selects a
-    # registration to edit, or an unregistered activity on an existing
-    # structure (the add-registration mode — `?structure=<id>&form=add`,
-    # the registry rows' "+ activity" control). An import location
-    # pre-fills a blank form from a sync sighting. The panel itself is
-    # hidden unless one of these states (or ?form=add) asks for it —
-    # the Add structure button and the row Edit links reveal it.
-    form_structure = await _form_structure(db, structure)
-    form_registration = None
-    if form_structure is not None and activity in REGISTRY_ACTIVITIES:
-        form_registration = (
+    # The dialog's edit state: ?structure=<id>&form=edit selects the
+    # structure to edit; ?form=add (or an import) opens it blank.
+    form_structure = await _form_structure(db, structure_id)
+    form_registrations: dict[str, StructureRegistration | None] = {}
+    if form_structure is not None:
+        for registration in (
             await db.execute(
                 select(StructureRegistration).where(
-                    StructureRegistration.structure_id == form_structure.id,
-                    StructureRegistration.activity == activity,
+                    StructureRegistration.structure_id == form_structure.id
                 )
             )
-        ).scalar_one_or_none()
-    # The structure's registered activities — for the form's chip
-    # markers (a picked registered activity edits; an unregistered one
-    # registers) and the registry rows' cross-links.
-    registered: list[str] = []
-    if form_structure is not None:
-        registered = list(
-            (
-                await db.execute(
-                    select(StructureRegistration.activity)
-                    .where(StructureRegistration.structure_id == form_structure.id)
-                    .order_by(StructureRegistration.id)
-                )
-            ).scalars()
-        )
-    if activity not in REGISTRY_ACTIVITIES:
-        if form_structure is not None:
-            # The add-registration mode starts on the first activity
-            # the structure does not host yet; fully registered falls
-            # back to its first registration (plain edit).
-            activity = next(
-                (a for a in REGISTRY_ACTIVITIES if a not in registered),
-                registered[0] if registered else "manufacturing",
-            )
-        else:
-            activity = "manufacturing"
-        if form_structure is not None and activity in registered:
-            form_registration = (
-                await db.execute(
-                    select(StructureRegistration).where(
-                        StructureRegistration.structure_id == form_structure.id,
-                        StructureRegistration.activity == activity,
-                    )
-                )
-            ).scalar_one_or_none()
+        ).scalars():
+            form_registrations[registration.activity] = registration
     imported = None
     imported_system_name = None
     if import_location is not None and form_structure is None:
@@ -207,59 +348,81 @@ async def structures_page(
                     )
                 )
             ).scalar_one_or_none()
-    # The type-ahead input's display value: never a bare None.
     form_system_name = (
         (form_structure.system_name if form_structure else None)
         or imported_system_name
         or ""
     )
-    # The security chips' initial selection: the structure's stored class
-    # in edit mode; the imported sighting's system resolves through ESI
-    # (its class is what the save would store); none on a blank form.
     form_security_class = form_structure.security_class if form_structure else None
     if form_structure is None and imported is not None and imported.system_id:
         resolved_import = await resolve_system(db, esi, imported.system_id)
         if resolved_import is not None:
             form_security_class = resolved_import[1]
+    form_rig_ids = ["", "", ""]
+    if form_structure is not None:
+        for rig in (
+            await db.execute(
+                select(StructureRig)
+                .where(StructureRig.structure_id == form_structure.id)
+                .order_by(StructureRig.position, StructureRig.id)
+            )
+        ).scalars():
+            if rig.position < 3:
+                form_rig_ids[rig.position] = str(rig.rig_type_id)
 
-    return templates.TemplateResponse(
-        request,
-        "structures.html",
-        {
-            "authenticated": True,
-            "active": "structures",
-            "groups": groups,
-            "counts": {
-                "registrations": len(rows),
-                "structures": len({row.structure_id for row in rows}),
-            },
-            "import_candidates": await import_candidates(db),
-            "multiplier_rows": _MULTIPLIER_ROWS,
-            # The panel shows only when a link asked for it: the Add
-            # structure button (?form=add), an Edit link (structure +
-            # activity), or an import.
-            "show_form": (
-                request.query_params.get("form") == "add"
-                or form_structure is not None
-                or imported is not None
-            ),
-            # Form state
-            "form_structure": form_structure,
-            "form_activity": activity if activity in REGISTRY_ACTIVITIES else None,
-            "form_registration": form_registration,
-            "registered_activities": registered,
-            "structure_activities": structure_activities,
-            "imported": imported,
-            "form_system_name": form_system_name,
-            "form_security_class": form_security_class,
-            "structure_types": STRUCTURE_TYPES,
-            "activity_types": ACTIVITY_STRUCTURE_TYPES,
-            "rig_tiers": RIG_TIERS,
-            "activities": REGISTRY_ACTIVITIES,
-            "activity_labels": ACTIVITY_LABELS,
-            "rig_fields": ACTIVITY_RIG_FIELDS,
-        },
+    show_form = (
+        request.query_params.get("form") in ("add", "edit")
+        or form_structure is not None
+        or imported is not None
     )
+    return {
+        "authenticated": True,
+        "active": "structures",
+        "panels": panels,
+        "counts": {
+            "registrations": len(rows),
+            "structures": len({row.structure_id for row in rows}),
+        },
+        "import_candidates": await import_candidates(db),
+        "multiplier_rows": _MULTIPLIER_ROWS,
+        "show_form": show_form,
+        "form_structure": form_structure,
+        "form_registrations": form_registrations,
+        "form_rig_ids": form_rig_ids,
+        "imported": imported,
+        "form_system_name": form_system_name,
+        "form_security_class": form_security_class,
+        "structure_types": STRUCTURE_TYPES,
+        "structure_icon_ids": STRUCTURE_TYPE_IDS,
+        "activity_types": ACTIVITY_STRUCTURE_TYPES,
+        "rig_tiers": RIG_TIERS,
+        "activities": REGISTRY_ACTIVITIES,
+        "activity_labels": ACTIVITY_LABELS,
+        "rig_options": _picker_options(universe),
+        "calibration_capacity": RIG_CALIBRATION_CAPACITY,
+        "slot_count": RIG_SLOT_COUNT,
+    }
+
+
+@router.get("/structures")
+async def structures_page(
+    request: Request,
+    db: DbDep,
+    esi: EsiDep,
+    structure: int | None = None,
+):
+    """The registry page. The import prefill resolves the sighting's
+    system security through the cached ESI client — an action-triggered
+    render (the Import chip was just clicked), like the roster's
+    metadata fetches, not a passive page load."""
+    if not is_authenticated(request):
+        return _login()
+    # The import card links with ?import=<location id> ("import" is a
+    # reserved word, so it can't be a parameter name).
+    import_raw = request.query_params.get("import", "")
+    import_location = int(import_raw) if import_raw.isdigit() else None
+    context = await _page_context(request, db, esi, structure, import_location)
+    return templates.TemplateResponse(request, "structures.html", context)
 
 
 @router.get("/structures/systems/search")
@@ -275,50 +438,96 @@ async def structures_systems_search(request: Request, db: DbDep, q: str = ""):
 
 @router.post("/structures")
 async def structures_save(request: Request, db: DbDep, esi: EsiDep):
-    """Create-or-update: the structure (creating it when the form carries
-    no structure id) and its registration for the selected activity —
-    one form, three states (new structure, edit registration, register
-    a further activity)."""
+    """The whole-structure save (#436): identity, the fitted rig set,
+    and the registration matrix in one post. Creating, editing, and
+    importing are the same handler in different states; unchecking an
+    activity removes its registration."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     form = await request.form()
 
     errors: list[str] = []
-    activity = form.get("activity", "")
-    if activity not in REGISTRY_ACTIVITIES:
-        errors.append("Pick an activity.")
     name = (form.get("name", "") or "").strip()
     if not name:
         errors.append("A structure name is required.")
     structure_type = form.get("structure_type", "")
     if structure_type not in STRUCTURE_TYPES:
         errors.append("Pick a structure type.")
-    elif activity in REGISTRY_ACTIVITIES and structure_type not in (
-        ACTIVITY_STRUCTURE_TYPES[activity]
-    ):
+
+    # --- The fitted rig set -------------------------------------------------
+    rig_ids: list[int] = []
+    if structure_type in STRUCTURE_TYPES and structure_type != "station":
+        seen: set[int] = set()
+        for slot in range(RIG_SLOT_COUNT):
+            raw = (form.get(f"slot_{slot}", "") or "").strip()
+            if not raw:
+                continue
+            if not raw.isdigit():
+                errors.append("Pick rigs from the list.")
+                break
+            rig_type_id = int(raw)
+            if rig_type_id in seen:
+                errors.append("The same rig is fitted twice.")
+                break
+            seen.add(rig_type_id)
+            rig_ids.append(rig_type_id)
+        universe = await rig_universe(db)
+        size = structure_rig_size(structure_type)
+        calibration_total = 0
+        for rig_type_id in rig_ids:
+            fit = universe.get(rig_type_id)
+            if fit is None:
+                errors.append("Pick rigs from the list.")
+                break
+            if size is not None and fit.size != size:
+                errors.append(
+                    f"{fit.name} does not fit a "
+                    f"{STRUCTURE_TYPES[structure_type].split(' (')[0]}."
+                )
+            calibration_total += fit.calibration
+        if calibration_total > RIG_CALIBRATION_CAPACITY:
+            errors.append(
+                f"The fit costs {calibration_total} calibration — the "
+                f"budget is {RIG_CALIBRATION_CAPACITY}."
+            )
+    else:
+        universe = {}
+
+    # --- The registration matrix --------------------------------------------
+    checked: dict[str, dict] = {}
+    for activity in REGISTRY_ACTIVITIES:
+        if form.get(f"activity_{activity}") != "on":
+            continue
+        if structure_type in STRUCTURE_TYPES and structure_type not in (
+            ACTIVITY_STRUCTURE_TYPES[activity]
+        ):
+            errors.append(
+                f"{STRUCTURE_TYPES[structure_type]} cannot host "
+                f"{ACTIVITY_LABELS[activity].lower()} jobs."
+            )
+            continue
+        try:
+            tax_rate = _tax_fraction(form.get(f"tax_{activity}", ""))
+        except ValueError:
+            errors.append(
+                f"The {ACTIVITY_LABELS[activity].lower()} tax must be a "
+                "percentage between 0 and 100."
+            )
+            tax_rate = None
+        checked[activity] = {
+            "tax_rate": tax_rate,
+            "is_default": form.get(f"default_{activity}") == "on",
+        }
+    if not checked and not errors:
         errors.append(
-            f"{STRUCTURE_TYPES[structure_type]} cannot host "
-            f"{ACTIVITY_LABELS[activity].lower()} jobs."
+            "Register at least one activity — or delete the structure instead."
         )
-    me_rig = form.get("me_rig", "none")
-    te_rig = form.get("te_rig", "none")
-    if me_rig not in RIG_TIERS or te_rig not in RIG_TIERS:
-        errors.append("Pick a rig tier.")
-    # The reprocessing rig is a refinery-hull fact (2026-12-09, #188's
-    # Ore panel): the curated tier the registry refinery's pick rates
-    # at — none/t1/t2 for Athanors and Tatara; NPC stations and ECs
-    # carry nothing (stations cannot host rigs; ECs do not refine).
+
     refinery_rig = form.get("refinery_rig", "none")
     if refinery_rig not in RIG_TIERS:
         errors.append("Pick a reprocessing rig tier.")
     elif structure_type not in ("athanor", "tatara"):
         refinery_rig = "none"
-    tax_rate: float | None
-    try:
-        tax_rate = _tax_fraction(form.get("tax_rate", ""))
-    except ValueError:
-        errors.append("Tax rate must be a percentage between 0 and 100.")
-        tax_rate = None
 
     # System: a selected id wins (ESI resolves name + security at save
     # time); without one, a hand-set class applies.
@@ -328,14 +537,13 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         errors.append("Pick a security class.")
 
     supercap = form.get("supercapital_assembly") == "on"
-    is_default = form.get("is_default") == "on"
     location_id = (form.get("location_id", "") or "").strip()
     location_id = int(location_id) if location_id.isdigit() else None
-    structure_id = (form.get("structure_id", "") or "").strip()
-    structure_id = int(structure_id) if structure_id.isdigit() else None
+    structure_row_id = (form.get("structure_id", "") or "").strip()
+    structure_row_id = int(structure_row_id) if structure_row_id.isdigit() else None
 
-    structure = await _form_structure(db, structure_id)
-    if structure_id is not None and structure is None:
+    structure = await _form_structure(db, structure_row_id)
+    if structure_row_id is not None and structure is None:
         errors.append("That structure no longer exists.")
 
     if structure is None:
@@ -345,10 +553,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         # already exists — the same import sighting, or the same name
         # in the same system — is the second click of the same save,
         # never a second physical structure, so the save re-targets
-        # the existing row and lands idempotent. Facility-level
-        # identity ONLY: a registration for a different ACTIVITY on
-        # the same structure is never a duplicate (the owner's rule)
-        # — and those ride the structure_id edit path, not this one.
+        # the existing row and lands idempotent.
         adopted: Structure | None = None
         if location_id is not None:
             adopted = (
@@ -383,13 +588,11 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 )
 
     # The capability is validated, not trusted: engineering complexes
-    # in nullsec systems only (the pin — CCP docs say supercapital
-    # construction needs sov + the Supercapital Assembly Facilities
-    # upgrade; the flag gates the final hull job). The security the
-    # save will store: the selected system's class when one is
-    # RESOLVED (a first pick, or a change), else the HAND-SET class —
-    # and an unchanged edit falls back to the row's stored class, so
-    # an existing nullsec EC never trips the pin on a routine re-save.
+    # in nullsec systems only. The security the save will store: the
+    # selected system's class when one is RESOLVED, else the HAND-SET
+    # class — and an unchanged edit falls back to the row's stored
+    # class, so an existing nullsec EC never trips the pin on a
+    # routine re-save.
     effective_security = resolved[1] if resolved is not None else security_class
     if effective_security is None and structure is not None:
         effective_security = structure.security_class
@@ -407,47 +610,80 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
 
     if errors:
         rows = await registration_rows(db)
+        by_structure: dict[int, list] = {}
+        for row in rows:
+            by_structure.setdefault(row.structure_id, []).append(row)
+        fw_ids = await fw_system_ids(db)
+        universe_all = await rig_universe(db)
+        panels = []
+        for structure_row in (
+            await db.execute(select(Structure).order_by(Structure.name))
+        ).scalars():
+            registrations = by_structure.get(structure_row.id, [])
+            rigs = registrations[0].rigs if registrations else []
+            coverage, lab_te = _coverage_strip(
+                structure_row, registrations, rigs, universe_all
+            )
+            panels.append(
+                _Panel(
+                    structure=structure_row,
+                    registrations=registrations,
+                    rigs=rigs,
+                    calibration=sum(fit.calibration for fit in rigs),
+                    coverage=coverage,
+                    lab_te=lab_te,
+                    fw_space=structure_row.system_id in fw_ids,
+                )
+            )
         return templates.TemplateResponse(
             request,
             "structures.html",
             {
                 "authenticated": True,
                 "active": "structures",
-                "groups": [
-                    (key, ACTIVITY_LABELS[key],
-                     [r for r in rows if r.activity == key])
-                    for key in REGISTRY_ACTIVITIES
-                ],
+                "panels": panels,
                 "counts": {
                     "registrations": len(rows),
-                    "structures": len({r.structure_id for r in rows}),
+                    "structures": len({row.structure_id for row in rows}),
                 },
                 "import_candidates": await import_candidates(db),
                 "multiplier_rows": _MULTIPLIER_ROWS,
+                "show_form": True,  # errors render inside the dialog
                 "form_structure": structure,
-                "show_form": True,  # errors render inside the panel
-                "form_activity": activity if activity in REGISTRY_ACTIVITIES else None,
-                "form_registration": None,
+                "form_registrations": {},
+                # Echo the submitted rig slots back into the selects.
+                "form_rig_ids": [
+                    (form.get(f"slot_{slot}", "") or "").strip()
+                    for slot in range(RIG_SLOT_COUNT)
+                ],
                 "imported": None,
+                "form_system_name": (form.get("system_name", "") or ""),
+                "form_security_class": security_class,
                 "structure_types": STRUCTURE_TYPES,
+                "structure_icon_ids": STRUCTURE_TYPE_IDS,
                 "activity_types": ACTIVITY_STRUCTURE_TYPES,
                 "rig_tiers": RIG_TIERS,
                 "activities": REGISTRY_ACTIVITIES,
                 "activity_labels": ACTIVITY_LABELS,
-                "rig_fields": ACTIVITY_RIG_FIELDS,
+                "rig_options": _picker_options(universe_all),
+                "calibration_capacity": RIG_CALIBRATION_CAPACITY,
+                "slot_count": RIG_SLOT_COUNT,
                 "form_errors": errors,
                 # Echo the submitted values back into the form.
                 "form_values": {
                     "name": name,
                     "structure_type": structure_type,
-                    "activity": activity,
-                    "me_rig": me_rig,
-                    "te_rig": te_rig,
+                    "activities": {
+                        activity: (
+                            form.get(f"activity_{activity}") == "on",
+                            form.get(f"tax_{activity}", "") or "",
+                            form.get(f"default_{activity}") == "on",
+                        )
+                        for activity in REGISTRY_ACTIVITIES
+                    },
                     "refinery_rig": refinery_rig,
-                    "tax_rate": form.get("tax_rate", ""),
                     "system_id": system_id,
                     "supercapital_assembly": supercap,
-                    "is_default": is_default,
                     "security_class": security_class or "",
                 },
             },
@@ -483,47 +719,64 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         refinery_rig if structure_type in ("athanor", "tatara") else None
     )
 
-    # Registration create-or-update for (structure, activity).
-    registration = (
+    # The fitted rig set: replace-all in slot order.
+    for rig in (
         await db.execute(
-            select(StructureRegistration).where(
-                StructureRegistration.structure_id == structure.id,
-                StructureRegistration.activity == activity,
+            select(StructureRig).where(StructureRig.structure_id == structure.id)
+        )
+    ).scalars():
+        await db.delete(rig)
+    await db.flush()
+    for position, rig_type_id in enumerate(rig_ids):
+        db.add(
+            StructureRig(
+                structure_id=structure.id, rig_type_id=rig_type_id, position=position
             )
         )
-    ).scalar_one_or_none()
-    if registration is None:
-        registration = StructureRegistration(
-            structure_id=structure.id, activity=activity
-        )
-        db.add(registration)
-    registration.me_rig = me_rig
-    registration.te_rig = te_rig
-    registration.tax_rate = tax_rate
 
-    # Default demotion: unchecking leaves the activity default-less;
-    # setting a new default demotes the previous one. The demotion MUST
-    # reach the database before the promotion flushes — SQLAlchemy
-    # batches same-table updates into one executemany ordered by
-    # primary key, so code order means nothing: a promotion landing
-    # first momentarily creates two defaults and trips the partial
-    # unique index (the crash a promote-with-lower-id edit hit). The
-    # flush between them is the barrier.
-    registration.is_default = False
-    if is_default:
-        others = (
+    # The registration matrix: checked activities create-or-update,
+    # unchecked ones delete. Default demotion keeps its flush barrier
+    # — SQLAlchemy batches same-table updates into one executemany
+    # ordered by primary key, so a promotion landing before its
+    # demotion momentarily creates two defaults and trips the partial
+    # unique index; the flush between them is the barrier.
+    existing = {
+        registration.activity: registration
+        for registration in (
             await db.execute(
                 select(StructureRegistration).where(
-                    StructureRegistration.activity == activity,
-                    StructureRegistration.id != registration.id,
-                    StructureRegistration.is_default,
+                    StructureRegistration.structure_id == structure.id
                 )
             )
-        ).scalars().all()
-        for other in others:
-            other.is_default = False
-        await db.flush()
-        registration.is_default = True
+        ).scalars()
+    }
+    for activity in REGISTRY_ACTIVITIES:
+        registration = existing.get(activity)
+        if activity not in checked:
+            if registration is not None:
+                await db.delete(registration)
+            continue
+        if registration is None:
+            registration = StructureRegistration(
+                structure_id=structure.id, activity=activity
+            )
+            db.add(registration)
+        registration.tax_rate = checked[activity]["tax_rate"]
+        registration.is_default = False
+        if checked[activity]["is_default"]:
+            others = (
+                await db.execute(
+                    select(StructureRegistration).where(
+                        StructureRegistration.activity == activity,
+                        StructureRegistration.id != registration.id,
+                        StructureRegistration.is_default,
+                    )
+                )
+            ).scalars().all()
+            for other in others:
+                other.is_default = False
+            await db.flush()
+            registration.is_default = True
 
     await db.commit()
     return RedirectResponse("/structures", status_code=303)
@@ -531,7 +784,8 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
 
 @router.post("/structures/{structure_id}/delete")
 async def structures_delete(request: Request, db: DbDep, structure_id: int):
-    """Delete a structure and its registrations (cascade)."""
+    """Delete a structure and its registrations (cascade) — the rig
+    set and the refinery tier go with it."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     structure = (
@@ -539,44 +793,5 @@ async def structures_delete(request: Request, db: DbDep, structure_id: int):
     ).scalar_one_or_none()
     if structure is not None:
         await db.delete(structure)
-        await db.commit()
-    return RedirectResponse("/structures", status_code=303)
-
-
-@router.post("/structures/{structure_id}/{registration_id}/delete")
-async def structures_registration_delete(
-    request: Request, db: DbDep, structure_id: int, registration_id: int
-):
-    """Delete one registration; the structure stays for its other
-    activities (and is removed with its last registration — a structure
-    registered for nothing is not a facility)."""
-    if not is_authenticated(request):
-        return RedirectResponse("/", status_code=303)
-    registration = (
-        await db.execute(
-            select(StructureRegistration).where(
-                StructureRegistration.id == registration_id,
-                StructureRegistration.structure_id == structure_id,
-            )
-        )
-    ).scalar_one_or_none()
-    if registration is not None:
-        await db.delete(registration)
-        await db.flush()
-        remaining = (
-            await db.execute(
-                select(StructureRegistration).where(
-                    StructureRegistration.structure_id == structure_id
-                )
-            )
-        ).scalars().all()
-        if not remaining:
-            structure = (
-                await db.execute(
-                    select(Structure).where(Structure.id == structure_id)
-                )
-            ).scalar_one_or_none()
-            if structure is not None:
-                await db.delete(structure)
         await db.commit()
     return RedirectResponse("/structures", status_code=303)

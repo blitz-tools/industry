@@ -3078,6 +3078,238 @@ dialog.app-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
 
+/* The structures panel grid (#436): one panel per structure, the
+   fitting-window read — an oversized hull icon, the three rig slots
+   as smaller icons beside it, the calibration budget — above the
+   information box (registrations, coverage strip). */
+.structure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr));
+  gap: 1rem;
+  align-items: stretch;
+}
+
+.structure-panel .card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  height: 100%;
+}
+
+.structure-panel .panel-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 0.35rem;
+}
+
+.structure-panel .panel-actions form {
+  display: contents;
+}
+
+.fit-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.structure-icon {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.structure-icon-none {
+  display: inline-block;
+}
+
+.rig-slots {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.rig-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 5.5rem;
+  text-align: center;
+}
+
+.rig-slot img {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  object-fit: contain;
+}
+
+.rig-slot .rig-slot-label {
+  font-size: 0.68rem;
+  line-height: 1.1;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.rig-slot.empty .rig-slot-label {
+  color: var(--muted);
+}
+
+.rig-slot.empty {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+  padding: 0.15rem 0.35rem 0.1rem;
+  align-self: stretch;
+  justify-content: center;
+}
+
+.calibration-line {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 0.72rem;
+  color: var(--muted);
+  flex: none;
+  text-align: right;
+}
+
+.calibration-line .num {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.calibration-line.over .num,
+.calibration-live.over {
+  color: var(--pink, #e06c75);
+}
+
+.panel-name {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.panel-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  font-size: 0.8rem;
+}
+
+.panel-registrations {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-registration {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.panel-registration .num {
+  margin-left: auto;
+}
+
+.coverage-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: auto;
+}
+
+.coverage-entry.covered {
+  color: var(--text);
+}
+
+.coverage-entry.impossible {
+  text-decoration: line-through;
+  text-decoration-style: dotted;
+}
+
+/* The edit dialog's sections (#436): the rig picker's three slot
+   selects and the registration matrix rows. */
+dialog.app-dialog h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.dialog-section {
+  margin: 0.5rem 0 0.75rem;
+}
+
+.rig-picker {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.rig-picker-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.calibration-live {
+  font-weight: 400;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-left: 0.5rem;
+}
+
+.registration-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.registration-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, auto) 1fr auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.registration-row .form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.registration-row .tax-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.registration-row .tax-cell .form-input {
+  width: 7rem;
+}
+
+.registration-row.disabled {
+  opacity: 0.45;
+}
+
 dialog.app-dialog h3 {
   margin: 0 0 0.75rem;
   font-size: 1.05rem;

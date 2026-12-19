@@ -447,7 +447,7 @@ async def test_default_facilities_and_copying_fallback(planner_db):
     azbel_id = defaults["manufacturing"].structure_id
     planner_db.add(
         StructureRegistration(
-            structure_id=azbel_id, activity="invention", me_rig="none", te_rig="t1"
+            structure_id=azbel_id, activity="invention"
         )
     )
     await planner_db.commit()
@@ -459,7 +459,7 @@ async def test_default_facilities_and_copying_fallback(planner_db):
     # A dedicated copying registration wins over the fallback.
     planner_db.add(
         StructureRegistration(
-            structure_id=azbel_id, activity="copying", me_rig="none", te_rig="none"
+            structure_id=azbel_id, activity="copying"
         )
     )
     await planner_db.commit()

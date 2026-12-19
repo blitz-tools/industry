@@ -242,6 +242,27 @@ RIG_SIZES: dict[str, tuple[str, ...]] = {
     "XL": ("sotiyo",),
 }
 
+
+def structure_rig_size(structure_type: str) -> str | None:
+    """The hull's rig size class ("M" | "L" | "XL"); None for NPC
+    stations (no fitting window)."""
+    for size, types in RIG_SIZES.items():
+        if structure_type in types:
+            return size
+    return None
+
+
+# The hull type ids for the image server (the panel grid's oversized
+# structure icons; verified against the mirror 2026-12-19). NPC
+# stations have no type render and use the empty-icon span.
+STRUCTURE_TYPE_IDS: dict[str, int] = {
+    "raitaru": 35825,
+    "azbel": 35826,
+    "sotiyo": 35827,
+    "athanor": 35835,
+    "tatara": 35836,
+}
+
 # Family decode: exact match on the normalized name core — everything
 # between the `Standup {size}-Set ` prefix and the trailing tier
 # marker, with the Thukker prefix stripped and the M-Set's ME/TE item
