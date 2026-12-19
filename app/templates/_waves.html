@@ -130,8 +130,8 @@
       {% if tile.facility %}<span class="slot-facility" title="Every job on this tile installs here — the from/to lines below carry only the hangar and container.">{{ tile.facility }}</span>{% endif %}
       {% if tile.status %}<span class="slot-status">{{ tile.status }}</span>{% endif %}
       {% if tile.countdown %}<span class="slot-countdown">{{ tile.countdown }} to delivery</span>{% endif %}
-      {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path) %}
-      <div class="slot-setup" title="How to configure the install — the blueprint's identity and group (the industry panel's filter), its live location, and the input/output expectation (the facility's home container; a job that lands elsewhere reads as a delivery that didn't arrive).">
+      {% if tile.setup and (tile.setup.bp_path or tile.setup.in_path or tile.setup.out_path or tile.setup.bp_kind) %}
+      <div class="slot-setup" title="How to configure the install — the blueprint's identity and group (the industry panel's filter), which blueprint the job runs against (a copied BPC or the original BPO) and its live location, and the input/output expectation (the facility's home container; a job that lands elsewhere reads as a delivery that didn't arrive).">
         {% if tile.blueprint_name %}
         <span class="setup-field"><span class="setup-label">{{ 'formula' if tile.activity_id == 11 else 'blueprint' }}</span>{{ tile.blueprint_name }}{% if tile.product_group %} <span class="muted">({{ tile.product_group }})</span>{% endif %}</span>
         {% endif %}
@@ -139,7 +139,18 @@
         <span class="setup-field"><span class="setup-label">copies from</span>{{ tile.setup.bp_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">BPCs to</span>{{ tile.setup.out_path or '—' }}{% if tile.setup.copy_purpose %} <span class="muted">({{ tile.setup.copy_purpose }})</span>{% endif %}</span>
         {% else %}
+        {# The blueprint kind (the live run's BPC-vs-BPO ask,
+           2026-12-18): a hybrid node's jobs split between a copied
+           BPC and the original — this field names WHICH one the job
+           runs against, so the copy's delivery and the BPO's queue
+           never read as the same ask. #}
+        {% if tile.setup.bp_kind == 'bpc' %}
+        <span class="setup-field"><span class="setup-label">builds from</span>a {{ tile.setup.bpc_runs }}-run BPC{% if tile.setup.copy_href %} — <a href="{{ tile.setup.copy_href }}">the wave-{{ tile.setup.copy_wave }} copy's delivery</a>{% else %} — the copy phase's delivery{% endif %}</span>
+        {% elif tile.setup.bp_kind == 'bpo' %}
+        <span class="setup-field"><span class="setup-label">builds direct on the BPO · stored at</span>{{ tile.setup.bp_path or '—' }}</span>
+        {% else %}
         <span class="setup-field"><span class="setup-label">stored at</span>{{ tile.setup.bp_path or '—' }}</span>
+        {% endif %}
         <span class="setup-field"><span class="setup-label">input</span>{{ tile.setup.in_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>
         {% endif %}
