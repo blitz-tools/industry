@@ -3269,6 +3269,24 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
+    # #434 (the live run's stale-pin find): the materials intro names
+    # the modeled billing factors — the registered pins the bills
+    # computed with, so a drifted rig reads at a glance. The pin
+    # patches in place (the export's other keys stay).
+    facilities = json.loads(plan.facilities_json)
+    facilities["manufacturing"] = {
+        **facilities.get("manufacturing", {}),
+        "structure_type": "sotiyo",
+        "me_rig": "t1",
+        "security_class": "low",
+    }
+    facilities["reactions"] = {
+        **facilities.get("reactions", {}),
+        "structure_type": "tatara",
+        "me_rig": "t1",
+        "security_class": "low",
+    }
+    plan.facilities_json = json.dumps(facilities)
     participant = json.loads(plan.participants_json)[0]["character_id"]
     chain_db.add(
         BuildPlanAssignment(
@@ -3294,6 +3312,15 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     assert 'title="Test Station · Div 1 · __qol home — container:9200"' in text
     assert "__qol home · Test Station" in text
     assert "250,000 Test Station · Div 1 · __qol home" in text
+    # #434: the billing factors read beside the requirement — the
+    # registered pins, frozen at export (the sotiyo's t1 ME rig in
+    # lowsec = 2.0% × 1.9; the tatara carries no material hull and
+    # the refinery rig family's lowsec factor is ×1.0).
+    assert (
+        "Bills assume mfg at sotiyo ×0.99 hull · t1 ME rig −3.8% (lowsec)"
+        " · rxn at tatara ×1.00 hull · t1 ME rig −2.0% (lowsec)"
+        " — the registered pins, frozen at export" in re.sub(r"\s+", " ", text)
+    )
     # The wave installs overview names where the inputs stage from as
     # chips, beside the output expectation the cards carry.
     assert "Inputs stage from:" in text
