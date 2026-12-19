@@ -34,6 +34,7 @@ from app.models import (
     SkillQueue,
     Structure,
     StructureRegistration,
+    StructureRig,
     UniverseGroup,
     UniverseLocation,
     UniverseType,
@@ -3439,6 +3440,39 @@ ORE_WORLD = {
 }
 
 
+async def _seed_reprocessing_rig(db, structure_id: int, type_id: int = 46634):
+    """The fitted reprocessing rig's SDE rows (#436's fold-in): the
+    M-Set Asteroid Ore Grading Processor II (46634) by default —
+    dogma 717 = 0.53 (the +3% t2 yield), calibration 150, the
+    reprocessing security modifiers ×1.0/×1.06/×1.12. The rig ROW is
+    the caller's (this seeds only what the decode reads)."""
+    await db.execute(
+        text(
+            "INSERT OR REPLACE INTO sde_invTypes VALUES"
+            " (:t, :n, 0.01, 0.01, 999, 1, NULL)"
+        ),
+        {"t": type_id, "n": "Standup M-Set Asteroid Ore Grading Processor II"},
+    )
+    rows = [
+        (type_id, 717, None, 0.53),
+        (type_id, 1153, 150, None),
+        (type_id, 2355, 1, None),
+        (type_id, 2356, None, 1.06),
+        (type_id, 2357, None, 1.12),
+    ]
+    marks = ", ".join(f"(:t, :a{i}, :i{i}, :f{i})" for i in range(len(rows)))
+    params = {"t": type_id}
+    for i, (_t, attribute, value_int, value_float) in enumerate(rows):
+        params[f"a{i}"] = attribute
+        params[f"i{i}"] = value_int
+        params[f"f{i}"] = value_float
+    await db.execute(
+        text(f"INSERT OR REPLACE INTO sde_dgmTypeAttributes VALUES {marks}"),
+        params,
+    )
+    await db.flush()
+
+
 async def _seed_ore_world(db):
     """The ore catalog slice plus the refining facts the bill needs:
     the reprocessing sheet on BOTH pinned participants (Reprocessing 5,
@@ -3635,9 +3669,18 @@ async def test_ore_panel_refinery_context_rerates(client, chain_db):  # noqa: F8
         system_id=30002510,
         system_name="Amamake",
         security_class="low",
-        refinery_rig="t2",
     )
     chain_db.add(athanor)
+    await chain_db.flush()
+    # #436's fold-in: the Athanor's T2 reprocessing rig is a FITTED
+    # slot item (the M-Set Asteroid Ore Grading Processor II) — the
+    # ore context derives its tier from the fit.
+    await _seed_reprocessing_rig(chain_db, athanor.id)
+    chain_db.add(
+        StructureRig(
+            structure_id=athanor.id, rig_type_id=46634, position=0
+        )
+    )
     await chain_db.flush()
     plan_id = await _export(client)
     html = (
@@ -3991,9 +4034,18 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
         system_id=30002510,
         system_name="Amamake",
         security_class="low",
-        refinery_rig="t2",
     )
     chain_db.add(athanor)
+    await chain_db.flush()
+    # #436's fold-in: the Athanor's T2 reprocessing rig is a FITTED
+    # slot item (the M-Set Asteroid Ore Grading Processor II) — the
+    # ore context derives its tier from the fit.
+    await _seed_reprocessing_rig(chain_db, athanor.id)
+    chain_db.add(
+        StructureRig(
+            structure_id=athanor.id, rig_type_id=46634, position=0
+        )
+    )
     chain_db.add(
         MarketOrder(
             order_id=900003,
@@ -4219,9 +4271,18 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
         system_id=30002510,
         system_name="Amamake",
         security_class="low",
-        refinery_rig="t2",
     )
     chain_db.add(athanor)
+    await chain_db.flush()
+    # #436's fold-in: the Athanor's T2 reprocessing rig is a FITTED
+    # slot item (the M-Set Asteroid Ore Grading Processor II) — the
+    # ore context derives its tier from the fit.
+    await _seed_reprocessing_rig(chain_db, athanor.id)
+    chain_db.add(
+        StructureRig(
+            structure_id=athanor.id, rig_type_id=46634, position=0
+        )
+    )
     await chain_db.flush()
     plan_id = await _export(client)
     trit = await _reload_material(chain_db, plan_id, TRITANIUM)
@@ -4327,9 +4388,18 @@ async def test_ore_panel_defaults_to_the_registry_refinery(client, chain_db):  #
         system_id=30002510,
         system_name="Amamake",
         security_class="low",
-        refinery_rig="t2",
     )
     chain_db.add(athanor)
+    await chain_db.flush()
+    # #436's fold-in: the Athanor's T2 reprocessing rig is a FITTED
+    # slot item (the M-Set Asteroid Ore Grading Processor II) — the
+    # ore context derives its tier from the fit.
+    await _seed_reprocessing_rig(chain_db, athanor.id)
+    chain_db.add(
+        StructureRig(
+            structure_id=athanor.id, rig_type_id=46634, position=0
+        )
+    )
     await chain_db.flush()
     chain_db.add(
         StructureRegistration(

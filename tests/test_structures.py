@@ -843,13 +843,11 @@ async def test_refining_registration_default(app, client, db_session):
         db_session,
         name="Amamake - First Refinery",
         structure_type="athanor",
-        refinery_rig="t1",
     )
     second = await seed_structure(
         db_session,
         name="Amamake - Second Refinery",
         structure_type="tatara",
-        refinery_rig="t2",
     )
     await db_session.commit()
 
@@ -876,7 +874,6 @@ async def test_refining_registration_default(app, client, db_session):
                 first,
                 activities=("refining",),
                 structure_type="athanor",
-                refinery_rig="t1",
             ),
         )
     assert response.status_code == 303, response.text
@@ -893,7 +890,6 @@ async def test_refining_registration_default(app, client, db_session):
                 second,
                 activities=("refining",),
                 structure_type="tatara",
-                refinery_rig="t2",
             ),
         )
     assert response.status_code == 303, response.text
@@ -911,7 +907,6 @@ async def test_refining_registration_default(app, client, db_session):
                 second,
                 activities=("refining",),
                 structure_type="tatara",
-                refinery_rig="t2",
                 default_refining="",
             ),
         )
@@ -1116,8 +1111,8 @@ async def test_save_fits_the_rig_set(app, client, db_session):
     # The coverage strip: both component families and ships covered at
     # the t1 lowsec value; drones structurally impossible at XL.
     assert "ships −3.8%" in page
-    assert "advanced components −3.8%" in page
-    assert "capital components −3.8%" in page
+    assert "adv comp −3.8%" in page
+    assert "cap comp −3.8%" in page
     assert "drones no rig" in page
     assert "no drones rig exists at this structure size" in page
     # The lab line reads its decoded TE.

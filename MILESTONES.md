@@ -705,14 +705,24 @@ Two consequences worth stating outright:
   model is gone (migration 0054); exported plans keep their pinned
   snapshot behavior verbatim, and new exports freeze the decoded rig
   set so an SDE re-balance never moves an old plan. The registry page
-  is a panel grid (the fitting-window read) with a pop-over editor —
-  the whole structure in one save. **Recorded boundary**: the
+  is a statically-shaped panel grid (the fitting-window read — fixed
+  tracks, fixed section heights, count-padded blocks; the 2026-12-19
+  review round) with a pop-over editor — the whole structure in one
+  save. **Recorded boundary**: the
   lab-family copy/invention TE decodes but is deliberately not
   applied — the pinned copy model is the measurement of record, taken
   against live jobs with no visible rig discount; a live copy quote
   at the current fit wires it. The ship family covers category Ship
   flat; the size/tech split boundaries (and capital ships, equipment,
   ammunition, structures) verify live before they bill.
+  **The reprocessing rig folds into the fitted set** (the 2026-12-19
+  review round, migration 0055): it is a real slot item in-game — the
+  Monitor sets and the M-Set grading processors carry calibration and
+  their own security modifiers (×1.0/×1.06/×1.12; dogma 717 the
+  +1%/+3% additive over the 50% base) — so the picker offers it under
+  its own group, the Ore tab derives its tier from the fitted item
+  (`RefineryRow.refinery_rig`, same field, now derived), and the
+  curated `structures.refinery_rig` column is gone.
 - **The planner selects a sell-side market** (2026-11-22): a
   market-location selector (trade hubs + player markets) on the
   planner sets the estimated sell price and the profit readout on

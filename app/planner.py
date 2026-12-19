@@ -194,7 +194,8 @@ def facility_cost_multiplier(structure_type: str) -> float:
 def pinned_rig_fits(pin: Mapping | None) -> list[RigFit] | None:
     """A facilities_json pin's frozen rig set as RigFits — None for
     legacy pins (no "rigs" key; their tier strings resolve through the
-    legacy constants instead)."""
+    legacy constants instead). Pre-fold pins lack refine_base (the
+    reprocessing decode post-dates them) and read it as 0."""
     pin = pin or {}
     if "rigs" not in pin:
         return None
@@ -202,6 +203,7 @@ def pinned_rig_fits(pin: Mapping | None) -> list[RigFit] | None:
     for rig in pin["rigs"]:
         facts = dict(rig)
         facts["security"] = dict(facts.get("security") or {})
+        facts.setdefault("refine_base", 0.0)
         fits.append(RigFit(**facts))
     return fits
 

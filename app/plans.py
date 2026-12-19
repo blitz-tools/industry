@@ -713,6 +713,7 @@ def _facility_pin(row: RegistrationRow | None) -> dict | None:
                 "te_base": fit.te_base,
                 "calibration": fit.calibration,
                 "security": dict(fit.security),
+                "refine_base": fit.refine_base,
             }
             for fit in row.rigs
         ],

@@ -129,7 +129,13 @@ domain; each issue holds its full context.
   PRs #439/#440: the rig-set model, per-family walk, export pin and
   reference mirror (gates 1–3, the per-family bill-factors read),
   then the panel grid, pop-over fitting editor, registration matrix
-  and the tier-column drop. Closes #434; the lab-family
+  and the tier-column drop. The owner review round followed
+  same-session: the panels rebuilt to a static shape (fixed 22rem
+  tracks, fixed section heights, the rig rows stacked under a 96px
+  icon, count-padded blocks — every panel one constant 352×660
+  shape, measured headless), and the reprocessing rig folded into
+  the fitted set (migration 0055 — a real slot item; the Ore tab
+  derives its tier from the fit). Closes #434; the lab-family
   copy/invention TE is the recorded boundary — decoded, not applied
   until a live copy quote at the current fit)
 

@@ -92,17 +92,12 @@ window.initStructuresPage = () => {
     // The registration matrix + type-gated fields: the hull decides
     // which activities can register and which flags exist.
     const supercapField = form.querySelector("#scap-field");
-    const refineryField = form.querySelector("#refinery-field");
     const fittingSection = form.querySelector("#fitting-section");
     const ecTypes = new Set(["raitaru", "azbel", "sotiyo"]);
-    const refineryTypes = new Set(["athanor", "tatara"]);
 
     function refreshTypeDerived() {
       const type = selectedType();
       if (supercapField) supercapField.hidden = !ecTypes.has(type);
-      if (refineryField) {
-        refineryField.hidden = !refineryTypes.has(type);
-      }
       if (fittingSection) {
         fittingSection.hidden = type === "station";
       }

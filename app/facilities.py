@@ -224,6 +224,9 @@ RIG_DOGMA_ME = 2594  # engineering/lab rigs' ME base (−2 t1 / −2.4 t2)
 RIG_DOGMA_TE = 2593  # the same rigs' TE base (−20 t1 / −24 t2)
 REACTOR_DOGMA_ME = 2714  # refinery reactor rigs' ME base (RefRigMatBonus)
 REACTOR_DOGMA_TE = 2713  # reactor TE base (RefRigTimeBonus)
+RIG_DOGMA_REFINING = 717  # refiningYieldMultiplier (0.51/0.53 — the
+#                         additive +1%/+3% over the 50% base that the
+#                         Ore tab's yield math pins, app/refinery.py)
 RIG_DOGMA_CALIBRATION = 1153  # 100 t1 / 150 t2 / 100 Thukker
 RIG_DOGMA_SECURITY = {"high": 2355, "low": 2356, "null": 2357}
 RIG_DOGMA_META = 1692  # 4 = the Thukker faction variants
@@ -297,6 +300,15 @@ _RIG_FAMILY_BY_CORE: dict[str, str] = {
     "Composite Reactor Efficiency": "reactor-composite",
     "Hybrid Reactor Efficiency": "reactor-hybrid",
     "Biochemical Reactor Efficiency": "reactor-biochemical",
+    # The reprocessing rigs (#436's fold-in): real slot items carrying
+    # calibration and their own security modifiers (×1.0/×1.06/×1.12).
+    # The M-Set splits by ore type — the app's ore catalog is asteroid
+    # ore, but all three decode (the per-ore-type applicability is a
+    # live-verification boundary like the ship splits).
+    "Reprocessing Monitor": "reprocessing",
+    "Asteroid Ore Grading Processor": "reprocessing",
+    "Ice Ore Grading Processor": "reprocessing",
+    "Moon Ore Grading Processor": "reprocessing",
 }
 
 # What each rig family bills — the WALK-TRUSTED set (#436's rule: the
@@ -350,6 +362,12 @@ RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
     "reactor-composite": frozenset({"reactor-composite"}),
     "reactor-hybrid": frozenset({"reactor-hybrid"}),
     "reactor-biochemical": frozenset({"reactor-biochemical"}),
+    # The reprocessing rigs (#436's fold-in): real slot items — they
+    # occupy a fitting slot and calibrate against the same budget —
+    # but never bill the ME/TE walk. Their yield effect is the Ore
+    # tab's read (RefineryRow.refinery_rig derives the tier from the
+    # fitted item; app/refinery.py's formula is unchanged).
+    "reprocessing": frozenset(),
 }
 
 
@@ -377,6 +395,7 @@ _RIG_FAMILY_SHORT: dict[str, str] = {
     "reactor-composite": "Composite Reactor",
     "reactor-hybrid": "Hybrid Reactor",
     "reactor-biochemical": "Biochemical Reactor",
+    "reprocessing": "Reprocessing Monitor",
 }
 
 
@@ -402,9 +421,14 @@ class RigFit:
     calibration: int
     # Security class → the rig's OWN modifier (dogma 2355/2356/2357 —
     # the Thukker ×0.1/×1.9/×0.1, standard ×1.0/×1.9/×2.1, reactors
-    # ×1.0 low/×1.1 null with no highsec row). A class the rig has no
-    # modifier for is absent, never assumed.
+    # ×1.0 low/×1.1 null with no highsec row, reprocessing
+    # ×1.0/×1.06/×1.12). A class the rig has no modifier for is
+    # absent, never assumed.
     security: dict[str, float]
+    # The reprocessing rigs' additive yield bonus over the 50% base
+    # (dogma 717: 0.51/0.53 → +0.01/+0.03) — display and the Ore
+    # tab's tier derivation; never bills the ME/TE walk.
+    refine_base: float = 0.0
 
     def effective_percent(self, field: str, security_class: str) -> float:
         """The effect's security-scaled percent at a class: base × the
@@ -432,8 +456,6 @@ class RigFit:
         if self.faction:
             return f"Thukker {label}"
         return f"{label} {'II' if self.tier == 't2' else 'I'}"
-
-
 def _decode_rig_name(type_id: int, name: str) -> tuple[str, str, str, str, bool] | None:
     """(name, family, size, tier, faction) for one Standup industry
     set, or None for everything outside the vocabulary (blueprints,
@@ -490,6 +512,7 @@ async def rig_universe(db: AsyncSession) -> dict[int, RigFit]:
         RIG_DOGMA_TE,
         REACTOR_DOGMA_ME,
         REACTOR_DOGMA_TE,
+        RIG_DOGMA_REFINING,
         RIG_DOGMA_CALIBRATION,
         *RIG_DOGMA_SECURITY.values(),
     )
@@ -529,6 +552,9 @@ async def rig_universe(db: AsyncSession) -> dict[int, RigFit]:
                 for security_class, attribute_id in RIG_DOGMA_SECURITY.items()
                 if attribute_id in facts
             },
+            refine_base=round(
+                max(0.0, facts.get(RIG_DOGMA_REFINING, 0.0) - 0.5), 4
+            ),
         )
     return fits
 
@@ -610,9 +636,6 @@ class RegistrationRow:
     # (FACTION_WARFARE_COST_BONUS) applies to every activity the
     # structure registers while its system sits in the war.
     fw_space: bool
-    # The reprocessing rig (structure-level, refinery hulls — #188's
-    # Ore panel reads it off the registry pick).
-    refinery_rig: str | None
 
 
 @dataclass
@@ -670,7 +693,6 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
             fw_space=structure.system_id in fw_ids,
-            refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows
     ]
@@ -708,7 +730,6 @@ async def activity_registrations(
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
             fw_space=structure.system_id in fw_ids,
-            refinery_rig=structure.refinery_rig,
         )
         for registration, structure in rows
     ]
@@ -744,10 +765,12 @@ async def default_facilities(db: AsyncSession) -> dict[str, RegistrationRow | No
 class RefineryRow:
     """One registry structure able to host reprocessing (#188's Ore
     panel pick, denormalized): the yield-relevant facts — structure
-    type (hull bonus), security class (rig scaling), and the curated
-    reprocessing rig (owner direction 2026-12-09: a registered
-    refinery knows its own rig; the panel's manual Rig selector is
-    gone, the registry row is the fact)."""
+    type (hull bonus), security class (rig scaling), and the
+    reprocessing rig TIER, derived from the structure's FITTED set
+    (#436's fold-in: the reprocessing rig is a real slot item, so the
+    registry row reads the fitted item's tier; the curated column is
+    gone). "none" when nothing reprocessing-family is fitted; None
+    for NPC stations (no fitting window)."""
 
     id: int
     name: str
@@ -756,10 +779,20 @@ class RefineryRow:
     refinery_rig: str | None
 
 
+def _fitted_refinery_tier(rigs: list[RigFit]) -> str | None:
+    """The fitted reprocessing rig's tier — the Ore tab's rig input.
+    None when nothing reprocessing-family is fitted."""
+    for fit in rigs:
+        if fit.family == "reprocessing":
+            return fit.tier
+    return None
+
+
 async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
     """Every registered structure that can refine, name-ordered: NPC
     stations and the refinery hulls (the Athanor and Tatara carry the
-    reprocessing trait rows; ECs do not)."""
+    reprocessing trait rows; ECs do not). The rig tier derives from
+    each structure's fitted reprocessing rig."""
     rows = (
         await db.execute(
             select(
@@ -767,7 +800,6 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
                 Structure.name,
                 Structure.structure_type,
                 Structure.security_class,
-                Structure.refinery_rig,
             )
             .where(
                 Structure.structure_type.in_(("station", "athanor", "tatara"))
@@ -775,15 +807,25 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
             .order_by(Structure.name)
         )
     ).all()
+    rigs_by_structure = await fitted_rigs(
+        db, [row.id for row in rows if row.structure_type != "station"]
+    )
     return [
         RefineryRow(
             id=id,
             name=name,
             structure_type=structure_type,
             security_class=security_class,
-            refinery_rig=refinery_rig,
+            refinery_rig=(
+                None
+                if structure_type == "station"
+                else (
+                    _fitted_refinery_tier(rigs_by_structure.get(id, []))
+                    or "none"
+                )
+            ),
         )
-        for id, name, structure_type, security_class, refinery_rig in rows
+        for id, name, structure_type, security_class in rows
     ]
 
 
@@ -804,7 +846,6 @@ async def default_refinery(db: AsyncSession) -> RefineryRow | None:
                 Structure.name,
                 Structure.structure_type,
                 Structure.security_class,
-                Structure.refinery_rig,
             )
             .join(
                 StructureRegistration,
@@ -822,13 +863,20 @@ async def default_refinery(db: AsyncSession) -> RefineryRow | None:
     ).first()
     if row is None:
         return None
-    id, name, structure_type, security_class, refinery_rig = row
+    id, name, structure_type, security_class = row
+    rigs = (
+        (await fitted_rigs(db, [id])).get(id, [])
+        if structure_type != "station"
+        else []
+    )
     return RefineryRow(
         id=id,
         name=name,
         structure_type=structure_type,
         security_class=security_class,
-        refinery_rig=refinery_rig,
+        refinery_rig=None if structure_type == "station" else (
+            _fitted_refinery_tier(rigs) or "none"
+        ),
     )
 
 

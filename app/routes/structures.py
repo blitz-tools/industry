@@ -31,7 +31,6 @@ from ..facilities import (
     RIG_CALIBRATION_CAPACITY,
     RIG_FAMILY_COVERAGE,
     RIG_SLOT_COUNT,
-    RIG_TIERS,
     STRUCTURE_TYPE_IDS,
     STRUCTURE_TYPES,
     RigFit,
@@ -107,6 +106,7 @@ _RIG_GROUP_ORDER: tuple[tuple[str, str], ...] = (
     ("structure", "Structures"),
     ("lab", "Laboratory"),
     ("reactor", "Reactors"),
+    ("reprocessing", "Reprocessing"),
 )
 _RIG_GROUP_BY_FAMILY: dict[str, str] = {
     family: group
@@ -130,21 +130,23 @@ _RIG_GROUP_BY_FAMILY: dict[str, str] = {
                 "reactor", "reactor-composite", "reactor-hybrid",
                 "reactor-biochemical",
             ),
+            "reprocessing": ("reprocessing",),
         }
     )
 }
 
-# The coverage strip's family labels (the planner readouts share the
-# vocabulary — routes/planner.py's multiplies line).
-_FAMILY_LABELS = {
+# The coverage strip's family labels — compact for the fixed block
+# (the full name rides the uncovered tooltip; the planner readouts
+# keep the long forms in routes/plans.py).
+_STRIP_LABELS = {
     "ship": "ships",
-    "ship-capital": "capital ships",
+    "ship-capital": "capitals",
     "drone": "drones",
-    "component-advanced": "advanced components",
-    "component-capital": "capital components",
-    "reactor-composite": "composite reactions",
-    "reactor-hybrid": "hybrid reactions",
-    "reactor-biochemical": "biochemical reactions",
+    "component-advanced": "adv comp",
+    "component-capital": "cap comp",
+    "reactor-composite": "comp rct",
+    "reactor-hybrid": "hybrid rct",
+    "reactor-biochemical": "bio rct",
 }
 _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
     "manufacturing": ("ship", "drone", "component-advanced", "component-capital"),
@@ -167,6 +169,11 @@ class _Panel:
     # The lab-family TE line ("copy / invention TE −38%"), None when
     # no lab rig is fitted or nothing lab-registered.
     lab_te: tuple[str, float] | None
+    # The reprocessing yield line ("Reprocessing Monitor I +1.0%"),
+    # None when no reprocessing rig is fitted or nothing
+    # refining-registered — the Ore tab's read of the fit (#436's
+    # fold-in).
+    refine: tuple[str, float] | None
     # Faction Warfare membership, DERIVED from the synced snapshot
     # (the same read registration_rows carries — the panel reads it
     # for structures with no registrations too).
@@ -232,12 +239,12 @@ def _coverage_strip(
     registrations: list,
     rigs: list[RigFit],
     universe: dict[int, RigFit],
-) -> tuple[list[dict], tuple[str, float] | None]:
+) -> tuple[list[dict], tuple[str, float] | None, tuple[str, float] | None]:
     """The panel's per-family read: every walk family the structure's
     registered activities bill, covered or not, plus the lab-family TE
-    line. An uncovered family distinguishes 'not fitted' from 'no rig
-    exists at this size' (a Sotiyo can never cover drones) via the
-    universe scan."""
+    and reprocessing yield lines. An uncovered family distinguishes
+    'not fitted' from 'no rig exists at this size' (a Sotiyo can never
+    cover drones) via the universe scan."""
     factors = family_factors(rigs, structure.security_class)
     activities = {row.activity for row in registrations}
     # What any rig of each size class could ever cover.
@@ -254,7 +261,7 @@ def _coverage_strip(
             me = factors.get(family, (0.0, 0.0))[0]
             entries.append(
                 {
-                    "label": _FAMILY_LABELS.get(family, family),
+                    "label": _STRIP_LABELS.get(family, family),
                     "me": me,
                     "covered": me > 0,
                     "impossible": not possible.get((size, family), False),
@@ -273,7 +280,13 @@ def _coverage_strip(
                 if te:
                     lab_te = ("invention", te)
                     break
-    return entries, lab_te
+    refine: tuple[str, float] | None = None
+    if "refining" in activities:
+        for fit in rigs:
+            if fit.family == "reprocessing" and fit.refine_base:
+                refine = (fit.short_name, fit.refine_base * 100)
+                break
+    return entries, lab_te, refine
 
 
 async def _page_context(
@@ -301,7 +314,7 @@ async def _page_context(
         rigs = registrations[0].rigs if registrations else (
             await fitted_rigs(db, [structure.id])
         ).get(structure.id, [])
-        coverage, lab_te = _coverage_strip(
+        coverage, lab_te, refine = _coverage_strip(
             structure, registrations, rigs, universe
         )
         panels.append(
@@ -312,6 +325,7 @@ async def _page_context(
                 calibration=sum(fit.calibration for fit in rigs),
                 coverage=coverage,
                 lab_te=lab_te,
+                refine=refine,
                 fw_space=structure.system_id in fw_ids,
             )
         )
@@ -395,7 +409,6 @@ async def _page_context(
         "structure_types": STRUCTURE_TYPES,
         "structure_icon_ids": STRUCTURE_TYPE_IDS,
         "activity_types": ACTIVITY_STRUCTURE_TYPES,
-        "rig_tiers": RIG_TIERS,
         "activities": REGISTRY_ACTIVITIES,
         "activity_labels": ACTIVITY_LABELS,
         "rig_options": _picker_options(universe),
@@ -523,12 +536,6 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
             "Register at least one activity — or delete the structure instead."
         )
 
-    refinery_rig = form.get("refinery_rig", "none")
-    if refinery_rig not in RIG_TIERS:
-        errors.append("Pick a reprocessing rig tier.")
-    elif structure_type not in ("athanor", "tatara"):
-        refinery_rig = "none"
-
     # System: a selected id wins (ESI resolves name + security at save
     # time); without one, a hand-set class applies.
     system_id = (form.get("system_id", "") or "").strip()
@@ -621,7 +628,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         ).scalars():
             registrations = by_structure.get(structure_row.id, [])
             rigs = registrations[0].rigs if registrations else []
-            coverage, lab_te = _coverage_strip(
+            coverage, lab_te, refine = _coverage_strip(
                 structure_row, registrations, rigs, universe_all
             )
             panels.append(
@@ -632,6 +639,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     calibration=sum(fit.calibration for fit in rigs),
                     coverage=coverage,
                     lab_te=lab_te,
+                    refine=refine,
                     fw_space=structure_row.system_id in fw_ids,
                 )
             )
@@ -662,8 +670,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "structure_types": STRUCTURE_TYPES,
                 "structure_icon_ids": STRUCTURE_TYPE_IDS,
                 "activity_types": ACTIVITY_STRUCTURE_TYPES,
-                "rig_tiers": RIG_TIERS,
-                "activities": REGISTRY_ACTIVITIES,
+                        "activities": REGISTRY_ACTIVITIES,
                 "activity_labels": ACTIVITY_LABELS,
                 "rig_options": _picker_options(universe_all),
                 "calibration_capacity": RIG_CALIBRATION_CAPACITY,
@@ -681,7 +688,6 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                         )
                         for activity in REGISTRY_ACTIVITIES
                     },
-                    "refinery_rig": refinery_rig,
                     "system_id": system_id,
                     "supercapital_assembly": supercap,
                     "security_class": security_class or "",
@@ -715,9 +721,6 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         structure.system_name = None
         structure.security_class = security_class
     structure.supercapital_assembly = supercap
-    structure.refinery_rig = (
-        refinery_rig if structure_type in ("athanor", "tatara") else None
-    )
 
     # The fitted rig set: replace-all in slot order.
     for rig in (

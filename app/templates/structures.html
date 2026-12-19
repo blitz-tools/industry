@@ -41,21 +41,26 @@
         </form>
       </div>
 
-      <div class="fit-row">
-        {% set icon_id = structure_icon_ids.get(panel.structure.structure_type) %}
-        {% if icon_id %}
-        <img class="structure-icon" src="{{ type_icon_url(icon_id, 64) }}" alt="{{ structure_types[panel.structure.structure_type] }}">
-        {% else %}
-        <span class="structure-icon structure-icon-none" title="{{ structure_types[panel.structure.structure_type] }}"></span>
-        {% endif %}
-        <div class="rig-slots">
-          {%- for fit in panel.rigs %}
-          <span class="rig-slot filled" title="{{ fit.name }}{% if fit.faction %} (faction — bills the t1 value){% endif %} · ME −{{ '%.1f'|format(fit.effective_percent('me', panel.structure.security_class or '')) }}% · TE −{{ '%.1f'|format(fit.effective_percent('te', panel.structure.security_class or '')) }}% · calibration {{ fit.calibration }}">
-            <img src="{{ type_icon_url(fit.type_id, 32) }}" alt=""><span class="rig-slot-label">{{ fit.short_name }}</span>
-          </span>
-          {%- endfor %}
-          {%- for _ in range(slot_count - (panel.rigs | length)) %}
-          <span class="rig-slot empty"><span class="rig-slot-label">—</span></span>
+      <div class="fit-block">
+        <div class="structure-icon-wrap">
+          {% set icon_id = structure_icon_ids.get(panel.structure.structure_type) %}
+          {% if icon_id %}
+          <img class="structure-icon" src="{{ type_icon_url(icon_id, 128) }}" alt="{{ structure_types[panel.structure.structure_type] }}">
+          {% else %}
+          <span class="structure-icon structure-icon-none" title="{{ structure_types[panel.structure.structure_type] }}"></span>
+          {% endif %}
+        </div>
+        <div class="rig-rows">
+          {%- for slot_index in range(slot_count) %}
+          {% set fit = panel.rigs[slot_index] if slot_index < (panel.rigs | length) else none %}
+          {% if fit %}
+          <div class="rig-slot filled" title="{{ fit.name }}{% if fit.faction %} (faction — bills the t1 value){% endif %} · ME −{{ '%.1f'|format(fit.effective_percent('me', panel.structure.security_class or '')) }}% · TE −{{ '%.1f'|format(fit.effective_percent('te', panel.structure.security_class or '')) }}%{% if fit.refine_base %} · reprocessing +{{ '%.1f'|format(fit.refine_base * 100) }}%{% endif %} · calibration {{ fit.calibration }}">
+            <span class="rig-slot-icon"><img src="{{ type_icon_url(fit.type_id, 32) }}" alt=""></span>
+            <span class="rig-slot-label">{{ fit.short_name }}</span>
+          </div>
+          {% else %}
+          <div class="rig-slot empty"><span class="rig-slot-icon"></span><span class="rig-slot-label">— empty —</span></div>
+          {% endif %}
           {%- endfor %}
         </div>
         <div class="calibration-line{% if panel.calibration > calibration_capacity %} over{% endif %}">
@@ -64,7 +69,7 @@
         </div>
       </div>
 
-      <h3 class="panel-name">{{ panel.structure.name }}</h3>
+      <h3 class="panel-name" title="{{ panel.structure.name }}">{{ panel.structure.name }}</h3>
       <div class="panel-meta">
         {% if panel.structure.system_name %}{{ panel.structure.system_name }}
         <span class="badge {{ 'hisec' if panel.structure.security_class == 'high' else ('lowsec' if panel.structure.security_class == 'low' else 'nullsec') }}">{{ panel.structure.security_class }}</span>
@@ -72,38 +77,30 @@
         {% elif panel.structure.security_class %}<span class="badge {{ 'hisec' if panel.structure.security_class == 'high' else ('lowsec' if panel.structure.security_class == 'low' else 'nullsec') }}">{{ panel.structure.security_class }} · no system</span>
         {% else %}<span class="muted">no system</span>{% endif %}
         {% if panel.structure.supercapital_assembly %}<span class="badge capability">supercapital assembly</span>{% endif %}
-        {% if panel.structure.structure_type in ('athanor', 'tatara') and panel.structure.refinery_rig and panel.structure.refinery_rig != 'none' %}
-        <span class="badge capability">{{ (rig_tiers[panel.structure.refinery_rig] if panel.structure.refinery_rig in rig_tiers else panel.structure.refinery_rig) | lower }} reprocessing rig</span>
-        {% endif %}
       </div>
 
       <div class="panel-registrations">
-        {% for row in panel.registrations %}
+        {# The block is ALWAYS five rows (REGISTRY_ACTIVITIES is the
+           bound) — empty rows pad the shape so every panel is one
+           constant height. #}
+        {% for row_index in range(5) %}
+        {% set row = panel.registrations[row_index] if row_index < (panel.registrations | length) else none %}
+        {% if row %}
         <div class="panel-registration">
           <span class="activity-tag {{ 'mfg' if row.activity == 'manufacturing' else ('copy' if row.activity == 'copying' else ('inv' if row.activity == 'invention' else 'rxn')) }}">{{ activity_labels[row.activity] | lower }}</span>
           <span class="num">{% if row.tax_rate is none %}<span class="muted">NPC-set</span>{% else %}{{ '{:.2f}'.format(row.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}</span>
           {% if row.is_default %}<span class="badge bpo">default</span>{% endif %}
         </div>
         {% else %}
-        <div class="panel-registration muted">no registrations</div>
+        <div class="panel-registration empty-row"></div>
+        {% endif %}
         {% endfor %}
       </div>
 
-      {% if panel.coverage or panel.lab_te %}
       <div class="coverage-line">
-        {% for entry in panel.coverage %}
-        <span class="coverage-entry{% if entry.covered %} covered{% elif entry.impossible %} impossible{% endif %}"
-              {% if not entry.covered %}title="{% if entry.impossible %}no {{ entry.label }} rig exists at this structure size — coverage is structurally impossible{% else %}no covering rig fitted — the bill reads full{% endif %}"{% endif %}>
-          {{ entry.label }} {% if entry.covered %}−{{ '%.1f'|format(entry.me) }}%{% else %}no rig{% endif %}
-        </span>
-        {% endfor %}
-        {% if panel.lab_te %}
-        <span class="coverage-entry covered" title="the lab-family rig's TE — decoded; the walk does not apply it yet (the pinned copy model is the measurement of record)">
-          {{ panel.lab_te[0] }} TE −{{ '%.1f'|format(panel.lab_te[1]) }}%
-        </span>
-        {% endif %}
+        {% for entry in panel.coverage %}<span class="coverage-entry{% if entry.covered %} covered{% elif entry.impossible %} impossible{% endif %}"
+              {% if not entry.covered %}title="{% if entry.impossible %}no {{ entry.label }} rig exists at this structure size — coverage is structurally impossible{% else %}no covering rig fitted — the bill reads full{% endif %}"{% endif %}>{{ entry.label }} {% if entry.covered %}−{{ '%.1f'|format(entry.me) }}%{% else %}no rig{% endif %}</span>{{ ' · ' if not loop.last }}{% endfor %}{% if panel.lab_te %} · <span class="coverage-entry covered" title="the lab-family rig's TE — decoded; the walk does not apply it yet (the pinned copy model is the measurement of record)">{{ panel.lab_te[0] }} TE −{{ '%.1f'|format(panel.lab_te[1]) }}%</span>{% endif %}{% if panel.refine %} · <span class="coverage-entry covered" title="the fitted reprocessing rig's additive yield bonus — the Ore tab's read">reprocessing +{{ '%.1f'|format(panel.refine[1]) }}%</span>{% endif %}
       </div>
-      {% endif %}
     </div>
   </div>
   {% else %}
@@ -306,16 +303,7 @@
           <label for="flag-scap">Supercapital assembly capability</label>
         </div>
         <span class="field-hint">nullsec engineering complexes only (pin — CCP docs point at sov + the Supercapital Construction Facilities upgrade)</span>
-      </div>
-
-      <div class="field" id="refinery-field">
-        <span class="field-label">Reprocessing rig</span>
-        <select class="form-select" id="rig-refinery" name="refinery_rig">
-          {% for tier_key, tier_label in rig_tiers.items() %}
-          <option value="{{ tier_key }}" {{ 'selected' if (form_values.refinery_rig if form_values else (form_structure.refinery_rig if form_structure and form_structure.refinery_rig else 'none')) == tier_key }}>{{ tier_label }}</option>
-          {% endfor %}
-        </select>
-        <span class="field-hint">the Ore panel's pick rates at this tier — a curated yield fact, outside the ME/TE walk</span>
+        <span class="field-hint">the reprocessing rigs live in the fitting editor above — a real slot item on refinery hulls; the Ore tab reads the fitted item's tier</span>
       </div>
     </div>
 
@@ -331,7 +319,7 @@
   <h3 id="delete-dialog-title">Remove structure</h3>
   <p>Remove <b data-role="structure"></b> and its
     <b data-role="registrations"></b>?</p>
-  <p class="field-hint">The fitted rig set and the reprocessing tier go with it. Existing plans keep their pinned snapshots.</p>
+  <p class="field-hint">The fitted rig set goes with it. Existing plans keep their pinned snapshots.</p>
   <div class="form-actions">
     <button type="button" id="delete-cancel">Cancel</button>
     <button type="button" class="danger" id="delete-confirm">Remove</button>

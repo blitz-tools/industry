@@ -6,12 +6,15 @@ material and time bonuses from the fitted rigs and the hull, tax on
 install cost — so the registry is the user-state side of that math (the
 SDE and market syncs supply the rest).
 
-The page is a **panel grid**: one panel per structure, the
-fitting-window read — an oversized hull icon with the fitted rig slots
-beside it and the live calibration budget (`300 / 400 · 3 / 3 slots`)
-— above an information box: the system with its security class (and
-the `fw` chip when the synced war list carries the system), one row
-per activity registration with its tax and default badge, and a
+The page is a **panel grid** of statically-shaped panels — fixed
+22rem tracks, every section an explicit height, the rig block always
+three rows and the registrations block always five, so every panel
+renders one constant shape. Each panel is the fitting-window read —
+an oversized hull icon with the fitted rig slots stacked beneath it
+and the live calibration budget (`300 / 400 · 3 / 3 slots`) — above
+an information box: the system with its security class (and the `fw`
+chip when the synced war list carries the system), one row per
+activity registration with its tax and default badges, and a
 per-family coverage strip.
 
 ## Registrations, not structures
@@ -53,8 +56,12 @@ The **Thukker faction** variants bill the t1 value (their dogma carries
 the t1 base; the extra −3.7 attribute does not apply to manufacturing
 ME — verified against a live install quote).
 
-The **reprocessing rig** stays a curated tier on refinery hulls: it is
-a yield factor the Ore panel reads, outside the ME/TE demand walk.
+The **reprocessing rig** is a real slot item too (#436's review
+fold-in): the Monitor sets (Tatara's L-Set, the Sotiyo-sized XL) and
+the M-Set grading processors (Athanor) appear in the picker's
+**Reprocessing** group, take a genuine slot and calibration, and the
+Ore panel derives its yield tier from the fitted item — the curated
+tier selector is gone, and a refinery's panel counts its real fit.
 
 ## Systems and security
 
@@ -85,7 +92,8 @@ as the delete confirmations) that saves the whole structure at once:
 - **The registration matrix** — one row per activity: check to
   register, uncheck to remove; each row carries its own tax and
   default flag. A save with nothing checked is rejected — deleting the
-  structure is the panel's explicit ✕.
+  structure is the panel's explicit ✕. The reprocessing rigs live in
+  the fitting editor above (a real slot item, like in-game).
 
 Existing plans never move: their exported facility pins froze at
 export, so registry edits only change what the *next* export computes.

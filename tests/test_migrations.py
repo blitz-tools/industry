@@ -339,7 +339,9 @@ def test_0053_and_0054_the_fitted_rig_set_lands_and_the_tier_columns_drop():
             assert "te_rig" in registration_columns
         finally:
             conn.close()
-        # 0054: the tier columns drop; the fitted set stays.
+        # 0054 + 0055: the tier columns drop, the refinery's curated
+        # reprocessing tier folds into the fitted set (its t1 Monitor
+        # seeds as a real rig row), and the structures column goes.
         subprocess.run(
             ["python", "-m", "alembic", "upgrade", "head"],
             env=env,
@@ -357,9 +359,23 @@ def test_0053_and_0054_the_fitted_rig_set_lands_and_the_tier_columns_drop():
             ]
             assert "me_rig" not in registration_columns
             assert "te_rig" not in registration_columns
-            assert conn.execute(
-                "SELECT COUNT(*) FROM structure_rigs"
-            ).fetchone()[0] == 3
+            structure_columns = [
+                row[1]
+                for row in conn.execute("PRAGMA table_info(structures)")
+            ]
+            assert "refinery_rig" not in structure_columns
+            # The Sotiyo's three plus the Police Refinery's Monitor.
+            rigs = conn.execute(
+                "SELECT s.name, r.rig_type_id, r.position FROM structure_rigs r"
+                " JOIN structures s ON s.id = r.structure_id"
+                " ORDER BY s.name, r.position"
+            ).fetchall()
+            assert rigs == [
+                ("Amamake - Police Refinery", 46639, 0),
+                ("Amamake - Police Weapons Facility", 37180, 1),
+                ("Amamake - Police Weapons Facility", 45548, 2),
+                ("Amamake - Police Weapons Facility", 37183, 3),
+            ]
         finally:
             conn.close()
         # The 0054 downgrade restores empty 'none' tier columns; the

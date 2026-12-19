@@ -93,7 +93,14 @@ whole entity at once rather than one row:
   client only produces a 422, never bad data.
 - The grid's **panels are read-only composites** (the fitting window,
   the coverage strip): pure render-time derivations over the registry
-  rows — no page-level state, nothing to swap mid-edit.
+  rows — no page-level state, nothing to swap mid-edit. Their shape is
+  **static** (the 2026-12-19 review round): fixed-width grid tracks,
+  an explicit height on every section, and count-padded blocks (the
+  rig rows always three, the registration rows always five) so every
+  panel is pixel-identical — measure the rendered geometry headless
+  before signing off, sibling-relative sizing found its way back in
+  twice (a `1fr` track, a shrinkable flex section, header margins
+  leaking through a specificity gap).
 
 ## In-place updates (no full refreshes)
 

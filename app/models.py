@@ -450,12 +450,6 @@ class Structure(Base, TimestampMixin):
     supercapital_assembly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
-    # The curated reprocessing rig (facility.rig tiers: none/t1/t2) —
-    # the #188 Ore panel's rig context comes from the picked registry
-    # structure (owner direction 2026-12-09: a registered refinery
-    # knows its own rig; the panel's manual Rig selector is gone).
-    # Refinery hulls only; None elsewhere (NPC stations have none).
-    refinery_rig: Mapped[str | None] = mapped_column(String(8), nullable=True)
     # The asset-sync sighting this row imported from, when it did.
     location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
@@ -467,9 +461,10 @@ class StructureRig(Base, TimestampMixin):
     its family, tier, effect bases, calibration cost, and security
     modifiers all derive from the SDE mirror at read time
     (app/facilities.py's decode — a CCP balance pass is an SDE
-    re-import, never a code change). The reprocessing rig stays the
-    curated Structure.refinery_rig tier: it is a yield factor for the
-    Ore tab (#188), outside the ME/TE demand walk. `position` is
+    re-import, never a code change). The reprocessing rigs fold into
+    this same set (#436's follow-up): they occupy a real slot and
+    calibrate against the same budget, and the Ore tab (#188) derives
+    its yield tier from the fitted item. `position` is
     display order only — the fitting window has no slot semantics
     beyond capacity."""
 
