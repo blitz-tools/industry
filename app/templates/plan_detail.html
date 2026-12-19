@@ -354,7 +354,7 @@
       <img class="type-icon" src="{{ type_icon_url(node.type_id, 32) }}" alt="">
       <span class="node-name">{{ node.name }}</span>
       <span class="node-qty">×{{ '{:,}'.format(node.qty) }}</span>
-      <span class="node-right"><span class="node-gating" title="Unnecessary — a later-phase purchase supplies this node's consumer, so its build and its input bill are out of the plan. Flipping that purchase back to Build (the chip on the purchased consumer) revives this node.">unnecessary — a later-phase purchase supplies its consumer</span></span>
+      <span class="node-gating" title="Unnecessary — a later-phase purchase supplies this node's consumer, so its build and its input bill are out of the plan. Flipping that purchase back to Build (the chip on the purchased consumer) revives this node.">unnecessary — a later-phase purchase supplies its consumer</span>
     </div>
     {% else %}
     <div class="node-row{{ ' purchased' if purchased }}">
@@ -362,46 +362,63 @@
       <span class="node-name">{{ node.name }}</span>
       <span class="node-qty">×{{ '{:,}'.format(node.qty) }}</span>
       <span class="node-runs">{{ '{:,}'.format(node.runs) }} run{{ 's' if node.runs != 1 }} · {{ node.jobs }} job{{ 's' if node.jobs != 1 }}</span>
-      <span class="node-right">
-        {% if purchased %}
+      {# The grid row (the owner's alignment direction, 2026-12-18):
+         every piece owns a fixed column — blueprint, state, gating,
+         action — so long content wraps within its column and the row
+         never re-shapes. Empty cells hold a variant's missing pieces
+         in their column. #}
+      {% if purchased %}
+      <span class="node-blueprint"></span>
+      <span></span>
+      <span class="node-gating">
         {% set pct = (100 * node.available_qty / node.qty) | round | int if node.qty else 100 %}
-        <span class="node-gating">
-          <span class="meter"><span class="meter-fill{{ '' if node.available_qty >= node.qty else ' warn' if pct >= 50 else ' low' }}" style="width: {{ pct }}%"></span></span>
-          purchased{% if node.available_qty >= node.qty %} — in pool{% else %} — short {{ '{:,}'.format(node.qty - node.available_qty) }}{% endif %}
-        </span>
-        {% else %}
-        {% set bp_path = bp_paths.get(node.blueprint_type_id) or node.blueprint_location_name %}
-        {% if node.has_original %}<span class="badge owned">BPO{% if node.blueprint_owner_name %} · {{ node.blueprint_owner_name }}{% endif %}</span>{% if bp_path %} <span class="bp-path" title="Where the selected original is stored — live read">{{ bp_path }}</span>{% endif %}
-        {% elif node.bpc_pool_runs %}<span class="badge{{ ' warn' if node.bp_demand_runs and node.bpc_pool_runs < node.bp_demand_runs else ' owned' }}">BPC ×{{ '{:,}'.format(node.bpc_pool_runs) }} runs</span>{% if bp_path %} <span class="bp-path" title="Where the pool's selected copy is stored — live read">{{ bp_path }}</span>{% endif %}
+        <span class="meter"><span class="meter-fill{{ '' if node.available_qty >= node.qty else ' warn' if pct >= 50 else ' low' }}" style="width: {{ pct }}%"></span></span>
+        purchased{% if node.available_qty >= node.qty %} — in pool{% else %} — short {{ '{:,}'.format(node.qty - node.available_qty) }}{% endif %}
+      </span>
+      {% else %}
+      {% set bp_path = bp_paths.get(node.blueprint_type_id) or node.blueprint_location_name %}
+      <span class="node-blueprint">
+        {% if node.has_original %}<span class="badge owned">BPO{% if node.blueprint_owner_name %} · {{ node.blueprint_owner_name }}{% endif %}</span>{% if bp_path %}<span class="bp-path" title="Where the selected original is stored — live read">{{ bp_path }}</span>{% endif %}
+        {% elif node.bpc_pool_runs %}<span class="badge{{ ' warn' if node.bp_demand_runs and node.bpc_pool_runs < node.bp_demand_runs else ' owned' }}">BPC ×{{ '{:,}'.format(node.bpc_pool_runs) }} runs</span>{% if bp_path %}<span class="bp-path" title="Where the pool's selected copy is stored — live read">{{ bp_path }}</span>{% endif %}
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
-        <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
+      </span>
+      <span class="stage-state {{ node.state }}">{{ stage_text(node.state) }}</span>
+      {% if job_views.get(node.id) or (plan.status in ('draft', 'active') and gating_text(node)) or (plan.status in ('draft', 'active') and node.id in locked_nodes) %}
+      <span class="node-gating">
         {% if job_views.get(node.id) %}
-        <span class="node-gating">{{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if plan.status in ('draft', 'active') %}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}{% endif %}{% if job_views[node.id].output_home %} · output → {{ job_views[node.id].output_home }}{% endif %}{% if job_views[node.id].output_mismatch %} · <span class="badge warn" title="This job's output landed somewhere other than its facility's home container. Informational only — the stock meters stay physical.">output landed elsewhere</span>{% endif %}</span>
+        {{ job_views[node.id].jobs | length }} job{{ 's' if job_views[node.id].jobs | length != 1 }} · {{ job_views[node.id].installers | join(', ') }}{% if plan.status in ('draft', 'active') %}{% if node.state == 'running' and job_views[node.id].deliver_in %} · delivers in {{ format_duration(job_views[node.id].deliver_in) }}{% elif node.state == 'deliver' %} · ready — deliver in-game{% endif %}{% endif %}{% if job_views[node.id].output_home %} · output → {{ job_views[node.id].output_home }}{% endif %}{% if job_views[node.id].output_mismatch %} · <span class="badge warn" title="This job's output landed somewhere other than its facility's home container. Informational only — the stock meters stay physical.">output landed elsewhere</span>{% endif %}
         {% elif plan.status in ('draft', 'active') and gating_text(node) %}
-        <span class="node-gating">{% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node) }}</span>
+        {% if node.id in stock_meters %}<span class="meter"><span class="meter-fill{{ ' warn' if stock_meters[node.id] >= 50 else ' low' }}" style="width: {{ stock_meters[node.id] }}%"></span></span>{% endif %}{{ gating_text(node) }}
         {% endif %}
-        {% endif %}
-        {% if plan.status in ('draft', 'active') %}
-        {% if node.id in locked_nodes %}
-        {# #314: the locked chip carries its reason inline (the lock
-           glyph + the unlock path), not tooltip-only — a disabled
-           button that does nothing on click read as broken in the
-           live run. The lock is actionable: moving a blueprint into
-           the pool re-derives the gate and unlocks Build. #}
-        <button type="button" class="verdict-chip purchase locked" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">🔒 Purchase</button>
-        <span class="node-gating">no blueprint in pool — move one in to unlock Build</span>
-        {% else %}
-        <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
-          <input type="hidden" name="node" value="{{ node.id }}">
-          <input type="hidden" name="sourcing" value="{{ 'build' if purchased else 'purchase' }}">
-          {{ view_fields() }}
-          <button type="submit" class="stage-chip {{ node.sourcing }}" aria-pressed="{{ 'true' if purchased else 'false' }}" title="{{ 'Marked Purchase — click to build it in-corp instead; its raw demands return to the acquisition table and the purchase line drops.' if purchased else 'Marked Build — click to purchase it instead; its raw demands leave the acquisition table and the commodity joins the acquisition table and multibuy export as a purchase line.' }}">{{ 'Purchase' if purchased else 'Build' }}</button>
-        </form>
-        {% endif %}
-        {% else %}
-        <button type="button" class="verdict-chip {{ node.sourcing }}" disabled>{{ 'Purchase' if purchased else 'Build' }}</button>
+        {% if plan.status in ('draft', 'active') and node.id in locked_nodes %}
+        no blueprint in pool — move one in to unlock Build
         {% endif %}
       </span>
+      {% else %}
+      <span></span>
+      {% endif %}
+      {% endif %}
+      {% if plan.status in ('draft', 'active') %}
+      {% if node.id in locked_nodes %}
+      {# #314: the locked chip carries its reason inline (the lock
+         glyph + the unlock path), not tooltip-only — a disabled
+         button that does nothing on click read as broken in the
+         live run. The lock is actionable: moving a blueprint into
+         the pool re-derives the gate and unlocks Build. The reason
+         rides the gating column; the chip holds the action column.
+         #}
+      <button type="button" class="verdict-chip purchase locked" disabled title="Locked — no blueprint in the pool, so Build is impossible and Purchase is forced. The gate re-derives as the pool changes; Purchase-all (the phase toggle) still marks it.">🔒 Purchase</button>
+      {% else %}
+      <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
+        <input type="hidden" name="node" value="{{ node.id }}">
+        <input type="hidden" name="sourcing" value="{{ 'build' if purchased else 'purchase' }}">
+        {{ view_fields() }}
+        <button type="submit" class="stage-chip {{ node.sourcing }}" aria-pressed="{{ 'true' if purchased else 'false' }}" title="{{ 'Marked Purchase — click to build it in-corp instead; its raw demands return to the acquisition table and the purchase line drops.' if purchased else 'Marked Build — click to purchase it instead; its raw demands leave the acquisition table and the commodity joins the acquisition table and multibuy export as a purchase line.' }}">{{ 'Purchase' if purchased else 'Build' }}</button>
+      </form>
+      {% endif %}
+      {% else %}
+      <button type="button" class="verdict-chip {{ node.sourcing }}" disabled>{{ 'Purchase' if purchased else 'Build' }}</button>
+      {% endif %}
     </div>
     {% endif %}
     {% endfor %}
