@@ -630,6 +630,103 @@ async def test_locked_chip_on_blueprint_missing(client, chain_db):  # noqa: F811
 
 
 @respx.mock
+async def test_locked_invention_node_reads_invented(client, chain_db):  # noqa: F811
+    """A locked node whose blueprint the invention loop supplies reads
+    "Invented", never "Purchase" (the live run's plan-3 find,
+    2026-12-18): the plan's actual path is invention — the chip names
+    the path in the loop's own tone, the note points at the Invention
+    tab, and the 🔒 Purchase vocabulary stays with genuinely missing
+    blueprints (this node's pool fills through the loop's successes,
+    never a moved-in blueprint)."""
+    overlay = plan_invention(TRIMARK_RECIPE, runs_needed=3, confidence=0.80)
+    plan = BuildPlan(
+        name="Invented lock fixture",
+        target_type_id=TRIMARK_T2_BP,
+        target_name="Large Trimark Armor Pump II",
+        units=3,
+        status="draft",
+        corporation_id=98000001,
+        participants_json=json.dumps(
+            [
+                {
+                    "character_id": MAIN,
+                    "name": "Test Pilot",
+                    "multipliers": {"manufacturing": 1.0, "reactions": 1.0},
+                    "nodes_gated": 0,
+                    "gated_total_seconds": 0,
+                    "holds_target_gate": True,
+                    "missing_target_skills": [],
+                }
+            ]
+        ),
+        facilities_json=json.dumps({}),
+        source_query="",
+        sources_json=json.dumps(["office:8000"]),
+        cycles_json="[]",
+        invention_json=json.dumps({str(overlay.blueprint_type_id): asdict(overlay)}),
+    )
+    chain_db.add(plan)
+    await chain_db.flush()
+    # The snapshot's target node — keyed to the INVENTED blueprint (no
+    # original, no pool): locked, and the lock's supply path is the
+    # loop itself.
+    chain_db.add(
+        BuildPlanNode(
+            plan_id=plan.id,
+            phase=0,
+            type_id=TRIMARK_T2_BP,
+            name="Large Trimark Armor Pump II",
+            group_name=None,
+            qty=3,
+            runs=3,
+            jobs=1,
+            activity_id=1,
+            blueprint_type_id=TRIMARK_T2_BP,
+            blueprint_name="Large Trimark Armor Pump II Blueprint",
+            products_per_run=1,
+            max_production_limit=None,
+            is_target=True,
+            me=0,
+            te=0,
+            has_original=False,
+            bpc_pool_runs=None,
+            blueprint_owner_name=None,
+            blueprint_location_name=None,
+            job_seconds=0,
+            total_seconds=0,
+            install_json=json.dumps(
+                {
+                    "total": None,
+                    "base_value": None,
+                    "system_index": None,
+                    "priced_types": 0,
+                    "missing_types": 0,
+                }
+            ),
+            holds_gate=True,
+            skills_json="[]",
+            materials_json="[]",
+            sourcing="build",
+        )
+    )
+    await chain_db.commit()
+    await _login(client)
+
+    html = (await client.get(f"/plans/{plan.id}")).text
+    # The chip names the actual path, in the loop's muted-orange.
+    assert 'class="verdict-chip invented" disabled' in html
+    assert "💡 Invented" in html
+    assert (
+        "the invention loop supplies the BPCs — the setup lives on the Invention tab"
+        in html
+    )
+    # The forced-Purchase vocabulary stays with genuinely missing
+    # blueprints — this node never reads it.
+    assert "🔒 Purchase" not in html
+    assert "no blueprint in pool — move one in to unlock Build" not in html
+
+
+@respx.mock
 async def test_multibuy_export_format(client, chain_db):  # noqa: F811
     """The multibuy export: the header's ↗ opens an on-page dialog whose
     fixed-width text box carries the shopping list (one line per short
