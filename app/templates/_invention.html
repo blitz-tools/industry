@@ -23,7 +23,29 @@
 
 {% for bp in invention.blueprints %}
 {% set facts = bp.facts %}
+{% set ready = bp.blueprint_type_id in (invention.get('copy_ready_types') or []) %}
+{% set pending_batches = bp.batches | selectattr("status", "equalto", "pending") | list %}
+{% set latest = (pending_batches[0] if pending_batches else (bp.batches[-1] if bp.batches else none)) %}
 <h3 style="margin: 0.5rem 0 0.25rem;">{{ bp.blueprint_name }}</h3>
+{# The ready reference (the panel that moved here from the Waves tab,
+   owner direction 2026-12-18): the orange slot names the batch state
+   and the copy supply — "BPCs copied — ready" once the (invention)
+   copy tile on the Waves tab has delivered — with the link back to
+   that tile. The job schedule itself stays on the Waves tab. #}
+<div class="slot copy-invention{% if ready %} ready{% endif %}" style="max-width: 34rem; margin: 0 0 0.5rem;">
+  <div class="slot-head">
+    <img src="{{ type_icon_url(bp.blueprint_type_id, 32, 'bpc') }}" alt="">
+    <span class="activity-glyph invention" title="Invention">💡</span>
+    <span class="slot-name">Invention batches</span>
+  </div>
+  {% if latest %}
+  <span class="slot-action">{{ '{:,}'.format(latest.attempts) }} attempt{{ 's' if latest.attempts != 1 }} — batch {{ latest.seq }} {{ latest.status }}</span>
+  <span class="slot-meta">{% if ready %}BPCs copied — ready to install at the next login{% else %}waiting on the BPC copy — the orange (invention) copy tile on the Waves tab{% endif %}{% if latest.successes is not none %} · {{ latest.successes }} of {{ latest.successes_target }} {{ 'success' if latest.successes_target == 1 else 'successes' }}{% endif %}</span>
+  {% else %}
+  <span class="slot-action">the batch ledger reads below</span>
+  {% endif %}
+  <span class="slot-link"><a href="?tab=installs" data-panel="plan-tab-installs">→ the (invention) copy tile and the job schedule live on the Waves tab</a></span>
+</div>
 <p class="meta-line" style="margin: 0 0 0.5rem;">Run need {{ '{:,}'.format(facts.runs_needed) }} · owned pool {{ '{:,}'.format(facts.owned_pool_runs) }} · shortfall {{ '{:,}'.format(facts.shortfall_runs) }} = {{ facts.successes_needed }} {{ 'success' if facts.successes_needed == 1 else 'successes' }} · source {{ bp.source_name }} (1 {{ bp.source_unit }} per attempt){% if bp.provision %}{% if bp.provision.copy_runs %} · source pool {{ '{:,}'.format(bp.provision.pool_runs) }} run{{ 's' if bp.provision.pool_runs != 1 }} · copy {{ '{:,}'.format(bp.provision.copy_runs) }} in {{ bp.provision.bpc_count }} BPC{{ 's' if bp.provision.bpc_count != 1 }} ({{ bp.provision.bpc_mix }}), lead {{ bp.provision.lead_label }}{% if bp.blueprint_type_id in (invention.get('copy_ready_types') or []) %} · <span class="badge owned" title="The (invention) copy tile on the Wave installs tab has delivered its BPCs — the attempts can install.">BPCs copied — ready</span>{% endif %}{% if bp.provision.cap_note %} · <span class="badge warn">{{ bp.provision.cap_note }}</span>{% endif %}{% else %} · source pool {{ '{:,}'.format(bp.provision.pool_runs) }} run{{ 's' if bp.provision.pool_runs != 1 }} — covered, nothing to copy{% endif %}{% endif %} · p {{ '%.2f' | format(facts.base_probability) }}{% if facts.decryptor_multiplier %} × {{ '%.1f' | format(facts.decryptor_multiplier) }} ({{ facts.decryptor }}){% endif %} → {{ '%.2f' | format(facts.probability) }}{% if facts.invented %} · BPC ME {{ facts.invented.me }} / TE {{ facts.invented.te }} / {{ facts.invented.runs }} run{{ 's' if facts.invented.runs != 1 }}{% endif %}{% if facts.window_label %} · {{ facts.window_label }} per attempt{% endif %}{% if facts.material_lines %} · per attempt: {% for name, quantity in facts.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %}{% endif %}</p>
 
 <table class="asset-table">
