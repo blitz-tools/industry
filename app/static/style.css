@@ -548,6 +548,17 @@ a:hover {
   border: none;
 }
 
+/* The endpoint row's action cluster (the overlap fix, 2026-12-19):
+   Test, Edit, the toggle, and delete in one flex cell — the toggle
+   used to wrap its status badge inside an icon-sized button, so the
+   badge and the button overlapped. */
+.webhook-actions {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
 .chip-label {
   display: inline-flex;
   gap: 0.35rem;
@@ -1118,6 +1129,10 @@ a:hover {
 
 .notify .error {
   color: var(--pink);
+}
+
+.notify .ok {
+  color: var(--green);
 }
 
 /* Bottom-weighted block: wallet, notification box, and actions pin to

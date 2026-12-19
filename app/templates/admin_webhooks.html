@@ -5,11 +5,21 @@
   <h1>Webhooks</h1>
 </div>
 
-<p class="meta-line" style="margin: 0 0 1rem;">Plan notifications (wave deliveries, build complete, sold out, invention re-arms and decisions) delivered as signed JSON webhooks — Discord and Slack ingest both work. A failed delivery retries on the next tick; a delivered one never re-sends. Delivered is separate from the in-app read marker.</p>
+<p class="meta-line" style="margin: 0 0 1rem;">Plan notifications (wave deliveries, build complete, sold out, invention re-arms and decisions) delivered as signed JSON webhooks — Discord and Slack ingest both work. A failed delivery retries on the next tick; a delivered one never re-sends. Delivered is separate from the in-app read marker. Only notifications created after the endpoint was created ever ship — a notification from before is considered delivered to /dev/null (the in-app notice stays the record); enabling an endpoint never replays history.</p>
 
 {% if invalid_url %}
 <div class="notify">
   <p class="error">Endpoint not added — the URL must start with https:// (a webhook ships notification payloads; a plain-URL destination would send them in the clear).</p>
+</div>
+{% endif %}
+
+{% if test_result %}
+<div class="notify" style="margin-bottom: 1rem;">
+  {% if test_result.ok %}
+  <p class="ok">Test delivered to {{ test_result.url }}{% if test_result.status %} — status {{ test_result.status }}{% endif %}. Your receiver accepted the exact wire shape of a real delivery — the same JSON body and headers the sweep sends, the X-Signature header when a secret is set.</p>
+  {% else %}
+  <p class="error">Test delivery to {{ test_result.url }} failed{% if test_result.status %} — status {{ test_result.status }}{% endif %}{% if test_result.error %}: {{ test_result.error }}{% endif %}. The sweep keeps retrying failed deliveries each tick — fix the endpoint and Test again (a 400 from the receiver usually names what it wants).</p>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -51,16 +61,25 @@
       <td>{{ 'set' if endpoint.secret else '—' }}</td>
       <td>{{ endpoint.event_kinds or 'all' }}</td>
       <td>
-        <form class="inline-form" method="post" action="/admin/webhooks/{{ endpoint.id }}/toggle">
-          <button type="submit" class="icon-button" title="{{ 'Disable' if endpoint.enabled else 'Enable' }} this endpoint" aria-label="{{ 'Disable' if endpoint.enabled else 'Enable' }} this endpoint">
-            {% if endpoint.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge missing">disabled</span>{% endif %}
-          </button>
-        </form>
+        {% if endpoint.enabled %}<span class="badge owned">enabled</span>{% else %}<span class="badge missing">disabled</span>{% endif %}
       </td>
       <td>
-        <button type="button" class="icon-button danger webhook-delete-open" data-endpoint="{{ endpoint.id }}" data-url="{{ endpoint.url }}" title="Delete endpoint and its delivery log" aria-label="Delete endpoint and its delivery log">
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11m-8.5 0V3a1 1 0 011-1h3a1 1 0 011 1v1.5m2 0v8.5a1 1 0 01-1 1h-6a1 1 0 01-1-1V4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
+        {# The action cluster (the overlap fix, 2026-12-19): the
+           status badge renders as its own cell and the toggle is a
+           plain text button — the old icon-button wrapped the badge,
+           so the two overlapped. #}
+        <div class="webhook-actions">
+          <form class="inline-form" method="post" action="/admin/webhooks/{{ endpoint.id }}/test">
+            <button type="submit" class="chip-button" title="Send a test delivery now — the exact wire shape of a real one (the signed JSON body); the receiver's answer reads in the banner above.">Test</button>
+          </form>
+          <button type="button" class="chip-button webhook-edit-open" data-endpoint="{{ endpoint.id }}" data-url="{{ endpoint.url }}" data-kinds="{{ endpoint.event_kinds }}" data-secret-set="{{ '1' if endpoint.secret else '' }}" title="Edit the URL, the event filter, or the secret.">Edit</button>
+          <form class="inline-form" method="post" action="/admin/webhooks/{{ endpoint.id }}/toggle">
+            <button type="submit" class="chip-button" title="{{ 'A disabled endpoint sweeps nothing; its delivered history stays.' if endpoint.enabled else 'Re-enable — the sweep picks it up at the next tick (only notifications created after the endpoint was created ever ship).' }}">{{ 'Disable' if endpoint.enabled else 'Enable' }}</button>
+          </form>
+          <button type="button" class="icon-button danger webhook-delete-open" data-endpoint="{{ endpoint.id }}" data-url="{{ endpoint.url }}" title="Delete endpoint and its delivery log" aria-label="Delete endpoint and its delivery log">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11m-8.5 0V3a1 1 0 011-1h3a1 1 0 011 1v1.5m2 0v8.5a1 1 0 01-1 1h-6a1 1 0 01-1-1V4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
       </td>
     </tr>
     {% endfor %}
@@ -113,6 +132,37 @@
       <button type="submit" class="danger" id="webhook-delete-confirm">Delete</button>
     </form>
   </div>
+</dialog>
+
+<!-- Edit dialog (the same pattern): the clicked row's values fill the
+     form. The stored secret never round-trips to the page — a blank
+     field keeps it, the clear checkbox removes it. -->
+<dialog id="webhook-edit-dialog" class="app-dialog" aria-labelledby="webhook-edit-title">
+  <h3 id="webhook-edit-title">Edit webhook endpoint</h3>
+  <form id="webhook-edit-form" method="post" action="" class="lp-form">
+    <div class="form-actions">
+      <input class="form-input" type="url" name="url" id="webhook-edit-url" placeholder="https://hook.example/notify" required>
+    </div>
+    <div class="form-actions">
+      <input class="form-input" type="text" name="secret" id="webhook-edit-secret" placeholder="Secret (blank keeps the current one)">
+      <label class="chip-label"><input type="checkbox" name="remove_secret" id="webhook-edit-remove-secret" value="1"> Remove the secret</label>
+    </div>
+    <p class="field-hint" id="webhook-edit-secret-hint"></p>
+    <fieldset class="webhook-kinds">
+      <legend class="sr-only">Event kinds</legend>
+      <span class="field-hint">Events:</span>
+      <label class="chip-label"><input type="checkbox" name="kind-wave_ready" id="webhook-edit-kind-wave_ready" value="1"> Wave deliveries</label>
+      <label class="chip-label"><input type="checkbox" name="kind-complete" id="webhook-edit-kind-complete" value="1"> Build complete</label>
+      <label class="chip-label"><input type="checkbox" name="kind-sold_out" id="webhook-edit-kind-sold_out" value="1"> Sold out</label>
+      <label class="chip-label"><input type="checkbox" name="kind-invention_rearm" id="webhook-edit-kind-invention_rearm" value="1"> Invention re-arm</label>
+      <label class="chip-label"><input type="checkbox" name="kind-invention_decision" id="webhook-edit-kind-invention_decision" value="1"> Invention decision</label>
+      <span class="field-hint">(none checked = all events)</span>
+    </fieldset>
+    <div class="form-actions">
+      <button type="button" id="webhook-edit-cancel">Cancel</button>
+      <button type="submit">Save</button>
+    </div>
+  </form>
 </dialog>
 {% endblock %}
 

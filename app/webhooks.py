@@ -85,7 +85,21 @@ async def deliver_pending_webhooks(db: AsyncSession, http: httpx.AsyncClient) ->
                                 WebhookDelivery.status == "ok",
                             ),
                         )
-                        .where(WebhookDelivery.id.is_(None))
+                        .where(
+                            WebhookDelivery.id.is_(None),
+                            # The endpoint's lifetime window (the live
+                            # run's find, 2026-12-19): a notification
+                            # created before the endpoint existed
+                            # never ships to it — there was no
+                            # endpoint to consume it, so it is
+                            # considered delivered to /dev/null (the
+                            # in-app notice stays the record). Adding
+                            # or re-enabling an endpoint never replays
+                            # history: only notifications born inside
+                            # the endpoint's window ever deliver.
+                            BuildPlanNotification.created_at
+                            >= endpoint.created_at,
+                        )
                         .order_by(BuildPlanNotification.id)
                         .limit(MAX_DELIVERIES_PER_PASS)
                     )
