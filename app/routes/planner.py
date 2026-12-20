@@ -503,6 +503,18 @@ def _phase_views(
                     pool=node.calc.bpc_pool_runs,
                     runs=node.calc.bp_demand_runs or node.runs or 0,
                 )
+            elif (
+                reason == "service-gated"
+                and node.calc is not None
+                and node.calc.service_gate
+            ):
+                # #443: the class word is the computed slot (the walk's
+                # own classification), the skill gate's vocabulary.
+                # `class` reads naturally in the template but is a
+                # Python keyword — the mapping unpack names the slot.
+                gating = REASON_TEXT[reason].format(
+                    **{"class": node.calc.service_gate.removeprefix("reactor-")}
+                )
             elif reason == "blueprint-missing" and lp_gate_text(
                 node.blueprint_type_id, lp_types
             ):

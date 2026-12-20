@@ -52,6 +52,8 @@ from .facilities import (
     activity_registrations,
     default_facilities,
     default_refinery,
+    fitted_services,
+    reactor_classes_serviced,
     refinery_rows,
 )
 from .industry import (
@@ -66,6 +68,7 @@ from .industry import (
     material_source_stock,
     necessary_nodes,
     owned_blueprints_for_types,
+    reactor_families,
     select_material_sources,
     type_names,
 )
@@ -183,6 +186,10 @@ REASON_TEXT: dict[str, str] = {
     # plan's need against the pool's copies.
     "runs-short": "pool BPCs hold {pool} of {runs} runs",
     "skill-gated": "no skilled character in the pool",
+    # #443's walk-side service gate: the class word is the computed
+    # slot (the node's reactor class, from the pinned facility's
+    # unserviced set) — the skill gate's vocabulary, never a dead node.
+    "service-gated": "no {class} reactor service at the pinned facility",
     "waiting-upstream": "waiting on phase {phase}",
     "stock-gap": "input stock short",
 }
@@ -2452,6 +2459,7 @@ def gating_text(
     node: BuildPlanNode,
     lp_types: set[int],
     invention_types: set[int] | None = None,
+    reactor_classes: Mapping[int, str] | None = None,
 ) -> str | None:
     """A node's gating reason as the static template text. `lp_types` is
     the render's precomputed lp_offer_types set (the LP-front flavor
@@ -2459,7 +2467,12 @@ def gating_text(
     overlay blueprint set (#333 slice 2): a blueprint-missing node the
     chain invents reads the pending-invention story — the invention
     plan sizes the attempts — never the plain not-owned line (the
-    calculated page's own phrasing, one vocabulary both sides)."""
+    calculated page's own phrasing, one vocabulary both sides).
+    `reactor_classes` is #443's precomputed type_id → class map (the
+    walk's own reactor_families read): a service-gated node names the
+    unserviced class in its line — the defensive fallback covers a
+    node the map misses (unclassifiable formulas never gate, so a miss
+    is stale data, never a silent wrong class)."""
     if node.state_reason is None:
         return None
     if node.state_reason == "blueprint-missing":
@@ -2477,6 +2490,15 @@ def gating_text(
         return REASON_TEXT["runs-short"].format(
             pool=node.bpc_pool_runs, runs=node.bp_demand_runs or node.runs
         )
+    if node.state_reason == "service-gated":
+        family = (reactor_classes or {}).get(node.type_id)
+        if family is not None:
+            # `class` reads naturally in the template but is a Python
+            # keyword — the mapping unpack names the slot.
+            return REASON_TEXT["service-gated"].format(
+                **{"class": family.removeprefix("reactor-")}
+            )
+        return "no reactor service at the pinned facility"
     return REASON_TEXT.get(node.state_reason, node.state_reason)
 
 
@@ -3777,6 +3799,35 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
         db, list({node.blueprint_type_id for node in nodes})
     )
     skill_levels = await active_skill_levels(db, participant_ids)
+    # #443's fresh facility read: the pinned reactions structure's
+    # CURRENT fitted services against each reaction node's class — a
+    # later-fitted service module un-gates without a re-plan, exactly
+    # like a trained skill or acquired blueprint does. The pin names
+    # the structure; the services stay a live registry fact (the
+    # owner's recording of a physical fit, never a planning input).
+    # Legacy pins and facility-less plans read no services — an
+    # unserviced class gates, the honest drift answer.
+    facilities_pin = json.loads(plan.facilities_json or "{}")
+    reactions_structure_id = (facilities_pin.get("reactions") or {}).get(
+        "structure_id"
+    )
+    serviced = (
+        reactor_classes_serviced(
+            (await fitted_services(db, [reactions_structure_id])).get(
+                reactions_structure_id, []
+            )
+        )
+        if reactions_structure_id
+        else set()
+    )
+    reaction_type_ids = [
+        node.type_id for node in nodes if node.activity_id == 11
+    ]
+    rxn_families = (
+        await reactor_families(db, reaction_type_ids)
+        if reaction_type_ids
+        else {}
+    )
     for node in nodes:
         node_jobs = jobs_by_node.get(node.id, [])
         delivered = sum(
@@ -3789,6 +3840,14 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
             job.runs for job in node_jobs if job.status in ("active", "paused")
         )
         requirements = json.loads(node.skills_json)
+        node_family = rxn_families.get(node.type_id)
+        # Unclassifiable formulas never gate (the walk judges only what
+        # it can classify); non-reaction nodes need no service.
+        service_ok = (
+            node.activity_id != 11
+            or node_family is None
+            or node_family in serviced
+        )
         state, reason = active_node_state(
             node,
             on_hand,
@@ -3801,6 +3860,7 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
                 )
                 for levels in skill_levels.values()
             ),
+            service_ok=service_ok,
         )
         node.state = state
         node.state_reason = reason

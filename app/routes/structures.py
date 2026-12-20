@@ -27,7 +27,6 @@ from ..facilities import (
     ACTIVITY_LABELS,
     ACTIVITY_STRUCTURE_TYPES,
     ENGINEERING_COMPLEXES,
-    REACTOR_SERVICE_BY_CLASS,
     REFINING_ACTIVITY,
     REGISTRY_ACTIVITIES,
     REPROCESSING_SERVICE,
@@ -44,6 +43,7 @@ from ..facilities import (
     fitted_services,
     fw_system_ids,
     import_candidates,
+    reactor_classes_serviced,
     registration_rows,
     resolve_system,
     rig_universe,
@@ -294,14 +294,12 @@ def _coverage_strip(
     distinguishes 'not fitted' from 'no rig exists at this size' (a
     Sotiyo can never cover drones) via the universe scan; a reaction
     class without its service module reads 'no service' — the class
-    cannot install there at all (#436's review rounds)."""
+    cannot install there at all, and #443's demand walk gates such
+    nodes service-gated at plan time (the strip and the walk read the
+    same serviced set)."""
     factors = family_factors(rigs, structure.security_class)
     activities = {row.activity for row in registrations}
-    serviced_classes = {
-        REACTOR_SERVICE_BY_CLASS.get(service)
-        for service in services
-        if service in REACTOR_SERVICE_BY_CLASS
-    }
+    serviced_classes = reactor_classes_serviced(services)
     # What any rig of each size class could ever cover.
     possible: dict[tuple[str, str], bool] = {}
     for fit in universe.values():
@@ -340,9 +338,10 @@ def _coverage_strip(
                         if me <= 0 and not possible.get((size, family), False)
                         else (
                             f"no {family} service module fitted — that "
-                            "reaction class cannot install here (the "
-                            "registry records the fit; the walk-side gate "
-                            "is the named follow-up)"
+                            "reaction class cannot install here, and the "
+                            "planner's demand walk gates its nodes "
+                            "service-gated until the facility changes or "
+                            "the output is purchased"
                             if not serviced
                             else (
                                 "the fitted covering rig at this security "

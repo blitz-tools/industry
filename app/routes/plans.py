@@ -823,6 +823,11 @@ async def _plan_detail_response(
         and node.sourcing == "build"
         and node.id in needed
         and node.id not in {row.node_id for row in assignment_rows}
+        # #443: a service-gated node has no assignment rows by design —
+        # its story is the tree's gating line (change the reactions
+        # facility, or purchase the output), never "no eligible
+        # builder".
+        and node.state_reason != "service-gated"
     ]
     locked_nodes = {node.id for node in nodes if not owned.get(node.blueprint_type_id)}
     views = phase_views(nodes, needed)
@@ -941,6 +946,12 @@ async def _plan_detail_response(
     invention_types = set(
         int(bp_type_id)
         for bp_type_id in (json.loads(plan.invention_json or "{}"))
+    )
+    # #443's service-gate class map: a service-gated node names the
+    # unserviced class in its gating line — the walk's own
+    # classification, read at render like the LP-offer set above.
+    reactor_classes = await reactor_families(
+        db, [node.type_id for node in nodes if node.activity_id == 11]
     )
     backfill = await contract_backfill(
         db,
@@ -1203,6 +1214,7 @@ async def _plan_detail_response(
                 # invention-pending flavor and the per-tile backing
                 # both key on it.
                 invention_types,
+                reactor_classes,
             )
             if node.state == "missing"
             else None,
@@ -1380,7 +1392,7 @@ async def _plan_detail_response(
             "bp_paths": bp_paths,
             "status_badge": status_badge(plan),
             "gating_text": lambda node: gating_text(
-                node, lp_types, invention_types
+                node, lp_types, invention_types, reactor_classes
             ),
             "lp_types": lp_types,
             "stage_text": stage_text,

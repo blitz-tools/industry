@@ -121,20 +121,23 @@ domain; each issue holds its full context.
   re-checked against the real local books the same day, Hammerhead
   II the lead)
 - [#442](https://github.com/blitz.tools/industry/issues/442) —
-  Wire the lab-family copy/invention TE once a live copy quote
-  verifies the current fit (open, size S — filed from the #436
-  close-out: the pinned copy model may already carry the rig
-  discount, so applying the decoded TE blind double-counts. ONE
-  clean in-game copy quote settles it — a Raitaru quote with the
-  Blueprint Copy Accelerator fitted is the cleaner test; the issue
-  body carries the decision tree)
+  The copy-model re-derivation (open, size L — **re-scoped 2026-12-20
+  by the live quote**: the CTR quote at the Sotiyo read 9.375× BELOW
+  the pinned `copy_mpl_factor` model, matching every December synced
+  copy job — the game's copy-time regime changed in the Nov 13 →
+  Dec 7 window, undocumented in the 24.02 patch notes, with a new
+  licensed-runs-per-copy dependence. Every derived copy number reads
+  ~9.4× high; the re-derivation is the work and needs a ~4-quote
+  campaign (licensed sweep, one more mpl group, one Raitaru quote
+  for the hull × rig differencing); the lab-TE wiring question rides
+  it — the finding, evidence, and campaign live on the issue)
 - [#443](https://github.com/blitz.tools/industry/issues/443) —
   The walk-side service gate: unserviced reaction classes force the
-  purchase path (open, size M — filed from the #436 close-out: the
-  registry records the reactor services; the walk still schedules
-  classes a facility can't install. The skill-gate pattern is the
-  precedent — distinct state, remediation actions, never a dead
-  node. No live impact today: the refineries fit all three)
+  purchase path (landing 2026-12-20 — the gate in `chain_plan`'s
+  enrichment, the distinct `service-gated` state with the class
+  named, the deal dropping gated nodes, the fresh-services un-gate
+  on refresh, the skill-gate pattern throughout; no live impact
+  today: the owner's refineries fit all three)
 
 ### Buy-side & haul logistics
 

@@ -65,6 +65,7 @@ from .facilities import (
     RigFit,
     effective_rig_percent,
     family_factors,
+    reactor_classes_serviced,
 )
 from .industry import (
     BlueprintRow,
@@ -695,6 +696,14 @@ class NodeCalculation:
     # carries no time basis (the persisted scheduler re-derives from
     # the SDE mirror and the pinned facility facts).
     per_run_seconds: int = 0
+    # #443's walk-side service gate: the reactor CLASS key the node's
+    # reaction runs in when the pinned reactions facility carries no
+    # permitting service module ("reactor-composite" et al.), else None
+    # — gated nodes can never install at that facility (the skill-gate
+    # pattern: a distinct state, remediation by facility change or
+    # purchase, never a dead node). Manufacturing/copying/invention
+    # read None unconditionally: their activities install by default.
+    service_gate: str | None = None
 
 
 @dataclass
@@ -1230,7 +1239,10 @@ def fresh_node_state(node: ChainNode) -> tuple[str, str | None]:
     complete states are active-plan progress (M6) and never appear here.
     Reasons order by what the owner can act on: a missing blueprint or
     an unheld skill gate outranks waiting on an upstream phase, which
-    resolves itself as the chain builds."""
+    resolves itself as the chain builds. #443's service gate sits
+    beside the skill gate — an unserviced reaction class at the pinned
+    facility is the same class of fact (a pool/facility that cannot
+    install, alive the moment either changes), never a dead node."""
     if node.cycle:
         return ("missing", "cycle")
     calc = node.calc
@@ -1251,6 +1263,12 @@ def fresh_node_state(node: ChainNode) -> tuple[str, str | None]:
         return ("missing", "runs-short")
     if not calc.holds_gate:
         return ("missing", "skill-gated")
+    if calc.service_gate is not None:
+        # #443: the pinned reactions facility carries no service module
+        # permitting this node's class — the two remediations mirror
+        # the skill gate's (change the facility, or purchase the
+        # output).
+        return ("missing", "service-gated")
     if calc.has_buildable_inputs:
         return ("missing", "waiting-upstream")
     if not calc.inputs_ready:
@@ -1273,6 +1291,7 @@ def active_node_state(
     job_ready: bool,
     has_blueprint: bool,
     holds_gate: bool,
+    service_ok: bool = True,
 ) -> tuple[str, str | None]:
     """(state, reason) for a node of an exported plan, per the
     stage-state model's progress ladder — BESIDE fresh_node_state, never
@@ -1288,12 +1307,16 @@ def active_node_state(
     — a later-acquired BPO or trained skill un-gates without a re-plan;
     the calc itself stays pinned, so mid-flight acquisitions with
     different ME/TE don't re-derive the planned math), and
-    waiting-upstream / stock-gap re-derive from the node's snapshotted
-    demands against materialized availability (delivered intermediates
-    sit in the pool, so an arrived input stops gating). The fallback
-    facts arrive as parameters — this function stays pure and
-    session-free. `available_by_type` covers both node and material
-    types; `job_ready` is any correlated job in ESI's ready state."""
+    `service_ok` is #443's fresh facility read (the pinned reactions
+    structure's CURRENT fitted services against the node's class — a
+    later-fitted service module un-gates the same way, without a
+    re-plan), while waiting-upstream / stock-gap re-derive from the
+    node's snapshotted demands against materialized availability
+    (delivered intermediates sit in the pool, so an arrived input stops
+    gating). The fallback facts arrive as parameters — this function
+    stays pure and session-free. `available_by_type` covers both node
+    and material types; `job_ready` is any correlated job in ESI's
+    ready state."""
     if node.qty and node.delivered_qty >= node.qty:
         return ("complete", None)
     if job_ready:
@@ -1313,6 +1336,8 @@ def active_node_state(
         return ("missing", "runs-short")
     if not holds_gate:
         return ("missing", "skill-gated")
+    if not service_ok:
+        return ("missing", "service-gated")
     buildable_short = raw_short = False
     for demand in json.loads(node.materials_json):
         if available_by_type.get(demand["type_id"], 0) >= demand["required_qty"]:
@@ -1587,8 +1612,12 @@ async def chain_plan(
     # conservative direction). The TE halves feed the node durations
     # below; the classification maps key every node the chain can
     # build (the catalog's headers) once, consumed per node by family.
+    # #443: the serviced reaction classes ride beside them — the
+    # demand walk's install gate (an unserviced class can never
+    # install at the pinned facility, whatever its skills or rigs).
     material_factors: dict[str, tuple[float, dict[str, float]]] = {}
     family_te: dict[str, dict[str, float]] = {}
+    serviced_classes: dict[str, set[str]] = {}
     for activity_key in ("manufacturing", "reactions"):
         facility = facilities.get(activity_key)
         factors = family_factors(
@@ -1604,6 +1633,9 @@ async def chain_plan(
         family_te[activity_key] = {
             family: te for family, (_me, te) in factors.items()
         }
+        serviced_classes[activity_key] = reactor_classes_serviced(
+            facility.services if facility is not None else []
+        )
     mfg_families = await product_families(db, list(catalog.headers))
     rxn_families = await reactor_families(db, list(catalog.headers))
 
@@ -1816,6 +1848,21 @@ async def chain_plan(
             if node_family
             else 0.0
         )
+        # #443's walk-side service gate: a reaction node whose class
+        # the pinned facility does not service can never install
+        # there. Unclassifiable formulas (family None — outside the
+        # three trusted reactor classes) never gate: the walk judges
+        # only what it can classify, and manufacturing needs no
+        # service module at all.
+        service_gate = (
+            node_family
+            if (
+                activity_key == "reactions"
+                and node_family is not None
+                and node_family not in serviced_classes.get(activity_key, set())
+            )
+            else None
+        )
         required = skills_by_bp.get((header.blueprint_type_id, header.activity_id), [])
         holders = _gate_holders(required)
         best_multiplier = min(
@@ -1932,6 +1979,7 @@ async def chain_plan(
             coverage=(on_hand.get(node.type_id, 0) / node.qty) if node.qty else None,
             has_buildable_inputs=has_buildable_inputs,
             inputs_ready=inputs_ready,
+            service_gate=service_gate,
         )
 
     # Per-participant chain readouts: multipliers, gate coverage, and

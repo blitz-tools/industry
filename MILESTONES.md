@@ -751,13 +751,21 @@ Two consequences worth stating outright:
   Reprocessing Monitor II, both T2 — replaced the stale curated t1
   (the #434 lesson recurring: the Ore tab's rig tier reads t2/+3%
   now, and the Tatara's reaction discounts are T2: −2.4% ME / −24%
-  TE in lowsec). The walk-side feasibility gate (an unserviced
-  reaction class at the plan's reactions facility forcing the
-  purchase path, the skill-gate pattern) is the named follow-up;
-  the capitals tax dial covers capital SHIPS only (shipyard jobs —
-  capital components build at the standard rate), a live-verified
-  boundary; the defense slots (high/medium/low) are deliberately
-  out — nothing the planner multiplies.
+  TE in lowsec). **The walk-side feasibility gate landed 2026-12-20
+  (#443)**: an unserviced reaction class at the plan's reactions
+  facility gates its nodes the way the skill gate does — a distinct
+  `service-gated` state naming the class ("no composite reactor
+  service at the pinned facility"), remediation by changing the
+  facility or purchasing the output, never a dead node (the
+  necessity walk keeps it alive), never dealt or waved (the deal
+  drops it, so no assignment rows exist), and the refresh re-reading
+  the pinned structure's CURRENT services so a later-fitted module
+  un-gates without a re-plan — the skill gate's fresh-read rule.
+  Unclassifiable formulas never gate (the walk judges only what it
+  can classify); the capitals tax dial covers capital SHIPS only
+  (shipyard jobs — capital components build at the standard rate), a
+  live-verified boundary; the defense slots (high/medium/low) are
+  deliberately out — nothing the planner multiplies.
   **The post-merge review rounds (2026-12-20, PRs #445/#446)**: the
   Reprocessing Facility service fits engineering complexes too (the
   Eram - Forge Raitaru find — the 50% base rides the service module

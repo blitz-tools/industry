@@ -343,6 +343,19 @@ REACTOR_SERVICE_BY_CLASS: dict[int, str] = {
     45538: "reactor-hybrid",
     45539: "reactor-biochemical",
 }
+
+
+def reactor_classes_serviced(services: Sequence[int]) -> set[str]:
+    """The reaction classes a fitted service set permits to install
+    (#443's walk-side gate): the class keys REACTOR_SERVICE_BY_CLASS
+    names for the services present. The registry's coverage strip and
+    the planner's demand walk read the same set — an unserviced class
+    cannot install at the structure at all, no matter its rigs."""
+    return {
+        reaction_class
+        for service in services
+        if (reaction_class := REACTOR_SERVICE_BY_CLASS.get(service)) is not None
+    }
 # The tax DIAL vocabulary (#436's tax-granularity rounds): the game
 # sets some taxes per family or per lab activity, beside the standard
 # per-activity rates the registrations carry. Dials key a per-
@@ -833,6 +846,14 @@ class RegistrationRow:
     # dial ?? registration rate. Defaults empty (no dials set — the
     # standard rates apply), so hand-built rows keep working.
     dials: dict[str, float | None] = field(default_factory=dict)
+    # The structure's fitted SERVICE modules' type ids (#443): the
+    # reactor services gate which reaction classes can install at the
+    # facility at all, so the demand walk reads the set beside the
+    # rigs. Same structure-level denormalization; services never gate
+    # the other activities (labs and plants install by default).
+    # Defaults empty (hand-built rows keep working; the gate reads no
+    # services — the honest drift answer).
+    services: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -876,6 +897,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
     structure_ids = sorted({structure.id for _registration, structure in rows})
     rigs_by_structure = await fitted_rigs(db, structure_ids)
     dials_by_structure = await tax_dials(db, structure_ids)
+    services_by_structure = await fitted_services(db, structure_ids)
     return [
         RegistrationRow(
             registration_id=registration.id,
@@ -887,6 +909,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             system_name=structure.system_name,
             security_class=structure.security_class,
             rigs=rigs_by_structure.get(structure.id, []),
+            services=services_by_structure.get(structure.id, []),
             dials=dials_by_structure.get(structure.id, {}),
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
@@ -915,6 +938,7 @@ async def activity_registrations(
     structure_ids = sorted({structure.id for _registration, structure in rows})
     rigs_by_structure = await fitted_rigs(db, structure_ids)
     dials_by_structure = await tax_dials(db, structure_ids)
+    services_by_structure = await fitted_services(db, structure_ids)
     return [
         RegistrationRow(
             registration_id=registration.id,
@@ -926,6 +950,7 @@ async def activity_registrations(
             system_name=structure.system_name,
             security_class=structure.security_class,
             rigs=rigs_by_structure.get(structure.id, []),
+            services=services_by_structure.get(structure.id, []),
             dials=dials_by_structure.get(structure.id, {}),
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
