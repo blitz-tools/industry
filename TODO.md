@@ -125,19 +125,31 @@ domain; each issue holds its full context.
   the fitting-window panel grid, and the per-family demand walk;
   the self-contained brief carries the decoded rig taxonomy, the
   dogma attributes, the calibration model, the Thukker's verified
-  tier, and the completion gates. Landed 2026-12-19 in two slices —
-  PRs #439/#440: the rig-set model, per-family walk, export pin and
+  tier, and the completion gates. Landed 2026-12-19/20, gate 4 (the
+  owner's design review) approved 2026-12-20 — PRs #439 and #440:
+  the rig-set model, per-family walk, export pin and
   reference mirror (gates 1–3, the per-family bill-factors read),
   then the panel grid, pop-over fitting editor, registration matrix
-  and the tier-column drop. The owner review round followed
-  same-session: the panels rebuilt to a static shape (fixed 22rem
+  and the tier-column drop. The review rounds that followed
+  same-session rebuilt the panels to a static shape (fixed 22rem
   tracks, fixed section heights, the rig rows stacked under a 96px
-  icon, count-padded blocks — every panel one constant 352×660
-  shape, measured headless), and the reprocessing rig folded into
-  the fitted set (migration 0055 — a real slot item; the Ore tab
-  derives its tier from the fit). Closes #434; the lab-family
-  copy/invention TE is the recorded boundary — decoded, not applied
-  until a live copy quote at the current fit)
+  icon, count-padded blocks — every panel one constant shape,
+  measured headless; the coverage list a long-form label/value
+  interface), folded the reprocessing rig into the fitted set
+  (migration 0055), joined the service slots (0056 — the full
+  catalog, hull-filtered, with the reactor classes gating reaction
+  feasibility and the Reprocessing Facility carrying the 50% base),
+  added the tax dials and the record-only offices rate (0057 —
+  per-family and per-lab rates beside the registration standards,
+  the walk resolving dial ?? registration rate), and seeded the
+  owner's reported fits (the Police Refinery's Reactor Efficiency
+  II + Reprocessing Monitor II; the Weapons Facility's five
+  services and three dials; the Huola facility's reaction dials).
+  Closes #434; the named follow-ups: the lab-family copy/invention
+  TE (decoded, not applied until a live copy quote at the current
+  fit), the walk-side gate for unserviced reaction classes (the
+  skill-gate pattern), #438 for the per-family facility
+  recommendation, and gate 5's live soak on a fresh export)
 
 ### Buy-side & haul logistics
 
