@@ -453,44 +453,37 @@ async def test_unknown_system_rejected(app, client):
 
 @respx.mock
 @respx.mock
-async def test_system_typeahead_local_only(app, client, db_session):
-    """Local suggestions carry the system's security from the SDE
-    mirror (#330's slice: the join replaced the per-candidate ESI
-    fetch — zero live calls, proven by the absence of ESI mocks), so
-    the form can select the matching chip on pick."""
-    seed_system(db_session, 30004482, "Amamake")
-    seed_system(db_session, 30002053, "Hek")
-    # The mirror's security: Amamake lowsec, Hek highsec.
+async def test_system_typeahead_reads_the_full_mirror(app, client, db_session):
+    """The type-ahead suggests EVERY system in the SDE mirror — not
+    just the ones the syncs have resolved (the 2026-12-20 owner find:
+    Auner was absent because #330's slice based the suggestions on
+    universe_locations, the synced footprint). The security comes
+    from the mirror; zero ESI calls (proven by the absence of mocks).
+    Auner itself is the regression pin: a system nothing has ever
+    synced still suggests with its full-precision security."""
+    # Nothing seeds universe_locations for Auner — the point.
+    await seed_map_system(db_session, 30002059, "Auner", 0.407542)
     await seed_map_system(db_session, 30004482, "Amamake", 0.3)
     await seed_map_system(db_session, 30002053, "Hek", 0.7)
+    await db_session.commit()
+
+    response = await (await _login(client)).get(
+        "/structures/systems/search", params={"q": "au"}
+    )
+    assert response.status_code == 200
+    (system,) = response.json()["systems"]
+    assert system["system_id"] == 30002059
+    assert system["name"] == "Auner"
+    assert system["security_status"] == pytest.approx(0.407542)
+    assert system["security_class"] == "low"
+
     response = await (await _login(client)).get(
         "/structures/systems/search", params={"q": "am"}
     )
-    assert response.status_code == 200
     systems = response.json()["systems"]
     assert [s["name"] for s in systems] == ["Amamake"]
     assert systems[0]["security_class"] == "low"
     assert systems[0]["security_status"] == pytest.approx(0.3)
-
-
-@respx.mock
-async def test_system_typeahead_mirror_gap_leaves_security_unknown(
-    app, client, db_session
-):
-    """A system the mirror doesn't carry (never imported) still
-    suggests; its security reads None so the chips stay in the user's
-    hand — the degrade path the ESI-down case used to exercise, now
-    local by construction (no ESI mocks at all)."""
-    seed_system(db_session, 30004482, "Amamake")
-    await _ensure_map_table(db_session)  # populated, but this system absent
-    await db_session.commit()
-    response = await (await _login(client)).get(
-        "/structures/systems/search", params={"q": "amam"}
-    )
-    assert response.status_code == 200
-    (system,) = response.json()["systems"]
-    assert system["name"] == "Amamake"
-    assert system["security_class"] is None
 
 
 @respx.mock

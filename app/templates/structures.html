@@ -242,7 +242,7 @@
         </div>
         <input type="hidden" name="system_id" id="system-id"
                value="{{ form_values.system_id if form_values else (form_structure.system_id if form_structure and form_structure.system_id else (imported.system_id if imported else '')) }}">
-        <span class="field-hint">systems the syncs have resolved; the security class derives from it at save (ESI)</span>
+        <span class="field-hint">every system in the SDE mirror; the security class derives from it at save (ESI)</span>
       </div>
 
       <div class="field field-security">
