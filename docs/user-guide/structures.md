@@ -63,6 +63,26 @@ the M-Set grading processors (Athanor) appear in the picker's
 Ore panel derives its yield tier from the fitted item — the curated
 tier selector is gone, and a refinery's panel counts its real fit.
 
+## Service modules
+
+Refineries carry a second slot type the registry records:
+**service modules** — no calibration, and a service *enables* an
+activity class rather than discounting it. The three reactor
+services (Composite / Hybrid / Biochemical Reactor) gate which
+reaction classes can install at the refinery at all, and the
+**Reprocessing Facility** service carries the 50% reprocessing base
+itself (the rig's bonus rides on top; without the service there is
+nothing to ride on). The edit dialog offers the four as checkboxes
+on refinery hulls, the panel's coverage line reads `svc comp ·
+hybrid · bio · reproc`, and a reaction class without its service
+reads **no service** — a stronger statement than an undiscounted
+bill. A refinery hull without the Reprocessing Facility service is
+not a reprocessing facility: it drops out of the Ore tab's refinery
+list and the surfaces fall back to the NPC-station context.
+
+The defense slots (high / medium / low) are deliberately out of the
+registry — nothing the planner multiplies.
+
 ## Systems and security
 
 Pick a solar system from the type-ahead (the systems your syncs have

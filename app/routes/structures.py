@@ -16,7 +16,7 @@ endpoint. Page renders stay DB-pure — ESI (the system lookup) happens
 at save time only, through the cached public client.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -27,15 +27,18 @@ from ..facilities import (
     ACTIVITY_LABELS,
     ACTIVITY_STRUCTURE_TYPES,
     ENGINEERING_COMPLEXES,
+    REACTOR_SERVICE_BY_CLASS,
     REGISTRY_ACTIVITIES,
     RIG_CALIBRATION_CAPACITY,
     RIG_FAMILY_COVERAGE,
     RIG_SLOT_COUNT,
+    SERVICE_MODULES,
     STRUCTURE_TYPE_IDS,
     STRUCTURE_TYPES,
     RigFit,
     family_factors,
     fitted_rigs,
+    fitted_services,
     fw_system_ids,
     import_candidates,
     registration_rows,
@@ -44,7 +47,13 @@ from ..facilities import (
     structure_rig_size,
     system_suggestions,
 )
-from ..models import Structure, StructureRegistration, StructureRig, UniverseLocation
+from ..models import (
+    Structure,
+    StructureRegistration,
+    StructureRig,
+    StructureService,
+    UniverseLocation,
+)
 from ..templates import templates
 
 router = APIRouter()
@@ -153,11 +162,22 @@ _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
     "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
 }
 
+# The services line's compact labels for the fixed coverage block —
+# the dialog's checkboxes keep the full module names; the panel line
+# fits the static 3.25rem budget with the short forms (the full list
+# rides the title).
+_SERVICE_STRIP_LABELS: dict[int, str] = {
+    45537: "comp",
+    45538: "hybrid",
+    45539: "bio",
+    35899: "reproc",
+}
+
 
 @dataclass
 class _Panel:
     """One grid panel: the structure with its registrations, fitted
-    rigs, and the derived coverage read."""
+    rigs, fitted services, and the derived coverage read."""
 
     structure: Structure
     registrations: list
@@ -169,11 +189,16 @@ class _Panel:
     # The lab-family TE line ("copy / invention TE −38%"), None when
     # no lab rig is fitted or nothing lab-registered.
     lab_te: tuple[str, float] | None
-    # The reprocessing yield line ("Reprocessing Monitor I +1.0%"),
+    # The reprocessing yield line ("Reprocessing Monitor II +3.0%"),
     # None when no reprocessing rig is fitted or nothing
     # refining-registered — the Ore tab's read of the fit (#436's
     # fold-in).
     refine: tuple[str, float] | None
+    # The fitted service modules' type ids (#436's review rounds) —
+    # the fitting window's other slot type.
+    services: list[int] = field(default_factory=list)
+    # Their display labels, position-ordered.
+    service_labels: list[str] = field(default_factory=list)
     # Faction Warfare membership, DERIVED from the synced snapshot
     # (the same read registration_rows carries — the panel reads it
     # for structures with no registrations too).
@@ -238,15 +263,23 @@ def _coverage_strip(
     structure: Structure,
     registrations: list,
     rigs: list[RigFit],
+    services: list[int],
     universe: dict[int, RigFit],
 ) -> tuple[list[dict], tuple[str, float] | None, tuple[str, float] | None]:
     """The panel's per-family read: every walk family the structure's
     registered activities bill, covered or not, plus the lab-family TE
     and reprocessing yield lines. An uncovered family distinguishes
     'not fitted' from 'no rig exists at this size' (a Sotiyo can never
-    cover drones) via the universe scan."""
+    cover drones) via the universe scan; a reaction class without its
+    service module reads 'no service' — the class cannot install
+    there at all (#436's review rounds)."""
     factors = family_factors(rigs, structure.security_class)
     activities = {row.activity for row in registrations}
+    serviced_classes = {
+        REACTOR_SERVICE_BY_CLASS.get(service)
+        for service in services
+        if service in REACTOR_SERVICE_BY_CLASS
+    }
     # What any rig of each size class could ever cover.
     possible: dict[tuple[str, str], bool] = {}
     for fit in universe.values():
@@ -259,11 +292,17 @@ def _coverage_strip(
             continue
         for family in families:
             me = factors.get(family, (0.0, 0.0))[0]
+            serviced = family not in (
+                "reactor-composite",
+                "reactor-hybrid",
+                "reactor-biochemical",
+            ) or family in serviced_classes
             entries.append(
                 {
                     "label": _STRIP_LABELS.get(family, family),
                     "me": me,
                     "covered": me > 0,
+                    "serviced": serviced,
                     "impossible": not possible.get((size, family), False),
                 }
             )
@@ -306,6 +345,8 @@ async def _page_context(
         by_structure.setdefault(row.structure_id, []).append(row)
     fw_ids = await fw_system_ids(db)
     universe = await rig_universe(db)
+    all_ids = [row.structure_id for row in rows]
+    services_by_structure = await fitted_services(db, sorted(set(all_ids)))
     panels: list[_Panel] = []
     for structure in (
         await db.execute(select(Structure).order_by(Structure.name))
@@ -314,8 +355,9 @@ async def _page_context(
         rigs = registrations[0].rigs if registrations else (
             await fitted_rigs(db, [structure.id])
         ).get(structure.id, [])
+        services = services_by_structure.get(structure.id, [])
         coverage, lab_te, refine = _coverage_strip(
-            structure, registrations, rigs, universe
+            structure, registrations, rigs, services, universe
         )
         panels.append(
             _Panel(
@@ -326,6 +368,11 @@ async def _page_context(
                 coverage=coverage,
                 lab_te=lab_te,
                 refine=refine,
+                services=services,
+                service_labels=[
+                    _SERVICE_STRIP_LABELS.get(service, str(service))
+                    for service in services
+                ],
                 fw_space=structure.system_id in fw_ids,
             )
         )
@@ -383,6 +430,11 @@ async def _page_context(
         ).scalars():
             if rig.position < 3:
                 form_rig_ids[rig.position] = str(rig.rig_type_id)
+    form_services: list[int] = []
+    if form_structure is not None:
+        form_services = (await fitted_services(db, [form_structure.id])).get(
+            form_structure.id, []
+        )
 
     show_form = (
         request.query_params.get("form") in ("add", "edit")
@@ -403,6 +455,8 @@ async def _page_context(
         "form_structure": form_structure,
         "form_registrations": form_registrations,
         "form_rig_ids": form_rig_ids,
+        "form_services": form_services,
+        "service_modules": SERVICE_MODULES,
         "imported": imported,
         "form_system_name": form_system_name,
         "form_security_class": form_security_class,
@@ -622,14 +676,18 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
             by_structure.setdefault(row.structure_id, []).append(row)
         fw_ids = await fw_system_ids(db)
         universe_all = await rig_universe(db)
+        services_all = await fitted_services(
+            db, sorted({row.structure_id for row in rows})
+        )
         panels = []
         for structure_row in (
             await db.execute(select(Structure).order_by(Structure.name))
         ).scalars():
             registrations = by_structure.get(structure_row.id, [])
             rigs = registrations[0].rigs if registrations else []
+            services = services_all.get(structure_row.id, [])
             coverage, lab_te, refine = _coverage_strip(
-                structure_row, registrations, rigs, universe_all
+                structure_row, registrations, rigs, services, universe_all
             )
             panels.append(
                 _Panel(
@@ -640,6 +698,11 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     coverage=coverage,
                     lab_te=lab_te,
                     refine=refine,
+                    services=services,
+                    service_labels=[
+                        _SERVICE_STRIP_LABELS.get(service, str(service))
+                        for service in services
+                    ],
                     fw_space=structure_row.system_id in fw_ids,
                 )
             )
@@ -664,17 +727,24 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     (form.get(f"slot_{slot}", "") or "").strip()
                     for slot in range(RIG_SLOT_COUNT)
                 ],
+                # Echo the submitted services back into the checkboxes.
+                "form_services": [
+                    int(form.get(f"service_{service_type_id}"))
+                    for service_type_id in SERVICE_MODULES
+                    if form.get(f"service_{service_type_id}") == "on"
+                ],
                 "imported": None,
                 "form_system_name": (form.get("system_name", "") or ""),
                 "form_security_class": security_class,
                 "structure_types": STRUCTURE_TYPES,
                 "structure_icon_ids": STRUCTURE_TYPE_IDS,
                 "activity_types": ACTIVITY_STRUCTURE_TYPES,
-                        "activities": REGISTRY_ACTIVITIES,
+                "activities": REGISTRY_ACTIVITIES,
                 "activity_labels": ACTIVITY_LABELS,
                 "rig_options": _picker_options(universe_all),
                 "calibration_capacity": RIG_CALIBRATION_CAPACITY,
                 "slot_count": RIG_SLOT_COUNT,
+                "service_modules": SERVICE_MODULES,
                 "form_errors": errors,
                 # Echo the submitted values back into the form.
                 "form_values": {
@@ -691,6 +761,12 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     "system_id": system_id,
                     "supercapital_assembly": supercap,
                     "security_class": security_class or "",
+                    "services": {
+                        service_type_id: (
+                            form.get(f"service_{service_type_id}") == "on"
+                        )
+                        for service_type_id in SERVICE_MODULES
+                    },
                 },
             },
             status_code=422,
@@ -734,6 +810,32 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         db.add(
             StructureRig(
                 structure_id=structure.id, rig_type_id=rig_type_id, position=position
+            )
+        )
+
+    # The fitted service modules: replace-all from the checkboxes.
+    # The industry set is small and known (SERVICE_MODULES); anything
+    # else the form posts is ignored, never stored.
+    service_ids = [
+        service_type_id
+        for service_type_id in SERVICE_MODULES
+        if form.get(f"service_{service_type_id}") == "on"
+    ]
+    for service in (
+        await db.execute(
+            select(StructureService).where(
+                StructureService.structure_id == structure.id
+            )
+        )
+    ).scalars():
+        await db.delete(service)
+    await db.flush()
+    for position, service_type_id in enumerate(service_ids):
+        db.add(
+            StructureService(
+                structure_id=structure.id,
+                service_type_id=service_type_id,
+                position=position,
             )
         )
 

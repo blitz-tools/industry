@@ -35,6 +35,7 @@ from app.models import (
     Structure,
     StructureRegistration,
     StructureRig,
+    StructureService,
     UniverseGroup,
     UniverseLocation,
     UniverseType,
@@ -3681,6 +3682,14 @@ async def test_ore_panel_refinery_context_rerates(client, chain_db):  # noqa: F8
             structure_id=athanor.id, rig_type_id=46634, position=0
         )
     )
+    # The Reprocessing Facility service module — without it the
+    # structure is not a reprocessing facility at all (#436's
+    # conservative gate) and drops out of the refinery list.
+    chain_db.add(
+        StructureService(
+            structure_id=athanor.id, service_type_id=35899, position=0
+        )
+    )
     await chain_db.flush()
     plan_id = await _export(client)
     html = (
@@ -4046,6 +4055,14 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
             structure_id=athanor.id, rig_type_id=46634, position=0
         )
     )
+    # The Reprocessing Facility service module — without it the
+    # structure is not a reprocessing facility at all (#436's
+    # conservative gate) and drops out of the refinery list.
+    chain_db.add(
+        StructureService(
+            structure_id=athanor.id, service_type_id=35899, position=0
+        )
+    )
     chain_db.add(
         MarketOrder(
             order_id=900003,
@@ -4283,6 +4300,14 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
             structure_id=athanor.id, rig_type_id=46634, position=0
         )
     )
+    # The Reprocessing Facility service module — without it the
+    # structure is not a reprocessing facility at all (#436's
+    # conservative gate) and drops out of the refinery list.
+    chain_db.add(
+        StructureService(
+            structure_id=athanor.id, service_type_id=35899, position=0
+        )
+    )
     await chain_db.flush()
     plan_id = await _export(client)
     trit = await _reload_material(chain_db, plan_id, TRITANIUM)
@@ -4398,6 +4423,14 @@ async def test_ore_panel_defaults_to_the_registry_refinery(client, chain_db):  #
     chain_db.add(
         StructureRig(
             structure_id=athanor.id, rig_type_id=46634, position=0
+        )
+    )
+    # The Reprocessing Facility service module — without it the
+    # structure is not a reprocessing facility at all (#436's
+    # conservative gate) and drops out of the refinery list.
+    chain_db.add(
+        StructureService(
+            structure_id=athanor.id, service_type_id=35899, position=0
         )
     )
     await chain_db.flush()

@@ -98,8 +98,11 @@
       </div>
 
       <div class="coverage-line">
-        {% for entry in panel.coverage %}<span class="coverage-entry{% if entry.covered %} covered{% elif entry.impossible %} impossible{% endif %}"
-              {% if not entry.covered %}title="{% if entry.impossible %}no {{ entry.label }} rig exists at this structure size — coverage is structurally impossible{% else %}no covering rig fitted — the bill reads full{% endif %}"{% endif %}>{{ entry.label }} {% if entry.covered %}−{{ '%.1f'|format(entry.me) }}%{% else %}no rig{% endif %}</span>{{ ' · ' if not loop.last }}{% endfor %}{% if panel.lab_te %} · <span class="coverage-entry covered" title="the lab-family rig's TE — decoded; the walk does not apply it yet (the pinned copy model is the measurement of record)">{{ panel.lab_te[0] }} TE −{{ '%.1f'|format(panel.lab_te[1]) }}%</span>{% endif %}{% if panel.refine %} · <span class="coverage-entry covered" title="the fitted reprocessing rig's additive yield bonus — the Ore tab's read">reprocessing +{{ '%.1f'|format(panel.refine[1]) }}%</span>{% endif %}
+        {% if panel.service_labels %}
+        <span class="coverage-services" title="fitted service modules — a service ENABLES an activity class (the reactor services gate which reaction classes can install; the Reprocessing Facility carries the 50% base)">svc {{ panel.service_labels | join(' · ') }}</span>
+        {% endif %}
+        {% for entry in panel.coverage %}<span class="coverage-entry{% if not entry.serviced %} unserviced{% elif entry.covered %} covered{% elif entry.impossible %} impossible{% endif %}"
+              {% if not entry.covered %}title="{% if not entry.serviced %}no {{ entry.label }} service module fitted — that reaction class cannot install here (the registry records the fit; the walk-side gate is the named follow-up){% elif entry.impossible %}no {{ entry.label }} rig exists at this structure size — coverage is structurally impossible{% else %}no covering rig fitted — the bill reads full{% endif %}"{% endif %}>{{ entry.label }} {% if not entry.serviced %}no service{% elif entry.covered %}−{{ '%.1f'|format(entry.me) }}%{% else %}no rig{% endif %}</span>{{ ' · ' if not loop.last }}{% endfor %}{% if panel.lab_te %} · <span class="coverage-entry covered" title="the lab-family rig's TE — decoded; the walk does not apply it yet (the pinned copy model is the measurement of record)">{{ panel.lab_te[0] }} TE −{{ '%.1f'|format(panel.lab_te[1]) }}%</span>{% endif %}{% if panel.refine %} · <span class="coverage-entry covered" title="the fitted reprocessing rig's additive yield bonus — the Ore tab's read">{{ panel.refine[0] }} +{{ '%.1f'|format(panel.refine[1]) }}%</span>{% endif %}
       </div>
     </div>
   </div>
@@ -262,6 +265,21 @@
             {% endfor %}
           </select>
         </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="dialog-section" id="services-section">
+      <h4>Service modules</h4>
+      <p class="field-hint">the fitting window's other slot type — no calibration; a service ENABLES an activity class rather than discounting it. A refinery without a reactor service cannot run that reaction class at all; without the Reprocessing Facility service it cannot reprocess (the 50% base rides the module). The defense slots (high/medium/low) are deliberately out of the registry — nothing the planner multiplies.</p>
+      <div class="service-checks">
+        {% for service_type_id, service_label in service_modules.items() %}
+        {% set service_checked = (form_values.services[service_type_id] if form_values else (service_type_id in form_services)) %}
+        <label class="form-check">
+          <input type="checkbox" name="service_{{ service_type_id }}"
+                 {{ 'checked' if service_checked }}>
+          <span>{{ service_label }}</span>
+        </label>
         {% endfor %}
       </div>
     </div>

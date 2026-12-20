@@ -3074,6 +3074,34 @@ dialog.app-dialog.wide {
   max-width: 48rem;
 }
 
+/* A dialog is its own container: the page form-grid's proportional
+   columns (built for the 84rem content width, ~70rem minimum) blow
+   straight through a 48rem dialog's side bounds — the solar-system
+   field and the security chips rendered outside the dialog, out of
+   reach (the owner's find). Inside dialogs the grid wraps like the
+   planner's even variant: every field at least 15rem, fitting what
+   the dialog actually gives. The viewport media query can't help
+   here — the viewport is wide; the container is the dialog. */
+dialog.app-dialog .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  margin-top: 0.25rem;
+}
+
+/* The edit dialog's actions are a sticky footer: on short viewports
+   the form scrolls inside the dialog (the UA caps its height), and
+   Save/Cancel must never fall below the fold — the fields are
+   reachable by scroll, the actions by being pinned. Scoped to this
+   dialog so the small confirmation dialogs keep their plain
+   spacing. */
+#structure-dialog .form-actions {
+  position: sticky;
+  bottom: -1.25rem;                 /* flush against the dialog's padding edge */
+  margin: 0.75rem -1.5rem -1.25rem; /* span the padding box, cancelling it */
+  padding: 0.6rem 1.5rem 1rem;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
 dialog.app-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
@@ -3297,6 +3325,33 @@ dialog.app-dialog::backdrop {
 .coverage-entry.impossible {
   text-decoration: line-through;
   text-decoration-style: dotted;
+}
+
+/* The services line and the unserviced state (#436's review rounds):
+   a class with no service module cannot install at all — a stronger
+   statement than an undiscounted bill, so it reads in the warning
+   color with the dotted underline, not a strike. */
+.coverage-services {
+  display: block;
+  color: var(--text);
+}
+
+.coverage-entry.unserviced {
+  color: var(--pink, #e06c75);
+}
+
+/* The edit dialog's service checkboxes: one row, wrapping. */
+.service-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.service-checks .form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
 }
 
 /* The edit dialog's sections (#436): the rig picker's three slot

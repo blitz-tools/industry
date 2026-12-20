@@ -723,6 +723,24 @@ Two consequences worth stating outright:
   its own group, the Ore tab derives its tier from the fitted item
   (`RefineryRow.refinery_rig`, same field, now derived), and the
   curated `structures.refinery_rig` column is gone.
+  **The service slots join the registry** (the owner's fitting-window
+  read, 2026-12-19/20, migration 0056): `structure_services` stores
+  the fitted service modules — the three reactor services gate which
+  reaction classes can install at a refinery, and the Reprocessing
+  Facility service carries the 50% base itself (dogma 717 = 0.5 on
+  the module). A refinery hull without the reprocessing service is
+  not a reprocessing facility (it drops from the Ore surfaces), and
+  the coverage strip reads an unserviced class "no service" —
+  distinct from "no rig". The real Police Refinery fit the owner
+  reported — Reactor Efficiency II + Reprocessing Monitor II, both
+  T2 — replaced the stale curated t1 (the #434 lesson recurring: the
+  Ore tab's rig tier reads t2/+3% now, and the Tatara's reaction
+  discounts are T2: −2.4% ME / −24% TE in lowsec). The walk-side
+  feasibility gate (an unserviced reaction class at the plan's
+  reactions facility forcing the purchase path, the skill-gate
+  pattern) is the named follow-up; the defense slots
+  (high/medium/low) are deliberately out — nothing the planner
+  multiplies.
 - **The planner selects a sell-side market** (2026-11-22): a
   market-location selector (trade hubs + player markets) on the
   planner sets the estimated sell price and the profit readout on

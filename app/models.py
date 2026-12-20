@@ -482,6 +482,35 @@ class StructureRig(Base, TimestampMixin):
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
+class StructureService(Base, TimestampMixin):
+    """One fitted service module on a structure (#436's review
+    rounds): the OTHER half of the fitting window — service slots
+    carry no calibration, and the modules ENABLE activity classes
+    rather than discounting them. The three reactor services
+    (Composite/Hybrid/Biochemical Reactor I) gate which reaction
+    classes can install at a refinery; the Reprocessing Facility
+    service carries the 50% reprocessing base itself (dogma 717 =
+    0.5). The industry-relevant set is small and known
+    (facilities.SERVICE_MODULES); nothing about a service decodes
+    beyond its presence."""
+
+    __tablename__ = "structure_services"
+    __table_args__ = (
+        UniqueConstraint(
+            "structure_id", "service_type_id", name="uq_structure_service"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    structure_id: Mapped[int] = mapped_column(
+        ForeignKey("structures.id", ondelete="CASCADE"), nullable=False
+    )
+    # SDE type id of the Standup service module (no FK — a sync
+    # mirror).
+    service_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
 class StructureRegistration(Base, TimestampMixin):
     """One structure × activity registration (M3, rebuilt #436): the
     tax and default flag are per-activity dials, so they live here

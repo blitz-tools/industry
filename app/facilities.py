@@ -62,6 +62,7 @@ from .models import (
     Structure,
     StructureRegistration,
     StructureRig,
+    StructureService,
     UniverseLocation,
 )
 
@@ -266,6 +267,28 @@ STRUCTURE_TYPE_IDS: dict[str, int] = {
     "tatara": 35836,
 }
 
+# The industry-relevant SERVICE modules (the fitting window's other
+# slot type — no calibration; they ENABLE activity classes rather
+# than discounting them; verified against the mirror 2026-12-19 from
+# the owner's fitting-window read). The reactor services gate which
+# reaction classes can install at a refinery; the Reprocessing
+# Facility service carries the 50% reprocessing base itself (dogma
+# 717 = 0.5 on the module). Engineering complexes need no service
+# for their activities — the set is refinery-side.
+SERVICE_MODULES: dict[int, str] = {
+    45537: "Composite Reactor",
+    45538: "Hybrid Reactor",
+    45539: "Biochemical Reactor",
+    35899: "Reprocessing Facility",
+}
+REPROCESSING_SERVICE = 35899
+# Which reaction class each reactor service permits.
+REACTOR_SERVICE_BY_CLASS: dict[int, str] = {
+    45537: "reactor-composite",
+    45538: "reactor-hybrid",
+    45539: "reactor-biochemical",
+}
+
 # Family decode: exact match on the normalized name core — everything
 # between the `Standup {size}-Set ` prefix and the trailing tier
 # marker, with the Thukker prefix stripped and the M-Set's ME/TE item
@@ -391,7 +414,7 @@ _RIG_FAMILY_SHORT: dict[str, str] = {
     "structure": "Structure",
     "lab": "Lab Optimization",
     "lab-invention": "Invention",
-    "reactor": "Reactor",
+    "reactor": "Reactor Efficiency",
     "reactor-composite": "Composite Reactor",
     "reactor-hybrid": "Hybrid Reactor",
     "reactor-biochemical": "Biochemical Reactor",
@@ -603,6 +626,31 @@ async def fitted_rigs(
     return out
 
 
+async def fitted_services(
+    db: AsyncSession, structure_ids: Sequence[int]
+) -> dict[int, list[int]]:
+    """The fitted service modules per structure (position-ordered
+    type ids) — the fitting window's other slot type. Only the
+    industry-relevant set resolves here (SERVICE_MODULES); unknown
+    rows stay in the table and simply don't read."""
+    if not structure_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(StructureService)
+            .where(StructureService.structure_id.in_(structure_ids))
+            .order_by(StructureService.position, StructureService.id)
+        )
+    ).scalars().all()
+    out: dict[int, list[int]] = {structure_id: [] for structure_id in structure_ids}
+    for service in rows:
+        if service.service_type_id in SERVICE_MODULES:
+            out.setdefault(service.structure_id, []).append(
+                service.service_type_id
+            )
+    return out
+
+
 
 # --- Registry reads -----------------------------------------------------------
 
@@ -791,8 +839,12 @@ def _fitted_refinery_tier(rigs: list[RigFit]) -> str | None:
 async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
     """Every registered structure that can refine, name-ordered: NPC
     stations and the refinery hulls (the Athanor and Tatara carry the
-    reprocessing trait rows; ECs do not). The rig tier derives from
-    each structure's fitted reprocessing rig."""
+    reprocessing trait rows; ECs do not) — a refinery hull ALSO needs
+    the Reprocessing Facility service module fitted (#436's review
+    rounds: the 50% base rides the service, dogma 717 = 0.5; without
+    it the structure cannot reprocess and drops out here, the same
+    conservative fall-back the unflagged registry takes). The rig
+    tier derives from each structure's fitted reprocessing rig."""
     rows = (
         await db.execute(
             select(
@@ -807,26 +859,33 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
             .order_by(Structure.name)
         )
     ).all()
-    rigs_by_structure = await fitted_rigs(
-        db, [row.id for row in rows if row.structure_type != "station"]
-    )
-    return [
-        RefineryRow(
-            id=id,
-            name=name,
-            structure_type=structure_type,
-            security_class=security_class,
-            refinery_rig=(
-                None
-                if structure_type == "station"
-                else (
-                    _fitted_refinery_tier(rigs_by_structure.get(id, []))
-                    or "none"
-                )
-            ),
+    refinery_ids = [row.id for row in rows if row.structure_type != "station"]
+    rigs_by_structure = await fitted_rigs(db, refinery_ids)
+    services_by_structure = await fitted_services(db, refinery_ids)
+    out: list[RefineryRow] = []
+    for id, name, structure_type, security_class in rows:
+        if structure_type != "station" and (
+            REPROCESSING_SERVICE
+            not in services_by_structure.get(id, [])
+        ):
+            continue  # no reprocessing service fitted: not a refinery
+        out.append(
+            RefineryRow(
+                id=id,
+                name=name,
+                structure_type=structure_type,
+                security_class=security_class,
+                refinery_rig=(
+                    None
+                    if structure_type == "station"
+                    else (
+                        _fitted_refinery_tier(rigs_by_structure.get(id, []))
+                        or "none"
+                    )
+                ),
+            )
         )
-        for id, name, structure_type, security_class in rows
-    ]
+    return out
 
 
 async def default_refinery(db: AsyncSession) -> RefineryRow | None:
@@ -869,6 +928,10 @@ async def default_refinery(db: AsyncSession) -> RefineryRow | None:
         if structure_type != "station"
         else []
     )
+    if structure_type != "station":
+        services = (await fitted_services(db, [id])).get(id, [])
+        if REPROCESSING_SERVICE not in services:
+            return None  # no reprocessing service: not a refinery
     return RefineryRow(
         id=id,
         name=name,

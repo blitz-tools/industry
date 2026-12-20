@@ -14,10 +14,12 @@ derive their tier from the fitted item (``RefineryRow.refinery_rig`` —
 same field name, now derived; ``app/refinery.py``'s formula is
 unchanged).
 
-The seed: the Police Refinery's curated tier read t1 — the L-Set
-Reprocessing Monitor I (46639) it stands for joins its (empty) fitted
-set at the first open slot, matched by name like 0053's seed. The
-Hydra Reprocessing's curated None seeds nothing.
+The seed: the owner's reported fit (2026-12-19, the fitting window
+read) — the L-Set Reactor Efficiency II (46497) and the L-Set
+Reprocessing Monitor II (46640), 300 of 400 calibration across two of
+three slots. The curated ``refinery_rig`` column read t1; the real
+fit is the Monitor II — the stale-tier find the fold-in exists to
+fix. The Hydra Reprocessing's curated None seeds nothing.
 
 Revision ID: 0055
 Revises: 0054
@@ -37,19 +39,20 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.execute(
-        "INSERT INTO structure_rigs (structure_id, rig_type_id, position,"
-        " created_at, updated_at)"
-        " SELECT s.id, 46639,"
-        "        COALESCE((SELECT MAX(r.position) + 1 FROM structure_rigs r"
-        "                 WHERE r.structure_id = s.id), 0),"
-        "        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP"
-        " FROM structures s"
-        " WHERE s.name = 'Amamake - Police Refinery'"
-        "   AND NOT EXISTS (SELECT 1 FROM structure_rigs r"
-        "                   WHERE r.structure_id = s.id"
-        "                     AND r.rig_type_id = 46639)"
-    )
+    # The real fit, slot-ordered; each row lands only when absent (the
+    # seed is idempotent against a hand-fitted registry).
+    for position, rig_type_id in enumerate((46497, 46640)):
+        op.execute(
+            f"INSERT INTO structure_rigs (structure_id, rig_type_id, position,"
+            f" created_at, updated_at)"
+            f" SELECT s.id, {rig_type_id}, {position},"
+            f"        CURRENT_TIMESTAMP, CURRENT_TIMESTAMP"
+            f" FROM structures s"
+            f" WHERE s.name = 'Amamake - Police Refinery'"
+            f"   AND NOT EXISTS (SELECT 1 FROM structure_rigs r"
+            f"                   WHERE r.structure_id = s.id"
+            f"                     AND r.rig_type_id = {rig_type_id})"
+        )
     op.drop_column("structures", "refinery_rig")
 
 
