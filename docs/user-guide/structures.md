@@ -9,13 +9,18 @@ SDE and market syncs supply the rest).
 The page is a **panel grid** of statically-shaped panels — fixed
 22rem tracks, every section an explicit height, the rig block always
 three rows and the registrations block always five, so every panel
-renders one constant shape. Each panel is the fitting-window read —
-an oversized hull icon with the fitted rig slots stacked beneath it
-and the live calibration budget (`300 / 400 · 3 / 3 slots`) — above
-an information box: the system with its security class (and the `fw`
-chip when the synced war list carries the system), one row per
-activity registration with its tax and default badges, and a
-per-family coverage strip.
+renders one constant shape. A **filter bar** above the grid narrows
+it by system, structure type, and registered activity — the options
+carry the registry's own census with counts, the selection rides the
+URL (shareable) and remembers in the session (a return visit lands
+back on the last view), and unknown or stale values self-heal to
+All. Each panel is the fitting-window read — an oversized hull icon
+with the fitted rig slots stacked beneath it and the live
+calibration budget (`300 / 400 · 3 / 3 slots`) — above an information
+box: the system with its security class (and the `fw` chip when the
+synced war list carries the system), one row per activity
+registration with its tax and default badges, and a per-family
+coverage list.
 
 ## Registrations, not structures
 

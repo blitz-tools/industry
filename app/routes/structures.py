@@ -436,25 +436,18 @@ def _coverage_strip(
     return rows
 
 
-async def _page_context(
-    request: Request,
-    db: DbDep,
-    esi: EsiDep,
-    structure_id: int | None,
-    import_location: int | None,
-) -> dict:
-    """The registry page's render state: the panel grid, the import
-    card, the multiplier reference, and the edit dialog's state (a
-    structure being edited, an import prefill, or the blank add form)
-    plus the rig picker's options."""
-    rows = await registration_rows(db)
+async def _build_panels(db, rows) -> list[_Panel]:
+    """The grid panels from the registration rows — the one builder the
+    page render and the 422 error re-render share, so a failed save
+    shows the same grid the page did."""
     by_structure: dict[int, list] = {}
     for row in rows:
         by_structure.setdefault(row.structure_id, []).append(row)
     fw_ids = await fw_system_ids(db)
     universe = await rig_universe(db)
-    all_ids = [row.structure_id for row in rows]
-    services_by_structure = await fitted_services(db, sorted(set(all_ids)))
+    services_by_structure = await fitted_services(
+        db, sorted({row.structure_id for row in rows})
+    )
     panels: list[_Panel] = []
     for structure in (
         await db.execute(select(Structure).order_by(Structure.name))
@@ -482,6 +475,145 @@ async def _page_context(
                 fw_space=structure.system_id in fw_ids,
             )
         )
+    return panels
+
+
+def _grid_filter(
+    request: Request, panels: list[_Panel]
+) -> tuple[list[_Panel], dict]:
+    """The grid's filter bar (the #399/#402 pattern): URL params when
+    present (an empty string IS present — "All"), the session
+    otherwise, every choice stores back, and unknown or stale values
+    self-heal to All (a deleted structure's system drops its filter).
+    Returns the filtered panels and the render state (selections +
+    option censuses with counts, derived from the UNFILTERED set so
+    the options stay the full registry census)."""
+    census = panels
+
+    def _raw(key: str, session_key: str) -> str | None:
+        raw = request.query_params.get(key)
+        if raw is None:
+            raw = request.session.get(session_key)
+        return raw
+
+    raw_system = _raw("system", "structures_system")
+    raw_type = _raw("type", "structures_type")
+    raw_activity = _raw("activity", "structures_activity")
+
+    known_systems = {
+        p.structure.system_id
+        for p in census
+        if p.structure.system_id is not None
+    }
+    system = (
+        int(raw_system)
+        if raw_system is not None and str(raw_system).isdigit()
+        and int(raw_system) in known_systems
+        else None
+    )
+    known_types = {p.structure.structure_type for p in census}
+    structure_type = (
+        str(raw_type)
+        if raw_type in STRUCTURE_TYPES and raw_type in known_types
+        else None
+    ) if raw_type is not None else None
+    known_activities = {
+        row.activity for p in census for row in p.registrations
+    }
+    activity = (
+        str(raw_activity)
+        if raw_activity in REGISTRY_ACTIVITIES
+        and raw_activity in known_activities
+        else None
+    ) if raw_activity is not None else None
+
+    # Store back — the validated value, so a stale session entry
+    # self-heals to "all" on the next render.
+    request.session["structures_system"] = (
+        str(system) if system is not None else "all"
+    )
+    request.session["structures_type"] = structure_type or "all"
+    request.session["structures_activity"] = activity or "all"
+
+    # The option censuses (from the unfiltered set, ordered).
+    system_counts: dict[int, dict] = {}
+    for p in census:
+        if p.structure.system_id is None:
+            continue
+        entry = system_counts.setdefault(
+            p.structure.system_id,
+            {"id": p.structure.system_id, "name": p.structure.system_name,
+             "count": 0},
+        )
+        entry["count"] += 1
+    system_options = sorted(
+        system_counts.values(), key=lambda entry: entry["name"] or ""
+    )
+    type_counts: dict[str, int] = {}
+    for p in census:
+        type_counts[p.structure.structure_type] = (
+            type_counts.get(p.structure.structure_type, 0) + 1
+        )
+    type_options = [
+        {"key": key, "label": STRUCTURE_TYPES[key],
+         "count": type_counts[key]}
+        for key in STRUCTURE_TYPES
+        if key in type_counts
+    ]
+    activity_counts: dict[str, int] = {}
+    for p in census:
+        for row in p.registrations:
+            activity_counts[row.activity] = (
+                activity_counts.get(row.activity, 0) + 1
+            )
+    activity_options = [
+        {"key": key, "label": ACTIVITY_LABELS[key],
+         "count": activity_counts[key]}
+        for key in REGISTRY_ACTIVITIES
+        if key in activity_counts
+    ]
+
+    filtered = list(panels)
+    if system is not None:
+        filtered = [
+            p for p in filtered if p.structure.system_id == system
+        ]
+    if structure_type is not None:
+        filtered = [
+            p for p in filtered
+            if p.structure.structure_type == structure_type
+        ]
+    if activity is not None:
+        filtered = [
+            p for p in filtered
+            if any(row.activity == activity for row in p.registrations)
+        ]
+    return filtered, {
+        "system": system,
+        "type": structure_type,
+        "activity": activity,
+        "active": bool(system or structure_type or activity),
+        "system_options": system_options,
+        "type_options": type_options,
+        "activity_options": activity_options,
+        "total": len(census),
+    }
+
+
+async def _page_context(
+    request: Request,
+    db: DbDep,
+    esi: EsiDep,
+    structure_id: int | None,
+    import_location: int | None,
+) -> dict:
+    """The registry page's render state: the panel grid, the import
+    card, the multiplier reference, and the edit dialog's state (a
+    structure being edited, an import prefill, or the blank add form)
+    plus the rig picker's options."""
+    rows = await registration_rows(db)
+    panels = await _build_panels(db, rows)
+    panels, filters = _grid_filter(request, panels)
 
     # The dialog's edit state: ?structure=<id>&form=edit selects the
     # structure to edit; ?form=add (or an import) opens it blank.
@@ -526,6 +658,7 @@ async def _page_context(
         if resolved_import is not None:
             form_security_class = resolved_import[1]
     form_rig_ids = ["", "", ""]
+    universe = await rig_universe(db)
     if form_structure is not None:
         for rig in (
             await db.execute(
@@ -575,9 +708,10 @@ async def _page_context(
         "active": "structures",
         "panels": panels,
         "counts": {
-            "registrations": len(rows),
-            "structures": len({row.structure_id for row in rows}),
+            "registrations": sum(len(p.registrations) for p in panels),
+            "structures": len(panels),
         },
+        "filters": filters,
         "import_candidates": await import_candidates(db),
         "multiplier_rows": _MULTIPLIER_ROWS,
         "show_form": show_form,
@@ -861,39 +995,12 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
 
     if errors:
         rows = await registration_rows(db)
-        by_structure: dict[int, list] = {}
-        for row in rows:
-            by_structure.setdefault(row.structure_id, []).append(row)
-        fw_ids = await fw_system_ids(db)
+        all_panels = await _build_panels(db, rows)
+        # The POST carries no filter params, so the session restores
+        # the last view — the failed save re-renders the grid the
+        # owner was looking at.
+        panels, filters = _grid_filter(request, all_panels)
         universe_all = await rig_universe(db)
-        services_all = await fitted_services(
-            db, sorted({row.structure_id for row in rows})
-        )
-        panels = []
-        for structure_row in (
-            await db.execute(select(Structure).order_by(Structure.name))
-        ).scalars():
-            registrations = by_structure.get(structure_row.id, [])
-            rigs = registrations[0].rigs if registrations else []
-            services = services_all.get(structure_row.id, [])
-            coverage = _coverage_strip(
-                structure_row, registrations, rigs, services, universe_all
-            )
-            panels.append(
-                _Panel(
-                    structure=structure_row,
-                    registrations=registrations,
-                    rigs=rigs,
-                    calibration=sum(fit.calibration for fit in rigs),
-                    coverage=coverage,
-                    services=services,
-                    service_labels=[
-                        SERVICE_CATALOG.get(service, {}).get("label", str(service))
-                        for service in services
-                    ],
-                    fw_space=structure_row.system_id in fw_ids,
-                )
-            )
         return templates.TemplateResponse(
             request,
             "structures.html",
@@ -902,9 +1009,10 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "active": "structures",
                 "panels": panels,
                 "counts": {
-                    "registrations": len(rows),
-                    "structures": len({row.structure_id for row in rows}),
+                    "registrations": sum(len(p.registrations) for p in panels),
+                    "structures": len(panels),
                 },
+                "filters": filters,
                 "import_candidates": await import_candidates(db),
                 "multiplier_rows": _MULTIPLIER_ROWS,
                 "show_form": True,  # errors render inside the dialog

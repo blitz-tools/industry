@@ -3106,6 +3106,21 @@ dialog.app-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
 }
 
+/* The grid filter bar (the assets-page pattern): a compact row of
+   selects above the grid, options carrying the registry's own
+   census. */
+.structure-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin: 0 0 1rem;
+}
+
+.structure-filters .form-select {
+  width: auto;
+  min-width: 12rem;
+}
+
 /* The structures panel grid (#436, static shape 2026-12-19): one
    panel per structure in FIXED 22rem tracks — nothing stretches,
    nothing sizes relative to a sibling. Every internal section is an

@@ -436,14 +436,28 @@ if (!window.initStructuresPageWired) {
     }
   });
 
-  // In-main links (Add structure, panel Edit, Import) swap in place;
-  // modified clicks keep their native behavior.
+  // In-main links (Add structure, panel Edit, Import, clear-filters)
+  // swap in place; modified clicks keep their native behavior.
   document.addEventListener("click", (event) => {
     const link = event.target.closest("main a[href^='/structures']");
     if (!link) return;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     swapMain(link.href);
+  });
+
+  // The grid filter selects: build the URL from all three (empty
+  // values INCLUDED — an explicit empty param is how "All" wins over
+  // the remembered session value; omitting it would restore the old
+  // filter) and swap in place.
+  document.addEventListener("change", (event) => {
+    const select = event.target.closest(".structure-filter-select");
+    if (!select) return;
+    const params = new URLSearchParams();
+    document.querySelectorAll(".structure-filter-select").forEach((el) => {
+      params.set(el.dataset.filter, el.value || "");
+    });
+    swapMain(`/structures?${params.toString()}`);
   });
 
   // Form posts (save structure, deletes) swap in place. Deletes route

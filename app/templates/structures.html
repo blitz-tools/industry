@@ -15,6 +15,31 @@
   fitted rig covers gets no discount.
 </p>
 
+<!-- The grid filter (the assets-page pattern): the options carry the
+     registry's own census with counts, the selection rides query
+     params and remembers in the session, and changing a select swaps
+     the page in place. -->
+<div class="structure-filters">
+  <select class="form-select structure-filter-select" data-filter="system" aria-label="Filter by system">
+    <option value="">All systems ({{ filters.total }})</option>
+    {% for option in filters.system_options %}
+    <option value="{{ option.id }}"{% if option.id == filters.system %} selected{% endif %}>{{ option.name }} ({{ option.count }})</option>
+    {% endfor %}
+  </select>
+  <select class="form-select structure-filter-select" data-filter="type" aria-label="Filter by structure type">
+    <option value="">All types ({{ filters.total }})</option>
+    {% for option in filters.type_options %}
+    <option value="{{ option.key }}"{% if option.key == filters.type %} selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+    {% endfor %}
+  </select>
+  <select class="form-select structure-filter-select" data-filter="activity" aria-label="Filter by registered activity">
+    <option value="">All activities ({{ filters.total }})</option>
+    {% for option in filters.activity_options %}
+    <option value="{{ option.key }}"{% if option.key == filters.activity %} selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+    {% endfor %}
+  </select>
+</div>
+
 {% if form_errors %}
 <div class="notify">
   {% for error in form_errors %}
@@ -122,15 +147,22 @@
   </div>
   {% else %}
   <div class="card"><div class="card-body">
+    {% if filters.active %}
+    <h2>No structures match the current filters</h2>
+    <p class="muted">Widen or clear a filter above —
+      <a href="/structures?system=&amp;type=&amp;activity=">clear all filters</a>.</p>
+    {% else %}
     <h2>Registered structures</h2>
     <p class="muted">Nothing registered yet — add the first structure.</p>
+    {% endif %}
   </div></div>
   {% endfor %}
 </div>
 
 <p class="sync-source">
   {{ counts.registrations }} registration{{ 's' if counts.registrations != 1 }} ·
-  {{ counts.structures }} structure{{ 's' if counts.structures != 1 }} ·
+  {{ counts.structures }} structure{{ 's' if counts.structures != 1 }}{% if filters.active %} ·
+  <a href="/structures?system=&amp;type=&amp;activity=">clear filters</a>{% endif %} ·
   exactly one default per activity enforced
 </p>
 
