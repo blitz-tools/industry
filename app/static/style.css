@@ -3092,6 +3092,14 @@ dialog.app-dialog::backdrop {
   gap: 1rem;
 }
 
+/* The stacked-card rhythm never enters the grid: `.card + .card`
+   margins do not collapse between grid items, so the first panel
+   top-aligned while its siblings hung 1.25rem below it (the review
+   round's misalignment find). The grid's own gap owns the spacing. */
+.structure-grid > .card + .card {
+  margin-top: 0;
+}
+
 .structure-panel {
   height: 41.25rem;
   overflow: hidden;
