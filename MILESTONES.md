@@ -690,6 +690,69 @@ Two consequences worth stating outright:
   BPCs transported to the build site, so copying and invention can
   diverge per plan. Landed on the Typhoon reference set; fans out to
   the other sets with each chain's real facility usage.
+  **Rigs bill per product family (#436, 2026-12-19)**: the registry
+  records the structure's FITTED RIG SET (≤ 3 slots, 400 calibration,
+  size-matched; one rig item carries both ME and TE bases; every rig
+  fact — family, tier, effect bases, calibration, and the per-rig
+  security modifiers, the Thukker faction's ×0.1/×1.9/×0.1 included —
+  decodes from the SDE at read time), and the demand walk classifies
+  each node (ship / drone / the two component families; reactions by
+  their formula's reactor class) and applies only the fitted rig
+  covering it. A family no fitted rig covers — or a node that
+  classifies to nothing — bills undiscounted: the bill errs high,
+  never short (the live run's Hammerhead lesson: a Sotiyo can never
+  cover drones, no XL drone rig exists). The single-tier me_rig/te_rig
+  model is gone (migration 0054); exported plans keep their pinned
+  snapshot behavior verbatim, and new exports freeze the decoded rig
+  set so an SDE re-balance never moves an old plan. The registry page
+  is a statically-shaped panel grid (the fitting-window read — fixed
+  tracks, fixed section heights, count-padded blocks; the 2026-12-19
+  review round) with a pop-over editor — the whole structure in one
+  save. **Recorded boundary**: the
+  lab-family copy/invention TE decodes but is deliberately not
+  applied — the pinned copy model is the measurement of record, taken
+  against live jobs with no visible rig discount; a live copy quote
+  at the current fit wires it. The ship family covers category Ship
+  flat; the size/tech split boundaries (and capital ships, equipment,
+  ammunition, structures) verify live before they bill.
+  **The reprocessing rig folds into the fitted set** (the 2026-12-19
+  review round, migration 0055): it is a real slot item in-game — the
+  Monitor sets and the M-Set grading processors carry calibration and
+  their own security modifiers (×1.0/×1.06/×1.12; dogma 717 the
+  +1%/+3% additive over the 50% base) — so the picker offers it under
+  its own group, the Ore tab derives its tier from the fitted item
+  (`RefineryRow.refinery_rig`, same field, now derived), and the
+  curated `structures.refinery_rig` column is gone.
+  **The service slots join the registry** (the owner's fitting-window
+  read, 2026-12-19/20, migrations 0056/0057): `structure_services`
+  stores the fitted service modules — the full catalog (engineering,
+  processing, moon-drill, citadel, FLEX), hull-filtered to the
+  fitting window's own set. The three reactor services gate which
+  reaction classes can install at a refinery, and the Reprocessing
+  Facility service carries the 50% base itself (dogma 717 = 0.5 on
+  the module). A refinery hull without the reprocessing service is
+  not a reprocessing facility (it drops from the Ore surfaces), and
+  the coverage strip reads an unserviced class "no service" —
+  distinct from "no rig". **The tax dials** (migration 0057): the
+  game sets some taxes per family or per lab activity —
+  `structure_taxes` keys them (Manufacturing Capitals, the three
+  reaction classes, ME/TE research — record-only) with the
+  registration rates as the standard dials and the walk resolving a
+  node's tax as dial ?? registration rate; the Sotiyo's reported
+  values confirmed the mapping (its registrations already read
+  0.75/1/1). **The Corporation Offices rate** stores beside them —
+  record-only, for future monthly-expense tracking. The real Police
+  Refinery fit the owner reported — Reactor Efficiency II +
+  Reprocessing Monitor II, both T2 — replaced the stale curated t1
+  (the #434 lesson recurring: the Ore tab's rig tier reads t2/+3%
+  now, and the Tatara's reaction discounts are T2: −2.4% ME / −24%
+  TE in lowsec). The walk-side feasibility gate (an unserviced
+  reaction class at the plan's reactions facility forcing the
+  purchase path, the skill-gate pattern) is the named follow-up;
+  the capitals tax dial covers capital SHIPS only (shipyard jobs —
+  capital components build at the standard rate), a live-verified
+  boundary; the defense slots (high/medium/low) are deliberately
+  out — nothing the planner multiplies.
 - **The planner selects a sell-side market** (2026-11-22): a
   market-location selector (trade hubs + player markets) on the
   planner sets the estimated sell price and the profit readout on

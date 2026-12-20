@@ -3074,8 +3074,413 @@ dialog.app-dialog.wide {
   max-width: 48rem;
 }
 
+/* A dialog is its own container: the page form-grid's proportional
+   columns (built for the 84rem content width, ~70rem minimum) blow
+   straight through a 48rem dialog's side bounds — the solar-system
+   field and the security chips rendered outside the dialog, out of
+   reach (the owner's find). Inside dialogs the grid wraps like the
+   planner's even variant: every field at least 15rem, fitting what
+   the dialog actually gives. The viewport media query can't help
+   here — the viewport is wide; the container is the dialog. */
+dialog.app-dialog .form-grid {
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  margin-top: 0.25rem;
+}
+
+/* The edit dialog's actions are a sticky footer: on short viewports
+   the form scrolls inside the dialog (the UA caps its height), and
+   Save/Cancel must never fall below the fold — the fields are
+   reachable by scroll, the actions by being pinned. Scoped to this
+   dialog so the small confirmation dialogs keep their plain
+   spacing. */
+#structure-dialog .form-actions {
+  position: sticky;
+  bottom: -1.25rem;                 /* flush against the dialog's padding edge */
+  margin: 0.75rem -1.5rem -1.25rem; /* span the padding box, cancelling it */
+  padding: 0.6rem 1.5rem 1rem;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
 dialog.app-dialog::backdrop {
   background: rgb(0 0 0 / 60%);
+}
+
+/* The structures panel grid (#436, static shape 2026-12-19): one
+   panel per structure in FIXED 22rem tracks — nothing stretches,
+   nothing sizes relative to a sibling. Every internal section is an
+   explicit height; the rig block is ALWAYS three rows (dashed when
+   empty) and the registration block ALWAYS five (REGISTRY_ACTIVITIES
+   is the bound), so every panel renders one constant shape: the 96px
+   hull icon centered on top, the rig rows stacked beneath it, the
+   calibration budget under those. */
+.structure-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 22rem);
+  gap: 1rem;
+}
+
+/* The stacked-card rhythm never enters the grid: `.card + .card`
+   margins do not collapse between grid items, so the first panel
+   top-aligned while its siblings hung 1.25rem below it (the review
+   round's misalignment find). The grid's own gap owns the spacing. */
+.structure-grid > .card + .card {
+  margin-top: 0;
+}
+
+.structure-panel {
+  height: 46.8rem;
+  overflow: hidden;
+}
+
+.structure-panel .card-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0.75rem 1rem;
+  height: 100%;
+}
+
+.panel-actions {
+  height: 2rem;
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  flex: none;
+}
+
+.structure-panel .panel-actions form {
+  display: contents;
+}
+
+.structure-icon-wrap {
+  height: 6.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+/* The fitting column (icon over rig rows over the budget line) —
+   flex: none like every section: nothing in the panel ever shrinks
+   or stretches; the shape is the shape. */
+.fit-block {
+  flex: none;
+}
+
+.structure-icon {
+  width: 6rem;
+  height: 6rem;
+  flex: none;
+  object-fit: contain;
+  background: color-mix(in srgb, var(--muted) 12%, transparent);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.structure-icon-none {
+  display: inline-block;
+}
+
+.rig-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: none;
+  margin-top: 0.5rem;
+}
+
+.rig-slot {
+  height: 2.5rem;
+  display: grid;
+  grid-template-columns: 2.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rig-slot-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rig-slot-icon img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+
+.rig-slot.empty .rig-slot-icon {
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+}
+
+.rig-slot .rig-slot-label {
+  font-size: 0.75rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rig-slot.empty .rig-slot-label {
+  color: var(--muted);
+}
+
+.calibration-line {
+  height: 1.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  color: var(--muted);
+  flex: none;
+}
+
+.calibration-line .num {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.calibration-line.over .num,
+.calibration-live.over {
+  color: var(--pink, #e06c75);
+}
+
+/* The fit block's services line (#436's review rounds, long forms
+   per the 2026-12-20 owner direction): a fixed two-line block under
+   the calibration line — the full module names flow, the whole list
+   rides the title. */
+.fit-services {
+  height: 2.1rem;
+  flex: none;
+  display: block;
+  overflow: hidden;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  color: var(--text);
+  padding: 0.15rem 0 0;
+}
+
+.fit-services .muted {
+  color: var(--muted);
+}
+
+/* .structure-panel scoping wins the specificity fight against
+   `.content h3`'s block-header margins (0-2-0 vs 0-1-1): the panel
+   name is a fixed-height section of a fixed-shape grid, so its
+   rhythm is ours, not the header level's. */
+.structure-panel .panel-name {
+  margin: 0;
+  height: 3rem;
+  font-size: 0.95rem;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+  flex: none;
+}
+
+.structure-panel .panel-meta {
+  height: 1.75rem;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  flex: none;
+}
+
+.panel-registrations {
+  height: 9.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.panel-registration {
+  height: 1.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+
+.panel-registration .num {
+  margin-left: auto;
+}
+
+.panel-registration.empty-row {
+  border-bottom: 1px dashed var(--line);
+}
+
+/* The coverage list (the 2026-12-20 owner direction: a consistent
+   long-form label/value interface): five fixed rows, label left,
+   value right, empty rows padding the shape. States color the
+   VALUE — covered reads in the text color, no-rig muted, no-service
+   in the warning color (a class that cannot install at all), and
+   structurally-impossible strikes through dotted. */
+.coverage-list {
+  height: 7.7rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
+  flex: none;
+}
+
+.coverage-row {
+  height: 1.05rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.72rem;
+  line-height: 1.05rem;
+}
+
+.coverage-row .coverage-label {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coverage-row .coverage-value {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.coverage-row.covered .coverage-value {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.coverage-row.no-service .coverage-value {
+  color: var(--pink, #e06c75);
+}
+
+.coverage-row.impossible .coverage-value {
+  text-decoration: line-through;
+  text-decoration-style: dotted;
+}
+
+/* The edit dialog's service checkboxes (grouped by category, rows
+   wrapping) and the tax-dial grid. */
+.service-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+}
+
+.service-checks .form-check,
+.service-option {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.service-option[hidden] {
+  display: none;
+}
+
+.dial-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.6rem 1rem;
+}
+
+.dial-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.dial-field[hidden] {
+  display: none;
+}
+
+.dial-field .form-input {
+  width: 100%;
+}
+
+/* The edit dialog's sections (#436): the rig picker's three slot
+   selects and the registration matrix rows. */
+dialog.app-dialog h4 {
+  margin: 0.75rem 0 0.25rem;
+  font-size: 0.9rem;
+}
+
+.dialog-section {
+  margin: 0.5rem 0 0.75rem;
+}
+
+.rig-picker {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.rig-picker-slot {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.calibration-live {
+  font-weight: 400;
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-left: 0.5rem;
+}
+
+.registration-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.registration-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, auto) 1fr auto;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.registration-row .form-check {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.registration-row .tax-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+}
+
+.registration-row .tax-cell .form-input {
+  width: 7rem;
+}
+
+.registration-row.disabled {
+  opacity: 0.45;
 }
 
 dialog.app-dialog h3 {

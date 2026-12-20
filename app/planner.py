@@ -191,10 +191,43 @@ def facility_cost_multiplier(structure_type: str) -> float:
     return HULL_BONUSES.get(structure_type, {}).get("cost", 1.0)
 
 
+# Per-family tax dials (#436's tax-granularity rounds): a node's
+# family can override its activity's standard rate when the structure
+# sets the dial — capital-ship manufacturing reads Manufacturing
+# (Capitals), each reaction class reads its own dial. CAPITAL SHIPS
+# ONLY for the capitals dial (the shipyard's jobs; capital COMPONENTS
+# build at the Manufacturing Plant's standard rate) — a live-verified
+# boundary like the ship-rig splits. Unset (None) falls back to the
+# registration's standard rate.
+_FAMILY_TAX_DIALS: dict[str, str] = {
+    "ship-capital": "mfg_capitals",
+    "reactor-composite": "rxn_composite",
+    "reactor-hybrid": "rxn_hybrid",
+    "reactor-biochemical": "rxn_biochemical",
+}
+
+
+def node_tax_rate(
+    registration: RegistrationRow | None, family: str | None
+) -> float | None:
+    """The node's install-tax rate: the family's dial when the
+    structure sets one, else the activity registration's standard
+    rate (None = NPC-set)."""
+    if registration is None:
+        return None
+    dial = _FAMILY_TAX_DIALS.get(family or "")
+    if dial is not None:
+        rate = registration.dials.get(dial)
+        if rate is not None:
+            return rate
+    return registration.tax_rate
+
+
 def pinned_rig_fits(pin: Mapping | None) -> list[RigFit] | None:
     """A facilities_json pin's frozen rig set as RigFits — None for
     legacy pins (no "rigs" key; their tier strings resolve through the
-    legacy constants instead)."""
+    legacy constants instead). Pre-fold pins lack refine_base (the
+    reprocessing decode post-dates them) and read it as 0."""
     pin = pin or {}
     if "rigs" not in pin:
         return None
@@ -202,6 +235,7 @@ def pinned_rig_fits(pin: Mapping | None) -> list[RigFit] | None:
     for rig in pin["rigs"]:
         facts = dict(rig)
         facts["security"] = dict(facts.get("security") or {})
+        facts.setdefault("refine_base", 0.0)
         fits.append(RigFit(**facts))
     return fits
 
@@ -1890,7 +1924,7 @@ async def chain_plan(
                 prices,
                 system_index=index_cache.get(activity_key),
                 structure_type=structure_type,
-                tax_rate=facility.tax_rate if facility else None,
+                tax_rate=node_tax_rate(facility, node_family),
                 fw_space=facility.fw_space if facility else False,
             ),
             holds_gate=bool(holders),

@@ -10,7 +10,7 @@ suite extends this file below."""
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from app.esi.assets import OWNER_CHARACTER, OWNER_CORPORATION
 from app.industry import ChainMaterial, RecipeHeader
@@ -539,8 +539,6 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
         StructureRegistration(
             structure_id=tatara.id,
             activity="reactions",
-            me_rig="none",
-            te_rig="none",
             tax_rate=0.01,
             is_default=True,
         )
@@ -840,6 +838,42 @@ async def test_chain_plan_enriches_selection_gates_and_install(chain_db):
         10_676_573.88 + 15_615.456 + 1_539.456 + 200.38188, rel=1e-9
     )
     assert chain.install_missing_nodes == 0
+
+
+async def test_the_walk_reads_per_family_tax_dials(chain_db):
+    """#436's tax-granularity round: a reaction node's install tax
+    reads its CLASS dial when the structure sets one (the Huola
+    find), falling back to the registration's standard rate when
+    unset — the composite carbide node bills at the dial, the
+    golden's standard-rate taxes shift with it."""
+    from app.models import StructureTax
+
+    tatara_id = (
+        await chain_db.execute(
+            select(Structure.id).where(Structure.name == "Amamake - Test Tatara")
+        )
+    ).scalar_one()
+    # The composite dial at 2% — the class rate, replacing the
+    # registration's 1% for composite nodes only.
+    chain_db.add(
+        StructureTax(
+            structure_id=tatara_id, tax_key="rxn_composite", tax_rate=0.02
+        )
+    )
+    await chain_db.commit()
+
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=await _facilities(chain_db),
+    )
+    carbide = _node(plan.chain, CARBIDE, phase=2)
+    # The golden's taxes (1,350.4 = EIV 27,008 × 4.5%) shift to the
+    # dial: 27,008 × (2% + 4% SCC) = 1,620.48; the gross is
+    # untouched (the dial is a tax, never the index).
+    assert carbide.calc.install.taxes == pytest.approx(1_620.48, rel=1e-9)
+    assert carbide.calc.install.gross == pytest.approx(189.056, rel=1e-9)
 
 
 async def test_chain_plan_stage_states_and_coverage(chain_db):

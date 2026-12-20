@@ -140,6 +140,9 @@ SDE_ROWS = {
          0.01, 0.01, 999, 1, None),
         (46496, "Standup L-Set Reactor Efficiency I", 0.01, 0.01, 999, 1, None),
         (46497, "Standup L-Set Reactor Efficiency II", 0.01, 0.01, 999, 1, None),
+        (46635, "Standup M-Set Ice Grading Processor I",
+         0.01, 0.01, 999, 1, None),
+        (82941, "Standup Metenox Moon Drill", 0.01, 0.01, 999, 1, None),
         (37180, "Standup XL-Set Ship Manufacturing Efficiency I",
          0.01, 0.01, 999, 1, None),
         (45548, "Standup XL-Set Thukker Structure and Component Manufacturing Efficiency",
@@ -327,6 +330,12 @@ SDE_ROWS = {
         (46497, 1153, 150, None), (46497, 2356, None, 1.0),
         (46497, 2357, None, 1.1), (46497, 2713, -24, None),
         (46497, 2714, None, -2.4),
+        # The ice grading processor (the comprehensive 2026-12-20
+        # sweep's missing-decode find): a reprocessing-family M-Set
+        # item carrying 717 = 0.51.
+        (46635, 1153, 100, None), (46635, 717, None, 0.51),
+        (46635, 2355, 1, None), (46635, 2356, None, 1.06),
+        (46635, 2357, None, 1.12),
         (37180, 1153, 100, None), (37180, 2355, 1, None),
         (37180, 2356, None, 1.9), (37180, 2357, None, 2.1),
         (37180, 2593, -20, None), (37180, 2594, -2, None),

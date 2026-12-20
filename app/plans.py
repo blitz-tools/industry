@@ -713,10 +713,15 @@ def _facility_pin(row: RegistrationRow | None) -> dict | None:
                 "te_base": fit.te_base,
                 "calibration": fit.calibration,
                 "security": dict(fit.security),
+                "refine_base": fit.refine_base,
             }
             for fit in row.rigs
         ],
         "tax_rate": row.tax_rate,
+        # #436's tax-granularity rounds: the family/lab dials frozen
+        # beside the standard rate (the install math resolves
+        # dial ?? rate at export; the scheduler never recomputes).
+        "dials": dict(row.dials),
         "is_default": row.is_default,
         "supercapital_assembly": row.supercapital_assembly,
     }

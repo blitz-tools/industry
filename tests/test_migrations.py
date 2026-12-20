@@ -261,15 +261,17 @@ def test_0052_stamps_the_completion_declaration():
             conn.close()
 
 
-def test_0053_seeds_the_fitted_rig_set():
-    """#436's migration: the structure_rigs table lands (one row per
-    fitted rig, unique per structure × rig item) and the owner's
-    VERIFIED Sotiyo fit seeds by name — the three XL rigs at 100
-    calibration each (Ship ME I, the Thukker Structure and Component,
-    Laboratory Optimization I). A registry without that structure
-    seeds nothing, and the single-tier me_rig/te_rig columns survive
-    this migration (the old form still writes them; the walk has
-    stopped reading them — 0054 drops them with the rebuilt UI)."""
+def test_0053_and_0054_the_fitted_rig_set_lands_and_the_tier_columns_drop():
+    """#436's migrations: 0053 lands structure_rigs (one row per fitted
+    rig, unique per structure × rig item) and seeds the owner's
+    VERIFIED Sotiyo fit by name — the three XL rigs at 100 calibration
+    each (Ship ME I, the Thukker Structure and Component, Laboratory
+    Optimization I); a registry without that structure seeds nothing.
+    The single-tier me_rig/te_rig columns survive 0053 (the old form
+    still wrote them) and drop with 0054 (the rebuilt registry's
+    whole-structure save), returning as empty 'none' columns on
+    downgrade — the tier strings they carried are not reconstructible
+    from the fitted set."""
     with tempfile.TemporaryDirectory() as tmp:
         db = Path(tmp) / "structure_rigs.db"
         env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}"}
@@ -297,8 +299,9 @@ def test_0053_seeds_the_fitted_rig_set():
             conn.commit()
         finally:
             conn.close()
+        # 0053: the table lands, the seed runs, the tier columns stay.
         subprocess.run(
-            ["python", "-m", "alembic", "upgrade", "head"],
+            ["python", "-m", "alembic", "upgrade", "0053"],
             env=env,
             cwd=REPO_ROOT,
             check=True,
@@ -326,7 +329,6 @@ def test_0053_seeds_the_fitted_rig_set():
                 ("Amamake - Police Weapons Facility", 45548, 2),
                 ("Amamake - Police Weapons Facility", 37183, 3),
             ]
-            # The single-tier columns survive this migration.
             registration_columns = [
                 row[1]
                 for row in conn.execute(
@@ -337,7 +339,111 @@ def test_0053_seeds_the_fitted_rig_set():
             assert "te_rig" in registration_columns
         finally:
             conn.close()
-        # The downgrade: the fitted set drops, the tier columns stay.
+        # 0054 + 0055 + 0056: the tier columns drop, the refinery's
+        # real fit seeds (the owner's fitting-window read: Reactor
+        # Efficiency II + Reprocessing Monitor II — the curated t1
+        # column was stale), the structures column goes, and the
+        # service slots land with the refinery's four modules.
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "head"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            registration_columns = [
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(structure_registrations)"
+                )
+            ]
+            assert "me_rig" not in registration_columns
+            assert "te_rig" not in registration_columns
+            structure_columns = [
+                row[1]
+                for row in conn.execute("PRAGMA table_info(structures)")
+            ]
+            assert "refinery_rig" not in structure_columns
+            # The rigs: the refinery's real two-rig fit plus the
+            # Sotiyo's three.
+            rigs = conn.execute(
+                "SELECT s.name, r.rig_type_id, r.position FROM structure_rigs r"
+                " JOIN structures s ON s.id = r.structure_id"
+                " ORDER BY s.name, r.position"
+            ).fetchall()
+            assert rigs == [
+                ("Amamake - Police Refinery", 46497, 0),
+                ("Amamake - Police Refinery", 46640, 1),
+                ("Amamake - Police Weapons Facility", 37180, 1),
+                ("Amamake - Police Weapons Facility", 45548, 2),
+                ("Amamake - Police Weapons Facility", 37183, 3),
+            ]
+            # The services: the refinery's four modules (0056) plus
+            # the Weapons Facility's five (0057's seed from the
+            # owner's fitting-window read).
+            services = conn.execute(
+                "SELECT s.name, v.service_type_id, v.position"
+                " FROM structure_services v"
+                " JOIN structures s ON s.id = v.structure_id"
+                " ORDER BY s.name, v.position"
+            ).fetchall()
+            assert services == [
+                ("Amamake - Police Refinery", 45537, 0),
+                ("Amamake - Police Refinery", 45538, 1),
+                ("Amamake - Police Refinery", 45539, 2),
+                ("Amamake - Police Refinery", 35899, 3),
+                ("Amamake - Police Weapons Facility", 35881, 0),
+                ("Amamake - Police Weapons Facility", 35894, 1),
+                ("Amamake - Police Weapons Facility", 45550, 2),
+                ("Amamake - Police Weapons Facility", 35886, 3),
+                ("Amamake - Police Weapons Facility", 35878, 4),
+            ]
+            # The tax dials: the Weapons Facility's three extras and
+            # the Huola facility's three reaction rates — the Huola
+            # structure itself isn't seeded by these migrations, so
+            # its dials land only where the registry carries it.
+            dials = conn.execute(
+                "SELECT s.name, x.tax_key, x.tax_rate"
+                " FROM structure_taxes x"
+                " JOIN structures s ON s.id = x.structure_id"
+                " ORDER BY s.name, x.tax_key"
+            ).fetchall()
+            assert dials == [
+                ("Amamake - Police Weapons Facility", "me_research", 0.01),
+                ("Amamake - Police Weapons Facility", "mfg_capitals", 0.0075),
+                ("Amamake - Police Weapons Facility", "te_research", 0.01),
+            ]
+            # The offices column landed (record-only).
+            structure_columns = [
+                row[1]
+                for row in conn.execute("PRAGMA table_info(structures)")
+            ]
+            assert "office_rate" in structure_columns
+        finally:
+            conn.close()
+        # The 0054 downgrade restores empty 'none' tier columns; the
+        # 0053 downgrade drops the fitted set entirely.
+        subprocess.run(
+            ["python", "-m", "alembic", "downgrade", "0053"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            registration_columns = [
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(structure_registrations)"
+                )
+            ]
+            assert "me_rig" in registration_columns
+            assert "te_rig" in registration_columns
+        finally:
+            conn.close()
         subprocess.run(
             ["python", "-m", "alembic", "downgrade", "0052"],
             env=env,

@@ -1,289 +1,319 @@
-// Structures registry (M3): activity chips drive the structure-type
-// list and rig visibility, the structure type gates the supercapital
-// flag, and the solar-system field is a local type-ahead (systems the
-// syncs have resolved) that selects the matching security chip on
-// pick. Navigation and saves swap <main> in place (the assets-page
-// pattern) instead of full page loads; swapped markup carries no
-// executable scripts, so initStructuresPage re-binds after every swap.
-// Page-scoped: base.html loads this only on /structures.
+// Structures registry (M3, rebuilt #436): the panel grid renders
+// server-side; this script owns the edit dialog (open/close, the
+// activity-matrix and rig-picker state driven by the picked hull, the
+// live calibration budget), the solar-system type-ahead (local: systems
+// the syncs have resolved), and the delete confirmation. Navigation and
+// saves swap <main> in place (the assets-page pattern); swapped markup
+// carries no executable scripts, so initStructuresPage re-binds after
+// every swap. Page-scoped: base.html loads this only on /structures.
 
 window.initStructuresPage = () => {
+  const dialog = document.getElementById("structure-dialog");
   const form = document.querySelector(".structure-form");
-  if (!form) return;
 
-  const typeSelect = form.querySelector("#struct-type");
-  const activityTypes = JSON.parse(typeSelect.dataset.activityTypes || "{}");
-  // The rig slot's sub-fields (the 2026-12-12 layout stability pass):
-  // the grid slots never hide — the conditional rig selects live inside
-  // the Rigs slot. #436's interim form carries only the reprocessing
-  // tier (the ME/TE selects are gone with the single-tier model; the
-  // fitting editor lands with the rebuilt registry), so every rig-row
-  // reference is null-guarded until then.
-  const rigRows = {
-    me: form.querySelector("#rig-me-row"),
-    te: form.querySelector("#rig-te-row"),
-    refinery: form.querySelector("#rig-refinery-row"),
-  };
-  const rigsNone = form.querySelector("#rigs-none");
-  const activityRigs = JSON.parse(form.dataset.rigFields || "{}");
-  const supercapField = form.querySelector("#scap-field");
-  const defaultLabel = form.querySelector("#default-label");
-  const activityLabels = JSON.parse(form.dataset.activityLabels || "{}");
+  // --- The edit dialog -------------------------------------------------------
+  if (dialog && form) {
+    if (dialog.dataset.open === "1" && !dialog.open) {
+      dialog.showModal();
+    }
+    const cancel = form.querySelector("#structure-cancel");
+    if (cancel) {
+      cancel.addEventListener("click", () => dialog.close());
+    }
+    dialog.addEventListener("close", () => {
+      // A closed dialog with an edit/add query still in the URL
+      // would reopen on refresh — settle the URL, keeping the page.
+      if (window.location.search) {
+        window.history.replaceState({}, "", "/structures");
+      }
+    });
+    // A backdrop click cancels (the delete dialog's own pattern).
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) dialog.close();
+    });
 
-  const ecTypes = new Set(["raitaru", "azbel", "sotiyo"]);
-  const refineryTypes = new Set(["athanor", "tatara"]);
+    const typeSelect = form.querySelector("#struct-type");
+    const activityTypes = JSON.parse(form.dataset.activityTypes || "{}");
+    const structureSizes = JSON.parse(form.dataset.structureSizes || "{}");
+    const categoriesByHull = JSON.parse(form.dataset.serviceCategories || "{}");
+    const capacity = Number(form.dataset.calibrationCapacity || 400);
 
-  // --- Toggleable chip groups -----------------------------------------------
-  // Chips are radios labeled as pills: keyboard-navigable, and a
-  // selected chip unselects on a second click (radios can't do that
-  // natively — remember the checked state and clear it).
-  function makeToggleable(name) {
-    const radios = form.querySelectorAll(`input[name="${name}"]`);
-    radios.forEach((radio) => {
-      radio.addEventListener("change", syncChipStyles);
-      radio.addEventListener("click", () => {
-        if (radio.checked && radio.dataset.wasChecked === "1") {
-          radio.checked = false;
-          radio.dataset.wasChecked = "";
-          syncChipStyles();
-          form.dispatchEvent(new Event("chips:" + name));
-        } else if (radio.checked) {
-          radios.forEach((other) => {
-            other.dataset.wasChecked = other === radio ? "1" : "";
-          });
-          syncChipStyles();
+    function selectedType() {
+      return typeSelect ? typeSelect.value : "";
+    }
+
+    // The rig picker: options carry their size class and calibration;
+    // the picked hull filters what shows, and the budget line sums the
+    // live selection (an option the hull cannot fit clears, exactly as
+    // the save would reject it).
+    const rigSelects = Array.from(form.querySelectorAll(".rig-select"));
+    const budgetLine = form.querySelector("#calibration-live");
+
+    function refreshRigOptions() {
+      const size = structureSizes[selectedType()] || null;
+      rigSelects.forEach((select) => {
+        let selected = select.value;
+        Array.from(select.options).forEach((option) => {
+          const optionSize = option.dataset.size || "";
+          const fits = !optionSize || (size !== null && optionSize === size);
+          option.hidden = !fits;
+          option.disabled = !fits;
+          if (!fits && option.value === selected) {
+            selected = "";
+          }
+        });
+        select.value = selected;
+      });
+      refreshBudget();
+    }
+
+    function refreshBudget() {
+      let total = 0;
+      let slots = 0;
+      rigSelects.forEach((select) => {
+        const option = select.selectedOptions[0];
+        if (option && option.value) {
+          total += Number(option.dataset.calibration || 0);
+          slots += 1;
         }
       });
-    });
-    form.querySelector(`input[name="${name}"]:checked`)?.setAttribute(
-      "data-was-checked", "1");
-    return radios;
-  }
-
-  // The server renders the initial `selected` classes; the JS owns
-  // them from the first interaction on, so they move (or clear) with
-  // the checked radio.
-  function syncChipStyles() {
-    form.querySelectorAll(".chip-row input[type=radio]").forEach((radio) => {
-      radio.closest(".chip-button")?.classList.toggle("selected", radio.checked);
-    });
-  }
-
-  function selectSecurityChip(securityClass) {
-    form.querySelectorAll('input[name="security_class"]').forEach((radio) => {
-      radio.checked = radio.value === securityClass;
-      radio.dataset.wasChecked = radio.checked ? "1" : "";
-    });
-    syncChipStyles();
-  }
-
-  // With a solar system selected, the security class is the system's —
-  // the chips lock to it (the server resolves security from the system
-  // at save regardless, so the lock is honest UI, not the enforcement).
-  function setSecurityLocked(locked) {
-    const row = form.querySelector("#security-chips");
-    if (!row) return;
-    row.classList.toggle("locked", locked);
-    row.querySelectorAll('input[name="security_class"]').forEach((radio) => {
-      radio.disabled = locked;
-    });
-  }
-
-  // --- Activity-driven form state --------------------------------------------
-
-  function selectedActivity() {
-    return form.querySelector('input[name="activity"]:checked')?.value || "";
-  }
-
-  // Filter the structure-type list to what the activity hosts, keeping
-  // the current selection when it is still valid.
-  function refreshTypeOptions() {
-    const allowed = new Set(activityTypes[selectedActivity()] || []);
-    const current = typeSelect.value;
-    let firstVisible = null;
-    for (const option of typeSelect.options) {
-      const visible = allowed.has(option.value);
-      option.hidden = !visible;
-      option.disabled = !visible;
-      if (visible && firstVisible === null) firstVisible = option;
+      if (budgetLine) {
+        const over = total > capacity;
+        budgetLine.textContent =
+          `${total} / ${capacity} calibration · ${slots} / ${rigSelects.length} slots` +
+          (over ? " — over budget" : "");
+        budgetLine.classList.toggle("over", over);
+      }
     }
-    if (!allowed.has(current) && firstVisible) {
-      typeSelect.value = firstVisible.value;
+
+    rigSelects.forEach((select) =>
+      select.addEventListener("change", refreshBudget)
+    );
+
+    // The registration matrix + type-gated fields: the hull decides
+    // which activities can register, which flags exist, which service
+    // categories fit, and which tax dials apply.
+    const supercapField = form.querySelector("#scap-field");
+    const servicesSection = form.querySelector("#services-section");
+    const dialsSection = form.querySelector("#dials-section");
+    const fittingSection = form.querySelector("#fitting-section");
+    const ecTypes = new Set(["raitaru", "azbel", "sotiyo"]);
+
+    function refreshTypeDerived() {
+      const type = selectedType();
+      const isStation = type === "station";
+      if (supercapField) supercapField.hidden = !ecTypes.has(type);
+      if (servicesSection) servicesSection.hidden = isStation;
+      if (dialsSection) dialsSection.hidden = isStation;
+      if (fittingSection) fittingSection.hidden = isStation;
+      // The service catalog filters to the hull's categories (the
+      // SDE's group split); hidden options also disable so a stale
+      // check never posts.
+      const categories = new Set(categoriesByHull[type] || []);
+      form.querySelectorAll(".service-option").forEach((el) => {
+        const fits = categories.has(el.dataset.category);
+        el.hidden = !fits;
+        const input = el.querySelector("input");
+        if (input) input.disabled = !fits;
+      });
+      // The tax dials filter by their hull list the same way; the
+      // offices field fits every player structure.
+      form.querySelectorAll(".dial-field[data-hulls]").forEach((el) => {
+        const hulls = new Set((el.dataset.hulls || "").split(","));
+        const fits = hulls.has(type);
+        el.hidden = !fits;
+        el.querySelectorAll("input").forEach((input) => {
+          input.disabled = !fits;
+        });
+      });
+      form.querySelectorAll(".registration-row").forEach((row) => {
+        const hostable = new Set((row.dataset.hostable || "").split(","));
+        const enabled = hostable.has(type);
+        row.classList.toggle("disabled", !enabled);
+        row.querySelectorAll("input").forEach((input) => {
+          input.disabled = !enabled;
+        });
+      });
+      refreshRigOptions();
+    }
+
+    if (typeSelect) {
+      typeSelect.addEventListener("change", refreshTypeDerived);
     }
     refreshTypeDerived();
-  }
 
-  // The supercapital flag exists only on engineering complexes; the
-  // reprocessing rig only on refinery hulls. Both live inside permanent
-  // slots, so toggling them moves nothing else.
-  function refreshTypeDerived() {
-    if (supercapField) {
-      supercapField.hidden = !ecTypes.has(typeSelect.value);
-    }
-    refreshRigFields();
-  }
+    // --- System type-ahead (local: resolved systems) ------------------------
+    const queryInput = form.querySelector("#system-query");
+    const systemId = form.querySelector("#system-id");
+    const dropdown = form.querySelector("#system-autocomplete");
 
-  function refreshRigFields() {
-    const activity = selectedActivity();
-    // ACTIVITY_RIG_FIELDS: manufacturing and reactions use both rigs,
-    // invention only time, copying and refining none.
-    const uses = new Set(activityRigs[activity] ?? ["me", "te"]);
-    if (rigRows.me) rigRows.me.hidden = !uses.has("me");
-    if (rigRows.te) rigRows.te.hidden = !uses.has("te");
-    // The reprocessing rig follows the structure TYPE (refinery
-    // hulls), independently of the activity — live, not just at the
-    // server's initial render (the pre-pass gap: a JS type change
-    // never revealed it until a server round-trip).
-    if (rigRows.refinery) {
-      rigRows.refinery.hidden = !refineryTypes.has(typeSelect.value);
-    }
-    if (rigsNone) {
-      const allHidden = ["me", "te", "refinery"].every(
-        (key) => !rigRows[key] || rigRows[key].hidden);
-      rigsNone.hidden = !allHidden;
-    }
-    if (defaultLabel) {
-      defaultLabel.textContent =
-        "Default for " + (activityLabels[activity] || "this activity");
-    }
-  }
-
-  makeToggleable("activity").forEach((radio) => {
-    radio.addEventListener("change", () => {
-      refreshTypeOptions();
-      refreshRigFields();
-    });
-    radio.addEventListener("click", () => {
-      refreshTypeOptions();
-      refreshRigFields();
-    });
-  });
-  makeToggleable("security_class");
-  typeSelect.addEventListener("change", refreshTypeDerived);
-  refreshTypeOptions();
-  refreshRigFields();
-  syncChipStyles();
-
-  // --- System type-ahead (local: resolved systems) ---------------------------
-  const queryInput = form.querySelector("#system-query");
-  const systemId = form.querySelector("#system-id");
-  const dropdown = form.querySelector("#system-autocomplete");
-  if (!queryInput || !systemId || !dropdown) return;
-
-  let choices = [];
-  let activeIndex = -1;
-  let debounce = null;
-
-  function hideDropdown() {
-    dropdown.hidden = true;
-    activeIndex = -1;
-  }
-
-  function securityBadge(system) {
-    if (!system.security_class) return "";
-    const classes = {
-      high: "hisec", low: "lowsec", null: "nullsec",
-    };
-    const label = {
-      high: "high", low: "low", null: "null",
-    }[system.security_class];
-    return `<span class="badge ${classes[system.security_class]}">` +
-      `${label} ${Number(system.security_status).toFixed(1)}</span>`;
-  }
-
-  function render(active = 0) {
-    dropdown.replaceChildren();
-    choices.forEach((system, index) => {
-      const row = document.createElement("div");
-      row.className = "autocomplete-row" + (index === active ? " active" : "");
-      const text = document.createElement("div");
-      const nameLine = document.createElement("div");
-      nameLine.className = "ac-name";
-      nameLine.textContent = system.name;
-      const subLine = document.createElement("div");
-      subLine.className = "ac-sub";
-      subLine.textContent = system.security_class
-        ? `security ${Number(system.security_status).toFixed(1)} · ` +
-          `${{ high: "highsec", low: "lowsec", null: "nullsec" }[system.security_class]}`
-        : "solar system · security unknown";
-      text.append(nameLine, subLine);
-      const right = document.createElement("div");
-      right.className = "ac-right";
-      right.innerHTML = securityBadge(system);
-      row.append(text, right);
-      row.addEventListener("mousedown", (event) => {
-        event.preventDefault();
-        pick(system);
-      });
-      dropdown.append(row);
-    });
-    const footer = document.createElement("div");
-    footer.className = "autocomplete-footer";
-    footer.textContent =
-      choices.length + " match" + (choices.length === 1 ? "" : "es") +
-      " · resolved systems only; others appear once a sync sees them";
-    dropdown.append(footer);
-    dropdown.hidden = choices.length === 0;
-    activeIndex = active;
-  }
-
-  function pick(system) {
-    queryInput.value = system.name;
-    systemId.value = system.system_id;
-    // A picked system selects its security chip and locks the group —
-    // the class derives from the system (unknown security keeps the
-    // chips unselected but still locked; the save resolves it).
-    selectSecurityChip(system.security_class || null);
-    setSecurityLocked(true);
-    hideDropdown();
-  }
-
-  queryInput.addEventListener("input", () => {
-    // Editing the text invalidates the picked id and the derived
-    // security; the chips unlock and return to the user's hand until a
-    // system is picked again.
-    systemId.value = "";
-    selectSecurityChip(null);
-    setSecurityLocked(false);
-    clearTimeout(debounce);
-    const query = queryInput.value.trim();
-    if (query.length < 2) {
-      hideDropdown();
-      return;
-    }
-    debounce = setTimeout(async () => {
-      try {
-        const response = await fetch(
-          "/structures/systems/search?q=" + encodeURIComponent(query),
-          { headers: { "X-Requested-With": "fetch" } }
+    function selectSecurityChip(securityClass) {
+      form.querySelectorAll('input[name="security_class"]').forEach((radio) => {
+        radio.checked = radio.value === securityClass;
+        radio.dataset.wasChecked = radio.checked ? "1" : "";
+        radio.closest(".chip-button")?.classList.toggle(
+          "selected", radio.checked
         );
-        if (!response.ok) return;
-        choices = (await response.json()).systems || [];
-        render();
-      } catch {
-        // Network hiccup: keep the previous dropdown state.
-      }
-    }, 150);
-  });
+      });
+    }
 
-  queryInput.addEventListener("keydown", (event) => {
-    if (dropdown.hidden) return;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const delta = event.key === "ArrowDown" ? 1 : -1;
-      const next = (activeIndex + delta + choices.length) % choices.length;
-      render(next);
-    } else if (event.key === "Enter" && activeIndex >= 0) {
-      event.preventDefault();
-      pick(choices[activeIndex]);
-    } else if (event.key === "Escape") {
+    function syncChipStyles() {
+      form.querySelectorAll(".chip-row input[type=radio]").forEach((radio) => {
+        radio.closest(".chip-button")?.classList.toggle("selected", radio.checked);
+      });
+    }
+
+    function setSecurityLocked(locked) {
+      const row = form.querySelector("#security-chips");
+      if (!row) return;
+      row.classList.toggle("locked", locked);
+      row.querySelectorAll("input[name=" +
+        JSON.stringify("security_class") + "]").forEach((radio) => {
+        radio.disabled = locked;
+      });
+    }
+
+    let choices = [];
+    let activeIndex = -1;
+    let debounce = null;
+
+    function hideDropdown() {
+      dropdown.hidden = true;
+      activeIndex = -1;
+    }
+
+    function securityBadge(system) {
+      if (!system.security_class) return "";
+      const classes = {
+        high: "hisec", low: "lowsec", null: "nullsec",
+      };
+      const label = { high: "high", low: "low", null: "null" }[
+        system.security_class
+      ];
+      return `<span class="badge ${classes[system.security_class]}">` +
+        `${label} ${Number(system.security_status).toFixed(1)}</span>`;
+    }
+
+    function render(active = 0) {
+      dropdown.replaceChildren();
+      choices.forEach((system, index) => {
+        const row = document.createElement("div");
+        row.className = "autocomplete-row" + (index === active ? " active" : "");
+        const text = document.createElement("div");
+        const nameLine = document.createElement("div");
+        nameLine.className = "ac-name";
+        nameLine.textContent = system.name;
+        const subLine = document.createElement("div");
+        subLine.className = "ac-sub";
+        subLine.textContent = system.security_class
+          ? `security ${Number(system.security_status).toFixed(1)} · ` +
+            `${{ high: "highsec", low: "lowsec", null: "nullsec" }[system.security_class]}`
+          : "solar system · security unknown";
+        text.append(nameLine, subLine);
+        const right = document.createElement("div");
+        right.className = "ac-right";
+        right.innerHTML = securityBadge(system);
+        row.append(text, right);
+        row.addEventListener("mousedown", (event) => {
+          event.preventDefault();
+          pick(system);
+        });
+        dropdown.append(row);
+      });
+      const footer = document.createElement("div");
+      footer.className = "autocomplete-footer";
+      footer.textContent =
+        choices.length + " match" + (choices.length === 1 ? "" : "es") +
+        " · resolved systems only; others appear once a sync sees them";
+      dropdown.append(footer);
+      dropdown.hidden = choices.length === 0;
+      activeIndex = active;
+    }
+
+    function pick(system) {
+      queryInput.value = system.name;
+      systemId.value = system.system_id;
+      form.querySelector('input[name="system_name"]').value = system.name;
+      // A picked system selects its security chip and locks the group —
+      // the class derives from the system (unknown security keeps the
+      // chips unselected but still locked; the save resolves it).
+      selectSecurityChip(system.security_class || null);
+      setSecurityLocked(true);
       hideDropdown();
     }
-  });
 
-  // Edit state with a stored system starts locked (the import prefill
-  // and a saved structure both carry one).
-  setSecurityLocked(Boolean(systemId.value));
+    if (queryInput && systemId && dropdown) {
+      queryInput.addEventListener("input", () => {
+        // Editing the text invalidates the picked id and the derived
+        // security; the chips unlock and return to the user's hand
+        // until a system is picked again.
+        systemId.value = "";
+        form.querySelector('input[name="system_name"]').value = queryInput.value;
+        selectSecurityChip(null);
+        setSecurityLocked(false);
+        clearTimeout(debounce);
+        const query = queryInput.value.trim();
+        if (query.length < 2) {
+          hideDropdown();
+          return;
+        }
+        debounce = setTimeout(async () => {
+          try {
+            const response = await fetch(
+              "/structures/systems/search?q=" + encodeURIComponent(query),
+              { headers: { "X-Requested-With": "fetch" } }
+            );
+            if (!response.ok) return;
+            choices = (await response.json()).systems || [];
+            render();
+          } catch {
+            // Network hiccup: keep the previous dropdown state.
+          }
+        }, 150);
+      });
+
+      queryInput.addEventListener("keydown", (event) => {
+        if (dropdown.hidden) return;
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const delta = event.key === "ArrowDown" ? 1 : -1;
+          const next = (activeIndex + delta + choices.length) % choices.length;
+          render(next);
+        } else if (event.key === "Enter" && activeIndex >= 0) {
+          event.preventDefault();
+          pick(choices[activeIndex]);
+        } else if (event.key === "Escape") {
+          hideDropdown();
+        }
+      });
+
+      // Edit state with a stored system starts locked (the import
+      // prefill and a saved structure both carry one).
+      setSecurityLocked(Boolean(systemId.value));
+
+      // The security chips stay keyboard-toggleable when unlocked.
+      form.querySelectorAll('input[name="security_class"]').forEach((radio) => {
+        radio.addEventListener("change", syncChipStyles);
+        radio.addEventListener("click", () => {
+          if (radio.checked && radio.dataset.wasChecked === "1") {
+            radio.checked = false;
+            radio.dataset.wasChecked = "";
+            syncChipStyles();
+          } else if (radio.checked) {
+            form.querySelectorAll('input[name="security_class"]').forEach(
+              (other) => {
+                other.dataset.wasChecked = other === radio ? "1" : "";
+              }
+            );
+            syncChipStyles();
+          }
+        });
+      });
+      form.querySelector('input[name="security_class"]:checked')?.setAttribute(
+        "data-was-checked", "1");
+      syncChipStyles();
+    }
+  }
 };
 
 // --- In-place page swaps (no full refresh) -----------------------------------
@@ -304,10 +334,13 @@ function swapMain(url, push = true) {
       current.replaceChildren(...next.childNodes);
       if (push) history.pushState({}, "", url);
       window.initStructuresPage();
-      // An opened panel (add/edit/import) should land in view, like
-      // the old fragment navigation did.
-      const panel = document.getElementById("structure-form");
-      if (panel && !panel.hidden) panel.scrollIntoView({ behavior: "smooth" });
+      // An opened dialog should land in view, like the old fragment
+      // navigation did.
+      const dialog = document.getElementById("structure-dialog");
+      if (dialog && dialog.dataset.open === "1") {
+        dialog.showModal();
+        dialog.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
     })
     .catch(() => {
       window.location.assign(url);
@@ -343,6 +376,11 @@ if (!window.initStructuresPageWired) {
         // /structures.
         history.pushState({}, "", "/structures");
         window.initStructuresPage();
+        const dialog = document.getElementById("structure-dialog");
+        if (dialog && dialog.dataset.open === "1") {
+          dialog.showModal();
+          dialog.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
       })
       .catch(() => {
         delete form.dataset.submitting;
@@ -363,10 +401,11 @@ if (!window.initStructuresPageWired) {
       return;
     }
     pendingDelete = form;
-    dialog.querySelector('[data-role="activity"]').textContent =
-      form.dataset.activity || "";
     dialog.querySelector('[data-role="structure"]').textContent =
       form.dataset.structureName || "";
+    const count = Number(form.dataset.registrations || 0);
+    dialog.querySelector('[data-role="registrations"]').textContent =
+      count + " registration" + (count === 1 ? "" : "s");
     dialog.onclose = () => { pendingDelete = null; };  // Escape/backdrop
     dialog.showModal();
   }
@@ -397,8 +436,8 @@ if (!window.initStructuresPageWired) {
     }
   });
 
-  // In-main links (Add structure, row Edit, Import, Cancel) swap in
-  // place; modified clicks keep their native behavior.
+  // In-main links (Add structure, panel Edit, Import) swap in place;
+  // modified clicks keep their native behavior.
   document.addEventListener("click", (event) => {
     const link = event.target.closest("main a[href^='/structures']");
     if (!link) return;
@@ -422,7 +461,7 @@ if (!window.initStructuresPageWired) {
   });
 
   window.addEventListener("popstate", () => {
-    if (document.getElementById("structure-form")) {
+    if (document.querySelector(".structure-panel")) {
       swapMain(window.location.href, false);
     }
   });

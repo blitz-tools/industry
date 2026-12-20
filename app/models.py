@@ -450,12 +450,12 @@ class Structure(Base, TimestampMixin):
     supercapital_assembly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
-    # The curated reprocessing rig (facility.rig tiers: none/t1/t2) —
-    # the #188 Ore panel's rig context comes from the picked registry
-    # structure (owner direction 2026-12-09: a registered refinery
-    # knows its own rig; the panel's manual Rig selector is gone).
-    # Refinery hulls only; None elsewhere (NPC stations have none).
-    refinery_rig: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # The Corporation Offices rate (the owner's 2026-12-20 ask): the
+    # monthly cost of renting an office in this structure — a
+    # record-only field for future monthly-expense tracking against
+    # the hangars; nothing consumes it yet. ISK per month (NOT a
+    # fraction — different units than the tax dials).
+    office_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     # The asset-sync sighting this row imported from, when it did.
     location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
@@ -467,9 +467,10 @@ class StructureRig(Base, TimestampMixin):
     its family, tier, effect bases, calibration cost, and security
     modifiers all derive from the SDE mirror at read time
     (app/facilities.py's decode — a CCP balance pass is an SDE
-    re-import, never a code change). The reprocessing rig stays the
-    curated Structure.refinery_rig tier: it is a yield factor for the
-    Ore tab (#188), outside the ME/TE demand walk. `position` is
+    re-import, never a code change). The reprocessing rigs fold into
+    this same set (#436's follow-up): they occupy a real slot and
+    calibrate against the same budget, and the Ore tab (#188) derives
+    its yield tier from the fitted item. `position` is
     display order only — the fitting window has no slot semantics
     beyond capacity."""
 
@@ -487,15 +488,71 @@ class StructureRig(Base, TimestampMixin):
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
+class StructureService(Base, TimestampMixin):
+    """One fitted service module on a structure (#436's review
+    rounds): the fitting window's OTHER half — service slots
+    carry no calibration, and the modules ENABLE capability
+    rather than discounting it. The reactor services
+    (Composite/Hybrid/Biochemical Reactor I) gate which reaction
+    classes can install at a refinery; the Reprocessing Facility
+    service carries the 50% reprocessing base itself (dogma 717 =
+    0.5). The full catalog lives in facilities.SERVICE_CATALOG
+    (engineering, processing, moon-drill, citadel, and FLEX
+    modules — the fitting window's own set, hull-filtered per the
+    SDE's group split)."""
+
+    __tablename__ = "structure_services"
+    __table_args__ = (
+        UniqueConstraint(
+            "structure_id", "service_type_id", name="uq_structure_service"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    structure_id: Mapped[int] = mapped_column(
+        ForeignKey("structures.id", ondelete="CASCADE"), nullable=False
+    )
+    # SDE type id of the Standup service module (no FK — a sync
+    # mirror).
+    service_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class StructureTax(Base, TimestampMixin):
+    """One tax DIAL on a structure (#436's tax-granularity rounds):
+    the game sets some taxes per family or per lab activity —
+    Manufacturing splits Standard/Capitals, reactions split by
+    class, ME/TE research are their own dials — beside the standard
+    per-activity rates the registrations carry. Keys come from
+    facilities.TAX_DIALS; an unset dial falls back to its activity's
+    registration rate (the research dials have no registration —
+    record-only, the planner does not model research jobs)."""
+
+    __tablename__ = "structure_taxes"
+    __table_args__ = (
+        UniqueConstraint("structure_id", "tax_key", name="uq_structure_tax"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    structure_id: Mapped[int] = mapped_column(
+        ForeignKey("structures.id", ondelete="CASCADE"), nullable=False
+    )
+    # Key into app.facilities.TAX_DIALS.
+    tax_key: Mapped[str] = mapped_column(String(16), nullable=False)
+    # The rate as a fraction (0.0075 = 0.75%), like the registration
+    # taxes; None = unset (the fallback applies).
+    tax_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class StructureRegistration(Base, TimestampMixin):
-    """One structure × activity registration (M3): the tax and default
-    flag are per-activity dials, so they live here rather than on the
-    structure. Exactly one default per activity is enforced by a
-    partial unique index; setting a new default demotes the previous
-    one in the save path (app/routes/structures.py). The rig tiers
-    (me_rig/te_rig) are the pre-#436 single-tier model — dead the
-    moment the fitted-rig walk reads structure_rigs, and dropped by
-    migration 0054 with the rebuilt registry UI."""
+    """One structure × activity registration (M3, rebuilt #436): the
+    tax and default flag are per-activity dials, so they live here
+    rather than on the structure. Exactly one default per activity is
+    enforced by a partial unique index; setting a new default demotes
+    the previous one in the save path (app/routes/structures.py). The
+    pre-#436 single-tier rig columns (me_rig/te_rig) are gone — the
+    fitted rig set lives in structure_rigs and every rig fact decodes
+    from the SDE at read time."""
 
     __tablename__ = "structure_registrations"
     __table_args__ = (
@@ -514,9 +571,6 @@ class StructureRegistration(Base, TimestampMixin):
     )
     # Key into app.facilities.ACTIVITIES.
     activity: Mapped[str] = mapped_column(String(16), nullable=False)
-    # Rig tiers: "none" | "t1" | "t2" (keys into facilities.RIG_TIERS).
-    me_rig: Mapped[str] = mapped_column(String(4), nullable=False, default="none")
-    te_rig: Mapped[str] = mapped_column(String(4), nullable=False, default="none")
     # Industry tax as a fraction (0.005 = 0.5%); None = NPC-set.
     tax_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

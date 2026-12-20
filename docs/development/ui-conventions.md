@@ -1,7 +1,8 @@
 # UI conventions
 
 The patterns and rules settled on the structures page (M3, twelve
-review rounds, 2026-11-23). New pages follow these so the app stays
+review rounds, 2026-11-23; rebuilt as the panel grid #436, 2026-12-19).
+New pages follow these so the app stays
 consistent as the planner surfaces land — the same way the mockups'
 binding convention holds every chain set to the Typhoon reference,
 this page binds every app surface to the structures page. (The mockup
@@ -65,6 +66,41 @@ Radio inputs labeled as `.chip-button` pills:
   regardless — client controls never gate integrity.
 - Validation errors re-render the form (422) with the submitted
   values echoed and the panel forced visible.
+
+## Pop-over edit dialogs and matrix saves (#436's structures rebuild)
+
+The structures page replaced its flat form with a **panel grid plus a
+native `<dialog>` editor** — the pattern for surfaces that edit a
+whole entity at once rather than one row:
+
+- The dialog is **server-rendered state, client-opened**: the same
+  URL-driven states as the old panel (`?form=add`,
+  `?structure=<id>&form=edit`, `?import=<id>`) fill the markup and
+  set `data-open="1"`; the page script `showModal()`s it on init (and
+  after in-place swaps). Errors re-render with `data-open="1"` and
+  the echoed values — the 422 contract unchanged.
+- **Whole-entity saves are set-replacements**: the registration
+  matrix (an activity checkbox + tax + default per row) means
+  "checked exists, unchecked deletes." A save with nothing checked is
+  a validation error, never a silent delete — deleting the entity is
+  a separate explicit action. Per-row default flags keep the
+  exactly-one-per-group demotion and its flush barrier.
+- **Derived-value pickers render all options and filter client-side**
+  (the rig slots): every option carries its discriminator
+  (`data-size`, `data-calibration`) as data attributes; the JS hides
+  what the current parent selection excludes and keeps the running
+  budget line live — the server re-validates everything, so a stale
+  client only produces a 422, never bad data.
+- The grid's **panels are read-only composites** (the fitting window,
+  the coverage strip): pure render-time derivations over the registry
+  rows — no page-level state, nothing to swap mid-edit. Their shape is
+  **static** (the 2026-12-19 review round): fixed-width grid tracks,
+  an explicit height on every section, and count-padded blocks (the
+  rig rows always three, the registration rows always five) so every
+  panel is pixel-identical — measure the rendered geometry headless
+  before signing off, sibling-relative sizing found its way back in
+  twice (a `1fr` track, a shrinkable flex section, header margins
+  leaking through a specificity gap).
 
 ## In-place updates (no full refreshes)
 
