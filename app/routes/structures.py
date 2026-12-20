@@ -28,12 +28,13 @@ from ..facilities import (
     ACTIVITY_STRUCTURE_TYPES,
     ENGINEERING_COMPLEXES,
     REACTOR_SERVICE_BY_CLASS,
+    REFINING_ACTIVITY,
     REGISTRY_ACTIVITIES,
+    REPROCESSING_SERVICE,
     RIG_CALIBRATION_CAPACITY,
     RIG_FAMILY_COVERAGE,
     RIG_SLOT_COUNT,
     SERVICE_CATALOG,
-    SERVICE_CATEGORIES_BY_HULL,
     STRUCTURE_TYPE_IDS,
     STRUCTURE_TYPES,
     TAX_DIALS,
@@ -553,7 +554,6 @@ async def _page_context(
         "form_dials": form_dials,
         "form_office_rate": form_office_rate,
         "service_catalog": SERVICE_CATALOG,
-        "service_categories_by_hull": SERVICE_CATEGORIES_BY_HULL,
         "tax_dials": TAX_DIALS,
         "imported": imported,
         "form_system_name": form_system_name,
@@ -660,6 +660,14 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
 
     # --- The registration matrix --------------------------------------------
     checked: dict[str, dict] = {}
+    # The refining registration requires the Reprocessing Facility
+    # service on Upwell hulls (the 2026-12-20 owner find: the service
+    # fits ECs too, and the 50% base rides it — a refining
+    # registration without the service is a default flag the Ore
+    # surfaces would silently drop). Stations are exempt (native).
+    refining_service_checked = (
+        form.get(f"service_{REPROCESSING_SERVICE}") == "on"
+    )
     for activity in REGISTRY_ACTIVITIES:
         if form.get(f"activity_{activity}") != "on":
             continue
@@ -669,6 +677,18 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
             errors.append(
                 f"{STRUCTURE_TYPES[structure_type]} cannot host "
                 f"{ACTIVITY_LABELS[activity].lower()} jobs."
+            )
+            continue
+        if (
+            activity == REFINING_ACTIVITY
+            and structure_type not in ("station",)
+            and structure_type in STRUCTURE_TYPES
+            and not refining_service_checked
+        ):
+            errors.append(
+                "Registering refining requires the Reprocessing Facility "
+                "service module — fit it in the service list above, or use "
+                "an NPC station."
             )
             continue
         try:
@@ -886,8 +906,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "calibration_capacity": RIG_CALIBRATION_CAPACITY,
                 "slot_count": RIG_SLOT_COUNT,
                 "service_catalog": SERVICE_CATALOG,
-                "service_categories_by_hull": SERVICE_CATEGORIES_BY_HULL,
-                "tax_dials": TAX_DIALS,
+                        "tax_dials": TAX_DIALS,
                 "form_errors": errors,
                 # Echo the submitted values back into the form.
                 "form_values": {

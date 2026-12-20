@@ -18,6 +18,7 @@ from app.models import (
     Structure,
     StructureRegistration,
     StructureRig,
+    StructureService,
     StructureTax,
     UniverseLocation,
 )
@@ -868,6 +869,7 @@ async def test_refining_registration_default(app, client, db_session):
                 first,
                 activities=("refining",),
                 structure_type="athanor",
+                service_35899="on",
             ),
         )
     assert response.status_code == 303, response.text
@@ -884,6 +886,7 @@ async def test_refining_registration_default(app, client, db_session):
                 second,
                 activities=("refining",),
                 structure_type="tatara",
+                service_35899="on",
             ),
         )
     assert response.status_code == 303, response.text
@@ -902,6 +905,7 @@ async def test_refining_registration_default(app, client, db_session):
                 activities=("refining",),
                 structure_type="tatara",
                 default_refining="",
+                service_35899="on",
             ),
         )
     assert response.status_code == 303, response.text
@@ -1387,6 +1391,95 @@ async def test_tax_dials_and_offices_save(app, client, db_session):
     assert 'value="1.5"' in form.text
     assert 'value="1"' in form.text
     assert 'value="25000000"' in form.text
+
+
+@respx.mock
+async def test_the_raitaru_reprocessing_path(app, client, db_session):
+    """The 2026-12-20 owner find, end to end: the Reprocessing
+    Facility service fits ENGINEERING COMPLEXES (Eram - Forge's
+    Raitaru has one installed). The selector offers it on a Raitaru,
+    the save accepts a refining registration with the service fitted
+    (and rejects it without), the EC joins the Ore tab's refinery
+    list with NO hull yield bonus (only the refineries carry the
+    +2%/+5.5% trait), and the grading-processor rig bills its tier.
+    """
+    import re as re_mod
+
+    client = await _login(client)
+    # The edit dialog on a Raitaru offers the Reprocessing Facility.
+    page = await client.get(
+        "/structures", params={"structure": (await seed_structure(
+            db_session, name="Eram - Forge", structure_type="raitaru",
+        )).id, "form": "edit"}
+    )
+    options = re_mod.findall(
+        r'<label class="form-check service-option" data-hulls="([^"]+)">'
+        r'[\s\S]{0,120}?name="service_(\d+)"', page.text
+    )
+    hulls_by_service = {service: hulls for hulls, service in options}
+    assert "35899" in hulls_by_service, "the Reprocessing Facility option is missing"
+    assert "raitaru" in hulls_by_service["35899"]
+
+    # A refining registration without the service: rejected.
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await client.post(
+            "/structures",
+            data=form_for(
+                structure_type="raitaru", activities=("refining",),
+            ),
+        )
+    assert response.status_code == 422
+    assert "Reprocessing Facility" in response.text
+
+    # With the service: accepted, and the structure reads as a
+    # refinery — no hull bonus (the EC reads 0 beside the Athanor's
+    # +2%), rig tier from the fitted grading processor.
+    structure = await seed_structure(
+        db_session, name="Eram - Forge", structure_type="raitaru",
+        system_id=30004482, system_name="Amamake", security_class="low",
+    )
+    await seed_rig_item(
+        db_session, 46633, "Standup M-Set Asteroid Ore Grading Processor I",
+    )
+    db_session.add_all([
+        StructureService(
+            structure_id=structure.id, service_type_id=35899, position=0
+        ),
+        StructureRig(structure_id=structure.id, rig_type_id=46633, position=0),
+        StructureRegistration(
+            structure_id=structure.id, activity="refining", is_default=True
+        ),
+    ])
+    await db_session.commit()
+
+    from app.facilities import default_refinery, refinery_rows
+
+    refineries = {row.name: row for row in await refinery_rows(db_session)}
+    eram = refineries["Eram - Forge"]
+    assert eram.structure_type == "raitaru"
+    assert eram.refinery_rig == "t1"
+    assert (await default_refinery(db_session)).name == "Eram - Forge"
+
+    from app.refinery import refine_rate
+
+    rate = refine_rate(
+        reprocessing=5, efficiency=5, ore_skill=4, rig="t1",
+        implant="none", security="low", structure_type="raitaru",
+    )
+    station_rate = refine_rate(
+        reprocessing=5, efficiency=5, ore_skill=4, rig="none",
+        implant="none", security="high", structure_type="station",
+    )
+    athanor_rate = refine_rate(
+        reprocessing=5, efficiency=5, ore_skill=4, rig="t1",
+        implant="none", security="low", structure_type="athanor",
+    )
+    # The EC reads above the station (rig + security scaling) and
+    # below the Athanor (no hull bonus).
+    assert station_rate < rate < athanor_rate
 
 
 @respx.mock

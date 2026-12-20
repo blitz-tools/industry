@@ -204,7 +204,6 @@
           data-activity-labels='{{ activity_labels | tojson }}'
           data-activity-types='{{ activity_types | tojson }}'
           data-structure-sizes='{{ {"raitaru": "M", "azbel": "L", "sotiyo": "XL", "athanor": "M", "tatara": "L"} | tojson }}'
-          data-service-categories='{{ service_categories_by_hull | tojson }}'
           data-calibration-capacity="{{ calibration_capacity }}">
     <h3 id="structure-dialog-title">{{ ('Edit — ' + form_structure.name) if form_structure else (imported.name if imported else 'Add structure') }}</h3>
     {% if form_structure %}<input type="hidden" name="structure_id" value="{{ form_structure.id }}">{% endif %}
@@ -290,7 +289,7 @@
       <div class="service-checks">
         {% for service_type_id, service in service_catalog.items() %}
         {% set service_checked = (form_values.services[service_type_id] if form_values else (service_type_id in form_services)) %}
-        <label class="form-check service-option" data-category="{{ service.category }}">
+        <label class="form-check service-option" data-hulls="{{ service.hulls | join(',') }}">
           <input type="checkbox" name="service_{{ service_type_id }}"
                  {{ 'checked' if service_checked }}>
           <span>{{ service.label }}</span>

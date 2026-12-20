@@ -35,7 +35,6 @@ window.initStructuresPage = () => {
     const typeSelect = form.querySelector("#struct-type");
     const activityTypes = JSON.parse(form.dataset.activityTypes || "{}");
     const structureSizes = JSON.parse(form.dataset.structureSizes || "{}");
-    const categoriesByHull = JSON.parse(form.dataset.serviceCategories || "{}");
     const capacity = Number(form.dataset.calibrationCapacity || 400);
 
     function selectedType() {
@@ -106,12 +105,13 @@ window.initStructuresPage = () => {
       if (servicesSection) servicesSection.hidden = isStation;
       if (dialsSection) dialsSection.hidden = isStation;
       if (fittingSection) fittingSection.hidden = isStation;
-      // The service catalog filters to the hull's categories (the
-      // SDE's group split); hidden options also disable so a stale
-      // check never posts.
-      const categories = new Set(categoriesByHull[type] || []);
+      // The service catalog filters per ITEM hull list (the game is
+      // more permissive than the SDE's group split — the
+      // Reprocessing Facility fits ECs too); hidden options also
+      // disable so a stale check never posts.
       form.querySelectorAll(".service-option").forEach((el) => {
-        const fits = categories.has(el.dataset.category);
+        const hulls = new Set((el.dataset.hulls || "").split(","));
+        const fits = hulls.has(type);
         el.hidden = !fits;
         const input = el.querySelector("input");
         if (input) input.disabled = !fits;

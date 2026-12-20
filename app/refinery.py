@@ -98,10 +98,17 @@ SECURITY_RIG_BONUS: dict[str, Decimal] = {
     "null": Decimal("0.12"),
 }
 
-# Refinery hull bonuses (the live trait rows read "+2% / +5.5% bonus to
-# refining yield"). Stations carry no hull term — the NPC branch.
+# Refinery hull bonuses (the live trait rows read "+2% / +5.5% bonus
+# to refining yield"). Stations carry no hull term — the NPC branch.
+# EC hulls carry none either (the 2026-12-20 owner find: the
+# Reprocessing Facility service fits engineering complexes, so an EC
+# with it fitted IS a reprocessing facility — at the 50% base, rig
+# and skills only; the hull YIELD bonus stays refinery territory).
 REFINERY_HULL_BONUS: dict[str, Decimal] = {
     "station": Decimal("0"),
+    "raitaru": Decimal("0"),
+    "azbel": Decimal("0"),
+    "sotiyo": Decimal("0"),
     "athanor": Decimal("0.02"),
     "tatara": Decimal("0.055"),
 }
