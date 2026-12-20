@@ -511,7 +511,7 @@ def test_invention_copy_jobs_batch_per_class():
     demand = _invention_demand_fixture((1,) * 22)
     jobs, filled = _invention_copy_jobs(
         [demand],
-        facts={500: (10800, None)},  # 3h per run
+        facts={500: (10800, None)},  # 2.25h per run (× 0.75, no rig)
         bpos={500: 1},
         copy_structure="station",
         levels={},
@@ -520,9 +520,9 @@ def test_invention_copy_jobs_batch_per_class():
     )
     assert len(jobs) == 1
     assert jobs[0].runs == 22
-    assert jobs[0].hours == pytest.approx(66.0)
+    assert jobs[0].hours == pytest.approx(49.5)
     assert jobs[0].job_lock == 1
-    assert filled[0].copy_seconds_total == pytest.approx(66.0 * 3600)
+    assert filled[0].copy_seconds_total == pytest.approx(49.5 * 3600)
 
 
 def test_invention_copy_jobs_split_at_the_job_ceiling():
@@ -531,15 +531,15 @@ def test_invention_copy_jobs_split_at_the_job_ceiling():
     demand = _invention_demand_fixture((1,) * 40)
     jobs, _filled = _invention_copy_jobs(
         [demand],
-        facts={500: (108_000, None)},  # 30h per run → 1200h on one BPO
+        facts={500: (108_000, None)},  # 22.5h per run → 900h on one BPO
         bpos={500: 1},
         copy_structure="station",
         levels={},
         ceilings={MAIN: {"research": 1}},
         names={},
     )
-    assert len(jobs) == 2  # ceil(1200 / 720)
-    assert sum(job.hours for job in jobs) == pytest.approx(1200.0)
+    assert len(jobs) == 2  # ceil(900 / 720)
+    assert sum(job.hours for job in jobs) == pytest.approx(900.0)
     assert all(job.hours <= COPY_JOB_MAX_HOURS for job in jobs)
 
 
@@ -642,10 +642,12 @@ async def test_schedule_plan_direct_verdict_locks_the_bpo(db_session):
             )
         )
     ).scalar_one()
-    # Fuel's blueprint (4101) gains a copy duration; the node holds
-    # ONE original — the two dealt 1-run jobs merge onto it.
+    # Fuel's blueprint (4101) gains a copy duration — 6 h per run at
+    # the licensed-keyed base (× 0.75 × the copying skill), far slower
+    # than the ~14-min skilled build, so the node still goes direct;
+    # it holds ONE original — the two dealt 1-run jobs merge onto it.
     await db_session.execute(
-        text("INSERT INTO sde_industryActivity VALUES (4101, 5, 720)")
+        text("INSERT INTO sde_industryActivity VALUES (4101, 5, 21600)")
     )
     fuel.max_production_limit = 200
     db_session.add(

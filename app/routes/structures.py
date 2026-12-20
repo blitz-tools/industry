@@ -91,8 +91,9 @@ _MULTIPLIER_ROWS = [
         "Fitted TE rig × security",
         "job time per product family (manufacturing, reactions)",
         "base −20/−24, the same per-rig security scaling; the lab "
-        "families decode copy/invention TE but the walk does not apply "
-        "them yet (the pinned copy model is the measurement of record)",
+        "families bill copy/invention TE too (#450/#442's wiring: "
+        "copy_time_seconds's rig term and the invention windows read "
+        "them, live-pinned by the synced job history)",
     ),
     (
         "Fitting budget",
@@ -359,12 +360,14 @@ def _coverage_strip(
     # copying, the invention accelerators invention, and the XL
     # Laboratory Optimization covers both). Each row gates on its
     # activity's registration; equal TEs merge into one row. #442's
-    # recorded boundary: decoded and displayed, not applied.
+    # resolution made the families live: copy and invention times bill
+    # them (planner.copy_time_seconds's rig term, the invention
+    # windows).
     if activities & {"copying", "invention"}:
         lab_title = (
-            "the lab-family rig's TE — decoded; the walk does not "
-            "apply it yet (the pinned copy model is the measurement "
-            "of record)"
+            "the lab-family rig's TE — live in the copy and invention "
+            "math (the synced job history pins it: copy 0.75 × the rig, "
+            "invention a8 × the rig)"
         )
         copy_te: float | None = None
         invention_te: float | None = None

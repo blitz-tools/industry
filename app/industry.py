@@ -152,57 +152,32 @@ ACTIVITY_SLOT_POOLS: dict[int, str] = {
     11: "reaction",
 }
 
-# The copy-time maxProductionLimit factor (LIVE-PINNED 2026-12-05 from
-# the synced job history at Amamake's Police Weapons Facility — the
-# Sotiyo — by AI-5 installers): the live per-run copy time is the SDE
-# activity-5 duration × a factor that scales with the blueprint's
-# maxProductionLimit, NOT the flat per-run base every community
-# source assumes (EVE Uni's "80% of build time" matches the SDE's
-# internal a5 = 0.8 × a1 relation but is contradicted 3–7× by the
-# live data). The pinned values are the OBSERVED multipliers at the
-# reference basis below — exactly constant per mpl group across seven
-# blueprints, three months, and both installers (k(40)/k(20) = 5.0,
-# k(200)/k(40) = 2.5, to four digits), so the table is a measurement,
-# not a fit. Controlled one-run installs on the pool's other mpl
-# values (10/30/50/100/300) extend it — see copy_mpl_factor.
+# HISTORICAL RECORD (pinned 2026-12-05, decoded 2026-12-20 — #450):
+# the copy-time "maxProductionLimit factor" table, live-pinned from
+# the synced job history at Amamake's Police Weapons Facility (the
+# Sotiyo) by AI-5 installers. The decode, from the synced BPC table's
+# licensed runs: the model was never mpl-keyed — per-BPC copy time is
+# LICENSED-RUNS-keyed (planner.copy_time_seconds: a5 × 0.75 × licensed
+# × BPCs × hull × skill × the lab rig TE), and this table reads
+# exactly 0.595 × 0.465 × {2, 10, 25} — the observation basis (Sotiyo
+# 0.70 × AI-5 0.85) times the 0.465-effective constant (0.75 × 0.62,
+# the lab rig absorbed) times the licensed settings of the measurement
+# jobs: Thrasher copies at 2 licensed, CTR/CPG at 10, AIPS/LSBU/rig
+# BPs at 25. Every old-model puzzle resolves: the "exactly constant
+# per mpl group" was constant licensed settings; the k-ratios 5.0 and
+# 2.5 are the licensed ratios 10/2 and 25/10; the "not known to be
+# smooth" curve is linear in licensed; the "flat SDE base contradicted
+# 3–7×" was a5 × licensed vs a5. Nothing reads this table — the
+# decoded model is the measurement of record; the evidence chain
+# lives on issues #442/#450.
 COPY_TIME_MPL_FACTORS: dict[int, float] = {
-    20: 0.553347,  # Thrasher BP, two 20-run jobs
-    40: 2.766750,  # CTR (5- and 10-run, thrice-reproduced), rig BPs (5-run)
-    200: 6.916875,  # AIPS/LSBU (10-run, thrice-reproduced; 7-run agrees)
+    20: 0.553347,  # Thrasher BP, two 20-BPC jobs at 2 licensed
+    40: 2.766750,  # CTR (5- and 10-BPC jobs at 10 licensed, thrice-reproduced)
+    200: 6.916875,  # AIPS/LSBU (10-BPC jobs at 25 licensed; the 7-BPC job agrees)
 }
-# The observation basis: Sotiyo hull time × AI-5 skill. The pinned
-# factors are normalized through this so the basis-free factor composes
-# with the caller's facility and skill multipliers.
+# The observation basis: Sotiyo hull time × AI-5 skill — the decode's
+# 0.595 term. Kept with the table as the old model's record.
 COPY_FACTOR_BASIS = 0.70 * 0.85
-
-
-def copy_mpl_factor(max_production_limit: int | None) -> float:
-    """The basis-free copy-time factor for a blueprint's
-    maxProductionLimit: observed_k ÷ the observation basis, so that
-    per-run copy time = SDE a5 × this × hull time × skill reproduces
-    the live history at the reference basis. Between pinned mpl values
-    the factor interpolates LINEARLY (provisional — the curve is not
-    known to be smooth; controlled installs replace interpolation with
-    pins), and CLAMPS outside the pinned range rather than
-    extrapolating (below mpl 20 the trend is unknown — the mpl-20 pin
-    already reads below the SDE base). A blueprint with no known
-    production limit degrades to 1.0 (the SDE-flat behavior, flagged
-    wrong for every blueprint with a limit)."""
-    if max_production_limit is None or max_production_limit <= 0:
-        return 1.0
-    pins = sorted(COPY_TIME_MPL_FACTORS)
-    low, high = pins[0], pins[-1]
-    if max_production_limit <= low:
-        return COPY_TIME_MPL_FACTORS[low] / COPY_FACTOR_BASIS
-    if max_production_limit >= high:
-        return COPY_TIME_MPL_FACTORS[high] / COPY_FACTOR_BASIS
-    for smaller, larger in zip(pins, pins[1:], strict=False):
-        if smaller <= max_production_limit <= larger:
-            k_small = COPY_TIME_MPL_FACTORS[smaller] / COPY_FACTOR_BASIS
-            k_large = COPY_TIME_MPL_FACTORS[larger] / COPY_FACTOR_BASIS
-            share = (max_production_limit - smaller) / (larger - smaller)
-            return k_small + (k_large - k_small) * share
-    return 1.0  # unreachable; the range walk always returns
 
 
 @dataclass

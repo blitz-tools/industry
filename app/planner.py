@@ -65,6 +65,7 @@ from .facilities import (
     RigFit,
     effective_rig_percent,
     family_factors,
+    lab_te_percent,
     reactor_classes_serviced,
 )
 from .industry import (
@@ -76,7 +77,6 @@ from .industry import (
     activity_materials,
     activity_skills,
     adjusted_prices,
-    copy_mpl_factor,
     cost_index,
     material_categories,
     material_source_stock,
@@ -274,6 +274,22 @@ def pinned_family_factors(
     return family_factors(fits, security_class), (0.0, 0.0)
 
 
+def pinned_lab_te_percent(pin: Mapping | None, activity: str) -> float:
+    """The pinned-plan twin of facilities.lab_te_percent: the lab
+    rig TE for one lab activity ("copy" | "invention") off a
+    facilities_json pin — the frozen-at-export read the persisted
+    scheduler and the detail's readouts bill with. New-shape pins
+    (#436) carry the decoded rig set, lab families included; legacy
+    pins keep their exported tier verbatim through
+    pinned_family_factors' legacy branch — copying never carried a
+    rig effect (the recorded boundary held the old model back), and
+    invention's tier was decoded but unapplied, so a legacy invention
+    pin now bills its recorded tier (#442's six-job proof made it
+    live). No pin at all reads 0 — the honest drift answer."""
+    family_map, default = pinned_family_factors(pin, activity)
+    return family_map.get(activity, default)[1]
+
+
 def adjusted_material_quantity(
     base_qty: int,
     runs: int,
@@ -382,29 +398,43 @@ def copy_time_seconds(
     *,
     structure_type: str,
     skill_multiplier: float = 1.0,
-    max_production_limit: int | None = None,
+    lab_rig_te_percent: float = 0.0,
 ) -> int:
-    """Copying `runs` runs of a blueprint: per-run copy duration (SDE
-    activity 5) × the live-pinned maxProductionLimit factor
-    (industry.copy_mpl_factor — the flat SDE base is contradicted by
-    the synced job history; the factor is the measurement of record)
-    × runs × hull time × the copying skill multiplier (Advanced
-    Industry's −3%/level; blueprint TE does not apply to copy jobs).
+    """Copying `runs` total copy runs of a blueprint (#450's
+    licensed-keyed model, decoded from the synced job history — 22 of
+    23 jobs exact):
 
-    #436's recorded boundary: the lab-family rigs' copy-time TE is
-    deliberately NOT applied — the pinned factor was measured against
-    live copy jobs at the fitted Sotiyo (2026-09/11) that reproduce
-    with hull × skill and no rig discount, so multiplying a rig TE on
-    top would double-count whatever the factor already absorbed. The
-    taxonomy row ("Laboratory Optimization — copy/invention/research
-    TE") waits on a live copy quote at the current fit before it
-    bills; the family decodes and displays, never discounts here."""
+        copy_time = a5 × 0.75 × licensed_runs_per_copy × BPC_count
+                    × hull × skill × (1 − lab_rig_te)
+
+    The time is LINEAR in licensed × BPC count — the total copy runs —
+    so the single `runs` parameter carries their product and the BPC
+    split is a placement choice, never a time choice (a 10-run BPC and
+    ten 1-run BPCs cost the same). The 0.75 is the RIG-FREE base
+    (#442's resolution: the old mpl-keyed table's 0.465-effective
+    constant was 0.75 × 0.62 with the measurement Sotiyo's XL-Set
+    Laboratory Optimization ABSORBED — six synced invention jobs pin
+    that rig's TE live, and the copy constant never shifted across
+    the fit's window, so the base and the rig term split here and
+    compose back to 0.465 at that fit). The mpl-keyed table this
+    replaces (industry.COPY_TIME_MPL_FACTORS, the historical record)
+    encoded the measurement jobs' licensed settings — billing a 1-run
+    BPC of an mpl-40 blueprint 10× its real cost and a 40-run BPC 4×
+    under. Blueprint TE does not apply to copy jobs.
+
+    Live-history pins (the fitted Sotiyo: hull 0.70, AI-5 0.85, the
+    lab rig −38% at lowsec → 0.465-effective): CTR 10 BPCs @ 10
+    licensed = 177,072s; AIPS/LSBU 10 @ 25 = 99,603s; Thrasher 20 @
+    2 = 79,682s; LSBU 7 @ 25 = 69,722s; the December 1-licensed jobs
+    (Station Container 10 @ 1 = 3,320s, Scourge Torpedo 1 @ 1 =
+    199s, Hammerhead I 6 @ 1 = 797s) — all exact."""
     product = (
         Decimal(copy_duration_seconds)
-        * Decimal(str(copy_mpl_factor(max_production_limit)))
+        * Decimal("0.75")
         * runs
         * Decimal(str(facility_time_multiplier(structure_type, "copying")))
         * Decimal(str(skill_multiplier))
+        * (Decimal("1") - Decimal(str(lab_rig_te_percent)) / 100)
     )
     return max(1, round_half_up(product))
 
@@ -2053,9 +2083,10 @@ async def chain_plan(
         )
 
     # Copy time for the target's blueprint at the copy facility (M4's
-    # readout, unchanged: best pool multiplier, hull time — the
-    # lab-family copy TE is #436's recorded boundary, not applied;
-    # see copy_time_seconds).
+    # readout): best pool multiplier, hull time, and the lab-family
+    # copy rig TE — #450's licensed-keyed model (base 0.75 × the rig;
+    # see copy_time_seconds). Per run is licensed-linear, so the
+    # readout's "per run · for N runs" pair is exact at any BPC split.
     target_header = catalog.headers[target_type_id]
     target_node = result.target_node
     copy_facility = facilities.get("copying")
@@ -2072,19 +2103,24 @@ async def chain_plan(
         copy_structure = (
             copy_facility.structure_type if copy_facility else "station"
         )
+        copy_te = lab_te_percent(
+            copy_facility.rigs if copy_facility else [],
+            copy_facility.security_class if copy_facility else None,
+            "copy",
+        )
         copy_seconds_per_run = copy_time_seconds(
             target_header.copy_duration_seconds,
             1,
             structure_type=copy_structure,
             skill_multiplier=best_multiplier,
-            max_production_limit=target_header.max_production_limit,
+            lab_rig_te_percent=copy_te,
         )
         copy_total_seconds = copy_time_seconds(
             target_header.copy_duration_seconds,
             target_node.runs or 1,
             structure_type=copy_structure,
             skill_multiplier=best_multiplier,
-            max_production_limit=target_header.max_production_limit,
+            lab_rig_te_percent=copy_te,
         )
 
     for cut in result.cycles:

@@ -64,7 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import ChainAllocation, job_sizes, sized_jobs
 from .config import get_settings
-from .facilities import family_factors
+from .facilities import family_factors, lab_te_percent
 from .industry import adjusted_prices, cost_index, product_families, recipe_headers
 from .planner import (
     SDE_ACTIVITY_KEYS,
@@ -535,6 +535,18 @@ async def build_shape_inputs(
     copy_structure = (
         copy_registration.structure_type if copy_registration else "station"
     )
+    # #450: the copy facility's lab-family rig TE — the licensed-keyed
+    # model's rig term (base 0.75 × the rig), read live off the
+    # registration like the copy index and tax context beside it.
+    copy_te = (
+        lab_te_percent(
+            copy_registration.rigs,
+            copy_registration.security_class,
+            "copy",
+        )
+        if copy_registration is not None
+        else 0.0
+    )
     copy_index = (
         await cost_index(
             db,
@@ -589,7 +601,7 @@ async def build_shape_inputs(
                     header.copy_duration_seconds,
                     1,
                     structure_type=copy_structure,
-                    max_production_limit=node.max_production_limit,
+                    lab_rig_te_percent=copy_te,
                 )
                 if header.copy_duration_seconds
                 else 0
