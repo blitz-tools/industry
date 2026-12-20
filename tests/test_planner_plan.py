@@ -256,10 +256,11 @@ async def test_chain_plan_calculates_typhoon(planner_db):
     # Copy time: 4 h/run at a station with the best COPYING multiplier
     # (Advanced Industry only — 0.85 at level 5; the M4 depth-1 readout
     # applied the manufacturing multiplier against its own docstring),
-    # through the live-pinned mpl factor (mpl 10 clamps to the mpl-20
-    # pin): 14,400 × (0.553347 ÷ 0.595) × 0.85 = 11,383.
-    assert plan.copy_seconds_per_run == 11_383
-    assert plan.copy_total_seconds == 113_831
+    # through #450's licensed-keyed model (base 0.75, no lab rig at a
+    # station): 14,400 × 0.75 × 0.85 = 9,180 per run (the mpl-keyed
+    # factor billed this 11,383).
+    assert plan.copy_seconds_per_run == 9_180
+    assert plan.copy_total_seconds == 91_800
 
 
 async def test_chain_plan_default_pool_is_corp_members(planner_db):

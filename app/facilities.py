@@ -511,14 +511,15 @@ RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
     # time; the M/L invention rigs cover invention only; the copy
     # rigs (M Blueprint Copy Accelerator, L Blueprint Copy
     # Optimization — the 2026-12-20 Raitaru scan) cover copying.
-    # RECORDED BOUNDARY: the walk does not APPLY these yet — the
-    # pinned copy model (industry.copy_mpl_factor) is the
-    # measurement of record, taken against live jobs that carry no
-    # visible rig discount, and the invention attempt durations read
-    # raw SDE seconds (#442). The families decode and display (the
-    # registry's coverage read); applying them waits on a live quote
-    # at the current fit. The research and cost variants cover
-    # nothing — record-only.
+    # WIRED (#442's resolution, 2026-12-20): copy times bill through
+    # these families — planner.copy_time_seconds's rig term reads
+    # them live. The proof: six synced invention jobs at the fitted
+    # Sotiyo all read exactly a8 × attempts × hull × skill × 0.62
+    # (the decoded −38% at lowsec), and the old 0.465 copy constant
+    # decomposes as 0.75 × 0.62 — the rig absorbed into the
+    # measurement, so the rig-free copy base is 0.75. The invention
+    # windows read the same families (#442's same-session wiring);
+    # the research and cost variants cover nothing — record-only.
     "lab": frozenset({"copy", "invention"}),
     "lab-invention": frozenset({"invention"}),
     "lab-copy": frozenset({"copy"}),
@@ -731,6 +732,21 @@ def family_factors(
             previous = out.get(family, (0.0, 0.0))
             out[family] = (max(previous[0], me), max(previous[1], te))
     return out
+
+
+def lab_te_percent(
+    rigs: Sequence[RigFit], security_class: str | None, activity: str
+) -> float:
+    """The fitted lab-family rig's TE percent for one lab activity
+    ("copy" | "invention") at a structure — the wired lab terms
+    (#450/#442): the copy rig term in planner.copy_time_seconds and
+    the invention window's rig multiplier read here off the facility's
+    live registration. The lab families key by activity
+    (RIG_FAMILY_COVERAGE: "lab" covers both, "lab-copy"/
+    "lab-invention" their own); a facility with no covering rig reads
+    0 — the conservative direction, and the honest drift answer for
+    hand-built rows and facility-less plans."""
+    return family_factors(rigs, security_class).get(activity, (0.0, 0.0))[1]
 
 
 async def fitted_rigs(

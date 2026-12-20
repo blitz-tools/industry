@@ -180,8 +180,8 @@ async def test_export_snapshots_the_golden_chain(client, chain_db):  # noqa: F81
     assert facilities["reactions"]["structure_name"] == "Amamake - Test Tatara"
     assert facilities["copying"] is None and facilities["invention"] is None
     assert plan.copy_facility_json is None
-    assert plan.copy_seconds_per_run == 11_383
-    assert plan.copy_total_seconds == 113_831
+    assert plan.copy_seconds_per_run == 9_180
+    assert plan.copy_total_seconds == 91_800
     assert json.loads(plan.cycles_json) == []
 
     # The pinned src snapshotted verbatim (issue #225: the default

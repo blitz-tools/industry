@@ -40,9 +40,10 @@ past it build DIRECT from the BPO under the blueprint job-lock (one
 direct job per BPO at a time — the lock the hybrid rule's per-hour
 arithmetic assumes).
 
-Copy times flow through planner.copy_time_seconds — the live-pinned
-maxProductionLimit factor (industry.COPY_TIME_MPL_FACTORS), never the
-flat SDE base.
+Copy times flow through planner.copy_time_seconds — #450's
+licensed-keyed model (a5 × 0.75 × licensed × BPCs × hull × skill ×
+the lab rig TE), linear in total copy runs; the BPC split is a
+placement choice, never a time choice.
 
 Pure module: the scheduler (app/scheduler.py) builds its SchedJobs
 from a provision; nothing here touches the DB or the scheduler's

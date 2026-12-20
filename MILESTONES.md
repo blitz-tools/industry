@@ -713,11 +713,21 @@ Two consequences worth stating outright:
   is a statically-shaped panel grid (the fitting-window read — fixed
   tracks, fixed section heights, count-padded blocks; the 2026-12-19
   review round) with a pop-over editor — the whole structure in one
-  save. **Recorded boundary**: the
-  lab-family copy/invention TE decodes but is deliberately not
-  applied — the pinned copy model is the measurement of record, taken
-  against live jobs with no visible rig discount; a live copy quote
-  at the current fit wires it. The ship family covers category Ship
+  save. **Recorded boundary — RESOLVED for copying (#450,
+  2026-12-20)**: the lab-family copy TE now BILLS. The six synced
+  invention jobs at the fitted Sotiyo are the live proof — every
+  one reads exactly `a8 × attempts × hull × skill × 0.62` (the
+  rig's decoded −38% at lowsec), and the copy model's old 0.465
+  constant decomposes as `0.75 × 0.62`: the rig was ABSORBED into
+  the measurement, never absent, so the rig-free copy base is
+  0.75. The same decode retired the mpl-keyed copy factor
+  entirely — the copy model is licensed-runs-keyed (`copy_time =
+  a5 × 0.75 × licensed × BPCs × hull × skill × (1 − lab_rig_te)`,
+  linear in total copy runs), the old table reading exactly the
+  measurement jobs' licensed settings (0.595 × 0.465 × {2, 10,
+  25}) and staying on as the historical record. The invention
+  attempt windows read raw SDE a8 until #442's wiring lands. The
+  ship family covers category Ship
   flat; the size/tech split boundaries (and capital ships, equipment,
   ammunition, structures) verify live before they bill.
   **The reprocessing rig folds into the fitted set** (the 2026-12-19

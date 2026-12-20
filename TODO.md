@@ -121,24 +121,25 @@ domain; each issue holds its full context.
   re-checked against the real local books the same day, Hammerhead
   II the lead)
 - [#442](https://github.com/blitz.tools/industry/issues/442) —
-  Wire the lab-family copy/invention TE (open, size S — **the
-  boundary resolved without a quote, 2026-12-20**: the six synced
-  invention jobs are the live proof — every one reads exactly
+  Wire the lab-family invention TE (open, size S — **the boundary
+  resolved without a quote, 2026-12-20**: the six synced invention
+  jobs are the live proof — every one reads exactly
   a8 × attempts × hull × skill × 0.62, the XL Lab Optimization's
   decoded −38% at lowsec — and the rig's official description names
   copying, so the copy constant decodes as 0.465 = 0.75 × 0.62
-  (absorbed): rig-free base 0.75. The wiring: the copy rig term on
-  issue #450's licensed-keyed shape, and the invention windows (raw
-  SDE seconds today, ~2.7× reality). The earlier "quote" numbers
-  from the session were manufacturing times — they verify the app's
-  manufacturing math to the second)
+  (absorbed): rig-free base 0.75. The copy half landed with #450's
+  licensed-keyed refactor; what remains is the invention windows —
+  both surfaces display raw SDE a8 today, ~2.7× reality. The earlier
+  "quote" numbers from the session were manufacturing times — they
+  verify the app's manufacturing math to the second)
 - [#443](https://github.com/blitz.tools/industry/issues/443) —
   The walk-side service gate: unserviced reaction classes force the
-  purchase path (landing 2026-12-20 — the gate in `chain_plan`'s
-  enrichment, the distinct `service-gated` state with the class
-  named, the deal dropping gated nodes, the fresh-services un-gate
-  on refresh, the skill-gate pattern throughout; no live impact
-  today: the owner's refineries fit all three)
+  purchase path (**landed 2026-12-20, PR #449** — the gate in
+  `chain_plan`'s enrichment, the distinct `service-gated` state with
+  the class named, the deal dropping gated nodes, the
+  fresh-services un-gate on refresh, the skill-gate pattern
+  throughout; no live impact today: the owner's refineries fit all
+  three)
 
 ### Buy-side & haul logistics
 

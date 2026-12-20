@@ -71,10 +71,13 @@ tier selector is gone, and a refinery's panel counts its real fit.
 The **lab family** is complete (the Raitaru scan): the M-Set splits
 copy, invention, and research into separate Accelerator items, the
 L-Set carries the same splits as Optimization items, and the XL-Set
-merges them (Laboratory Optimization). The copy and invention TE
-read on the coverage strip per activity — decoded and displayed,
-not applied until a live copy quote verifies the current fit
-(#442); the research and cost variants are record-only (the planner
+merges them (Laboratory Optimization). The copy TE **bills** — copy
+job times multiply the rig's TE beside the hull and skill factors
+(the wiring the synced job history verified: the copy model's old
+0.465 constant decomposes as `0.75 × 0.62` — the rig absorbed, so
+the rig-free copy base is 0.75); the invention attempt windows read
+the same rig families (#442's same-session wiring); the research
+and cost variants are record-only (the planner
 does not model research jobs or the cost-optimization effects —
 they fit, decode, and display, never bill).
 

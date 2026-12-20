@@ -79,6 +79,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import ACTIVITY_SLOT_POOLS, ACTIVITY_TIME_KEYS, ChainAllocation
 from .copyplan import INVENTION_DEADLINE_PHASE, CopyNodeInput, provision_copy
+from .facilities import lab_te_percent
 from .industry import (
     active_skill_levels,
     character_slots,
@@ -100,6 +101,7 @@ from .planner import (
     copy_time_seconds,
     job_time_seconds,
     pinned_family_factors,
+    pinned_lab_te_percent,
     skill_time_multiplier,
 )
 
@@ -960,6 +962,7 @@ def _invention_copy_jobs(
     levels: Mapping[int, Mapping[int, int]],
     ceilings: Mapping[int, Mapping[str, int]],
     names: Mapping[int, str],
+    lab_rig_te_percent: float = 0.0,
 ) -> tuple[list[SchedJob], list]:
     """The invention copies as schedulable jobs: the demand's BPCs
     BATCHED into one job per runs-per-copy class, per BPO, and per
@@ -974,7 +977,9 @@ def _invention_copy_jobs(
     copier; invention has no assignment to ride — the attempts are
     the owner's in-game installs), locking the source BPOs in the
     shared "copy" scope so a blueprint feeding both destinations
-    merges its queue (the Panther case)."""
+    merges its queue (the Panther case). #450: the copy facility's
+    lab-family rig TE threads through to copy_time_seconds's rig
+    term."""
 
     copiers = sorted(
         character
@@ -988,7 +993,10 @@ def _invention_copy_jobs(
     for index, demand in enumerate(demands):
         if demand.copy_runs <= 0 or not demand.bpcs:
             continue
-        a5, mpl = facts.get(demand.source_type_id, (None, None))
+        # #450: only the SDE copy duration keys here — the licensed-keyed
+        # model has no mpl term (the mpl stays the BPC-merge cap the
+        # demand's sizing already applied).
+        a5 = (facts.get(demand.source_type_id) or (None, None))[0]
         if not a5:
             continue  # no copy activity: the pool or purchases carry it
         source_name = names.get(demand.source_type_id) or demand.source_name
@@ -1014,7 +1022,7 @@ def _invention_copy_jobs(
                         runs * len(sub),
                         structure_type=copy_structure,
                         skill_multiplier=multiplier,
-                        max_production_limit=mpl,
+                        lab_rig_te_percent=lab_rig_te_percent,
                     )
                     / 3600.0
                 )
@@ -1034,7 +1042,7 @@ def _invention_copy_jobs(
                             total_runs,
                             structure_type=copy_structure,
                             skill_multiplier=multiplier,
-                            max_production_limit=mpl,
+                            lab_rig_te_percent=lab_rig_te_percent,
                         )
                         / 3600.0
                     )
@@ -1247,6 +1255,18 @@ async def schedule_chain(
     # copy duration, whose split carries a deal. Originals read from
     # the synced table over the main's corporation and the pool.
     copyable = []
+    # #450: the copy facility's lab-family rig TE — the licensed-keyed
+    # model's rig term, read once off the live registration and shared
+    # by the copyable provisions and the invention-source copies.
+    copy_te = (
+        lab_te_percent(
+            plan.copy_facility.rigs,
+            plan.copy_facility.security_class,
+            "copy",
+        )
+        if plan.copy_facility is not None
+        else 0.0
+    )
     candidates = [
         node
         for node in plan.chain.buildable_nodes
@@ -1322,7 +1342,7 @@ async def schedule_chain(
                             skill_multiplier=multipliers.get(character, {}).get(
                                 "copying", 1.0
                             ),
-                            max_production_limit=node.max_production_limit,
+                            lab_rig_te_percent=copy_te,
                         )
                         / 3600.0
                         for character in characters
@@ -1377,6 +1397,7 @@ async def schedule_chain(
             levels=levels,
             ceilings=ceilings,
             names=inv_names,
+            lab_rig_te_percent=copy_te,
         )
         jobs.extend(inv_jobs)
         inventions = tuple(filled)
@@ -1621,6 +1642,10 @@ async def _derive_plan_schedule(
     # live from the synced table (a mid-flight sale degrades the node
     # to its dealt jobs, never errors).
     copyable = []
+    # #450: the pinned copy facility's lab-family rig TE — the
+    # frozen-at-export rig term, read once and shared by the copyable
+    # provisions and the invention-source copies.
+    copy_te = pinned_lab_te_percent(facilities.get("copying"), "copy")
     copy_candidates = [
         node
         for node in nodes
@@ -1672,7 +1697,7 @@ async def _derive_plan_schedule(
                             skill_multiplier=skill_time_multiplier(
                                 "copying", levels.get(character, {})
                             ),
-                            max_production_limit=node.max_production_limit,
+                            lab_rig_te_percent=copy_te,
                         )
                         / 3600.0
                         for character in characters
@@ -1728,6 +1753,7 @@ async def _derive_plan_schedule(
             levels=levels,
             ceilings=ceilings,
             names=inv_names,
+            lab_rig_te_percent=copy_te,
         )
         jobs.extend(inv_jobs)
         inventions = tuple(filled)

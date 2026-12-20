@@ -1126,11 +1126,12 @@ async def test_chain_plan_participants_and_copy_time(chain_db):
     assert mate.missing_target_skills == ["Advanced Industry 3"]
 
     # Copy time: 4 h/run at a station with the best copying multiplier,
-    # through the live-pinned mpl factor (Typhoon mpl 10 clamps to the
-    # mpl-20 pin — the lowest pinned group): 14,400 × (0.553347 ÷ 0.595)
-    # × 0.85 = 11,383.
-    assert plan.copy_seconds_per_run == 11_383
-    assert plan.copy_total_seconds == 113_831
+    # through #450's licensed-keyed model (base 0.75, no lab rig at a
+    # station): 14,400 × 0.75 × 0.85 = 9,180 per run — per RUN now, not
+    # per BPC at the old pin's licensed setting (the mpl-keyed factor
+    # billed this 11,383).
+    assert plan.copy_seconds_per_run == 9_180
+    assert plan.copy_total_seconds == 91_800
 
 
 async def test_chain_plan_none_outside_catalog(chain_db):
