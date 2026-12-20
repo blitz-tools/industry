@@ -70,12 +70,13 @@ def _fit(
     tier="t1",
     faction=False,
     calibration=100,
+    name="Standup XL-Set Ship Manufacturing Efficiency I",
 ) -> RigFit:
     """One decoded rig item — the frozen-facts shape a #436 pin
     carries and the walk's family lookups read."""
     return RigFit(
         type_id=type_id,
-        name="Standup XL-Set Ship Manufacturing Efficiency I",
+        name=name,
         family=family,
         size=size,
         tier=tier,
@@ -307,25 +308,25 @@ def test_family_factors_per_family_and_security():
     assert family_factors([], "low") == {}
 
 
-def test_rig_fit_short_name():
-    assert _fit().short_name == "Ship I"
-    assert _fit(family="ship", tier="t2").short_name == "Ship II"
+def test_rig_fit_label():
+    """The fit label (the 2026-12-20 owner direction): the FULL game
+    name minus the "Standup " prefix — the compressed labels
+    collapsed distinct rigs into near-identical reads, which read as
+    missing rigs against an in-game scan."""
+    assert _fit().label == "XL-Set Ship Manufacturing Efficiency I"
+    # The M-Set ME/TE split items carry their effect in the name.
     assert _fit(
-        family="structure-component",
-        type_id=45548,
-        faction=True,
-        security={"high": 0.1, "low": 1.9, "null": 0.1},
-    ).short_name == "Thukker Structure & Component"
-    assert _fit(family="lab", type_id=37183, me_base=0.0).short_name == (
-        "Lab Optimization I"
-    )
-    # The M-Set ME/TE split names its effect.
-    assert _fit(family="ammunition", me_base=2.0, te_base=0.0,
-                size="M").short_name == "Ammunition ME I"
-    assert _fit(family="ammunition", me_base=0.0, te_base=20.0,
-                size="M").short_name == "Ammunition TE I"
-    assert _fit(family="ship-medium", me_base=2.0, te_base=0.0,
-                size="M").short_name == "Medium Ship ME I"
+        family="ammunition", me_base=2.0, te_base=0.0, size="M",
+        type_id=37158,
+        name="Standup M-Set Ammunition Manufacturing Material Efficiency I",
+    ).label == "M-Set Ammunition Manufacturing Material Efficiency I"
+    assert _fit(
+        family="ammunition", me_base=0.0, te_base=20.0, size="M",
+        type_id=37150,
+        name="Standup M-Set Ammunition Manufacturing Time Efficiency I",
+    ).label == "M-Set Ammunition Manufacturing Time Efficiency I"
+    # A name without the prefix passes through unchanged.
+    assert _fit(name="Custom Rig").label == "Custom Rig"
 
 
 def test_node_tax_rate_resolves_dials_per_family():

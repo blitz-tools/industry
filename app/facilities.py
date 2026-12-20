@@ -313,6 +313,10 @@ SERVICE_CATALOG: dict[int, dict] = {
             "category": "flex"},
     35914: {"label": "Cynosural System Jammer", "short": "cyano jam",
             "category": "flex"},
+    # The automated moon drill (also FLEX-slot — the comprehensive
+    # 2026-12-20 sweep caught it missing from the catalog).
+    82941: {"label": "Metenox Moon Drill", "short": "metenox",
+            "category": "flex"},
 }
 REPROCESSING_SERVICE = 35899
 # Which reaction class each reactor service permits.
@@ -421,12 +425,14 @@ _RIG_FAMILY_BY_CORE: dict[str, str] = {
     "Biochemical Reactor Efficiency": "reactor-biochemical",
     # The reprocessing rigs (#436's fold-in): real slot items carrying
     # calibration and their own security modifiers (×1.0/×1.06/×1.12).
-    # The M-Set splits by ore type — the app's ore catalog is asteroid
-    # ore, but all three decode (the per-ore-type applicability is a
-    # live-verification boundary like the ship splits).
+    # The M-Set splits by ore type — asteroid, ice, and moon all
+    # decode (the app's ore catalog is asteroid ore; the per-ore-type
+    # applicability is a live-verification boundary like the ship
+    # splits — the comprehensive 2026-12-20 sweep caught the ice
+    # variant missing from this table).
     "Reprocessing Monitor": "reprocessing",
     "Asteroid Ore Grading Processor": "reprocessing",
-    "Ice Ore Grading Processor": "reprocessing",
+    "Ice Grading Processor": "reprocessing",
     "Moon Ore Grading Processor": "reprocessing",
 }
 
@@ -490,32 +496,13 @@ RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
 }
 
 
-# Short labels for the fit read (RigFit.short_name) — family first,
-# the decode's effect marker appended per item.
-_RIG_FAMILY_SHORT: dict[str, str] = {
-    "ship": "Ship",
-    "ship-small": "Small Ship",
-    "ship-medium": "Medium Ship",
-    "ship-large": "Large Ship",
-    "ship-advanced-small": "Advanced Small Ship",
-    "ship-advanced-medium": "Advanced Medium Ship",
-    "ship-advanced-large": "Advanced Large Ship",
-    "ship-capital": "Capital Ship",
-    "drone": "Drone & Fighter",
-    "equipment": "Equipment",
-    "ammunition": "Ammunition",
-    "structure-component": "Structure & Component",
-    "component-advanced": "Advanced Component",
-    "component-capital": "Capital Component",
-    "structure": "Structure",
-    "lab": "Lab Optimization",
-    "lab-invention": "Invention",
-    "reactor": "Reactor Efficiency",
-    "reactor-composite": "Composite Reactor",
-    "reactor-hybrid": "Hybrid Reactor",
-    "reactor-biochemical": "Biochemical Reactor",
-    "reprocessing": "Reprocessing Monitor",
-}
+# The fit label (the 2026-12-20 owner direction): the rig's FULL game
+# name minus the "Standup " prefix — the compressed family labels
+# collapsed distinct rigs into near-identical reads ("Capital
+# Component I" vs "Capital Ship I"), which read as missing rigs
+# against an in-game scan. Interim until the owner settles the
+# display vocabulary; the panel's rig rows ellipsize to one line and
+# carry the full name on the title.
 
 
 @dataclass(frozen=True)
@@ -560,21 +547,21 @@ class RigFit:
         return base * factor if factor is not None else 0.0
 
     @property
-    def short_name(self) -> str:
-        """The compact fit label (the panel grid's rig read): family
-        short name, an ME/TE marker for the M-Set's split items (L/XL
-        items carry both effects and take no marker), the Thukker
-        faction prefix, and the tier as the game's own roman numeral —
-        e.g. "Ship I", "Thukker Structure & Component", "Lab
-        Optimization I", "Ammunition ME I"."""
-        label = _RIG_FAMILY_SHORT.get(self.family, self.family)
-        if self.me_base and not self.te_base:
-            label += " ME"
-        elif self.te_base and not self.me_base and not self.family.startswith("lab"):
-            label += " TE"
-        if self.faction:
-            return f"Thukker {label}"
-        return f"{label} {'II' if self.tier == 't2' else 'I'}"
+    def label(self) -> str:
+        """The fit label (the panel grid's rig read and the picker's
+        option text): the rig's FULL game name minus the "Standup "
+        prefix — e.g. "XL-Set Ship Manufacturing Efficiency I",
+        "L-Set Thukker Advanced Component Manufacturing Efficiency".
+        The full name (with the prefix) rides the row titles; see the
+        comment above _decode_rig_name for the 2026-12-20 owner
+        direction."""
+        return (
+            self.name[len("Standup "):]
+            if self.name.startswith("Standup ")
+            else self.name
+        )
+
+
 def _decode_rig_name(type_id: int, name: str) -> tuple[str, str, str, str, bool] | None:
     """(name, family, size, tier, faction) for one Standup industry
     set, or None for everything outside the vocabulary (blueprints,

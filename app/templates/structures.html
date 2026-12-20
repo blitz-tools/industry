@@ -56,7 +56,7 @@
           {% if fit %}
           <div class="rig-slot filled" title="{{ fit.name }}{% if fit.faction %} (faction — bills the t1 value){% endif %} · ME −{{ '%.1f'|format(fit.effective_percent('me', panel.structure.security_class or '')) }}% · TE −{{ '%.1f'|format(fit.effective_percent('te', panel.structure.security_class or '')) }}%{% if fit.refine_base %} · reprocessing +{{ '%.1f'|format(fit.refine_base * 100) }}%{% endif %} · calibration {{ fit.calibration }}">
             <span class="rig-slot-icon"><img src="{{ type_icon_url(fit.type_id, 32) }}" alt=""></span>
-            <span class="rig-slot-label">{{ fit.short_name }}</span>
+            <span class="rig-slot-label">{{ fit.label }}</span>
           </div>
           {% else %}
           <div class="rig-slot empty"><span class="rig-slot-icon"></span><span class="rig-slot-label">— empty —</span></div>
@@ -101,12 +101,12 @@
       </div>
 
       <div class="coverage-list">
-        {# The block is ALWAYS five rows — the deepest read is four
+        {# The block is ALWAYS six rows — the deepest read is five
            manufacturing families plus the lab line (ECs) or three
            reaction classes plus reprocessing (refineries); never
-           both, so five covers every registry state and the panel
+           both, so six covers every registry state and the panel
            shape never moves. #}
-        {% for row_index in range(5) %}
+        {% for row_index in range(6) %}
         {% set row = panel.coverage[row_index] if row_index < (panel.coverage | length) else none %}
         {% if row %}
         <div class="coverage-row {{ row.state }}{% if row.impossible %} impossible{% endif %}" title="{{ row.title }}">

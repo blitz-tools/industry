@@ -121,31 +121,36 @@ _RIG_GROUP_ORDER: tuple[tuple[str, str], ...] = (
     ("reactor", "Reactors"),
     ("reprocessing", "Reprocessing"),
 )
+# The family→group rollup (the picker's optgroups). Built from an
+# explicit per-group mapping — a naive comprehension over the inner
+# dict's KEYS maps every family to the last group, silently dropping
+# every split family (ship-capital, ship-small, lab-invention, the
+# reactor classes) from the picker: the owner's in-game Azbel scan
+# caught it (the Capital Ship rig was absent from the options).
+_RIG_GROUP_FAMILIES: dict[str, tuple[str, ...]] = {
+    "ship": (
+        "ship", "ship-small", "ship-medium", "ship-large",
+        "ship-advanced-small", "ship-advanced-medium",
+        "ship-advanced-large", "ship-capital",
+    ),
+    "drone": ("drone",),
+    "equipment": ("equipment",),
+    "ammunition": ("ammunition",),
+    "component-advanced": ("component-advanced",),
+    "component-capital": ("component-capital",),
+    "structure-component": ("structure-component",),
+    "structure": ("structure",),
+    "lab": ("lab", "lab-invention"),
+    "reactor": (
+        "reactor", "reactor-composite", "reactor-hybrid",
+        "reactor-biochemical",
+    ),
+    "reprocessing": ("reprocessing",),
+}
 _RIG_GROUP_BY_FAMILY: dict[str, str] = {
     family: group
-    for group, _label in _RIG_GROUP_ORDER
-    for family in (
-        {
-            "ship": (
-                "ship", "ship-small", "ship-medium", "ship-large",
-                "ship-advanced-small", "ship-advanced-medium",
-                "ship-advanced-large", "ship-capital",
-            ),
-            "drone": ("drone",),
-            "equipment": ("equipment",),
-            "ammunition": ("ammunition",),
-            "component-advanced": ("component-advanced",),
-            "component-capital": ("component-capital",),
-            "structure-component": ("structure-component",),
-            "structure": ("structure",),
-            "lab": ("lab", "lab-invention"),
-            "reactor": (
-                "reactor", "reactor-composite", "reactor-hybrid",
-                "reactor-biochemical",
-            ),
-            "reprocessing": ("reprocessing",),
-        }
-    )
+    for group, families in _RIG_GROUP_FAMILIES.items()
+    for family in families
 }
 
 # The coverage list's family labels — long forms (the 2026-12-20
@@ -162,15 +167,22 @@ _FAMILY_LABELS = {
     "reactor-biochemical": "biochemical reactions",
 }
 _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
-    "manufacturing": ("ship", "drone", "component-advanced", "component-capital"),
+    "manufacturing": (
+        "ship", "ship-capital", "drone",
+        "component-advanced", "component-capital",
+    ),
     "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
 }
-# The coverage list is a FIXED five-row block (label left, value
-# right; empty rows pad the shape): four manufacturing families plus
+# The coverage list is a FIXED six-row block (label left, value
+# right; empty rows pad the shape): five manufacturing families plus
 # the lab line is the deepest case, three reaction classes plus the
 # reprocessing line the other — never both (ECs host no reactions,
-# refineries host no manufacturing).
-_COVERAGE_ROWS = 5
+# refineries host no manufacturing). The capital-ships row joined at
+# the 2026-12-20 comprehensive sweep: it is a walk family (capital
+# ship groups) the strip never showed — a Sotiyo can never cover
+# them (no XL capital rig), an Azbel can (the L-Set Capital Ship
+# rig, the owner's scan).
+_COVERAGE_ROWS = 6
 
 # The services line's compact labels come from SERVICE_CATALOG's
 # "short" fields (the dialog's checkboxes keep the full module names;
@@ -234,11 +246,14 @@ def _picker_options(universe: dict[int, RigFit]) -> list[dict]:
     """The rig picker's optgroups: display group → the universe's
     items, name-ordered inside each group. Every item carries its size
     class and calibration so the client filters to the picked hull and
-    keeps the budget live."""
+    keeps the budget live. Every decodable rig appears exactly once —
+    the regression test pins the split families (ship-capital,
+    lab-invention, the reactor classes) that a broken group mapping
+    silently dropped."""
     grouped: dict[str, list[RigFit]] = {}
     for fit in sorted(universe.values(), key=lambda fit: fit.name):
-        grouped.setdefault(_RIG_GROUP_BY_FAMILY.get(fit.family, fit.family), [])
-        grouped[_RIG_GROUP_BY_FAMILY.get(fit.family, fit.family)].append(fit)
+        group = _RIG_GROUP_BY_FAMILY.get(fit.family, fit.family)
+        grouped.setdefault(group, []).append(fit)
     return [
         {
             "group": group,
@@ -247,7 +262,7 @@ def _picker_options(universe: dict[int, RigFit]) -> list[dict]:
                 {
                     "type_id": fit.type_id,
                     "name": fit.name,
-                    "label": f"{fit.short_name} · {fit.calibration}",
+                    "label": f"{fit.label} · {fit.calibration}",
                     "size": fit.size,
                     "calibration": fit.calibration,
                 }

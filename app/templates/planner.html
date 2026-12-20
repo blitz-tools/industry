@@ -309,7 +309,7 @@
           </div>
         </div>
         <span class="field-hint">{% if not registrations[activity] %}nothing registered for {{ activity_labels[activity] | lower }} — the plan runs at station baselines
-          {%- elif chosen[activity] %}{% set facility = chosen[activity] %}{{ structure_types[facility.structure_type] }}{% if facility.security_class %} · {{ facility.security_class }}sec{% endif %}{% if facility.rigs or facility.tax_rate is not none or not facility.is_default %}<br>{% for rig in facility.rigs %}{{ rig.short_name }}{{ ' + ' if not loop.last }}{% endfor %}{{ ' · ' if facility.rigs and facility.tax_rate is not none }}{% if facility.tax_rate is not none %}tax {{ '{:.2f}'.format(facility.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}{{ ' — not the registry default' if not facility.is_default }}
+          {%- elif chosen[activity] %}{% set facility = chosen[activity] %}{{ structure_types[facility.structure_type] }}{% if facility.security_class %} · {{ facility.security_class }}sec{% endif %}{% if facility.rigs or facility.tax_rate is not none or not facility.is_default %}<br>{% for rig in facility.rigs %}{{ rig.label }}{{ ' + ' if not loop.last }}{% endfor %}{{ ' · ' if facility.rigs and facility.tax_rate is not none }}{% if facility.tax_rate is not none %}tax {{ '{:.2f}'.format(facility.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}{{ ' — not the registry default' if not facility.is_default }}
           {%- endif %}{%- else %}—{% endif %}</span>
       </div>
       {% endfor %}

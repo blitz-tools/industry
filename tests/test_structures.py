@@ -1068,6 +1068,96 @@ async def _seed_sotiyo_rigs(db_session):
     )
 
 
+def test_picker_options_group_every_family():
+    """The owner's in-game Azbel scan (2026-12-20) caught a broken
+    family→group mapping: every split family (ship-capital,
+    ship-small, lab-invention, the reactor classes) silently dropped
+    out of the picker — the Capital Ship rig was absent from the
+    options. Every decodable rig must appear exactly once, in its
+    proper optgroup."""
+    from app.facilities import RigFit
+    from app.routes.structures import _picker_options
+
+    universe = {}
+    fixtures = [
+        # (type_id, name, family, group)
+        (37180, "Standup XL-Set Ship Manufacturing Efficiency I",
+         "ship", "Ships"),
+        (37173, "Standup L-Set Capital Ship Manufacturing Efficiency I",
+         "ship-capital", "Ships"),
+        (37166, "Standup L-Set Basic Large Ship Manufacturing Efficiency I",
+         "ship-large", "Ships"),
+        (43712, "Standup L-Set Drone and Fighter Manufacturing Efficiency I",
+         "drone", "Drones & Fighters"),
+        (37183, "Standup XL-Set Laboratory Optimization I", "lab", "Laboratory"),
+        (43880, "Standup M-Set Invention Accelerator I",
+         "lab-invention", "Laboratory"),
+        (46496, "Standup L-Set Reactor Efficiency I", "reactor", "Reactors"),
+        (46486, "Standup M-Set Composite Reactor Material Efficiency I",
+         "reactor-composite", "Reactors"),
+        (46639, "Standup L-Set Reprocessing Monitor I",
+         "reprocessing", "Reprocessing"),
+        (37178, "Standup XL-Set Equipment and Consumable Manufacturing Efficiency I",
+         "equipment", "Equipment"),
+        (43720, "Standup L-Set Structure Manufacturing Efficiency I",
+         "structure", "Structures"),
+    ]
+    security = {"high": 1.0, "low": 1.9, "null": 2.1}
+    for type_id, name, family, _group in fixtures:
+        universe[type_id] = RigFit(
+            type_id=type_id,
+            name=name,
+            family=family,
+            size=name.split(" ")[1].removesuffix("-Set"),
+            tier="t1",
+            faction=False,
+            me_base=2.0,
+            te_base=20.0,
+            calibration=100,
+            security=dict(security),
+        )
+    options = _picker_options(universe)
+    # Every fixture appears exactly once, under its proper group.
+    seen: dict[int, str] = {}
+    for group in options:
+        for option in group["options"]:
+            assert option["type_id"] not in seen, "duplicate option"
+            seen[option["type_id"]] = group["label"]
+    assert set(seen) == {type_id for type_id, *_ in fixtures}
+    for type_id, _name, _family, group in fixtures:
+        assert seen[type_id] == group, (type_id, seen[type_id], group)
+    # The group labels come out in the declared order.
+    assert [g["label"] for g in options] == [
+        label for label in (
+            "Ships", "Drones & Fighters", "Equipment", "Structures",
+            "Laboratory", "Reactors", "Reprocessing",
+        )
+    ]
+
+
+def test_the_strip_covers_every_walk_family():
+    """The comprehensive 2026-12-20 sweep's invariant: every walk
+    family the planner classifies has a coverage-strip row for its
+    activity — the capital-ships family (capital ship groups) had
+    none, so a Sotiyo building capitals never saw its (structurally
+    impossible) coverage read."""
+    from app.facilities import RIG_FAMILY_COVERAGE
+    from app.routes.structures import _COVERAGE_ROWS, _STRIP_FAMILIES
+
+    strip = {f for fams in _STRIP_FAMILIES.values() for f in fams}
+    walk = {f for cov in RIG_FAMILY_COVERAGE.values() for f in cov}
+    # copy/invention render as the special lab rows, not family rows.
+    walk -= {"copy", "invention"}
+    assert walk <= strip, sorted(walk - strip)
+    # The block fits the deepest read: manufacturing families + the
+    # lab row for ECs; reaction classes + reprocessing for refineries.
+    deepest = max(
+        len(_STRIP_FAMILIES["manufacturing"]) + 1,
+        len(_STRIP_FAMILIES["reactions"]) + 1,
+    )
+    assert _COVERAGE_ROWS >= deepest
+
+
 @respx.mock
 async def test_save_fits_the_rig_set(app, client, db_session):
     """The fitting editor's save: three slot selects land as the
@@ -1104,9 +1194,12 @@ async def test_save_fits_the_rig_set(app, client, db_session):
     page = (await (await _login(client)).get("/structures")).text
     # The fit read: hull icon, rig labels, budget.
     assert "types/35827/icon" in page  # the Sotiyo render
-    assert "Ship I" in page
-    assert "Thukker Structure &amp; Component" in page
-    assert "Lab Optimization I" in page
+    assert "XL-Set Ship Manufacturing Efficiency I" in page
+    assert (
+        "XL-Set Thukker Structure and Component Manufacturing"
+        " Efficiency" in page
+    )
+    assert "XL-Set Laboratory Optimization I" in page
     assert "300 / 400" in page
     assert "3 / 3 slots" in page
     # The coverage list (the long-form label/value interface): both

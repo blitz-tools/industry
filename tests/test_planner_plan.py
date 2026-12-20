@@ -483,9 +483,12 @@ async def test_rig_universe_decodes_the_standup_sets(planner_db):
     assert ship.me_base == 2.0 and ship.te_base == 20.0
     assert ship.calibration == 100
     assert ship.security == {"high": 1.0, "low": 1.9, "null": 2.1}
-    assert ship.short_name == "Large Ship I"
+    assert ship.label == "L-Set Basic Large Ship Manufacturing Efficiency I"
     thukker = universe[45548]
     assert thukker.faction and thukker.tier == "t1"  # the resolved gate-1 mapping
+    assert thukker.label == (
+        "XL-Set Thukker Structure and Component Manufacturing Efficiency"
+    )
     assert thukker.family == "structure-component" and thukker.size == "XL"
     assert thukker.security == {"high": 0.1, "low": 1.9, "null": 0.1}
     reactor = universe[46497]  # L-Set Reactor Efficiency II
@@ -495,6 +498,10 @@ async def test_rig_universe_decodes_the_standup_sets(planner_db):
     assert "high" not in reactor.security  # reactions cannot run in hisec
     lab = universe[37183]  # XL-Set Laboratory Optimization I
     assert lab.family == "lab" and lab.me_base == 0.0 and lab.te_base == 20.0
+    ice = universe[46635]  # M-Set Ice Grading Processor I
+    assert ice.family == "reprocessing" and ice.size == "M"
+    assert ice.refine_base == pytest.approx(0.01)
+    assert ice.label == "M-Set Ice Grading Processor I"
     # Blueprints never decode as rig items.
     assert 998 not in universe
 
