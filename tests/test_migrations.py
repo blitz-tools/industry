@@ -261,6 +261,100 @@ def test_0052_stamps_the_completion_declaration():
             conn.close()
 
 
+def test_0053_seeds_the_fitted_rig_set():
+    """#436's migration: the structure_rigs table lands (one row per
+    fitted rig, unique per structure × rig item) and the owner's
+    VERIFIED Sotiyo fit seeds by name — the three XL rigs at 100
+    calibration each (Ship ME I, the Thukker Structure and Component,
+    Laboratory Optimization I). A registry without that structure
+    seeds nothing, and the single-tier me_rig/te_rig columns survive
+    this migration (the old form still writes them; the walk has
+    stopped reading them — 0054 drops them with the rebuilt UI)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        db = Path(tmp) / "structure_rigs.db"
+        env = {**os.environ, "DATABASE_URL": f"sqlite:///{db}"}
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "0052"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            for name in (
+                "Amamake - Police Weapons Facility",
+                "Amamake - Police Refinery",
+            ):
+                conn.execute(
+                    "INSERT INTO structures (name, structure_type, system_id,"
+                    " system_name, security_class, supercapital_assembly,"
+                    " created_at, updated_at)"
+                    " VALUES (?, 'sotiyo', 30002510, 'Amamake', 'low', 0,"
+                    " '2026-12-19 00:00:00', '2026-12-19 00:00:00')",
+                    (name,),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        subprocess.run(
+            ["python", "-m", "alembic", "upgrade", "head"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            columns = [
+                row[1] for row in conn.execute("PRAGMA table_info(structure_rigs)")
+            ]
+            assert columns == [
+                "id", "structure_id", "rig_type_id", "position",
+                "created_at", "updated_at",
+            ]
+            rows = conn.execute(
+                "SELECT s.name, r.rig_type_id, r.position FROM structure_rigs r"
+                " JOIN structures s ON s.id = r.structure_id"
+                " ORDER BY r.position"
+            ).fetchall()
+            # Only the named Sotiyo seeds; the other structures'
+            # single-tier pins cleared to nothing (the conservative
+            # direction — their bills read full until re-fitted).
+            assert rows == [
+                ("Amamake - Police Weapons Facility", 37180, 1),
+                ("Amamake - Police Weapons Facility", 45548, 2),
+                ("Amamake - Police Weapons Facility", 37183, 3),
+            ]
+            # The single-tier columns survive this migration.
+            registration_columns = [
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(structure_registrations)"
+                )
+            ]
+            assert "me_rig" in registration_columns
+            assert "te_rig" in registration_columns
+        finally:
+            conn.close()
+        # The downgrade: the fitted set drops, the tier columns stay.
+        subprocess.run(
+            ["python", "-m", "alembic", "downgrade", "0052"],
+            env=env,
+            cwd=REPO_ROOT,
+            check=True,
+            capture_output=True,
+        )
+        conn = sqlite3.connect(db)
+        try:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master"
+                " WHERE type = 'table' AND name = 'structure_rigs'"
+            ).fetchone()[0] == 0
+        finally:
+            conn.close()
+
+
 def test_0039_backfills_the_single_claim_to_the_plan_wide_map():
     """Issue #244's migration: each single owned_container_item_id
     becomes the plan-wide map — the id under every claim kind (inert

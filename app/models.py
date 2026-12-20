@@ -460,12 +460,42 @@ class Structure(Base, TimestampMixin):
     location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
+class StructureRig(Base, TimestampMixin):
+    """One fitted rig on a structure (#436): the fitting-window read —
+    at most three per structure, sharing one 400-point calibration
+    budget, size-matched to the hull. The rig item is an SDE type id;
+    its family, tier, effect bases, calibration cost, and security
+    modifiers all derive from the SDE mirror at read time
+    (app/facilities.py's decode — a CCP balance pass is an SDE
+    re-import, never a code change). The reprocessing rig stays the
+    curated Structure.refinery_rig tier: it is a yield factor for the
+    Ore tab (#188), outside the ME/TE demand walk. `position` is
+    display order only — the fitting window has no slot semantics
+    beyond capacity."""
+
+    __tablename__ = "structure_rigs"
+    __table_args__ = (
+        UniqueConstraint("structure_id", "rig_type_id", name="uq_structure_rig"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    structure_id: Mapped[int] = mapped_column(
+        ForeignKey("structures.id", ondelete="CASCADE"), nullable=False
+    )
+    # SDE type id of the Standup rig item (no FK — a sync mirror).
+    rig_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
 class StructureRegistration(Base, TimestampMixin):
-    """One structure × activity registration (M3): the rigs, tax, and
-    default flag are per-activity dials, so they live here rather than
-    on the structure. Exactly one default per activity is enforced by a
+    """One structure × activity registration (M3): the tax and default
+    flag are per-activity dials, so they live here rather than on the
+    structure. Exactly one default per activity is enforced by a
     partial unique index; setting a new default demotes the previous
-    one in the save path (app/routes/structures.py)."""
+    one in the save path (app/routes/structures.py). The rig tiers
+    (me_rig/te_rig) are the pre-#436 single-tier model — dead the
+    moment the fitted-rig walk reads structure_rigs, and dropped by
+    migration 0054 with the rebuilt registry UI."""
 
     __tablename__ = "structure_registrations"
     __table_args__ = (

@@ -7,6 +7,7 @@ the local system type-ahead. ESI's system lookup is mocked with respx
 from urllib.parse import parse_qs, urlparse
 
 import pytest
+import pytest_asyncio
 import respx
 from httpx import Response
 from sqlalchemy import select
@@ -51,6 +52,27 @@ async def _ensure_map_table(db_session):
             " security REAL)"
         )
     )
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _rig_decode_tables(db_session):
+    """#436: the fitted-rig read queries the SDE mirror
+    (sde_invTypes/sde_dgmTypeAttributes) on every registry render.
+    The structures tests' DB carries no mirror, so the decode's two
+    tables exist here empty — an empty universe reads as no fitted
+    rigs, which is exactly what these fixtures seed."""
+    from sqlalchemy import text
+
+    for ddl in (
+        "CREATE TABLE IF NOT EXISTS sde_invTypes"
+        " (typeID INTEGER PRIMARY KEY, typeName TEXT, volume REAL,"
+        " packagedVolume REAL, groupID INTEGER, published INTEGER,"
+        " basePrice REAL)",
+        "CREATE TABLE IF NOT EXISTS sde_dgmTypeAttributes"
+        " (typeID INTEGER, attributeID INTEGER, valueInt INTEGER,"
+        " valueFloat REAL)",
+    ):
+        await db_session.execute(text(ddl))
 
 
 async def seed_map_system(db_session, system_id, name, security):

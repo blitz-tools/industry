@@ -22,9 +22,18 @@ Everything here is computed, never assumed globally:
 - Times are per blueprint, from `industryActivity` (manufacturing 1,
   copying 5, reactions 11). Reaction times carry the live-closed
   facility factors (Tatara hull × T2 reactor rig, lowsec — the 1.368h/run
-  close; see RXN_FACILITY_*); manufacturing stays skills-only, the
-  flagged-open rig-tier decomposition riding until a controlled live
-  install pins it. Copy times stay unadjusted (the 9d question).
+  close; see RXN_FACILITY_*). The manufacturing rig-tier decomposition
+  this model once flagged open is RESOLVED (#436, 2026-12-19): the
+  registry now records the fitted rig set and the app bills it per
+  product family — the Typhoon (a ship) reads the Sotiyo's XL-Set
+  Ship Manufacturing Efficiency I at the t1 value, the T2 components
+  read the XL-Set Thukker Structure and Component, and both bill
+  TE −38% in lowsec. The doc's durations deliberately stay
+  skills-only (the same pinned-scenario stance as MAX_SKILL_MULT
+  above): the model keeps its published golden values, and the app's
+  per-family walk — the same arithmetic, family-scoped — is tested in
+  tests/test_planner_chain.py. Copy times stay unadjusted (the 9d
+  question).
 - Slot pools read the live per-character ceilings (SLOT_POOL_SKILLS,
   mirroring the app's SLOT_POOLS); reaction concurrency is the
   blueprints HELD per formula (the synced table — the corp holds 2 of

@@ -50,15 +50,27 @@ _MULTIPLIER_ROWS = [
         "Tatara ×0.75 · Athanor no reaction-time bonus",
     ),
     (
-        "ME rig × security",
-        "material consumption (manufacturing, reactions)",
-        "T1 2.0% / T2 2.4% base · EC rigs ×1.0 high / ×1.9 low / ×2.1 null · "
-        "reactor rigs ×1.0 low / ×1.1 null (reactions are low/null only)",
+        "Fitted ME rig × security",
+        "material consumption per product family (manufacturing, reactions)",
+        "base −2.0/−2.4 (t1/t2; the Thukker faction −2, mapped t1) × the "
+        "rig's own modifier — standard ×1.0/×1.9/×2.1 hi/lo/null, Thukker "
+        "×0.1/×1.9/×0.1, reactor rigs ×1.0 low/×1.1 null; coverage is "
+        "per family (ship / drone / component, composite/hybrid/"
+        "biochemical reactors), a family no fitted rig covers gets no "
+        "discount",
     ),
     (
-        "TE rig × security",
-        "job time (manufacturing, reactions, invention)",
-        "T1 20% / T2 24% base, the same per-family security scaling",
+        "Fitted TE rig × security",
+        "job time per product family (manufacturing, reactions)",
+        "base −20/−24, the same per-rig security scaling; the lab "
+        "families decode copy/invention TE but the walk does not apply "
+        "them yet (the pinned copy model is the measurement of record)",
+    ),
+    (
+        "Fitting budget",
+        "which rigs a structure can host",
+        "3 rig slots · 400 calibration (t1 100 / t2 150 / Thukker 100) · "
+        "size-matched: M → Raitaru/Athanor, L → Azbel/Tatara, XL → Sotiyo",
     ),
     (
         "Tax + cost index",

@@ -309,14 +309,14 @@
           </div>
         </div>
         <span class="field-hint">{% if not registrations[activity] %}nothing registered for {{ activity_labels[activity] | lower }} — the plan runs at station baselines
-          {%- elif chosen[activity] %}{% set facility = chosen[activity] %}{{ structure_types[facility.structure_type] }}{% if facility.security_class %} · {{ facility.security_class }}sec{% endif %}{% if facility.me_rig != 'none' or facility.te_rig != 'none' or facility.tax_rate is not none or not facility.is_default %}<br>{{ 'ME ' + facility.me_rig.upper() if facility.me_rig != 'none' }}{{ ' · ' if facility.me_rig != 'none' and facility.te_rig != 'none' }}{{ 'TE ' + facility.te_rig.upper() if facility.te_rig != 'none' }}{{ ' · ' if (facility.me_rig != 'none' or facility.te_rig != 'none') and facility.tax_rate is not none }}{{ 'tax ' + '{:.2f}'.format(facility.tax_rate * 100).rstrip('0').rstrip('.') + '%' if facility.tax_rate is not none }}{{ ' — not the registry default' if not facility.is_default }}
+          {%- elif chosen[activity] %}{% set facility = chosen[activity] %}{{ structure_types[facility.structure_type] }}{% if facility.security_class %} · {{ facility.security_class }}sec{% endif %}{% if facility.rigs or facility.tax_rate is not none or not facility.is_default %}<br>{% for rig in facility.rigs %}{{ rig.short_name }}{{ ' + ' if not loop.last }}{% endfor %}{{ ' · ' if facility.rigs and facility.tax_rate is not none }}{% if facility.tax_rate is not none %}tax {{ '{:.2f}'.format(facility.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}{{ ' — not the registry default' if not facility.is_default }}
           {%- endif %}{%- else %}—{% endif %}</span>
       </div>
       {% endfor %}
     </div>
 
     <p class="meta-line" style="margin-top: 0.75rem;">
-      {% for line in multiplies %}{{ line.activity_label }}: materials × ME rig (−{{ '{:.1f}'.format(line.rig_me) }}% at the {{ line.facility.structure_name }}{% if line.security %}, {{ line.security }}sec{% endif %}) · job time × hull {% if line.hull_time < 1 %}−{{ '{:.0f}'.format((1 - line.hull_time) * 100) }}%{% else %}—{% endif %} and TE rig (−{{ '{:.1f}'.format(line.rig_te) }}%){% if not loop.last %} · {% endif %}{% endfor %}
+      {% for line in multiplies %}{{ line.activity_label }}: materials × ME rig at the {{ line.facility.structure_name }}{% if line.security %}, {{ line.security }}sec{% endif %} — {% if line.families %}{% for fam in line.families %}{{ fam.label }} {% if fam.me %}−{{ '{:.1f}'.format(fam.me) }}%{% else %}no rig{% endif %}{{ ' · ' if not loop.last }}{% endfor %}{% else %}no covering families{% endif %} · job time × hull {% if line.hull_time < 1 %}−{{ '{:.0f}'.format((1 - line.hull_time) * 100) }}%{% else %}—{% endif %} and TE rig — {% if line.families %}{% for fam in line.families %}{{ fam.label }} {% if fam.te %}−{{ '{:.1f}'.format(fam.te) }}%{% else %}no rig{% endif %}{{ ' · ' if not loop.last }}{% endfor %}{% else %}no covering families{% endif %}{% if not loop.last %} · {% endif %}{% endfor %}
     </p>
 
     <hr class="divider">

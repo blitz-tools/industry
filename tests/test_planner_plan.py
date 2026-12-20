@@ -27,6 +27,7 @@ from app.models import (
     Skill,
     Structure,
     StructureRegistration,
+    StructureRig,
 )
 from app.planner import chain_plan
 from tests.test_catalog import SDE_DDL, SDE_ROWS
@@ -130,6 +131,11 @@ async def planner_db(db_session):
     db_session.add_all(sheet(CORP_MEMBER, {INDUSTRY: 5}))
     db_session.add_all(sheet(OUT_OF_CORP, {ADVANCED_INDUSTRY: 1}))
 
+    # The registered Azbel (#436's fitted-rig model): a Basic Large
+    # Ship ME I + Basic Capital Component ME I fit — the T1-rig
+    # goldens' ×0.962 chain preserved through the per-family walk
+    # (Typhoon → the ship rig, CPG → the capital-component rig), 200
+    # of 400 calibration spent, two of three slots.
     azbel = Structure(
         name="Amamake - Test Azbel",
         structure_type="azbel",
@@ -143,11 +149,19 @@ async def planner_db(db_session):
         StructureRegistration(
             structure_id=azbel.id,
             activity="manufacturing",
-            me_rig="t1",
-            te_rig="t1",
             tax_rate=0.005,
             is_default=True,
         )
+    )
+    db_session.add_all(
+        [
+            StructureRig(
+                structure_id=azbel.id, rig_type_id=37166, position=1
+            ),
+            StructureRig(
+                structure_id=azbel.id, rig_type_id=43718, position=2
+            ),
+        ]
     )
 
     # The Typhoon BPO (ME 10 / TE 20) in the corp pool.
@@ -412,7 +426,7 @@ async def test_material_categories_from_sde_groups(planner_db):
     categories = await material_categories(planner_db, [34, 644, 20410])
     assert categories[34] == ("Material", "Mineral")
     assert categories[644] == ("Ship", "Battleship")
-    assert categories[20410] == ("Ship", "Capital Component")
+    assert categories[20410] == ("Commodity", "Capital Construction Components")
 
 
 # --- Facility defaults ----------------------------------------------------------
@@ -453,7 +467,40 @@ async def test_default_facilities_and_copying_fallback(planner_db):
     assert defaults["copying"].activity == "copying"
 
 
+async def test_rig_universe_decodes_the_standup_sets(planner_db):
+    """#436's decode: the SDE's Standup industry sets name-parse to
+    families (blueprints and non-industry sets match nothing), and the
+    dogma read supplies the effect bases, calibration, and the PER-RIG
+    security modifiers — the Thukker faction's ×0.1/×1.9/×0.1 and the
+    reactor rigs' missing hisec row, which the old per-activity
+    constant table could not express."""
+    from app.facilities import rig_universe
+
+    universe = await rig_universe(planner_db)
+    ship = universe[37166]  # L-Set Basic Large Ship ME I
+    assert ship.family == "ship-large" and ship.size == "L"
+    assert ship.tier == "t1" and not ship.faction
+    assert ship.me_base == 2.0 and ship.te_base == 20.0
+    assert ship.calibration == 100
+    assert ship.security == {"high": 1.0, "low": 1.9, "null": 2.1}
+    assert ship.short_name == "Large Ship I"
+    thukker = universe[45548]
+    assert thukker.faction and thukker.tier == "t1"  # the resolved gate-1 mapping
+    assert thukker.family == "structure-component" and thukker.size == "XL"
+    assert thukker.security == {"high": 0.1, "low": 1.9, "null": 0.1}
+    reactor = universe[46497]  # L-Set Reactor Efficiency II
+    assert reactor.family == "reactor" and reactor.tier == "t2"
+    assert reactor.me_base == 2.4 and reactor.te_base == 24.0
+    assert reactor.calibration == 150
+    assert "high" not in reactor.security  # reactions cannot run in hisec
+    lab = universe[37183]  # XL-Set Laboratory Optimization I
+    assert lab.family == "lab" and lab.me_base == 0.0 and lab.te_base == 20.0
+    # Blueprints never decode as rig items.
+    assert 998 not in universe
+
+
 async def test_activity_registrations_lists_one_activity(planner_db):
     rows = await activity_registrations(planner_db, "manufacturing")
     assert [row.structure_name for row in rows] == ["Amamake - Test Azbel"]
-    assert rows[0].me_rig == "t1" and rows[0].security_class == "low"
+    assert [rig.type_id for rig in rows[0].rigs] == [37166, 43718]
+    assert rows[0].security_class == "low"

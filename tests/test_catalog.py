@@ -78,14 +78,14 @@ SDE_ROWS = {
         (20185, "Charon", 900000.0, 900000.0, 26, 1, 1723000000),
         (34, "Tritanium", 0.01, 0.01, 18, 1, 2),
         (20411, "Capital Power Generator Blueprint", 0.01, 0.01, 176, 1, None),
-        (20410, "Capital Power Generator", 100.0, 100.0, 33, 1, None),
+        (20410, "Capital Power Generator", 100.0, 100.0, 873, 1, None),
         (3380, "Industry", 0.01, 0.01, 269, 1, 30000),
         (22242, "Advanced Industry", 0.01, 0.01, 269, 1, 75000000),
         (22441, "Panther Blueprint", 0.01, 0.01, 176, 1, None),
         # The real dump's test artifact: unpublished, and its product row
         # sits first by rowid (insertion order below mirrors that).
         (45732, "Test Reaction Blueprint", 0.01, 0.01, 176, 0, 10000000),
-        (46207, "Tungsten Carbide Reaction Formula", 0.01, 0.01, 176, 1, 20000000),
+        (46207, "Tungsten Carbide Reaction Formula", 0.01, 0.01, 1888, 1, 20000000),
         (16672, "Tungsten Carbide", 0.1, 0.1, 28, 1, 10),
         (88888, "Orphan Producer Blueprint", 0.01, 0.01, 176, 1, None),
         # typeID 99999 is deliberately absent: the orphan product row
@@ -128,6 +128,24 @@ SDE_ROWS = {
         (34563, "Svipul Blueprint", 0.01, 0.01, 176, 1, 40000000),
         (35684, "Hecate Blueprint", 0.01, 0.01, 176, 1, 40000000),
         (34412, "Small Intact Hull Section", 10.0, 10.0, 500, 1, None),
+        # --- #436: the fitted-rig slice (real ids and dogma from the
+        # live mirror, verified 2026-12-19 — app/facilities.py's decode
+        # owns the attribute ids). groupID 999 has no invGroups row and
+        # needs none: nothing classifies a rig item.
+        (37166, "Standup L-Set Basic Large Ship Manufacturing Efficiency I",
+         0.01, 0.01, 999, 1, None),
+        (43712, "Standup L-Set Drone and Fighter Manufacturing Efficiency I",
+         0.01, 0.01, 999, 1, None),
+        (43718, "Standup L-Set Basic Capital Component Manufacturing Efficiency I",
+         0.01, 0.01, 999, 1, None),
+        (46496, "Standup L-Set Reactor Efficiency I", 0.01, 0.01, 999, 1, None),
+        (46497, "Standup L-Set Reactor Efficiency II", 0.01, 0.01, 999, 1, None),
+        (37180, "Standup XL-Set Ship Manufacturing Efficiency I",
+         0.01, 0.01, 999, 1, None),
+        (45548, "Standup XL-Set Thukker Structure and Component Manufacturing Efficiency",
+         0.01, 0.01, 999, 1, None),
+        (37183, "Standup XL-Set Laboratory Optimization I",
+         0.01, 0.01, 999, 1, None),
         (34414, "Small Malfunctioning Hull Section", 10.0, 10.0, 500, 1, None),
         (34416, "Small Wrecked Hull Section", 10.0, 10.0, 500, 1, None),
         (20412, "Datacore - Plasma Physics", 0.1, 0.1, 711, 1, None),
@@ -140,16 +158,22 @@ SDE_ROWS = {
         (176, "Blueprint", 9),
         (26, "Battleship", 6),
         (18, "Mineral", 4),
-        (33, "Capital Component", 6),
+        # #436: the real component group id, so the family
+        # classification key lands (the CPG slice's fictional name
+        # rides the real capital-components group).
+        (873, "Capital Construction Components", 17),
         (269, "Skills", 16),
         (28, "Composite", 16),
         # M8 slice: datacores and relics land in Misc — the acquisition
         # grouping is the resolver's concern, not the seed's.
         (711, "Datacores", 16),
         (500, "Ancient Relics", 16),
+        # #436: the real reaction-formula group (the reactor-family
+        # classification reads it off the formula type).
+        (1888, "Composite Reaction Formulas", 9),
     ],
     "sde_invCategories": [(9, "Blueprint"), (6, "Ship"), (4, "Material"),
-                          (16, "Misc")],
+                          (16, "Misc"), (17, "Commodity")],
     "sde_industryBlueprints": [
         (998, 10),
         (46207, 1000),
@@ -284,6 +308,35 @@ SDE_ROWS = {
     "sde_dgmTypeAttributes": [
         (22242, 182, None, 3380.0),
         (22242, 277, None, 2.0),
+        # #436: the fitted-rig dogma (real values from the live mirror
+        # — app/facilities.py's decode table owns the ids; the reactor
+        # rigs carry no 2355 hisec row, which IS the decode's "no
+        # modifier for the class" case).
+        (37166, 1153, 100, None), (37166, 2355, 1, None),
+        (37166, 2356, None, 1.9), (37166, 2357, None, 2.1),
+        (37166, 2593, -20, None), (37166, 2594, -2, None),
+        (43712, 1153, 100, None), (43712, 2355, 1, None),
+        (43712, 2356, None, 1.9), (43712, 2357, None, 2.1),
+        (43712, 2593, -20, None), (43712, 2594, -2, None),
+        (43718, 1153, 100, None), (43718, 2355, 1, None),
+        (43718, 2356, None, 1.9), (43718, 2357, None, 2.1),
+        (43718, 2593, -20, None), (43718, 2594, -2, None),
+        (46496, 1153, 100, None), (46496, 2356, None, 1.0),
+        (46496, 2357, None, 1.1), (46496, 2713, -20, None),
+        (46496, 2714, -2, None),
+        (46497, 1153, 150, None), (46497, 2356, None, 1.0),
+        (46497, 2357, None, 1.1), (46497, 2713, -24, None),
+        (46497, 2714, None, -2.4),
+        (37180, 1153, 100, None), (37180, 2355, 1, None),
+        (37180, 2356, None, 1.9), (37180, 2357, None, 2.1),
+        (37180, 2593, -20, None), (37180, 2594, -2, None),
+        (45548, 1153, 100, None), (45548, 1692, 4, None),
+        (45548, 2355, None, 0.1), (45548, 2356, None, 1.9),
+        (45548, 2357, None, 0.1), (45548, 2593, -20, None),
+        (45548, 2594, -2, None), (45548, 2653, None, -3.7),
+        (37183, 1153, 100, None), (37183, 2355, 1, None),
+        (37183, 2356, None, 1.9), (37183, 2357, None, 2.1),
+        (37183, 2593, -20, None), (37183, 2594, 0, None),
     ],
 }
 

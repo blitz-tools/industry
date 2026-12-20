@@ -8,7 +8,7 @@ dogma 2026-11-23) and the reference model's max-skills scenario
 import pytest
 
 from app.assignment import job_sizes
-from app.facilities import RegistrationRow
+from app.facilities import RegistrationRow, RigFit
 from app.industry import BlueprintRow, copy_mpl_factor
 from app.planner import (
     adjusted_material_quantity,
@@ -17,7 +17,7 @@ from app.planner import (
     install_cost,
     job_count,
     job_time_seconds,
-    rig_percent,
+    pinned_family_factors,
     round_half_up,
     runs_for_units,
     select_blueprint,
@@ -36,8 +36,7 @@ def _registration(
     activity="manufacturing",
     structure_type="azbel",
     security_class="low",
-    me_rig="none",
-    te_rig="none",
+    rigs=None,
     registration_id=1,
 ) -> RegistrationRow:
     return RegistrationRow(
@@ -49,13 +48,42 @@ def _registration(
         system_id=30002510,
         system_name="Test System",
         security_class=security_class,
-        me_rig=me_rig,
-        te_rig=te_rig,
+        rigs=rigs or [],
         tax_rate=0.005,
         is_default=True,
         supercapital_assembly=False,
         fw_space=False,
         refinery_rig=None,
+    )
+
+
+def _fit(
+    *,
+    family="ship",
+    me_base=2.0,
+    te_base=20.0,
+    security=None,
+    type_id=37180,
+    size="XL",
+    tier="t1",
+    faction=False,
+    calibration=100,
+) -> RigFit:
+    """One decoded rig item — the frozen-facts shape a #436 pin
+    carries and the walk's family lookups read."""
+    return RigFit(
+        type_id=type_id,
+        name="Standup XL-Set Ship Manufacturing Efficiency I",
+        family=family,
+        size=size,
+        tier=tier,
+        faction=faction,
+        me_base=me_base,
+        te_base=te_base,
+        calibration=calibration,
+        security=security if security is not None else {
+            "high": 1.0, "low": 1.9, "null": 2.1,
+        },
     )
 
 
@@ -211,18 +239,148 @@ def test_skill_multiplier_activity_scopes():
     assert skill_time_multiplier("reactions", {}) == 1.0
 
 
-# --- Rig percent (security scaling through the registry row) -----------------
+# --- Rig factors (#436: per family, per rig item) -------------------------------
 
 
-def test_rig_percent_security_scaling():
-    row_high = _registration(me_rig="t1", te_rig="t1", security_class="high")
-    assert rig_percent(row_high, "me") == pytest.approx(2.0)  # ×1.0
-    row_low = _registration(me_rig="t1", te_rig="t1", security_class="low")
-    assert rig_percent(row_low, "me") == pytest.approx(3.8)  # 2.0 × 1.9
-    row_null = _registration(me_rig="t1", te_rig="t1", security_class="null")
-    assert rig_percent(row_null, "me") == pytest.approx(4.2)  # 2.0 × 2.1
-    assert rig_percent(_registration(me_rig="none"), "me") == 0.0
-    assert rig_percent(None, "me") == 0.0
+def test_family_factors_per_family_and_security():
+    """family_factors: only the fitted rig's COVERED families bill, at
+    the rig's own security modifiers — the Hammerhead lesson encoded
+    (a Sotiyo can cover ships and components, never drones), and the
+    Thukker's ×0.1/×1.9/×0.1 reads per item (never the standard
+    ×1.0/×1.9/×2.1)."""
+    from app.facilities import family_factors
+
+    ship = _fit(family="ship")  # the XL-Set Ship ME I decode
+    thukker = _fit(
+        family="structure-component",
+        type_id=45548,
+        security={"high": 0.1, "low": 1.9, "null": 0.1},
+        faction=True,
+    )
+    lab = _fit(family="lab", type_id=37183, me_base=0.0)
+
+    # The owner's verified Sotiyo fit at Amamake (lowsec).
+    factors = family_factors([ship, thukker, lab], "low")
+    assert factors["ship"] == (pytest.approx(3.8), pytest.approx(38.0))
+    # The Thukker maps t1 (−2 × 1.9 = 3.8) — gate 1's resolved quote.
+    assert factors["component-advanced"] == (pytest.approx(3.8), pytest.approx(38.0))
+    assert factors["component-capital"] == (pytest.approx(3.8), pytest.approx(38.0))
+    # Drones never appear: no XL drone rig exists, so no key at all —
+    # the walk's .get default (0) is the full-price bill.
+    assert "drone" not in factors
+    # The lab families decode for display; the walk applies no
+    # material discount through them (me_base 0).
+    assert factors["copy"] == (0.0, pytest.approx(38.0))
+
+    # The same fit in highsec: the Thukker collapses to ×0.1.
+    factors_high = family_factors([ship, thukker], "high")
+    assert factors_high["ship"] == (pytest.approx(2.0), pytest.approx(20.0))
+    assert factors_high["component-advanced"] == (
+        pytest.approx(0.2),
+        pytest.approx(2.0),
+    )
+    # A security class the rig has no modifier for (reactor rigs carry
+    # no hisec row) reads 0, never assumed.
+    reactor = _fit(
+        family="reactor",
+        type_id=46496,
+        security={"low": 1.0, "null": 1.1},
+    )
+    factors_reactor = family_factors([reactor], "high")
+    assert factors_reactor["reactor-composite"] == (0.0, 0.0)
+    assert family_factors([reactor], "low")["reactor-composite"] == (
+        pytest.approx(2.0),
+        pytest.approx(20.0),
+    )
+    # Untrusted families decode but cover nothing; the ship sub-splits
+    # cover ships flat (the issue's rule — split-boundary verification
+    # is the named follow-up).
+    assert family_factors([_fit(family="equipment")], "low") == {}
+    assert family_factors([_fit(family="ammunition")], "low") == {}
+    assert family_factors([_fit(family="structure")], "low") == {}
+    assert family_factors([_fit(family="ship-small")], "low")["ship"] == (
+        pytest.approx(3.8),
+        pytest.approx(38.0),
+    )
+    assert family_factors([], "low") == {}
+
+
+def test_rig_fit_short_name():
+    assert _fit().short_name == "Ship I"
+    assert _fit(family="ship", tier="t2").short_name == "Ship II"
+    assert _fit(
+        family="structure-component",
+        type_id=45548,
+        faction=True,
+        security={"high": 0.1, "low": 1.9, "null": 0.1},
+    ).short_name == "Thukker Structure & Component"
+    assert _fit(family="lab", type_id=37183, me_base=0.0).short_name == (
+        "Lab Optimization I"
+    )
+    # The M-Set ME/TE split names its effect.
+    assert _fit(family="ammunition", me_base=2.0, te_base=0.0,
+                size="M").short_name == "Ammunition ME I"
+    assert _fit(family="ammunition", me_base=0.0, te_base=20.0,
+                size="M").short_name == "Ammunition TE I"
+    assert _fit(family="ship-medium", me_base=2.0, te_base=0.0,
+                size="M").short_name == "Medium Ship ME I"
+
+
+def test_pinned_family_factors_new_and_legacy_shapes():
+    """The pin reader: new-shape pins carry the frozen rig set (family
+    map + a 0 default for unclassified nodes — the conservative walk);
+    legacy single-tier pins keep their exported generic as the DEFAULT
+    for every node, classified or not, exactly as exported."""
+    security = {"high": 1.0, "low": 1.9, "null": 2.1}
+    new_pin = {
+        "structure_type": "sotiyo",
+        "security_class": "low",
+        "rigs": [
+            {
+                "type_id": 37180,
+                "name": "Standup XL-Set Ship Manufacturing Efficiency I",
+                "family": "ship",
+                "size": "XL",
+                "tier": "t1",
+                "faction": False,
+                "me_base": 2.0,
+                "te_base": 20.0,
+                "calibration": 100,
+                "security": dict(security),
+            }
+        ],
+    }
+    family_map, default = pinned_family_factors(new_pin, "manufacturing")
+    assert family_map["ship"] == (pytest.approx(3.8), pytest.approx(38.0))
+    assert default == (0.0, 0.0)  # unclassified nodes: no discount
+
+    # A fitted-but-uncovered family reads absent → the caller's 0.
+    assert family_map.get("drone", default) == (0.0, 0.0)
+
+    # An empty fitted set is a valid new-shape pin (cleared fits).
+    family_map, default = pinned_family_factors(
+        {"rigs": [], "security_class": "low"}, "manufacturing"
+    )
+    assert family_map == {} and default == (0.0, 0.0)
+
+    # Legacy: one generic tier for EVERY node (the exported behavior).
+    legacy_pin = {
+        "structure_type": "sotiyo",
+        "security_class": "low",
+        "me_rig": "t1",
+        "te_rig": "t1",
+    }
+    family_map, default = pinned_family_factors(legacy_pin, "manufacturing")
+    assert family_map == {}
+    assert default == (pytest.approx(3.8), pytest.approx(38.0))
+    # ...and the legacy reactions tables (reactor ×1.0 low) read their
+    # own values, keyed by the passed activity.
+    _family_map, default = pinned_family_factors(legacy_pin, "reactions")
+    assert default == (pytest.approx(2.0), pytest.approx(20.0))
+
+    # An unpinned shape (a pre-pin export) reads station baselines.
+    family_map, default = pinned_family_factors(None, "manufacturing")
+    assert family_map == {} and default == (0.0, 0.0)
 
 
 # --- Material chain -----------------------------------------------------------
@@ -306,6 +464,46 @@ def test_material_rounds_per_job_the_pau_series():
     assert adjusted_material_quantity(1, 10, **kw) == 10
     assert adjusted_material_quantity(1, 25, **kw) == 25
     assert adjusted_material_quantity(1, 50, **kw) == 50
+
+
+def test_the_thukker_aips_quote_the_resolved_gate():
+    """#436's gate 1, resolved live 2026-12-19: the owner quoted an
+    Auto-Integrity Preservation Seal job at the fitted Sotiyo — 10
+    runs on a ME 10 / TE 20 BPO → 35 Supertensile Plastics / 35
+    Nanites / 86 Reinforced Carbon Fiber. The exact −2 mapping (the
+    Thukker's dogma 2594, mapped at the t1 value; the 2653 −3.7
+    attribute does NOT apply to manufacturing ME): 0.9 × 0.99 ×
+    0.962 = 6/7, so ceil(40 × 6/7) = 35 and ceil(100 × 6/7) = 86 —
+    the −3.7 mapping (0.9297 factor) reads 34/34/83, refuted, and
+    the no-hull counterfactual reads Carbon Fiber 87, refuted (the
+    86 pins the Sotiyo hull too)."""
+    kw = dict(me_percent=10, hull_material=0.99, rig_me_percent=3.8)
+    # The Thukker family_factors entry IS the −2 mapping at lowsec
+    # (the decode, not a hand-typed percent).
+    thukker = _fit(
+        family="structure-component",
+        type_id=45548,
+        security={"high": 0.1, "low": 1.9, "null": 0.1},
+        faction=True,
+    )
+    from app.facilities import family_factors
+
+    factors = family_factors([thukker], "low")
+    assert factors["component-advanced"][0] == pytest.approx(3.8)
+    kw = dict(me_percent=10, hull_material=0.99,
+              rig_me_percent=factors["component-advanced"][0])
+    # The quote, exact: the AIPS's 4/run inputs (Supertensile
+    # Plastics, Nanites) bill 4 × 10 × 6/7 = 34.29 → 35, the 10/run
+    # Carbon Fiber 10 × 10 × 6/7 = 85.71 → 86.
+    assert adjusted_material_quantity(4, 10, **kw) == 35
+    assert adjusted_material_quantity(10, 10, **kw) == 86
+    # The refuted −3.7 mapping: 34/34/83, never what the walk bills.
+    assert adjusted_material_quantity(
+        4, 10, me_percent=10, hull_material=0.99, rig_me_percent=7.03
+    ) == 34
+    assert adjusted_material_quantity(
+        10, 10, me_percent=10, hull_material=0.99, rig_me_percent=7.03
+    ) == 83
 
 
 def test_material_bills_the_dealt_job_sizes():

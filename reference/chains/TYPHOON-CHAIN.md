@@ -456,7 +456,9 @@ is the **blueprints held** (the corporation holds 2 of each formula,
 1 Oxy-Organic Solvents — never 1-per-character); the slot pool reads
 the live ceilings (30 manufacturing). Copy times stay unadjusted (the
 9d dogma question); manufacturing times stay skills-only (the
-rig-tier decomposition flagged open until a controlled live install).
+rig-tier decomposition is resolved — #436's fitted-rig registry, the
+per-family walk — with these durations the deliberate pinned
+scenario).
 BPC run counts respect `maxProductionLimit` (Typhoon 10, CTR — Core
 Temperature Regulator — 40, components/fuel blocks 200).
 
@@ -658,5 +660,10 @@ inputs are pinned: the skill→time multipliers (dogma-verified
 2026-11-23; reactions corrected 2026-12-04) and the reaction
 BPO-lock semantics (held counts from the synced blueprints table).
 Still open: whether copying takes the Advanced Industry reduction
-(9d), and the manufacturing rig-tier decomposition (a controlled
-live install).
+(9d). The manufacturing rig-tier decomposition this doc flagged open
+is RESOLVED (#436, 2026-12-19): the registry now records the fitted
+rig set, the app bills it per product family (the Typhoon — a ship —
+reads the Sotiyo's XL-Set Ship Manufacturing Efficiency I, the
+components read the Thukker, both at the t1 value — the golden
+quantities unchanged), and these durations stay skills-only as the
+deliberate pinned scenario.

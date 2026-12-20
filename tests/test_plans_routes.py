@@ -158,7 +158,7 @@ async def test_plan_detail_renders_the_snapshot(client, chain_db):  # noqa: F811
     # measurement — rendered as its own tab (the 2026-12-05 layout).
     assert f'href="/plans/{plan_id}?tab=materials"' in response.text
     assert "Tritanium" in response.text
-    assert "short 66,582,789" in response.text
+    assert "short 66,582,845" in response.text
     assert "Test Ice Product" not in response.text
     assert "1 type fully covered — hidden in this view" in response.text
     # The counts render from the snapshot rows (not undefined-as-zero).
@@ -2293,7 +2293,7 @@ async def test_owned_container_claim_lifecycle(client, chain_db):  # noqa: F811
     # fixture's 2M is loose office stock and the container's 250k is
     # its own bucket — the office alone reads the loose 2M (measuring
     # the claimed container instead: 66,332,789).
-    assert "short 66,582,789" in plan_page.text
+    assert "short 66,582,845" in plan_page.text
 
     # A hand-crafted double-claim degrades to no claim, never pins.
     second = await client.post(
@@ -3269,22 +3269,55 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     plan = (
         await chain_db.execute(select(BuildPlan).where(BuildPlan.id == plan_id))
     ).scalar_one()
-    # #434 (the live run's stale-pin find): the materials intro names
-    # the modeled billing factors — the registered pins the bills
-    # computed with, so a drifted rig reads at a glance. The pin
-    # patches in place (the export's other keys stay).
+    # #434 (the live run's stale-pin find), #436's per-family
+    # extension: the materials intro names the modeled billing factors
+    # — the registered pins the bills computed with, so a drifted rig
+    # reads at a glance. The pin patches in place as a NEW-SHAPE pin
+    # (the sotiyo with the owner's verified fit: the ship rig covers
+    # the Typhoon, the Thukker covers the CPG — and the fuel block,
+    # which classifies to no family, reads its no-covering-rig state
+    # by name); the tatara's reactor rig bills composite reactions.
     facilities = json.loads(plan.facilities_json)
+    security = {"high": 1.0, "low": 1.9, "null": 2.1}
+    thukker_security = {"high": 0.1, "low": 1.9, "null": 0.1}
     facilities["manufacturing"] = {
-        **facilities.get("manufacturing", {}),
+        **{k: v for k, v in facilities.get("manufacturing", {}).items()
+           if k != "rigs"},
         "structure_type": "sotiyo",
-        "me_rig": "t1",
         "security_class": "low",
+        "rigs": [
+            {
+                "type_id": 37180,
+                "name": "Standup XL-Set Ship Manufacturing Efficiency I",
+                "family": "ship", "size": "XL", "tier": "t1",
+                "faction": False, "me_base": 2.0, "te_base": 20.0,
+                "calibration": 100, "security": security,
+            },
+            {
+                "type_id": 45548,
+                "name": "Standup XL-Set Thukker Structure and Component"
+                        " Manufacturing Efficiency",
+                "family": "structure-component", "size": "XL", "tier": "t1",
+                "faction": True, "me_base": 2.0, "te_base": 20.0,
+                "calibration": 100, "security": thukker_security,
+            },
+        ],
     }
     facilities["reactions"] = {
-        **facilities.get("reactions", {}),
+        **{k: v for k, v in facilities.get("reactions", {}).items()
+           if k != "rigs"},
         "structure_type": "tatara",
-        "me_rig": "t1",
         "security_class": "low",
+        "rigs": [
+            {
+                "type_id": 46496,
+                "name": "Standup L-Set Reactor Efficiency I",
+                "family": "reactor", "size": "L", "tier": "t1",
+                "faction": False, "me_base": 2.0, "te_base": 20.0,
+                "calibration": 100,
+                "security": {"low": 1.0, "null": 1.1},
+            }
+        ],
     }
     plan.facilities_json = json.dumps(facilities)
     participant = json.loads(plan.participants_json)[0]["character_id"]
@@ -3312,13 +3345,23 @@ async def test_detail_shows_where_inputs_and_blueprints_come_from(
     assert 'title="Test Station · Div 1 · __qol home — container:9200"' in text
     assert "__qol home · Test Station" in text
     assert "250,000 Test Station · Div 1 · __qol home" in text
-    # #434: the billing factors read beside the requirement — the
-    # registered pins, frozen at export (the sotiyo's t1 ME rig in
-    # lowsec = 2.0% × 1.9; the tatara carries no material hull and
-    # the refinery rig family's lowsec factor is ×1.0).
+    # #434/#436: the billing factors read beside the requirement —
+    # the registered pins, frozen at export, PER FAMILY: the sotiyo's
+    # ship rig (−3.8% lowsec) and the Thukker (mapped t1, the same
+    # −3.8%) cover the chain's ships and capital components, the
+    # fuel block classifies to no family and reads its no-rig state,
+    # and the tatara's reactor rig bills the composite reactions at
+    # ×1.0 lowsec.
     assert (
-        "Bills assume mfg at sotiyo ×0.99 hull · t1 ME rig −3.8% (lowsec)"
-        " · rxn at tatara ×1.00 hull · t1 ME rig −2.0% (lowsec)"
+        "Bills assume mfg at sotiyo ×0.99 hull"
+        " · capital components −3.8% (Standup XL-Set Thukker Structure and"
+        " Component Manufacturing Efficiency, lowsec)"
+        " · ships −3.8% (Standup XL-Set Ship Manufacturing Efficiency I,"
+        " lowsec)"
+        " · other nodes no rig"
+        " · rxn at tatara ×1.00 hull"
+        " · composite reactions −2.0% (Standup L-Set Reactor Efficiency I,"
+        " lowsec)"
         " — the registered pins, frozen at export" in re.sub(r"\s+", " ", text)
     )
     # The wave installs overview names where the inputs stage from as

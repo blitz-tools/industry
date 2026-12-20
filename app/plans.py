@@ -683,7 +683,13 @@ def state_qs(
 def _facility_pin(row: RegistrationRow | None) -> dict | None:
     """One activity's pinned registration facts: everything the plan
     detail renders and the job matcher correlates on, frozen at export —
-    registry edits never move an existing plan."""
+    registry edits never move an existing plan.
+
+    #436: the fitted rig set freezes as its DECODED facts — identity
+    plus the effect bases and the rig's own security modifiers — so an
+    SDE re-balance never moves an exported plan either. Pre-#436 pins
+    (me_rig/te_rig tier strings, no "rigs" key) keep resolving through
+    planner.pinned_family_factors' legacy branch, exactly as exported."""
     if row is None:
         return None
     return {
@@ -695,8 +701,21 @@ def _facility_pin(row: RegistrationRow | None) -> dict | None:
         "system_id": row.system_id,
         "system_name": row.system_name,
         "security_class": row.security_class,
-        "me_rig": row.me_rig,
-        "te_rig": row.te_rig,
+        "rigs": [
+            {
+                "type_id": fit.type_id,
+                "name": fit.name,
+                "family": fit.family,
+                "size": fit.size,
+                "tier": fit.tier,
+                "faction": fit.faction,
+                "me_base": fit.me_base,
+                "te_base": fit.te_base,
+                "calibration": fit.calibration,
+                "security": dict(fit.security),
+            }
+            for fit in row.rigs
+        ],
         "tax_rate": row.tax_rate,
         "is_default": row.is_default,
         "supercapital_assembly": row.supercapital_assembly,
