@@ -90,7 +90,12 @@ suggestion beside the planner's target stepper, and #363's per-item
 attribution rule (transactions join → node tag → target fallback;
 expenses never fall back). The one named remainder: #362's
 markets-to-target suggestion. The M17 section holds the decisions
-and validation of record. M13 is
+and validation of record. **The facility registry rebuild (#436)
+landed 2026-12-20** — PRs #439/#440/#441, gate 4 approved
+same-day; the registry now mirrors the fitting window (fitted rig
+sets, service modules, tax dials) and the demand walk bills per
+product family, the decisions of record in the planner-facilities
+entry below. M13 is
 complete — 2026-12-06, PRs #163–#169 (the
 skill-queue sync family, the /training skill planner with
 queue-aware per-character plans, the efficiency ranking, the

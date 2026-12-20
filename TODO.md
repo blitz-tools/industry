@@ -120,36 +120,6 @@ domain; each issue holds its full context.
   in Hek and sells in Rens under a ~40m outlay cap; commodity
   re-checked against the real local books the same day, Hammerhead
   II the lead)
-- [#436](https://github.com/blitz-tools/industry/issues/436) —
-  The facility registry rebuild (size L — fitted rig sets,
-  the fitting-window panel grid, and the per-family demand walk;
-  the self-contained brief carries the decoded rig taxonomy, the
-  dogma attributes, the calibration model, the Thukker's verified
-  tier, and the completion gates. Landed 2026-12-19/20, gate 4 (the
-  owner's design review) approved 2026-12-20 — PRs #439 and #440:
-  the rig-set model, per-family walk, export pin and
-  reference mirror (gates 1–3, the per-family bill-factors read),
-  then the panel grid, pop-over fitting editor, registration matrix
-  and the tier-column drop. The review rounds that followed
-  same-session rebuilt the panels to a static shape (fixed 22rem
-  tracks, fixed section heights, the rig rows stacked under a 96px
-  icon, count-padded blocks — every panel one constant shape,
-  measured headless; the coverage list a long-form label/value
-  interface), folded the reprocessing rig into the fitted set
-  (migration 0055), joined the service slots (0056 — the full
-  catalog, hull-filtered, with the reactor classes gating reaction
-  feasibility and the Reprocessing Facility carrying the 50% base),
-  added the tax dials and the record-only offices rate (0057 —
-  per-family and per-lab rates beside the registration standards,
-  the walk resolving dial ?? registration rate), and seeded the
-  owner's reported fits (the Police Refinery's Reactor Efficiency
-  II + Reprocessing Monitor II; the Weapons Facility's five
-  services and three dials; the Huola facility's reaction dials).
-  Closes #434; the named follow-ups: the lab-family copy/invention
-  TE (decoded, not applied until a live copy quote at the current
-  fit), the walk-side gate for unserviced reaction classes (the
-  skill-gate pattern), #438 for the per-family facility
-  recommendation, and gate 5's live soak on a fresh export)
 
 ### Buy-side & haul logistics
 
@@ -546,6 +516,30 @@ goes.
   active → sales transition with migration 0052 carrying it to the
   existing records, and the plans list's units-sold bar on the
   burn-down's own wallet-transactions basis)*
+- [#436](https://github.com/blitz.tools/industry/issues/436) —
+  The facility registry rebuild — fitted rig sets, the
+  fitting-window panel grid, and the per-family demand walk
+  *(complete — 2026-12-19/20, PRs #439/#440 and the #441
+  follow-up, gate 4 approved 2026-12-20; closes #434. The registry
+  mirrors the fitting window: the fitted rig set (structure_rigs,
+  migrations 0053–0057 — the single-tier me_rig/te_rig model and
+  the curated refinery_rig column are gone), the full
+  service-module catalog (hull-filtered; the reactor services gate
+  reaction classes, the Reprocessing Facility carries the 50% re
+  base), the tax dials (per-family and per-lab rates beside the
+  registration standards, the walk resolving dial ?? registration
+  rate), and the record-only Corporation Offices rate. The demand
+  walk bills per product family — ship / drone / the two component
+  families, reactions by class — everything else reads no discount
+  (the bill errs high; a Sotiyo can never cover drones, capitals
+  need the L-Set rig). Exported plans keep their pinned snapshots
+  verbatim; new exports freeze the decoded rig set. The decisions
+  of record live in MILESTONES' planner-facilities entry; the
+  follow-ups are issues #438 (per-family facility
+  recommendation), #442 (the lab-TE wiring, on a live copy quote),
+  and #443 (the walk-side service gate). The system type-ahead
+  suggests every
+  system in the SDE mirror — the Auner find, PR #441)*
 
 ---
 
