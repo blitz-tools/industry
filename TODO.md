@@ -77,7 +77,7 @@ domain; each issue holds its full context.
 ### The board (updated 2026-12-20)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
-  — *current focus* — #333, #284, #216, #299, #442, #443
+  — *current focus* — #333, #284, #216, #299, #442, #443, #419, #418, #420, #411
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
   — #303, #307, #310
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
@@ -95,7 +95,7 @@ domain; each issue holds its full context.
 
 ### Waves & installs (current focus)
 
-- [#333](https://github.com/blitz-tools/industry/issues/333) —
+- [#333](https://github.com/blitz.tools/industry/issues/333) —
   Wave installs over-parallelize invention-sourced nodes (open,
   size L — the sizing half landed via PR #334, 2026-12-14:
   minimal-jobs-first `copy_bound_sizes` dealing 2×10 against seven
@@ -119,7 +119,12 @@ domain; each issue holds its full context.
   validation: a real plan in game through the wallet ledger, buys
   in Hek and sells in Rens under a ~40m outlay cap; commodity
   re-checked against the real local books the same day, Hammerhead
-  II the lead)
+  II the lead. Plan 3's pre-flight pass, 2026-12-18, caught the
+  wave-scheduling findings filed as #418/#419/#420 and was
+  abandoned pre-install, claims released; their fixes landed
+  same-day via PR #421, so the recorded gate (#418/#419 plus
+  the #420 scoping) is satisfied: plan 4, the re-run under the
+  same scenario lock, is unblocked and the owner's next action)
 - [#442](https://github.com/blitz.tools/industry/issues/442) —
   Wire the lab-family invention TE (**landed 2026-12-20, PR #452** —
   both invention surfaces display `a8 × hull × skill × rig` per
@@ -140,6 +145,38 @@ domain; each issue holds its full context.
   fresh-services un-gate on refresh, the skill-gate pattern
   throughout; no live impact today: the owner's refineries fit all
   three)
+- [#419](https://github.com/blitz.tools/industry/issues/419) —
+  Copy jobs bypass the blueprint job-lock (**landed 2026-12-18,
+  PR #421** — the lock domains unified: every track drawing on an
+  original locks by the blueprint type (`lock_type_id`), copy and
+  direct share the domain, and the build placement seeds its
+  occupancy with the copy track's entries. Live-verified on the
+  recreated plan 3: the node's copy holds the BPO in W1, the
+  invention copy waits to W3, the direct build waits its release)
+- [#418](https://github.com/blitz.tools/industry/issues/418) —
+  The copy-plan engine's shape/supply mismatch (**landed
+  2026-12-18, PR #421** — the provision's BPC split merges at the
+  source's maxProductionLimit (count = ceil(copy_runs /
+  copy_mpl), each BPC the largest runnable size), mirroring the
+  direct side's merge rule. Live-verified: the PAU node reads 2
+  jobs — 8 direct on the BPO plus one 12-run BPC — where it read
+  fourteen)
+- [#420](https://github.com/blitz.tools/industry/issues/420) —
+  The wave model never schedules invention (**the scoped fix
+  landed 2026-12-18, PR #421** — invention-source copies carry
+  `gate_phase`, the phase whose builds consume the invented BPCs:
+  the copies keep their deadline ordering on the copy track, but
+  a slow queue now pushes the consuming builds, never the
+  reverse. Scheduling the attempts themselves stays with #284's
+  design call)
+- [#411](https://github.com/blitz.tools/industry/issues/411) —
+  Invention inputs bill the worst case (**complete 2026-12-19** —
+  the completion record on the issue: the ceiling bill
+  (`invention_ceiling_bill`), the decryptor/relic per-attempt
+  join, the acquisition-line carve-out, and the post-settle
+  un-clamped meters (`invention_current_bill`), all live-verified
+  on the #299 run; the issue stays open by owner choice until a
+  pinned-decryptor scenario verifies that branch live)
 
 ### Buy-side & haul logistics
 
