@@ -450,6 +450,12 @@ class Structure(Base, TimestampMixin):
     supercapital_assembly: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False
     )
+    # The Corporation Offices rate (the owner's 2026-12-20 ask): the
+    # monthly cost of renting an office in this structure — a
+    # record-only field for future monthly-expense tracking against
+    # the hangars; nothing consumes it yet. ISK per month (NOT a
+    # fraction — different units than the tax dials).
+    office_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     # The asset-sync sighting this row imported from, when it did.
     location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
@@ -484,15 +490,16 @@ class StructureRig(Base, TimestampMixin):
 
 class StructureService(Base, TimestampMixin):
     """One fitted service module on a structure (#436's review
-    rounds): the OTHER half of the fitting window — service slots
-    carry no calibration, and the modules ENABLE activity classes
-    rather than discounting them. The three reactor services
+    rounds): the fitting window's OTHER half — service slots
+    carry no calibration, and the modules ENABLE capability
+    rather than discounting it. The reactor services
     (Composite/Hybrid/Biochemical Reactor I) gate which reaction
     classes can install at a refinery; the Reprocessing Facility
     service carries the 50% reprocessing base itself (dogma 717 =
-    0.5). The industry-relevant set is small and known
-    (facilities.SERVICE_MODULES); nothing about a service decodes
-    beyond its presence."""
+    0.5). The full catalog lives in facilities.SERVICE_CATALOG
+    (engineering, processing, moon-drill, citadel, and FLEX
+    modules — the fitting window's own set, hull-filtered per the
+    SDE's group split)."""
 
     __tablename__ = "structure_services"
     __table_args__ = (
@@ -509,6 +516,32 @@ class StructureService(Base, TimestampMixin):
     # mirror).
     service_type_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class StructureTax(Base, TimestampMixin):
+    """One tax DIAL on a structure (#436's tax-granularity rounds):
+    the game sets some taxes per family or per lab activity —
+    Manufacturing splits Standard/Capitals, reactions split by
+    class, ME/TE research are their own dials — beside the standard
+    per-activity rates the registrations carry. Keys come from
+    facilities.TAX_DIALS; an unset dial falls back to its activity's
+    registration rate (the research dials have no registration —
+    record-only, the planner does not model research jobs)."""
+
+    __tablename__ = "structure_taxes"
+    __table_args__ = (
+        UniqueConstraint("structure_id", "tax_key", name="uq_structure_tax"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    structure_id: Mapped[int] = mapped_column(
+        ForeignKey("structures.id", ondelete="CASCADE"), nullable=False
+    )
+    # Key into app.facilities.TAX_DIALS.
+    tax_key: Mapped[str] = mapped_column(String(16), nullable=False)
+    # The rate as a fraction (0.0075 = 0.75%), like the registration
+    # taxes; None = unset (the fallback applies).
+    tax_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class StructureRegistration(Base, TimestampMixin):

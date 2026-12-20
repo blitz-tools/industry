@@ -724,23 +724,35 @@ Two consequences worth stating outright:
   (`RefineryRow.refinery_rig`, same field, now derived), and the
   curated `structures.refinery_rig` column is gone.
   **The service slots join the registry** (the owner's fitting-window
-  read, 2026-12-19/20, migration 0056): `structure_services` stores
-  the fitted service modules — the three reactor services gate which
+  read, 2026-12-19/20, migrations 0056/0057): `structure_services`
+  stores the fitted service modules — the full catalog (engineering,
+  processing, moon-drill, citadel, FLEX), hull-filtered to the
+  fitting window's own set. The three reactor services gate which
   reaction classes can install at a refinery, and the Reprocessing
   Facility service carries the 50% base itself (dogma 717 = 0.5 on
   the module). A refinery hull without the reprocessing service is
   not a reprocessing facility (it drops from the Ore surfaces), and
   the coverage strip reads an unserviced class "no service" —
-  distinct from "no rig". The real Police Refinery fit the owner
-  reported — Reactor Efficiency II + Reprocessing Monitor II, both
-  T2 — replaced the stale curated t1 (the #434 lesson recurring: the
-  Ore tab's rig tier reads t2/+3% now, and the Tatara's reaction
-  discounts are T2: −2.4% ME / −24% TE in lowsec). The walk-side
-  feasibility gate (an unserviced reaction class at the plan's
-  reactions facility forcing the purchase path, the skill-gate
-  pattern) is the named follow-up; the defense slots
-  (high/medium/low) are deliberately out — nothing the planner
-  multiplies.
+  distinct from "no rig". **The tax dials** (migration 0057): the
+  game sets some taxes per family or per lab activity —
+  `structure_taxes` keys them (Manufacturing Capitals, the three
+  reaction classes, ME/TE research — record-only) with the
+  registration rates as the standard dials and the walk resolving a
+  node's tax as dial ?? registration rate; the Sotiyo's reported
+  values confirmed the mapping (its registrations already read
+  0.75/1/1). **The Corporation Offices rate** stores beside them —
+  record-only, for future monthly-expense tracking. The real Police
+  Refinery fit the owner reported — Reactor Efficiency II +
+  Reprocessing Monitor II, both T2 — replaced the stale curated t1
+  (the #434 lesson recurring: the Ore tab's rig tier reads t2/+3%
+  now, and the Tatara's reaction discounts are T2: −2.4% ME / −24%
+  TE in lowsec). The walk-side feasibility gate (an unserviced
+  reaction class at the plan's reactions facility forcing the
+  purchase path, the skill-gate pattern) is the named follow-up;
+  the capitals tax dial covers capital SHIPS only (shipyard jobs —
+  capital components build at the standard rate), a live-verified
+  boundary; the defense slots (high/medium/low) are deliberately
+  out — nothing the planner multiplies.
 - **The planner selects a sell-side market** (2026-11-22): a
   market-location selector (trade hubs + player markets) on the
   planner sets the estimated sell price and the profit readout on

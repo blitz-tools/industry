@@ -51,7 +51,7 @@ assumption; the capability flag stays structure-level and curated.
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,6 +63,7 @@ from .models import (
     StructureRegistration,
     StructureRig,
     StructureService,
+    StructureTax,
     UniverseLocation,
 )
 
@@ -267,19 +268,51 @@ STRUCTURE_TYPE_IDS: dict[str, int] = {
     "tatara": 35836,
 }
 
-# The industry-relevant SERVICE modules (the fitting window's other
-# slot type — no calibration; they ENABLE activity classes rather
-# than discounting them; verified against the mirror 2026-12-19 from
-# the owner's fitting-window read). The reactor services gate which
-# reaction classes can install at a refinery; the Reprocessing
-# Facility service carries the 50% reprocessing base itself (dogma
-# 717 = 0.5 on the module). Engineering complexes need no service
-# for their activities — the set is refinery-side.
-SERVICE_MODULES: dict[int, str] = {
-    45537: "Composite Reactor",
-    45538: "Hybrid Reactor",
-    45539: "Biochemical Reactor",
-    35899: "Reprocessing Facility",
+# The full service-module catalog (the fitting window's other slot
+# type — no calibration; a service ENABLES capability rather than
+# discounting it; verified against the mirror 2026-12-20 from the
+# owner's fitting-window reads). Grouped by the SDE's own service
+# groups, with the hull classes each group fits (engineering services
+# fit engineering complexes; resource processing and the moon drill
+# fit refineries; citadel and FLEX services fit any Upwell hull).
+SERVICE_CATALOG: dict[int, dict] = {
+    # Structure Engineering Service Module (ECs).
+    35877: {"label": "Supercapital Shipyard", "short": "scap yard",
+            "category": "engineering"},
+    35878: {"label": "Manufacturing Plant", "short": "mfg plant",
+            "category": "engineering"},
+    35881: {"label": "Capital Shipyard", "short": "cap yard",
+            "category": "engineering"},
+    35886: {"label": "Invention Lab", "short": "inv lab",
+            "category": "engineering"},
+    35891: {"label": "Research Lab", "short": "research lab",
+            "category": "engineering"},
+    45550: {"label": "Hyasyoda Research Lab", "short": "hyasyoda",
+            "category": "engineering"},
+    # Structure Resource Processing Service Module (refineries).
+    45537: {"label": "Composite Reactor", "short": "comp",
+            "category": "processing"},
+    45538: {"label": "Hybrid Reactor", "short": "hybrid",
+            "category": "processing"},
+    45539: {"label": "Biochemical Reactor", "short": "bio",
+            "category": "processing"},
+    35899: {"label": "Reprocessing Facility", "short": "reproc",
+            "category": "processing"},
+    # Structure Moon Drilling Service Module (refineries).
+    45009: {"label": "Moon Drill", "short": "moon drill",
+            "category": "moon"},
+    # Structure Citadel Service Module (any Upwell hull).
+    35892: {"label": "Market Hub", "short": "market",
+            "category": "citadel"},
+    35894: {"label": "Cloning Center", "short": "cloning",
+            "category": "citadel"},
+    # Structure FLEX Service Module (any Upwell hull, sov-dependent).
+    35913: {"label": "Conduit Generator", "short": "conduit",
+            "category": "flex"},
+    35912: {"label": "Cynosural Field Generator", "short": "cyano gen",
+            "category": "flex"},
+    35914: {"label": "Cynosural System Jammer", "short": "cyano jam",
+            "category": "flex"},
 }
 REPROCESSING_SERVICE = 35899
 # Which reaction class each reactor service permits.
@@ -287,6 +320,69 @@ REACTOR_SERVICE_BY_CLASS: dict[int, str] = {
     45537: "reactor-composite",
     45538: "reactor-hybrid",
     45539: "reactor-biochemical",
+}
+# The service categories each hull class fits (the SDE's group split:
+# engineering services fit ECs, processing and moon drilling fit
+# refineries, citadel and FLEX fit any Upwell hull — the vocabulary
+# the fitting window offers per hull).
+SERVICE_CATEGORIES_BY_HULL: dict[str, tuple[str, ...]] = {
+    "raitaru": ("engineering", "citadel", "flex"),
+    "azbel": ("engineering", "citadel", "flex"),
+    "sotiyo": ("engineering", "citadel", "flex"),
+    "athanor": ("processing", "moon", "citadel", "flex"),
+    "tatara": ("processing", "moon", "citadel", "flex"),
+}
+# The tax DIAL vocabulary (#436's tax-granularity rounds): the game
+# sets some taxes per family or per lab activity, beside the standard
+# per-activity rates the registrations carry. Dials key a per-
+# structure table; an unset dial falls back to its activity's
+# registration rate (the standard dial) — except the research dials,
+# which have no registration (record-only: the planner does not
+# model ME/TE research jobs).
+TAX_DIALS: dict[str, dict] = {
+    "mfg_capitals": {
+        "label": "Manufacturing (Capitals)",
+        "short": "capitals",
+        "hulls": ("raitaru", "azbel", "sotiyo"),
+        "fallback": "manufacturing",
+        "hint": "capital-ship manufacturing jobs; empty = the "
+                "manufacturing rate",
+    },
+    "me_research": {
+        "label": "Material Efficiency Research",
+        "short": "ME research",
+        "hulls": ("raitaru", "azbel", "sotiyo"),
+        "fallback": None,  # record-only: no registration, no planner math
+        "hint": "record-only — the planner does not model research jobs",
+    },
+    "te_research": {
+        "label": "Time Efficiency Research",
+        "short": "TE research",
+        "hulls": ("raitaru", "azbel", "sotiyo"),
+        "fallback": None,
+        "hint": "record-only — the planner does not model research jobs",
+    },
+    "rxn_composite": {
+        "label": "Composite Reactions",
+        "short": "comp",
+        "hulls": ("athanor", "tatara"),
+        "fallback": "reactions",
+        "hint": "composite reaction jobs; empty = the reactions rate",
+    },
+    "rxn_hybrid": {
+        "label": "Hybrid Reactions",
+        "short": "hybrid",
+        "hulls": ("athanor", "tatara"),
+        "fallback": "reactions",
+        "hint": "hybrid reaction jobs; empty = the reactions rate",
+    },
+    "rxn_biochemical": {
+        "label": "Biochemical Reactions",
+        "short": "bio",
+        "hulls": ("athanor", "tatara"),
+        "fallback": "reactions",
+        "hint": "biochemical reaction jobs; empty = the reactions rate",
+    },
 }
 
 # Family decode: exact match on the normalized name core — everything
@@ -631,8 +727,8 @@ async def fitted_services(
 ) -> dict[int, list[int]]:
     """The fitted service modules per structure (position-ordered
     type ids) — the fitting window's other slot type. Only the
-    industry-relevant set resolves here (SERVICE_MODULES); unknown
-    rows stay in the table and simply don't read."""
+    catalog's items resolve here (SERVICE_CATALOG); unknown rows stay
+    in the table and simply don't read."""
     if not structure_ids:
         return {}
     rows = (
@@ -644,10 +740,34 @@ async def fitted_services(
     ).scalars().all()
     out: dict[int, list[int]] = {structure_id: [] for structure_id in structure_ids}
     for service in rows:
-        if service.service_type_id in SERVICE_MODULES:
+        if service.service_type_id in SERVICE_CATALOG:
             out.setdefault(service.structure_id, []).append(
                 service.service_type_id
             )
+    return out
+
+
+async def tax_dials(
+    db: AsyncSession, structure_ids: Sequence[int]
+) -> dict[int, dict[str, float | None]]:
+    """The per-structure tax dials (keyed by TAX_DIALS' vocabulary) —
+    the game's family- and lab-level tax rates that ride beside the
+    registrations' standard per-activity rates."""
+    if not structure_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(StructureTax).where(
+                StructureTax.structure_id.in_(structure_ids)
+            )
+        )
+    ).scalars().all()
+    out: dict[int, dict[str, float | None]] = {
+        structure_id: {} for structure_id in structure_ids
+    }
+    for row in rows:
+        if row.tax_key in TAX_DIALS:
+            out.setdefault(row.structure_id, {})[row.tax_key] = row.tax_rate
     return out
 
 
@@ -684,6 +804,12 @@ class RegistrationRow:
     # (FACTION_WARFARE_COST_BONUS) applies to every activity the
     # structure registers while its system sits in the war.
     fw_space: bool
+    # The structure's tax dials (#436's tax-granularity rounds): the
+    # game's family- and lab-level rates that ride beside this
+    # registration's standard rate. The walk resolves a node's tax as
+    # dial ?? registration rate. Defaults empty (no dials set — the
+    # standard rates apply), so hand-built rows keep working.
+    dials: dict[str, float | None] = field(default_factory=dict)
 
 
 @dataclass
@@ -726,6 +852,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
     ).all()
     structure_ids = sorted({structure.id for _registration, structure in rows})
     rigs_by_structure = await fitted_rigs(db, structure_ids)
+    dials_by_structure = await tax_dials(db, structure_ids)
     return [
         RegistrationRow(
             registration_id=registration.id,
@@ -737,6 +864,7 @@ async def registration_rows(db: AsyncSession) -> list[RegistrationRow]:
             system_name=structure.system_name,
             security_class=structure.security_class,
             rigs=rigs_by_structure.get(structure.id, []),
+            dials=dials_by_structure.get(structure.id, {}),
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,
@@ -763,6 +891,7 @@ async def activity_registrations(
     ).all()
     structure_ids = sorted({structure.id for _registration, structure in rows})
     rigs_by_structure = await fitted_rigs(db, structure_ids)
+    dials_by_structure = await tax_dials(db, structure_ids)
     return [
         RegistrationRow(
             registration_id=registration.id,
@@ -774,6 +903,7 @@ async def activity_registrations(
             system_name=structure.system_name,
             security_class=structure.security_class,
             rigs=rigs_by_structure.get(structure.id, []),
+            dials=dials_by_structure.get(structure.id, {}),
             tax_rate=registration.tax_rate,
             is_default=registration.is_default,
             supercapital_assembly=structure.supercapital_assembly,

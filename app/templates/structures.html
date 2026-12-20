@@ -190,6 +190,7 @@
           data-activity-labels='{{ activity_labels | tojson }}'
           data-activity-types='{{ activity_types | tojson }}'
           data-structure-sizes='{{ {"raitaru": "M", "azbel": "L", "sotiyo": "XL", "athanor": "M", "tatara": "L"} | tojson }}'
+          data-service-categories='{{ service_categories_by_hull | tojson }}'
           data-calibration-capacity="{{ calibration_capacity }}">
     <h3 id="structure-dialog-title">{{ ('Edit — ' + form_structure.name) if form_structure else (imported.name if imported else 'Add structure') }}</h3>
     {% if form_structure %}<input type="hidden" name="structure_id" value="{{ form_structure.id }}">{% endif %}
@@ -271,16 +272,39 @@
 
     <div class="dialog-section" id="services-section">
       <h4>Service modules</h4>
-      <p class="field-hint">the fitting window's other slot type — no calibration; a service ENABLES an activity class rather than discounting it. A refinery without a reactor service cannot run that reaction class at all; without the Reprocessing Facility service it cannot reprocess (the 50% base rides the module). The defense slots (high/medium/low) are deliberately out of the registry — nothing the planner multiplies.</p>
+      <p class="field-hint">the fitting window's other slot type — no calibration; a service ENABLES capability rather than discounting it: the reactor services gate which reaction classes can install at a refinery, the Reprocessing Facility carries the 50% base, the shipyards and labs carry the EC's activities. The list filters to what the hull fits.</p>
       <div class="service-checks">
-        {% for service_type_id, service_label in service_modules.items() %}
+        {% for service_type_id, service in service_catalog.items() %}
         {% set service_checked = (form_values.services[service_type_id] if form_values else (service_type_id in form_services)) %}
-        <label class="form-check">
+        <label class="form-check service-option" data-category="{{ service.category }}">
           <input type="checkbox" name="service_{{ service_type_id }}"
                  {{ 'checked' if service_checked }}>
-          <span>{{ service_label }}</span>
+          <span>{{ service.label }}</span>
         </label>
         {% endfor %}
+      </div>
+    </div>
+
+    <div class="dialog-section" id="dials-section">
+      <h4>Tax dials <span class="field-hint" style="font-weight: 400;">the game's per-family and per-lab rates, beside the per-activity rates above</span></h4>
+      <div class="dial-grid">
+        {% for tax_key, dial in tax_dials.items() %}
+        <div class="dial-field" data-hulls="{{ dial.hulls | join(',') }}">
+          <label class="field-hint" for="tax-dial-{{ tax_key }}">{{ dial.label }}</label>
+          <input class="form-input" type="number" id="tax-dial-{{ tax_key }}"
+                 name="tax_dial_{{ tax_key }}" inputmode="decimal"
+                 min="0" max="100" step="0.01" placeholder="{{ 'activity rate' if dial.fallback else 'not set' }}"
+                 value="{{ form_values.dials[tax_key] if form_values else form_dials.get(tax_key, '') }}">
+          <span class="field-hint">% · {{ dial.hint }}</span>
+        </div>
+        {% endfor %}
+        <div class="dial-field" id="office-field">
+          <label class="field-hint" for="office-rate">Corporation Offices</label>
+          <input class="form-input" type="number" id="office-rate" name="office_rate"
+                 inputmode="decimal" min="0" step="0.01" placeholder="not set"
+                 value="{{ form_values.office_rate if form_values else form_office_rate }}">
+          <span class="field-hint">Ƶ/month · record-only — future monthly-expense tracking</span>
+        </div>
       </div>
     </div>
 

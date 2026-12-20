@@ -32,9 +32,11 @@ from ..facilities import (
     RIG_CALIBRATION_CAPACITY,
     RIG_FAMILY_COVERAGE,
     RIG_SLOT_COUNT,
-    SERVICE_MODULES,
+    SERVICE_CATALOG,
+    SERVICE_CATEGORIES_BY_HULL,
     STRUCTURE_TYPE_IDS,
     STRUCTURE_TYPES,
+    TAX_DIALS,
     RigFit,
     family_factors,
     fitted_rigs,
@@ -46,12 +48,14 @@ from ..facilities import (
     rig_universe,
     structure_rig_size,
     system_suggestions,
+    tax_dials,
 )
 from ..models import (
     Structure,
     StructureRegistration,
     StructureRig,
     StructureService,
+    StructureTax,
     UniverseLocation,
 )
 from ..templates import templates
@@ -162,16 +166,10 @@ _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
     "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
 }
 
-# The services line's compact labels for the fixed coverage block —
-# the dialog's checkboxes keep the full module names; the panel line
-# fits the static 3.25rem budget with the short forms (the full list
-# rides the title).
-_SERVICE_STRIP_LABELS: dict[int, str] = {
-    45537: "comp",
-    45538: "hybrid",
-    45539: "bio",
-    35899: "reproc",
-}
+# The services line's compact labels come from SERVICE_CATALOG's
+# "short" fields (the dialog's checkboxes keep the full module names;
+# the panel line fits the static coverage budget with the short
+# forms — the full list rides the title).
 
 
 @dataclass
@@ -370,7 +368,7 @@ async def _page_context(
                 refine=refine,
                 services=services,
                 service_labels=[
-                    _SERVICE_STRIP_LABELS.get(service, str(service))
+                    SERVICE_CATALOG.get(service, {}).get("short", str(service))
                     for service in services
                 ],
                 fw_space=structure.system_id in fw_ids,
@@ -431,10 +429,33 @@ async def _page_context(
             if rig.position < 3:
                 form_rig_ids[rig.position] = str(rig.rig_type_id)
     form_services: list[int] = []
+    # Raw display strings (percent for the dials, plain ISK for the
+    # offices rate) — the dialog's number inputs re-display verbatim,
+    # and the error path echoes submitted strings into the same shape.
+    form_dials: dict[str, str] = {}
+    form_office_rate: str = ""
     if form_structure is not None:
         form_services = (await fitted_services(db, [form_structure.id])).get(
             form_structure.id, []
         )
+        raw_dials = (await tax_dials(db, [form_structure.id])).get(
+            form_structure.id, {}
+        )
+        form_dials = {
+            tax_key: (
+                f"{(rate or 0.0) * 100:.2f}".rstrip("0").rstrip(".")
+                if rate is not None
+                else ""
+            )
+            for tax_key, rate in raw_dials.items()
+        }
+        if form_structure.office_rate is not None:
+            form_office_rate = (
+                f"{form_structure.office_rate:,.2f}"
+                .rstrip("0")
+                .rstrip(".")
+                .replace(",", "")
+            )
 
     show_form = (
         request.query_params.get("form") in ("add", "edit")
@@ -456,7 +477,11 @@ async def _page_context(
         "form_registrations": form_registrations,
         "form_rig_ids": form_rig_ids,
         "form_services": form_services,
-        "service_modules": SERVICE_MODULES,
+        "form_dials": form_dials,
+        "form_office_rate": form_office_rate,
+        "service_catalog": SERVICE_CATALOG,
+        "service_categories_by_hull": SERVICE_CATEGORIES_BY_HULL,
+        "tax_dials": TAX_DIALS,
         "imported": imported,
         "form_system_name": form_system_name,
         "form_security_class": form_security_class,
@@ -590,6 +615,44 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
             "Register at least one activity — or delete the structure instead."
         )
 
+    # The tax dials (keyed percent inputs; empty = unset, the
+    # registration-rate fallback applies). Parsed here so a bad value
+    # renders in the dialog with the rest of the errors.
+    dial_rates: dict[str, float | None] = {}
+    for tax_key, dial in TAX_DIALS.items():
+        raw = (form.get(f"tax_dial_{tax_key}", "") or "").strip().rstrip("%").strip()
+        if not raw:
+            dial_rates[tax_key] = None
+            continue
+        try:
+            value = float(raw) / 100.0
+        except ValueError:
+            errors.append(
+                f"The {dial['label']} tax must be a percentage."
+            )
+            continue
+        if not 0.0 <= value <= 1.0:
+            errors.append(
+                f"The {dial['label']} tax must be a percentage between 0 and 100."
+            )
+            continue
+        dial_rates[tax_key] = value
+    # The Corporation Offices rate: ISK per month, record-only (the
+    # 2026-12-20 owner ask — future monthly-expense tracking, nothing
+    # consumes it yet). Empty = unset.
+    office_raw = (form.get("office_rate", "") or "").strip().replace(",", "")
+    office_rate: float | None
+    if office_raw:
+        try:
+            office_rate = float(office_raw)
+        except ValueError:
+            office_rate = None
+            errors.append(
+                "The Corporation Offices rate must be a number (ISK per month)."
+            )
+    else:
+        office_rate = None
+
     # System: a selected id wins (ESI resolves name + security at save
     # time); without one, a hand-set class applies.
     system_id = (form.get("system_id", "") or "").strip()
@@ -700,7 +763,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     refine=refine,
                     services=services,
                     service_labels=[
-                        _SERVICE_STRIP_LABELS.get(service, str(service))
+                        SERVICE_CATALOG.get(service, {}).get("short", str(service))
                         for service in services
                     ],
                     fw_space=structure_row.system_id in fw_ids,
@@ -729,10 +792,17 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 ],
                 # Echo the submitted services back into the checkboxes.
                 "form_services": [
-                    int(form.get(f"service_{service_type_id}"))
-                    for service_type_id in SERVICE_MODULES
+                    int(service_type_id)
+                    for service_type_id in SERVICE_CATALOG
                     if form.get(f"service_{service_type_id}") == "on"
                 ],
+                # Echo the dials (raw strings — the template's number
+                # inputs re-display them verbatim).
+                "form_dials": {
+                    tax_key: (form.get(f"tax_dial_{tax_key}", "") or "")
+                    for tax_key in TAX_DIALS
+                },
+                "form_office_rate": (form.get("office_rate", "") or ""),
                 "imported": None,
                 "form_system_name": (form.get("system_name", "") or ""),
                 "form_security_class": security_class,
@@ -744,7 +814,9 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "rig_options": _picker_options(universe_all),
                 "calibration_capacity": RIG_CALIBRATION_CAPACITY,
                 "slot_count": RIG_SLOT_COUNT,
-                "service_modules": SERVICE_MODULES,
+                "service_catalog": SERVICE_CATALOG,
+                "service_categories_by_hull": SERVICE_CATEGORIES_BY_HULL,
+                "tax_dials": TAX_DIALS,
                 "form_errors": errors,
                 # Echo the submitted values back into the form.
                 "form_values": {
@@ -765,8 +837,13 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                         service_type_id: (
                             form.get(f"service_{service_type_id}") == "on"
                         )
-                        for service_type_id in SERVICE_MODULES
+                        for service_type_id in SERVICE_CATALOG
                     },
+                    "dials": {
+                        tax_key: (form.get(f"tax_dial_{tax_key}", "") or "")
+                        for tax_key in TAX_DIALS
+                    },
+                    "office_rate": (form.get("office_rate", "") or ""),
                 },
             },
             status_code=422,
@@ -814,11 +891,11 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
         )
 
     # The fitted service modules: replace-all from the checkboxes.
-    # The industry set is small and known (SERVICE_MODULES); anything
-    # else the form posts is ignored, never stored.
+    # The catalog is the fitting window's own set (SERVICE_CATALOG);
+    # anything else the form posts is ignored, never stored.
     service_ids = [
         service_type_id
-        for service_type_id in SERVICE_MODULES
+        for service_type_id in SERVICE_CATALOG
         if form.get(f"service_{service_type_id}") == "on"
     ]
     for service in (
@@ -838,6 +915,26 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 position=position,
             )
         )
+
+    # The tax dials: replace-all from the parsed inputs (an unset
+    # dial stores NULL — the registration-rate fallback applies).
+    for dial in (
+        await db.execute(
+            select(StructureTax).where(StructureTax.structure_id == structure.id)
+        )
+    ).scalars():
+        await db.delete(dial)
+    await db.flush()
+    for tax_key, rate in dial_rates.items():
+        db.add(
+            StructureTax(
+                structure_id=structure.id,
+                tax_key=tax_key,
+                tax_rate=rate,
+            )
+        )
+
+    structure.office_rate = office_rate
 
     # The registration matrix: checked activities create-or-update,
     # unchecked ones delete. Default demotion keeps its flush barrier

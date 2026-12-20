@@ -18,6 +18,7 @@ from app.models import (
     Structure,
     StructureRegistration,
     StructureRig,
+    StructureTax,
     UniverseLocation,
 )
 from tests.conftest import token_response
@@ -1240,6 +1241,52 @@ async def test_refit_replaces_the_rig_set(app, client, db_session):
         )
     ).all()
     assert rigs == [(37180, 0), (45548, 1)]
+
+
+@respx.mock
+async def test_tax_dials_and_offices_save(app, client, db_session):
+    """The tax-dial and offices fields save (#436's tax-granularity
+    rounds): the keyed percent inputs land as structure_taxes rows
+    (empty = unset, the registration-rate fallback), the offices
+    rate lands as the record-only ISK/month column, and the edit
+    dialog echoes both back."""
+    with respx.mock:
+        respx.get("https://esi.test/latest/universe/systems/30004482/").respond(
+            json=AMAMAKE
+        )
+        response = await (await _login(client)).post(
+            "/structures",
+            data=form_for(
+                structure_type="sotiyo",
+                activities=("manufacturing",),
+                tax_dial_mfg_capitals="1.5%",
+                tax_dial_me_research="1",
+                tax_dial_te_research="",
+                office_rate="25000000",
+            ),
+        )
+    assert response.status_code == 303, response.text
+    structure = (
+        await db_session.execute(select(Structure))
+    ).scalar_one()
+    dials = {
+        row.tax_key: row.tax_rate
+        for row in (
+            await db_session.execute(select(StructureTax))
+        ).scalars()
+    }
+    assert dials["mfg_capitals"] == pytest.approx(0.015)
+    assert dials["me_research"] == pytest.approx(0.01)
+    assert dials["te_research"] is None  # empty = unset
+    assert structure.office_rate == pytest.approx(25_000_000)
+
+    # The edit dialog echoes the values back.
+    form = await (await _login(client)).get(
+        "/structures", params={"structure": structure.id, "form": "edit"}
+    )
+    assert 'value="1.5"' in form.text
+    assert 'value="1"' in form.text
+    assert 'value="25000000"' in form.text
 
 
 @respx.mock

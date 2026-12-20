@@ -65,23 +65,46 @@ tier selector is gone, and a refinery's panel counts its real fit.
 
 ## Service modules
 
-Refineries carry a second slot type the registry records:
-**service modules** — no calibration, and a service *enables* an
-activity class rather than discounting it. The three reactor
-services (Composite / Hybrid / Biochemical Reactor) gate which
-reaction classes can install at the refinery at all, and the
-**Reprocessing Facility** service carries the 50% reprocessing base
-itself (the rig's bonus rides on top; without the service there is
-nothing to ride on). The edit dialog offers the four as checkboxes
-on refinery hulls, the panel's coverage line reads `svc comp ·
-hybrid · bio · reproc`, and a reaction class without its service
-reads **no service** — a stronger statement than an undiscounted
-bill. A refinery hull without the Reprocessing Facility service is
-not a reprocessing facility: it drops out of the Ore tab's refinery
-list and the surfaces fall back to the NPC-station context.
+Every player structure carries a second slot type the registry
+records: **service modules** — no calibration, and a service *enables*
+capability rather than discounting it. The catalog mirrors the
+fitting window's own set, filtered to what the hull fits: the
+engineering services (Manufacturing Plant, Invention Lab, Research
+Labs, the Capital and Supercapital Shipyards) on engineering
+complexes; the reactor services (Composite / Hybrid / Biochemical)
+and the Reprocessing Facility — which carries the 50% reprocessing
+base itself — on refineries; the Moon Drill on refineries; and the
+citadel and FLEX services (Market Hub, Cloning Center, cynosural
+infrastructure) on any Upwell hull.
 
-The defense slots (high / medium / low) are deliberately out of the
-registry — nothing the planner multiplies.
+The three reactor services gate which reaction classes can install
+at a refinery at all — a class without its service reads **no
+service** on the coverage strip (distinct from *no rig*), and a
+refinery hull without the Reprocessing Facility service is not a
+reprocessing facility: it drops out of the Ore tab's refinery list
+and the surfaces fall back to the NPC-station context. The defense
+slots (high / medium / low) are deliberately out of the registry —
+nothing the planner multiplies.
+
+## Tax dials and the offices rate
+
+Beside the per-activity registration rates, the game sets some taxes
+per family or per lab activity — the **tax dials**:
+
+- **Manufacturing (Capitals)** — capital-ship manufacturing jobs
+  (capital components build at the standard manufacturing rate); an
+  unset dial falls back to the manufacturing registration's rate.
+- **Composite / Hybrid / Biochemical Reactions** — each reaction
+  class bills its own dial; unset falls back to the reactions rate.
+- **Material / Time Efficiency Research** — record-only: the planner
+  does not model research jobs, but the rates live here for the
+  day it does.
+
+The planner resolves a node's install tax as **dial, else the
+activity's registration rate** — the same per-family principle as the
+rigs. The **Corporation Offices rate** (Ƶ/month) stores beside them:
+a record-only field for future monthly-expense tracking against the
+hangars; nothing consumes it yet.
 
 ## Systems and security
 

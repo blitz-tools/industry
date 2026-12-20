@@ -35,6 +35,7 @@ window.initStructuresPage = () => {
     const typeSelect = form.querySelector("#struct-type");
     const activityTypes = JSON.parse(form.dataset.activityTypes || "{}");
     const structureSizes = JSON.parse(form.dataset.structureSizes || "{}");
+    const categoriesByHull = JSON.parse(form.dataset.serviceCategories || "{}");
     const capacity = Number(form.dataset.calibrationCapacity || 400);
 
     function selectedType() {
@@ -90,22 +91,41 @@ window.initStructuresPage = () => {
     );
 
     // The registration matrix + type-gated fields: the hull decides
-    // which activities can register and which flags exist.
+    // which activities can register, which flags exist, which service
+    // categories fit, and which tax dials apply.
     const supercapField = form.querySelector("#scap-field");
     const servicesSection = form.querySelector("#services-section");
+    const dialsSection = form.querySelector("#dials-section");
     const fittingSection = form.querySelector("#fitting-section");
     const ecTypes = new Set(["raitaru", "azbel", "sotiyo"]);
-    const refineryTypes = new Set(["athanor", "tatara"]);
 
     function refreshTypeDerived() {
       const type = selectedType();
+      const isStation = type === "station";
       if (supercapField) supercapField.hidden = !ecTypes.has(type);
-      if (servicesSection) {
-        servicesSection.hidden = !refineryTypes.has(type);
-      }
-      if (fittingSection) {
-        fittingSection.hidden = type === "station";
-      }
+      if (servicesSection) servicesSection.hidden = isStation;
+      if (dialsSection) dialsSection.hidden = isStation;
+      if (fittingSection) fittingSection.hidden = isStation;
+      // The service catalog filters to the hull's categories (the
+      // SDE's group split); hidden options also disable so a stale
+      // check never posts.
+      const categories = new Set(categoriesByHull[type] || []);
+      form.querySelectorAll(".service-option").forEach((el) => {
+        const fits = categories.has(el.dataset.category);
+        el.hidden = !fits;
+        const input = el.querySelector("input");
+        if (input) input.disabled = !fits;
+      });
+      // The tax dials filter by their hull list the same way; the
+      // offices field fits every player structure.
+      form.querySelectorAll(".dial-field[data-hulls]").forEach((el) => {
+        const hulls = new Set((el.dataset.hulls || "").split(","));
+        const fits = hulls.has(type);
+        el.hidden = !fits;
+        el.querySelectorAll("input").forEach((input) => {
+          input.disabled = !fits;
+        });
+      });
       form.querySelectorAll(".registration-row").forEach((row) => {
         const hostable = new Set((row.dataset.hostable || "").split(","));
         const enabled = hostable.has(type);

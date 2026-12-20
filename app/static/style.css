@@ -3340,18 +3340,44 @@ dialog.app-dialog::backdrop {
   color: var(--pink, #e06c75);
 }
 
-/* The edit dialog's service checkboxes: one row, wrapping. */
+/* The edit dialog's service checkboxes (grouped by category, rows
+   wrapping) and the tax-dial grid. */
 .service-checks {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem 1.25rem;
 }
 
-.service-checks .form-check {
+.service-checks .form-check,
+.service-option {
   display: flex;
   align-items: center;
   gap: 0.4rem;
   margin: 0;
+}
+
+.service-option[hidden] {
+  display: none;
+}
+
+.dial-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.6rem 1rem;
+}
+
+.dial-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.dial-field[hidden] {
+  display: none;
+}
+
+.dial-field .form-input {
+  width: 100%;
 }
 
 /* The edit dialog's sections (#436): the rig picker's three slot

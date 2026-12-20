@@ -380,19 +380,47 @@ def test_0053_and_0054_the_fitted_rig_set_lands_and_the_tier_columns_drop():
                 ("Amamake - Police Weapons Facility", 45548, 2),
                 ("Amamake - Police Weapons Facility", 37183, 3),
             ]
-            # The services: the refinery's four modules.
+            # The services: the refinery's four modules (0056) plus
+            # the Weapons Facility's five (0057's seed from the
+            # owner's fitting-window read).
             services = conn.execute(
                 "SELECT s.name, v.service_type_id, v.position"
                 " FROM structure_services v"
                 " JOIN structures s ON s.id = v.structure_id"
-                " ORDER BY v.position"
+                " ORDER BY s.name, v.position"
             ).fetchall()
             assert services == [
                 ("Amamake - Police Refinery", 45537, 0),
                 ("Amamake - Police Refinery", 45538, 1),
                 ("Amamake - Police Refinery", 45539, 2),
                 ("Amamake - Police Refinery", 35899, 3),
+                ("Amamake - Police Weapons Facility", 35881, 0),
+                ("Amamake - Police Weapons Facility", 35894, 1),
+                ("Amamake - Police Weapons Facility", 45550, 2),
+                ("Amamake - Police Weapons Facility", 35886, 3),
+                ("Amamake - Police Weapons Facility", 35878, 4),
             ]
+            # The tax dials: the Weapons Facility's three extras and
+            # the Huola facility's three reaction rates — the Huola
+            # structure itself isn't seeded by these migrations, so
+            # its dials land only where the registry carries it.
+            dials = conn.execute(
+                "SELECT s.name, x.tax_key, x.tax_rate"
+                " FROM structure_taxes x"
+                " JOIN structures s ON s.id = x.structure_id"
+                " ORDER BY s.name, x.tax_key"
+            ).fetchall()
+            assert dials == [
+                ("Amamake - Police Weapons Facility", "me_research", 0.01),
+                ("Amamake - Police Weapons Facility", "mfg_capitals", 0.0075),
+                ("Amamake - Police Weapons Facility", "te_research", 0.01),
+            ]
+            # The offices column landed (record-only).
+            structure_columns = [
+                row[1]
+                for row in conn.execute("PRAGMA table_info(structures)")
+            ]
+            assert "office_rate" in structure_columns
         finally:
             conn.close()
         # The 0054 downgrade restores empty 'none' tier columns; the

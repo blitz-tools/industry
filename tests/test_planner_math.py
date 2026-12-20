@@ -37,6 +37,8 @@ def _registration(
     structure_type="azbel",
     security_class="low",
     rigs=None,
+    dials=None,
+    tax_rate=0.005,
     registration_id=1,
 ) -> RegistrationRow:
     return RegistrationRow(
@@ -49,11 +51,11 @@ def _registration(
         system_name="Test System",
         security_class=security_class,
         rigs=rigs or [],
-        tax_rate=0.005,
+        dials=dials or {},
+        tax_rate=tax_rate,
         is_default=True,
         supercapital_assembly=False,
         fw_space=False,
-        refinery_rig=None,
     )
 
 
@@ -324,6 +326,38 @@ def test_rig_fit_short_name():
                 size="M").short_name == "Ammunition TE I"
     assert _fit(family="ship-medium", me_base=2.0, te_base=0.0,
                 size="M").short_name == "Medium Ship ME I"
+
+
+def test_node_tax_rate_resolves_dials_per_family():
+    """#436's tax-granularity rounds: a node's install tax reads its
+    family's dial when the structure sets one (capital-ship
+    manufacturing, the reaction classes), else the activity
+    registration's standard rate; NPC-set (None) and no facility
+    read None."""
+    from app.planner import node_tax_rate
+
+    facility = _registration(
+        tax_rate=0.0075,
+        dials={"mfg_capitals": 0.015, "rxn_composite": 0.0075},
+    )
+    # A capital-ship node: the dial wins.
+    assert node_tax_rate(facility, "ship-capital") == pytest.approx(0.015)
+    # A standard ship: the registration's rate.
+    assert node_tax_rate(facility, "ship") == pytest.approx(0.0075)
+    # A reaction class with the dial set, and one without (the
+    # fallback).
+    assert node_tax_rate(facility, "reactor-composite") == pytest.approx(0.0075)
+    assert node_tax_rate(facility, "reactor-hybrid") == pytest.approx(0.0075)
+    facility.dials = {"rxn_hybrid": 0.02}
+    assert node_tax_rate(facility, "reactor-hybrid") == pytest.approx(0.02)
+    assert node_tax_rate(facility, "reactor-composite") == pytest.approx(0.0075)
+    # Unset dial keys read the standard rate; no facility reads None.
+    assert node_tax_rate(None, "ship") is None
+    npc = _registration(tax_rate=None)
+    assert node_tax_rate(npc, "ship-capital") is None
+    # Capital COMPONENTS stay on the standard rate (the shipyard's
+    # dial covers capital SHIPS — the recorded boundary).
+    assert node_tax_rate(facility, "component-capital") == pytest.approx(0.0075)
 
 
 def test_pinned_family_factors_new_and_legacy_shapes():
