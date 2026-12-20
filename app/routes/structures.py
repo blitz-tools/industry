@@ -148,23 +148,29 @@ _RIG_GROUP_BY_FAMILY: dict[str, str] = {
     )
 }
 
-# The coverage strip's family labels — compact for the fixed block
-# (the full name rides the uncovered tooltip; the planner readouts
-# keep the long forms in routes/plans.py).
-_STRIP_LABELS = {
+# The coverage list's family labels — long forms (the 2026-12-20
+# owner direction: consistent full names, no abbreviations); the
+# planner readouts share the vocabulary.
+_FAMILY_LABELS = {
     "ship": "ships",
-    "ship-capital": "capitals",
+    "ship-capital": "capital ships",
     "drone": "drones",
-    "component-advanced": "adv comp",
-    "component-capital": "cap comp",
-    "reactor-composite": "comp rct",
-    "reactor-hybrid": "hybrid rct",
-    "reactor-biochemical": "bio rct",
+    "component-advanced": "advanced components",
+    "component-capital": "capital components",
+    "reactor-composite": "composite reactions",
+    "reactor-hybrid": "hybrid reactions",
+    "reactor-biochemical": "biochemical reactions",
 }
 _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
     "manufacturing": ("ship", "drone", "component-advanced", "component-capital"),
     "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
 }
+# The coverage list is a FIXED five-row block (label left, value
+# right; empty rows pad the shape): four manufacturing families plus
+# the lab line is the deepest case, three reaction classes plus the
+# reprocessing line the other — never both (ECs host no reactions,
+# refineries host no manufacturing).
+_COVERAGE_ROWS = 5
 
 # The services line's compact labels come from SERVICE_CATALOG's
 # "short" fields (the dialog's checkboxes keep the full module names;
@@ -175,27 +181,23 @@ _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
 @dataclass
 class _Panel:
     """One grid panel: the structure with its registrations, fitted
-    rigs, fitted services, and the derived coverage read."""
+    rigs, fitted services, and the derived coverage list."""
 
     structure: Structure
     registrations: list
     rigs: list[RigFit]
     calibration: int
-    # The coverage strip: one entry per walk family the structure's
-    # registered activities bill, covered or not.
+    # The coverage list (the 2026-12-20 owner direction: consistent
+    # long-form label/value rows): one row per walk family the
+    # structure's registered activities bill, plus the lab-family TE
+    # and reprocessing yield rows. Padded to _COVERAGE_ROWS by the
+    # template so every panel is one constant shape.
     coverage: list[dict]
-    # The lab-family TE line ("copy / invention TE −38%"), None when
-    # no lab rig is fitted or nothing lab-registered.
-    lab_te: tuple[str, float] | None
-    # The reprocessing yield line ("Reprocessing Monitor II +3.0%"),
-    # None when no reprocessing rig is fitted or nothing
-    # refining-registered — the Ore tab's read of the fit (#436's
-    # fold-in).
-    refine: tuple[str, float] | None
     # The fitted service modules' type ids (#436's review rounds) —
     # the fitting window's other slot type.
     services: list[int] = field(default_factory=list)
-    # Their display labels, position-ordered.
+    # Their display labels (full names), position-ordered — the fit
+    # block's services line.
     service_labels: list[str] = field(default_factory=list)
     # Faction Warfare membership, DERIVED from the synced snapshot
     # (the same read registration_rows carries — the panel reads it
@@ -263,14 +265,15 @@ def _coverage_strip(
     rigs: list[RigFit],
     services: list[int],
     universe: dict[int, RigFit],
-) -> tuple[list[dict], tuple[str, float] | None, tuple[str, float] | None]:
-    """The panel's per-family read: every walk family the structure's
-    registered activities bill, covered or not, plus the lab-family TE
-    and reprocessing yield lines. An uncovered family distinguishes
-    'not fitted' from 'no rig exists at this size' (a Sotiyo can never
-    cover drones) via the universe scan; a reaction class without its
-    service module reads 'no service' — the class cannot install
-    there at all (#436's review rounds)."""
+) -> list[dict]:
+    """The panel's coverage list (the 2026-12-20 owner direction: a
+    consistent label/value interface in long forms): one row per
+    walk family the structure's registered activities bill, plus the
+    lab-family TE and reprocessing yield lines. An uncovered family
+    distinguishes 'not fitted' from 'no rig exists at this size' (a
+    Sotiyo can never cover drones) via the universe scan; a reaction
+    class without its service module reads 'no service' — the class
+    cannot install there at all (#436's review rounds)."""
     factors = family_factors(rigs, structure.security_class)
     activities = {row.activity for row in registrations}
     serviced_classes = {
@@ -284,7 +287,7 @@ def _coverage_strip(
         for family in RIG_FAMILY_COVERAGE.get(fit.family, ()):
             possible[(fit.size, family)] = True
     size = structure_rig_size(structure.structure_type) or ""
-    entries: list[dict] = []
+    rows: list[dict] = []
     for activity, families in _STRIP_FAMILIES.items():
         if activity not in activities:
             continue
@@ -295,35 +298,92 @@ def _coverage_strip(
                 "reactor-hybrid",
                 "reactor-biochemical",
             ) or family in serviced_classes
-            entries.append(
+            state = "covered" if me > 0 else (
+                "no-service" if not serviced else "no-rig"
+            )
+            value = (
+                f"−{me:.1f}%" if me > 0
+                else ("no service" if not serviced else "no rig")
+            )
+            rows.append(
                 {
-                    "label": _STRIP_LABELS.get(family, family),
-                    "me": me,
-                    "covered": me > 0,
-                    "serviced": serviced,
-                    "impossible": not possible.get((size, family), False),
+                    "label": _FAMILY_LABELS.get(family, family),
+                    "value": value,
+                    "state": state,
+                    "impossible": me <= 0
+                    and not possible.get((size, family), False),
+                    "title": (
+                        f"no {_FAMILY_LABELS.get(family, family)} rig exists at "
+                        "this structure size — coverage is structurally "
+                        "impossible"
+                        if me <= 0 and not possible.get((size, family), False)
+                        else (
+                            f"no {family} service module fitted — that "
+                            "reaction class cannot install here (the "
+                            "registry records the fit; the walk-side gate "
+                            "is the named follow-up)"
+                            if not serviced
+                            else (
+                                "the fitted covering rig at this security "
+                                f"class: −{me:.1f}% material"
+                                if me > 0
+                                else "no covering rig fitted — the bill "
+                                "reads full"
+                            )
+                        )
+                    ),
                 }
             )
-    lab_te: tuple[str, float] | None = None
     if activities & {"copying", "invention"}:
         for fit in rigs:
-            if fit.family == "lab":
-                te = fit.effective_percent("te", structure.security_class or "")
-                if te:
-                    lab_te = ("copy / invention", te)
-                    break
-            if fit.family == "lab-invention":
-                te = fit.effective_percent("te", structure.security_class or "")
-                if te:
-                    lab_te = ("invention", te)
-                    break
-    refine: tuple[str, float] | None = None
+            te = fit.effective_percent("te", structure.security_class or "")
+            if fit.family == "lab" and te:
+                rows.append(
+                    {
+                        "label": "copying / invention",
+                        "value": f"TE −{te:.1f}%",
+                        "state": "covered",
+                        "impossible": False,
+                        "title": (
+                            "the lab-family rig's TE — decoded; the walk "
+                            "does not apply it yet (the pinned copy model "
+                            "is the measurement of record)"
+                        ),
+                    }
+                )
+                break
+            if fit.family == "lab-invention" and te:
+                rows.append(
+                    {
+                        "label": "invention",
+                        "value": f"TE −{te:.1f}%",
+                        "state": "covered",
+                        "impossible": False,
+                        "title": (
+                            "the lab-family rig's TE — decoded; the walk "
+                            "does not apply it yet (the pinned copy model "
+                            "is the measurement of record)"
+                        ),
+                    }
+                )
+                break
     if "refining" in activities:
         for fit in rigs:
             if fit.family == "reprocessing" and fit.refine_base:
-                refine = (fit.short_name, fit.refine_base * 100)
+                rows.append(
+                    {
+                        "label": "reprocessing",
+                        "value": f"+{fit.refine_base * 100:.1f}%",
+                        "state": "covered",
+                        "impossible": False,
+                        "title": (
+                            f"{fit.name} — the fitted reprocessing rig's "
+                            "additive yield bonus, the Ore tab's read"
+                        ),
+                    }
+                )
                 break
-    return entries, lab_te, refine
+    return rows
 
 
 async def _page_context(
@@ -354,7 +414,7 @@ async def _page_context(
             await fitted_rigs(db, [structure.id])
         ).get(structure.id, [])
         services = services_by_structure.get(structure.id, [])
-        coverage, lab_te, refine = _coverage_strip(
+        coverage = _coverage_strip(
             structure, registrations, rigs, services, universe
         )
         panels.append(
@@ -364,11 +424,9 @@ async def _page_context(
                 rigs=rigs,
                 calibration=sum(fit.calibration for fit in rigs),
                 coverage=coverage,
-                lab_te=lab_te,
-                refine=refine,
                 services=services,
                 service_labels=[
-                    SERVICE_CATALOG.get(service, {}).get("short", str(service))
+                    SERVICE_CATALOG.get(service, {}).get("label", str(service))
                     for service in services
                 ],
                 fw_space=structure.system_id in fw_ids,
@@ -749,7 +807,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
             registrations = by_structure.get(structure_row.id, [])
             rigs = registrations[0].rigs if registrations else []
             services = services_all.get(structure_row.id, [])
-            coverage, lab_te, refine = _coverage_strip(
+            coverage = _coverage_strip(
                 structure_row, registrations, rigs, services, universe_all
             )
             panels.append(
@@ -759,11 +817,9 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                     rigs=rigs,
                     calibration=sum(fit.calibration for fit in rigs),
                     coverage=coverage,
-                    lab_te=lab_te,
-                    refine=refine,
                     services=services,
                     service_labels=[
-                        SERVICE_CATALOG.get(service, {}).get("short", str(service))
+                        SERVICE_CATALOG.get(service, {}).get("label", str(service))
                         for service in services
                     ],
                     fw_space=structure_row.system_id in fw_ids,

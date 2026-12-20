@@ -67,6 +67,9 @@
           <span class="num">{{ panel.calibration }} / {{ calibration_capacity }}</span>
           <span class="muted">{{ panel.rigs | length }} / {{ slot_count }} slots</span>
         </div>
+        <div class="fit-services" title="{{ 'fitted service modules — a service ENABLES capability (the reactor services gate which reaction classes can install; the Reprocessing Facility carries the 50% base)' if panel.service_labels else 'no service modules fitted' }}">
+          {% if panel.service_labels %}services: {{ panel.service_labels | join(' · ') }}{% else %}<span class="muted">no service modules</span>{% endif %}
+        </div>
       </div>
 
       <h3 class="panel-name" title="{{ panel.structure.name }}">{{ panel.structure.name }}</h3>
@@ -97,12 +100,23 @@
         {% endfor %}
       </div>
 
-      <div class="coverage-line">
-        {% if panel.service_labels %}
-        <span class="coverage-services" title="fitted service modules — a service ENABLES an activity class (the reactor services gate which reaction classes can install; the Reprocessing Facility carries the 50% base)">svc {{ panel.service_labels | join(' · ') }}</span>
+      <div class="coverage-list">
+        {# The block is ALWAYS five rows — the deepest read is four
+           manufacturing families plus the lab line (ECs) or three
+           reaction classes plus reprocessing (refineries); never
+           both, so five covers every registry state and the panel
+           shape never moves. #}
+        {% for row_index in range(5) %}
+        {% set row = panel.coverage[row_index] if row_index < (panel.coverage | length) else none %}
+        {% if row %}
+        <div class="coverage-row {{ row.state }}{% if row.impossible %} impossible{% endif %}" title="{{ row.title }}">
+          <span class="coverage-label">{{ row.label }}</span>
+          <span class="coverage-value">{{ row.value }}</span>
+        </div>
+        {% else %}
+        <div class="coverage-row empty-row"></div>
         {% endif %}
-        {% for entry in panel.coverage %}<span class="coverage-entry{% if not entry.serviced %} unserviced{% elif entry.covered %} covered{% elif entry.impossible %} impossible{% endif %}"
-              {% if not entry.covered %}title="{% if not entry.serviced %}no {{ entry.label }} service module fitted — that reaction class cannot install here (the registry records the fit; the walk-side gate is the named follow-up){% elif entry.impossible %}no {{ entry.label }} rig exists at this structure size — coverage is structurally impossible{% else %}no covering rig fitted — the bill reads full{% endif %}"{% endif %}>{{ entry.label }} {% if not entry.serviced %}no service{% elif entry.covered %}−{{ '%.1f'|format(entry.me) }}%{% else %}no rig{% endif %}</span>{{ ' · ' if not loop.last }}{% endfor %}{% if panel.lab_te %} · <span class="coverage-entry covered" title="the lab-family rig's TE — decoded; the walk does not apply it yet (the pinned copy model is the measurement of record)">{{ panel.lab_te[0] }} TE −{{ '%.1f'|format(panel.lab_te[1]) }}%</span>{% endif %}{% if panel.refine %} · <span class="coverage-entry covered" title="the fitted reprocessing rig's additive yield bonus — the Ore tab's read">{{ panel.refine[0] }} +{{ '%.1f'|format(panel.refine[1]) }}%</span>{% endif %}
+        {% endfor %}
       </div>
     </div>
   </div>

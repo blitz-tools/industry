@@ -1109,15 +1109,29 @@ async def test_save_fits_the_rig_set(app, client, db_session):
     assert "Lab Optimization I" in page
     assert "300 / 400" in page
     assert "3 / 3 slots" in page
-    # The coverage strip: both component families and ships covered at
-    # the t1 lowsec value; drones structurally impossible at XL.
-    assert "ships −3.8%" in page
-    assert "adv comp −3.8%" in page
-    assert "cap comp −3.8%" in page
-    assert "drones no rig" in page
+    # The coverage list (the long-form label/value interface): both
+    # component families and ships covered at the t1 lowsec value;
+    # drones structurally impossible at XL. Each row is
+    # <label><value>, so the pairs assert element-by-element.
+    import re as re_mod
+
+    assert re_mod.search(
+        r'class="coverage-label">ships</span>'
+        r'[\s\S]{0,80}?class="coverage-value">−3\.8%</span>', page)
+    assert re_mod.search(
+        r'class="coverage-label">advanced components</span>'
+        r'[\s\S]{0,80}?class="coverage-value">−3\.8%</span>', page)
+    assert re_mod.search(
+        r'class="coverage-label">capital components</span>'
+        r'[\s\S]{0,80}?class="coverage-value">−3\.8%</span>', page)
+    assert re_mod.search(
+        r'class="coverage-label">drones</span>'
+        r'[\s\S]{0,80}?class="coverage-value">no rig</span>', page)
     assert "no drones rig exists at this structure size" in page
-    # The lab line reads its decoded TE.
-    assert "copy / invention TE −38.0%" in page
+    # The lab row reads its decoded TE.
+    assert re_mod.search(
+        r'class="coverage-label">copying / invention</span>'
+        r'[\s\S]{0,80}?class="coverage-value">TE −38\.0%</span>', page)
 
 
 @respx.mock
@@ -1313,7 +1327,7 @@ async def test_unfitted_panel_reads_the_empty_fit(app, client, db_session):
     page = (await (await _login(client)).get("/structures")).text
     assert "0 / 400" in page
     assert "0 / 3 slots" in page
-    assert "drones no rig" in page
+    assert "no service modules" in page
     assert "no covering rig fitted" in page
     # The impossible marker never reads for a hull that CAN fit a rig.
     assert "no drones rig exists" not in page

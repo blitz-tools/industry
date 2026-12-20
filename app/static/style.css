@@ -3129,7 +3129,7 @@ dialog.app-dialog::backdrop {
 }
 
 .structure-panel {
-  height: 41.25rem;
+  height: 45.5rem;
   overflow: hidden;
 }
 
@@ -3249,6 +3249,25 @@ dialog.app-dialog::backdrop {
   color: var(--pink, #e06c75);
 }
 
+/* The fit block's services line (#436's review rounds, long forms
+   per the 2026-12-20 owner direction): a fixed two-line block under
+   the calibration line — the full module names flow, the whole list
+   rides the title. */
+.fit-services {
+  height: 2.1rem;
+  flex: none;
+  display: block;
+  overflow: hidden;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  color: var(--text);
+  padding: 0.15rem 0 0;
+}
+
+.fit-services .muted {
+  color: var(--muted);
+}
+
 /* .structure-panel scoping wins the specificity fight against
    `.content h3`'s block-header margins (0-2-0 vs 0-1-1): the panel
    name is a fixed-height section of a fixed-shape grid, so its
@@ -3306,38 +3325,56 @@ dialog.app-dialog::backdrop {
   border-bottom: 1px dashed var(--line);
 }
 
-.coverage-line {
-  height: 3.25rem;
+/* The coverage list (the 2026-12-20 owner direction: a consistent
+   long-form label/value interface): five fixed rows, label left,
+   value right, empty rows padding the shape. States color the
+   VALUE — covered reads in the text color, no-rig muted, no-service
+   in the warning color (a class that cannot install at all), and
+   structurally-impossible strikes through dotted. */
+.coverage-list {
+  height: 6.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  border-top: 1px solid var(--line);
+  padding-top: 0.5rem;
   flex: none;
-  display: block;
-  overflow: hidden;
+}
+
+.coverage-row {
+  height: 1.05rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
   font-size: 0.72rem;
-  line-height: 1.25;
+  line-height: 1.05rem;
+}
+
+.coverage-row .coverage-label {
   color: var(--muted);
-  margin-top: 0.5rem;
-  padding-top: 0.25rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.coverage-entry.covered {
+.coverage-row .coverage-value {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.coverage-row.covered .coverage-value {
   color: var(--text);
+  font-weight: 600;
 }
 
-.coverage-entry.impossible {
+.coverage-row.no-service .coverage-value {
+  color: var(--pink, #e06c75);
+}
+
+.coverage-row.impossible .coverage-value {
   text-decoration: line-through;
   text-decoration-style: dotted;
-}
-
-/* The services line and the unserviced state (#436's review rounds):
-   a class with no service module cannot install at all — a stronger
-   statement than an undiscounted bill, so it reads in the warning
-   color with the dotted underline, not a strike. */
-.coverage-services {
-  display: block;
-  color: var(--text);
-}
-
-.coverage-entry.unserviced {
-  color: var(--pink, #e06c75);
 }
 
 /* The edit dialog's service checkboxes (grouped by category, rows
