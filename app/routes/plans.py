@@ -97,6 +97,7 @@ from ..plans import (
     ore_panel_view,
     ore_view_pairs,
     parse_assignment_state,
+    parse_buffer_sources,
     parse_invention_export,
     parse_material_sources,
     parse_ore_view,
@@ -104,6 +105,7 @@ from ..plans import (
     parse_sourcing_state,
     parse_window_hours,
     phase_views,
+    plan_buffer_view,
     plan_homes,
     plan_job_views,
     plan_market_view,
@@ -114,6 +116,7 @@ from ..plans import (
     planner_state,
     plans_overview,
     pool_badge,
+    read_source_pin,
     refresh_job_claims,
     refresh_plan,
     remember_homes,
@@ -452,24 +455,28 @@ async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]
         for row in json.loads(plan.participants_json or "[]")
         if isinstance(row, dict) and isinstance(row.get("character_id"), int)
     ]
-    refs = json.loads(plan.sources_json) if plan.sources_json else None
+    counted_refs, buffer_refs = read_source_pin(plan.sources_json)
+    sources = await material_source_stock(
+        db,
+        type_ids,
+        corporation_id=plan.corporation_id,
+        participant_ids=participants,
+    )
     counted = (
-        select_material_sources(
-            await material_source_stock(
-                db,
-                type_ids,
-                corporation_id=plan.corporation_id,
-                participant_ids=participants,
-            ),
-            refs,
-        )
-        if refs is not None
-        else []
+        select_material_sources(sources, counted_refs) if counted_refs is not None else []
     )
     on_hand: dict[int, int] = {type_id: 0 for type_id in type_ids}
     for source in counted:
         for type_id, quantity in source.quantities.items():
             on_hand[type_id] += quantity
+    # #413's buffer: the where-to-find hint beside the gap — staged
+    # stock, never counted. The row's gap and the meters read the
+    # counted sources only; the hint points at what a move would cover.
+    buffered = select_material_sources(sources, buffer_refs) if buffer_refs else []
+    buffer_by_type: dict[int, int] = {type_id: 0 for type_id in type_ids}
+    for source in buffered:
+        for type_id, quantity in source.quantities.items():
+            buffer_by_type[type_id] += quantity
     rows = [
         {
             "type_id": type_id,
@@ -477,6 +484,7 @@ async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]
             "expected": expected[type_id],
             "available": on_hand.get(type_id, 0),
             "gap": max(expected[type_id] - on_hand.get(type_id, 0), 0),
+            "buffer": buffer_by_type.get(type_id, 0),
         }
         for type_id in type_ids
     ]
@@ -788,6 +796,18 @@ async def _plan_detail_response(
         for type_id, quantity in source["quantities"].items():
             if quantity:
                 sources_by_type.setdefault(type_id, []).append(
+                    (source["path"], quantity)
+                )
+    # #413's buffer: the staged sources, the same labeled shape — the
+    # raw rows' where-to-find hints render from it. Measured, never
+    # counted: the meters and the refresh's availability read the
+    # counted sources only.
+    buffer_view = await plan_buffer_view(db, plan, nodes, materials)
+    buffer_by_type: dict[int, list[tuple[str, int]]] = {}
+    for source in buffer_view:
+        for type_id, quantity in source["quantities"].items():
+            if quantity:
+                buffer_by_type.setdefault(type_id, []).append(
                     (source["path"], quantity)
                 )
     # The pinned assignment facts the Wave installs section carries
@@ -1389,6 +1409,7 @@ async def _plan_detail_response(
                 for source in sources_view
             ],
             "sources_by_type": sources_by_type,
+            "buffer_by_type": buffer_by_type,
             # The chain badges' blueprint location paths (the roster's
             # live read, keyed by blueprint type).
             "bp_paths": bp_paths,
@@ -1473,6 +1494,7 @@ async def plans_export(request: Request, db: DbDep):
 
     participants, _registrations, chosen, defaults = await planner_state(db, form)
     material_sources = parse_material_sources(form)
+    buffer_sources = parse_buffer_sources(form)
     assignment_mode, exclusions = parse_assignment_state(form)
     window_hours = parse_window_hours(form)
     # The pre-render purchase markings (#211): the form carries them
@@ -1583,6 +1605,7 @@ async def plans_export(request: Request, db: DbDep):
             me_override=me,
             te_override=te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             decryptor=decryptor,
             invention_confidence=conf,
             default_exclude_refs={f"container:{item}" for item in claims},
@@ -1627,6 +1650,7 @@ async def plans_export(request: Request, db: DbDep):
             me,
             te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             market=market_chosen,
             market_default=market_default,
             buy_market=buy_market_chosen,
@@ -1639,6 +1663,7 @@ async def plans_export(request: Request, db: DbDep):
             sourcing=sourcing,
         ),
         sources=material_sources,
+        buffer_sources=buffer_sources,
         market=market_chosen,
         buy_market=buy_market_chosen,
         me_override=me,

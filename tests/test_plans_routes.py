@@ -93,6 +93,39 @@ async def test_plan_detail_requires_auth(client):
     assert response.status_code == 302
 
 
+@respx.mock
+async def test_plan_detail_renders_buffer_hints(client, chain_db):  # noqa: F811
+    """#413 on the plan detail: a pinned buffer renders the where-to-find
+    hints beside the raw rows (the buffer line, italic, under the counted
+    stock lines) and names itself in the pool badge — while the meters
+    and the availability read the counted sources only."""
+    await _login(client)
+    response = await client.post(
+        "/plans",
+        data={
+            "target": 644,
+            "qty": 10,
+            "src": "hangar:1234:60003743",
+            "buf": "office:8000",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    plan_id = int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    # The badge names the staged buffer beside the counted set (a
+    # personal hangar counted → the "Corp + personal" form).
+    assert "Corp + personal · 1 buffer" in detail.text
+    # The raw rows carry the office's hint (its path — the fixture's
+    # office has no synced location name).
+    assert "buffer: 2,000,000 8000" in detail.text
+    assert "buffer-line" in detail.text
+    # Never counted: the Tritanium meter reads the counted hangar only
+    # (1,000,000 of the office's 2,000,000 staged beside it).
+    assert "short 67,582,845" in detail.text
+
+
 async def test_plan_rerun_requires_auth(client):
     response = await client.get("/plans/1/rerun", follow_redirects=False)
     assert response.status_code == 302

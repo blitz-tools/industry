@@ -79,7 +79,7 @@ domain; each issue holds its full context.
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #216, #299, #442, #443, #419, #418, #420, #411, #333
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
-  — #303, #307, #310
+  — #413, #303, #307, #310
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
@@ -184,6 +184,16 @@ domain; each issue holds its full context.
 
 ### Buy-side & haul logistics
 
+- [#413](https://github.com/blitz.tools/industry/issues/413) —
+  Hint hangars / the buffer (open, size L — **the buffer core landed
+  2026-12-20, PR #455**: the per-plan selector staging (`buf` refs,
+  mutually exclusive with counting), the where-to-find hints on the
+  raw rows and the invention inputs — never counted on any meter,
+  the office-subsumption both directions, and the export pin's dict
+  shape. Remaining: the imputed ask-walk cost line for moved-in
+  materials — no wallet entry tags a move, so the realized ledger
+  carries the as-if-purchased assumption; the mechanism proposal
+  rides the PR)
 - [#303](https://github.com/blitz-tools/industry/issues/303) —
   Buy-side depth awareness (open, design-first, size L — the
   buy-market pin is binary today; when a line's requirement exceeds

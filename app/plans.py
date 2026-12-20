@@ -275,6 +275,15 @@ def parse_material_sources(params) -> list[str] | None:
     return [value for value in params.getlist("src") if value.strip()]
 
 
+def parse_buffer_sources(params) -> list[str]:
+    """`buf` semantics (#413's buffer): the refs staged as BUFFERS —
+    measured for the where-to-find hints, never counted toward any
+    requirement until the owner moves them into a counted source (the
+    home container). Absent = no buffer; the empty distinction `src`
+    needs does not arise (no buffer IS the empty state)."""
+    return [value for value in params.getlist("buf") if value.strip()]
+
+
 # The staging-home claim kinds (issues #244/#236): the facility kinds
 # whose pins stage materials. Invention claims its own container (the
 # dedicated pin, #236); copying rides manufacturing's home — the
@@ -585,6 +594,7 @@ def state_pairs(
     window_hours: int = WINDOW_HOURS,
     owned_containers: dict[str, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
+    buffer_sources: list[str] | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -603,9 +613,10 @@ def state_pairs(
     the staging-home claims (issues #212/#244 — one `home` ref per
     facility kind, `<kind>:container:<item id>`; the plan-wide claim
     every kind agrees on serializes as the legacy single
-    `container:<item id>` ref, absent = no claim), and the pre-render
+    `container:<item id>` ref, absent = no claim), the pre-render
     purchase markings (#211 — one `buy` ref per purchase-marked node,
-    `type_id.phase`; absence means Build everywhere)."""
+    `type_id.phase`; absence means Build everywhere), and the buffer
+    refs (#413 — one `buf` per staged source; hints never count)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -621,6 +632,7 @@ def state_pairs(
             params.extend(("src", ref) for ref in material_sources)
         else:
             params.append(("src", ""))
+    params.extend(("buf", ref) for ref in (buffer_sources or []))
     if participants is not None:
         params.extend(("p", str(pid)) for pid in participants)
     for activity in ACTIVITIES:
@@ -676,6 +688,7 @@ def state_qs(
     window_hours: int = WINDOW_HOURS,
     owned_containers: dict[str, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
+    buffer_sources: list[str] | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
@@ -698,6 +711,7 @@ def state_qs(
         window_hours,
         owned_containers,
         sourcing,
+        buffer_sources,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -797,6 +811,7 @@ async def snapshot_plan(
     owned_containers: dict[str, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
     allocation: ChainAllocation | None = None,
+    buffer_sources: list[str] | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -867,7 +882,7 @@ async def snapshot_plan(
         status="draft",
         corporation_id=main.corporation_id if main is not None else None,
         participants_json=json.dumps([asdict(row) for row in resolved.participants]),
-        sources_json=(json.dumps(sources) if sources is not None else None),
+        sources_json=_pin_sources(sources, buffer_sources),
         facilities_json=json.dumps(
             {activity: _facility_pin(facilities.get(activity)) for activity in ACTIVITIES}
         ),
@@ -2523,15 +2538,22 @@ def gating_text(
 def pool_badge(plan: BuildPlan) -> str:
     """The read-only pool label: the snapshot's source set in badge form
     (the pool is structural — changing it goes through Re-run). An
-    unpinned plan measures nothing (issue #225's default)."""
-    if plan.sources_json is None:
+    unpinned plan measures nothing (issue #225's default). A staged
+    buffer rides the badge beside the counted set (#413) — the pool's
+    honest shape."""
+    counted_refs, buffer_refs = read_source_pin(plan.sources_json)
+    if counted_refs is None and not buffer_refs:
         return "No sources"
-    refs = json.loads(plan.sources_json)
-    if not refs:
-        return "No sources"
-    if any(ref.startswith("hangar:") for ref in refs):
-        return "Corp + personal"
-    return f"{len(refs)} source{'s' if len(refs) != 1 else ''}"
+    label = "No sources"
+    if counted_refs is not None and counted_refs:
+        if any(ref.startswith("hangar:") for ref in counted_refs):
+            label = "Corp + personal"
+        else:
+            label = f"{len(counted_refs)} source{'s' if len(counted_refs) != 1 else ''}"
+    if buffer_refs:
+        buffer = f"{len(buffer_refs)} buffer{'s' if len(buffer_refs) != 1 else ''}"
+        label = f"{label} · {buffer}" if label != "No sources" else buffer
+    return label
 
 
 def status_badge(plan: BuildPlan) -> str:
@@ -3441,6 +3463,33 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
 # --- Progress refresh (M6 PR 7: the materialization tick + state machine) --------
 
 
+def _pin_sources(
+    sources: list[str] | None, buffer_sources: list[str] | None
+) -> str | None:
+    """sources_json's writer (#413): the counted refs and the buffer
+    refs in one pin. A plan with no staged buffer keeps the legacy
+    plain-list shape (old plans and buffer-less pins stay one form); a
+    staged buffer upgrades the pin to the dict shape."""
+    if sources is None and not buffer_sources:
+        return None
+    if not buffer_sources:
+        return json.dumps(sources)
+    return json.dumps({"counted": sources, "buffer": list(buffer_sources)})
+
+
+def read_source_pin(pin: str | None) -> tuple[list[str] | None, list[str]]:
+    """sources_json's reader (#413): (counted refs — None = unpinned,
+    the measure-nothing default; buffer refs — never None). Accepts the
+    legacy plain-list shape (counted only, pre-#413 exports) and the
+    dict shape."""
+    if not pin:
+        return None, []
+    data = json.loads(pin)
+    if isinstance(data, list):
+        return data, []
+    return data.get("counted"), data.get("buffer") or []
+
+
 async def _plan_counted_sources(
     db: AsyncSession, plan: BuildPlan, sources: list[MaterialSource]
 ) -> list[MaterialSource]:
@@ -3448,36 +3497,56 @@ async def _plan_counted_sources(
     (sources_json) — or NOTHING when unpinned (issue #225's
     default-measure-nothing, superseding M6's source-from-all: a plan
     with no source selection reads the full requirement as the gap).
-    An office ref subsumes its divisions (never double-count)."""
-    if plan.sources_json is None:
+    An office ref subsumes its divisions (never double-count). The
+    pinned buffer refs never enter here (#413: hints, not counts)."""
+    counted_refs, _buffer_refs = read_source_pin(plan.sources_json)
+    if counted_refs is None:
         return []
-    return select_material_sources(sources, json.loads(plan.sources_json))
+    return select_material_sources(sources, counted_refs)
 
 
-async def plan_sources_view(
+async def _plan_buffer_sources(
+    plan: BuildPlan, sources: list[MaterialSource]
+) -> list[MaterialSource]:
+    """The plan's pinned BUFFERS (#413): measured for the where-to-find
+    hints, never counted — the staged stock the owner moves into a
+    counted source (the home container) when ready. An office ref
+    subsumes its divisions exactly as the counted selection does."""
+    _counted_refs, buffer_refs = read_source_pin(plan.sources_json)
+    if not buffer_refs:
+        return []
+    return select_material_sources(sources, buffer_refs)
+
+
+async def _plan_measured_sources(
     db: AsyncSession,
     plan: BuildPlan,
     nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
-) -> list[dict]:
-    """The plan's counted material sources, LABELED, each carrying its
-    per-type on-hand quantities — the detail's where-from surfaces (the
-    wave installs overview, the Raw materials rows) read this one
-    shape; plan_pool_on_hand is its sum. Labels mirror the planner's
-    Material sources section: offices and containers by location (a
-    container by its synced custom name), personal hangars by
-    participant · location. Render-time DB reads only — the same live
-    assets the refresh measures."""
+) -> list[MaterialSource]:
+    """The live source buckets over the plan's measured types (nodes'
+    outputs and the materials' inputs) — the shared read the counted
+    and buffer views both measure from."""
     participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
     measured = list({node.type_id for node in nodes} | {row.type_id for row in materials})
-    sources = await material_source_stock(
+    return await material_source_stock(
         db,
         measured,
         corporation_id=plan.corporation_id,
         participant_ids=participant_ids,
     )
-    counted = await _plan_counted_sources(db, plan, sources)
-    location_ids = {source.location_id for source in counted if source.location_id}
+
+
+async def _labeled_source_views(
+    db: AsyncSession, plan: BuildPlan, selected: list[MaterialSource]
+) -> list[dict]:
+    """The selected sources, LABELED with full-depth paths, each
+    carrying its per-type on-hand quantities — the shape the
+    where-from surfaces render. Labels mirror the planner's Material
+    sources section: offices and containers by location (a container
+    by its synced custom name), personal hangars by participant ·
+    location."""
+    location_ids = {source.location_id for source in selected if source.location_id}
     location_names: dict[int, str | None] = {}
     if location_ids:
         location_names = dict(
@@ -3490,13 +3559,13 @@ async def plan_sources_view(
             ).all()
         )
     container_type_ids = {
-        source.container_type_id for source in counted if source.container_type_id
+        source.container_type_id for source in selected if source.container_type_id
     }
     container_names = (
         await type_names(db, list(container_type_ids)) if container_type_ids else {}
     )
     container_item_ids = {
-        source.container_item_id for source in counted if source.container_item_id
+        source.container_item_id for source in selected if source.container_item_id
     }
     custom_names: dict[int, str] = {}
     if container_item_ids:
@@ -3526,12 +3595,12 @@ async def plan_sources_view(
                 owner_type="corporation",
                 owner_id=corp_id,
             )
-            for source in counted
+            for source in selected
             if source.kind == "container" and source.container_item_id
         ],
     )
     views: list[dict] = []
-    for source in counted:
+    for source in selected:
         location = location_names.get(source.location_id) or str(source.location_id)
         if source.kind == "office":
             label = location
@@ -3573,6 +3642,41 @@ async def plan_sources_view(
             }
         )
     return views
+
+
+async def plan_sources_view(
+    db: AsyncSession,
+    plan: BuildPlan,
+    nodes: list[BuildPlanNode],
+    materials: list[BuildPlanMaterial],
+) -> list[dict]:
+    """The plan's counted material sources, LABELED, each carrying its
+    per-type on-hand quantities — the detail's where-from surfaces (the
+    wave installs overview, the Raw materials rows) read this one
+    shape; plan_pool_on_hand is its sum. Labels mirror the planner's
+    Material sources section: offices and containers by location (a
+    container by its synced custom name), personal hangars by
+    participant · location. Render-time DB reads only — the same live
+    assets the refresh measures."""
+    sources = await _plan_measured_sources(db, plan, nodes, materials)
+    counted = await _plan_counted_sources(db, plan, sources)
+    return await _labeled_source_views(db, plan, counted)
+
+
+async def plan_buffer_view(
+    db: AsyncSession,
+    plan: BuildPlan,
+    nodes: list[BuildPlanNode],
+    materials: list[BuildPlanMaterial],
+) -> list[dict]:
+    """The plan's pinned BUFFERS, labeled and quantified (#413): the
+    staged stock the where-to-find hints render from — never counted
+    toward any requirement until the owner moves it into a counted
+    source (the home container). Same labeled shape as the counted
+    view, from the same live read."""
+    sources = await _plan_measured_sources(db, plan, nodes, materials)
+    buffered = await _plan_buffer_sources(plan, sources)
+    return await _labeled_source_views(db, plan, buffered)
 
 
 # Roster status rank: originals first, then covered copies, then the

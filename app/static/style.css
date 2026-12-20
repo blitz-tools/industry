@@ -1993,6 +1993,13 @@ button.danger:hover {
   white-space: nowrap;
 }
 
+/* #413's buffer hint line — the staged stock's where-to-find under
+   the counted lines, italic so it reads as the hint it is (never a
+   count; the move into a counted source covers the line). */
+.buffer-line {
+  font-style: italic;
+}
+
 /* The blueprint location path (the chain badges and the roster): the
    full-depth place string beside the badge, muted so the badge's state
    stays the read. */
@@ -2098,6 +2105,20 @@ a.badge.home,
   cursor: pointer;
   font-size: 0.72rem;
   color: var(--muted);
+}
+
+/* #413's buffer pick — the counted checkbox's sibling on every source
+   row: staging a location as where-to-find hints. The home-pick
+   pattern at a fixed small width, so the ticks align down the list. */
+.buf-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  cursor: pointer;
+  font-size: 0.72rem;
+  color: var(--muted);
+  flex: none;
+  margin-left: 0.35rem;
 }
 
 /* The container row's checkbox half: grows to fill the row the home

@@ -136,6 +136,45 @@ def test_sourcing_state_serializes_into_links():
     assert not [key for key, _ in pairs if key == "buy"]
 
 
+def test_buffer_state_round_trips():
+    """#413's `buf` state: the parse (absent = no buffer — no empty
+    sentinel needed, staging nothing IS the empty state) and the
+    link/form serialization (one `buf` per staged ref, carried beside
+    `src` through every state_qs link and the export form)."""
+    from app.plans import parse_buffer_sources, state_pairs
+
+    class Params:
+        def __init__(self, params):
+            self._params = params
+
+        def getlist(self, key):
+            return self._params.get(key, [])
+
+    assert parse_buffer_sources(Params({})) == []
+    assert parse_buffer_sources(Params({"buf": ["office:8000"]})) == [
+        "office:8000"
+    ]
+    # Blank values drop — a hand-built link degrades, never 500s.
+    assert parse_buffer_sources(Params({"buf": ["", "office:8000"]})) == [
+        "office:8000"
+    ]
+    pairs = state_pairs(
+        644,
+        10,
+        None,
+        {},
+        None,
+        buffer_sources=["office:8000", "division:8000:1"],
+    )
+    assert [value for key, value in pairs if key == "buf"] == [
+        "office:8000",
+        "division:8000:1",
+    ]
+    # No staged buffer serializes nothing — absence means none.
+    pairs = state_pairs(644, 10, None, {}, None)
+    assert not [key for key, _ in pairs if key == "buf"]
+
+
 # --- The calculated page's section ----------------------------------------------------
 
 

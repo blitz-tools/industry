@@ -349,6 +349,13 @@ window.initPlanPage = () => {
       // No checked refs = no src param: absent and empty both measure
       // nothing under issue #225's default.
       if (refs.length) refs.forEach((ref) => next.append("src", ref));
+      // #413's buffers ride the same apply: the staged refs serialize
+      // as `buf` params — hints, never counts. Absent = no buffer.
+      next.delete("buf");
+      const bufs = [...select.querySelectorAll(".buf-option")]
+        .filter((box) => box.checked)
+        .map((box) => box.value);
+      if (bufs.length) bufs.forEach((ref) => next.append("buf", ref));
       // The per-kind home radios ride the same apply (issues #212/#244):
       // each facility kind's group (home-<kind>) claims one container
       // (the radio's container ref) or none (the empty clearer). The
@@ -383,6 +390,8 @@ window.initPlanPage = () => {
     // "Measure nothing" clears every selectable source (claimed
     // containers stay untouched) and applies; unchecking it does
     // nothing by itself until sources are picked individually.
+    // Buffered rows survive the clear — staging is orthogonal to
+    // counting (#413).
     noneBox?.addEventListener("change", () => {
       if (noneBox.checked) {
         selectable().forEach((box) => (box.checked = false));
@@ -391,6 +400,28 @@ window.initPlanPage = () => {
     });
     select.querySelectorAll(".src-option").forEach((box) => {
       box.addEventListener("change", () => {
+        // #413's exclusivity: counting a ref unstages it — a location
+        // is a counted source or a buffer, never both. The server
+        // enforces the same rule (the buffer wins); the UI keeps the
+        // ticks honest.
+        if (box.checked) {
+          const row = box.closest(".ms-option");
+          const buf = row?.querySelector(".buf-option");
+          if (buf) buf.checked = false;
+        }
+        syncNoneBox();
+        queueApply();
+      });
+    });
+    select.querySelectorAll(".buf-option").forEach((box) => {
+      box.addEventListener("change", () => {
+        // Staging a ref uncounts it — the same exclusivity, the other
+        // direction.
+        if (box.checked) {
+          const row = box.closest(".ms-option");
+          const src = row?.querySelector(".src-option");
+          if (src) src.checked = false;
+        }
         syncNoneBox();
         queueApply();
       });

@@ -127,6 +127,7 @@ from ..plans import (
     lp_offer_types,
     market_panel_view,
     parse_assignment_state,
+    parse_buffer_sources,
     parse_material_sources,
     parse_owned_containers,
     parse_sourcing_state,
@@ -238,6 +239,15 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
     office_parents = {
         int(ref.split(":")[1]) for ref in selected if ref.startswith("office:")
     }
+    # #413's buffer: the staged refs render flagged — the same
+    # office-subsumption read the counted selection applies, so the
+    # selector's buffer ticks and the hint measurement agree.
+    buffered_selected = set(plan.buffer_source_refs)
+    buffered_office_parents = {
+        int(ref.split(":")[1])
+        for ref in buffered_selected
+        if ref.startswith("office:")
+    }
 
     # Full-depth paths for the container sources (structure · division ·
     # container chain) — one resolver walk, keyed by ref.
@@ -311,6 +321,16 @@ async def _labeled_sources(db: DbDep, plan: ChainPlan | None) -> list[dict]:
                     )
                     if not all_mode
                     else False
+                ),
+                # #413's buffer: staged for the where-to-find hints —
+                # mutually exclusive with `selected` server-side (the
+                # buffer wins a ref carried in both lists).
+                "buffered": (
+                    source.ref in buffered_selected
+                    or (
+                        source.kind == "division"
+                        and source.location_id in buffered_office_parents
+                    )
                 ),
                 "quantities": source.quantities,
             }
@@ -442,16 +462,39 @@ def _home_chip_views(request: Request, owned_containers: dict[str, int]) -> list
 def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
     """Per-type stock breakdown for the acquisition table: where each
     measured type's on-hand stock sits (label + quantity + whether the
-    selection counts it). The table renders the counted lines only —
-    unselected sources are noise there (the owner's 2026-12-07 call:
-    if a source mattered, it would have been chipped in) — so the
-    flag stays a per-line fact for the template to filter on."""
+    selection counts it, and whether it stages as #413's buffer). The
+    table renders the counted lines only — unselected sources are
+    noise there (the owner's 2026-12-07 call: if a source mattered, it
+    would have been chipped in) — so the flag stays a per-line fact for
+    the template to filter on. The buffered lines are the hint half:
+    rendered separately as the where-to-find, never in the counts."""
     by_ref = {source["ref"]: source for source in labeled}
+    # Office-subsumption for display (#413 makes the rule two-sided): a
+    # division whose office is selected/buffered never renders its own
+    # line — its content rides the office's whole bucket, the same rule
+    # the measurement applies (select_material_sources). Without this,
+    # a selected office double-lists its divisions' stock beside the
+    # whole (2M + 2M shown against a 2M count).
+    offices_counted = {
+        view["location_id"]
+        for view in labeled
+        if view["kind"] == "office" and view["selected"]
+    }
+    offices_buffered = {
+        view["location_id"]
+        for view in labeled
+        if view["kind"] == "office" and view["buffered"]
+    }
     lines: dict[int, list[dict]] = {}
     for source in plan.source_stock:
         view = by_ref.get(source.ref)
         if view is None:
             continue
+        if view["kind"] == "division":
+            if view["selected"] and source.location_id in offices_counted:
+                continue
+            if view["buffered"] and source.location_id in offices_buffered:
+                continue
         for type_id, quantity in source.quantities.items():
             lines.setdefault(type_id, []).append(
                 {
@@ -459,6 +502,7 @@ def _stock_lines(plan: ChainPlan, labeled: list[dict]) -> dict[int, list[dict]]:
                     "path": view["path"],
                     "qty": quantity,
                     "counted": view["selected"],
+                    "buffered": view["buffered"],
                 }
             )
     for type_lines in lines.values():
@@ -903,6 +947,7 @@ async def planner_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
+    buffer_sources = parse_buffer_sources(request.query_params)
     # The staging-home claims (issues #212/#244): optional, off by
     # default. A `home` ref naming a container another live plan owns
     # is stale or hand-built — that entry reads as dropped here and
@@ -942,6 +987,7 @@ async def planner_page(
             me_override=me,
             te_override=te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             default_exclude_refs={f"container:{item}" for item in claims},
         )
         if plan is None:
@@ -1012,6 +1058,7 @@ async def planner_page(
             "qty": qty,
             "owned": owned,
             "material_sources": material_sources,
+            "buffer_sources": buffer_sources,
             "source_groups": _source_groups(labeled_sources),
             "container_claims": claims,
             # The selector's per-kind state (issue #244): the
@@ -1425,6 +1472,7 @@ async def planner_plan_page(
         db, request.query_params
     )
     material_sources = parse_material_sources(request.query_params)
+    buffer_sources = parse_buffer_sources(request.query_params)
     assignment_mode, exclusions = parse_assignment_state(request.query_params)
     window_hours = parse_window_hours(request.query_params)
     # The pre-render Purchase⇄Build markings (#211): the calculated
@@ -1472,6 +1520,7 @@ async def planner_plan_page(
         me_override=me,
         te_override=te,
         material_sources=material_sources,
+        buffer_sources=buffer_sources,
         decryptor=decryptor_name,
         invention_confidence=confidence,
         default_exclude_refs={f"container:{item}" for item in claims},
@@ -1495,6 +1544,7 @@ async def planner_plan_page(
             me,
             te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             market=market_chosen,
             market_default=market_default,
             buy_market=buy_market_chosen,
@@ -1517,6 +1567,7 @@ async def planner_plan_page(
             me,
             te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             market=market_chosen,
             market_default=market_default,
             buy_market=buy_market_chosen,
@@ -1727,6 +1778,7 @@ async def planner_plan_page(
             me,
             te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             market=market_chosen,
             market_default=market_default,
             buy_market=buy_market_chosen,
@@ -1762,6 +1814,7 @@ async def planner_plan_page(
             me,
             te,
             material_sources=material_sources,
+            buffer_sources=buffer_sources,
             market=market_chosen,
             market_default=market_default,
             buy_market=buy_market_chosen,
@@ -1891,6 +1944,7 @@ async def planner_plan_page(
             "qty": qty,
             "market_label": hub_label(market_chosen) if market_chosen else None,
             "material_sources": material_sources,
+            "buffer_sources": buffer_sources,
             # The plan-setup summary line (the owner's workflow-review
             # call: the calculated page is where you confirm the
             # planning inputs before committing — build locations,
@@ -1923,6 +1977,7 @@ async def planner_plan_page(
                 me,
                 te,
                 material_sources=material_sources,
+                buffer_sources=buffer_sources,
                 market=market_chosen,
                 market_default=market_default,
                 buy_market=buy_market_chosen,
