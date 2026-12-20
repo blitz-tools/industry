@@ -63,12 +63,22 @@ the M-Set grading processors (Athanor) appear in the picker's
 Ore panel derives its yield tier from the fitted item — the curated
 tier selector is gone, and a refinery's panel counts its real fit.
 
+The **lab family** is complete (the Raitaru scan): the M-Set splits
+copy, invention, and research into separate Accelerator items, the
+L-Set carries the same splits as Optimization items, and the XL-Set
+merges them (Laboratory Optimization). The copy and invention TE
+read on the coverage strip per activity — decoded and displayed,
+not applied until a live copy quote verifies the current fit
+(#442); the research and cost variants are record-only (the planner
+does not model research jobs or the cost-optimization effects —
+they fit, decode, and display, never bill).
+
 ## Service modules
 
 Every player structure carries a second slot type the registry
 records: **service modules** — no calibration, and a service *enables*
 capability rather than discounting it. The catalog mirrors the
-fitting window's own set, filtered to what the hull fits: the
+fitting window's own set, filtered per item to the hulls it fits: the
 engineering services (Manufacturing Plant, Invention Lab, Research
 Labs, the Capital and Supercapital Shipyards) on engineering
 complexes; the reactor services (Composite / Hybrid / Biochemical)

@@ -101,12 +101,12 @@
       </div>
 
       <div class="coverage-list">
-        {# The block is ALWAYS six rows — the deepest read is five
-           manufacturing families plus the lab line (ECs) or three
-           reaction classes plus reprocessing (refineries); never
-           both, so six covers every registry state and the panel
-           shape never moves. #}
-        {% for row_index in range(6) %}
+        {# The block is ALWAYS seven rows — the deepest read is five
+           manufacturing families plus the two lab rows (ECs) or
+           three reaction classes plus reprocessing (refineries);
+           never both, so seven covers every registry state and the
+           panel shape never moves. #}
+        {% for row_index in range(7) %}
         {% set row = panel.coverage[row_index] if row_index < (panel.coverage | length) else none %}
         {% if row %}
         <div class="coverage-row {{ row.state }}{% if row.impossible %} impossible{% endif %}" title="{{ row.title }}">

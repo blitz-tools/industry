@@ -1146,10 +1146,12 @@ def test_the_strip_covers_every_walk_family():
     # copy/invention render as the special lab rows, not family rows.
     walk -= {"copy", "invention"}
     assert walk <= strip, sorted(walk - strip)
-    # The block fits the deepest read: manufacturing families + the
-    # lab row for ECs; reaction classes + reprocessing for refineries.
+    # The block fits the deepest read: manufacturing families plus
+    # the two lab rows (copy and invention accelerators at differing
+    # tiers) for ECs; reaction classes plus reprocessing for
+    # refineries.
     deepest = max(
-        len(_STRIP_FAMILIES["manufacturing"]) + 1,
+        len(_STRIP_FAMILIES["manufacturing"]) + 2,
         len(_STRIP_FAMILIES["reactions"]) + 1,
     )
     assert _COVERAGE_ROWS >= deepest

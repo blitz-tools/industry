@@ -426,6 +426,25 @@ _RIG_FAMILY_BY_CORE: dict[str, str] = {
     "Laboratory Optimization": "lab",
     "Invention Optimization": "lab-invention",
     "Invention Accelerator": "lab-invention",
+    # The lab family's remainder (the 2026-12-20 Raitaru scan): the
+    # M-Set splits copy / research into separate Accelerator items,
+    # the L-Set carries the same splits as Optimization items, and
+    # the cost variants carry no time bases (record-only — the
+    # planner does not model research jobs or the cost-optimization
+    # effects; they decode, fit, and display, never bill). The copy
+    # rigs join #442's boundary family; the original sweep missed
+    # them because their names contain "Blueprint" (the BPO filter
+    # was too broad).
+    "Blueprint Copy Accelerator": "lab-copy",
+    "Blueprint Copy Optimization": "lab-copy",
+    "ME Research Accelerator": "lab-me-research",
+    "ME Research Optimization": "lab-me-research",
+    "TE Research Accelerator": "lab-te-research",
+    "TE Research Optimization": "lab-te-research",
+    "Blueprint Copy Cost Optimization": "lab-copy-cost",
+    "Invention Cost Optimization": "lab-invention-cost",
+    "ME Research Cost Optimization": "lab-me-research-cost",
+    "TE Research Cost Optimization": "lab-te-research-cost",
     "Reactor Efficiency": "reactor",
     "Composite Reactor Efficiency": "reactor-composite",
     "Hybrid Reactor Efficiency": "reactor-hybrid",
@@ -476,16 +495,26 @@ RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
     "ammunition": frozenset(),
     "structure": frozenset(),
     # Lab: the XL Laboratory Optimization covers copy and invention
-    # time; the M/L invention rigs cover invention only (copying has
-    # no rig at those sizes — the pre-#436 stance). RECORDED BOUNDARY:
-    # the walk does not APPLY these yet — the pinned copy model
-    # (industry.copy_mpl_factor) is the measurement of record, taken
-    # against live jobs that carry no visible rig discount, and the
-    # invention attempt durations read raw SDE seconds. The families
-    # decode and display (the registry's coverage read); applying them
-    # waits on a live quote at the current fit.
+    # time; the M/L invention rigs cover invention only; the copy
+    # rigs (M Blueprint Copy Accelerator, L Blueprint Copy
+    # Optimization — the 2026-12-20 Raitaru scan) cover copying.
+    # RECORDED BOUNDARY: the walk does not APPLY these yet — the
+    # pinned copy model (industry.copy_mpl_factor) is the
+    # measurement of record, taken against live jobs that carry no
+    # visible rig discount, and the invention attempt durations read
+    # raw SDE seconds (#442). The families decode and display (the
+    # registry's coverage read); applying them waits on a live quote
+    # at the current fit. The research and cost variants cover
+    # nothing — record-only.
     "lab": frozenset({"copy", "invention"}),
     "lab-invention": frozenset({"invention"}),
+    "lab-copy": frozenset({"copy"}),
+    "lab-me-research": frozenset(),
+    "lab-te-research": frozenset(),
+    "lab-copy-cost": frozenset(),
+    "lab-invention-cost": frozenset(),
+    "lab-me-research-cost": frozenset(),
+    "lab-te-research-cost": frozenset(),
     # Reactors: the Tatara's L-Set covers every reactor class; the
     # Athanor's M-Set splits composite / hybrid / biochemical.
     "reactor": frozenset(

@@ -502,6 +502,22 @@ async def test_rig_universe_decodes_the_standup_sets(planner_db):
     assert ice.family == "reprocessing" and ice.size == "M"
     assert ice.refine_base == pytest.approx(0.01)
     assert ice.label == "M-Set Ice Grading Processor I"
+    # The lab family's remainder (the 2026-12-20 Raitaru scan): the
+    # copy accelerators decode as copy-coverage rigs; the research
+    # and cost variants decode record-only.
+    copy_accel = universe[43893]  # M-Set Blueprint Copy Accelerator I
+    assert copy_accel.family == "lab-copy" and copy_accel.te_base == 20.0
+    assert copy_accel.me_base == 0.0
+    copy_opt = universe[43729]  # L-Set Blueprint Copy Optimization I
+    assert copy_opt.family == "lab-copy" and copy_opt.size == "L"
+    me_research = universe[43883]  # M-Set ME Research Accelerator I
+    assert me_research.family == "lab-me-research"
+    assert me_research.te_base == 20.0
+    te_research = universe[43889]  # M-Set TE Research Accelerator I
+    assert te_research.family == "lab-te-research"
+    inv_cost = universe[43879]  # M-Set Invention Cost Optimization I
+    assert inv_cost.family == "lab-invention-cost"
+    assert inv_cost.te_base == 0.0 and inv_cost.me_base == 0.0
     # Blueprints never decode as rig items.
     assert 998 not in universe
 

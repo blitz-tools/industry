@@ -141,7 +141,11 @@ _RIG_GROUP_FAMILIES: dict[str, tuple[str, ...]] = {
     "component-capital": ("component-capital",),
     "structure-component": ("structure-component",),
     "structure": ("structure",),
-    "lab": ("lab", "lab-invention"),
+    "lab": (
+        "lab", "lab-invention", "lab-copy", "lab-me-research",
+        "lab-te-research", "lab-copy-cost", "lab-invention-cost",
+        "lab-me-research-cost", "lab-te-research-cost",
+    ),
     "reactor": (
         "reactor", "reactor-composite", "reactor-hybrid",
         "reactor-biochemical",
@@ -174,16 +178,17 @@ _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
     ),
     "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
 }
-# The coverage list is a FIXED six-row block (label left, value
+# The coverage list is a FIXED seven-row block (label left, value
 # right; empty rows pad the shape): five manufacturing families plus
-# the lab line is the deepest case, three reaction classes plus the
+# the two lab rows (copy and invention accelerators with differing
+# tiers) is the deepest case, three reaction classes plus the
 # reprocessing line the other — never both (ECs host no reactions,
 # refineries host no manufacturing). The capital-ships row joined at
 # the 2026-12-20 comprehensive sweep: it is a walk family (capital
 # ship groups) the strip never showed — a Sotiyo can never cover
 # them (no XL capital rig), an Azbel can (the L-Set Capital Ship
 # rig, the owner's scan).
-_COVERAGE_ROWS = 6
+_COVERAGE_ROWS = 7
 
 # The services line's compact labels come from SERVICE_CATALOG's
 # "short" fields (the dialog's checkboxes keep the full module names;
@@ -350,39 +355,68 @@ def _coverage_strip(
                     ),
                 }
             )
+    # The lab rows (copy / invention TE), per activity (the 2026-12-20
+    # Raitaru scan completed the family: the copy accelerators cover
+    # copying, the invention accelerators invention, and the XL
+    # Laboratory Optimization covers both). Each row gates on its
+    # activity's registration; equal TEs merge into one row. #442's
+    # recorded boundary: decoded and displayed, not applied.
     if activities & {"copying", "invention"}:
+        lab_title = (
+            "the lab-family rig's TE — decoded; the walk does not "
+            "apply it yet (the pinned copy model is the measurement "
+            "of record)"
+        )
+        copy_te: float | None = None
+        invention_te: float | None = None
         for fit in rigs:
             te = fit.effective_percent("te", structure.security_class or "")
-            if fit.family == "lab" and te:
+            if not te:
+                continue
+            if fit.family == "lab":
+                copy_te = te
+                invention_te = te
+            elif fit.family == "lab-copy":
+                copy_te = te
+            elif fit.family == "lab-invention":
+                invention_te = te
+        show_copy = "copying" in activities and copy_te is not None
+        show_invention = "invention" in activities and invention_te is not None
+        if (
+            show_copy
+            and show_invention
+            and copy_te == invention_te
+        ):
+            rows.append(
+                {
+                    "label": "copying / invention",
+                    "value": f"TE −{copy_te:.1f}%",
+                    "state": "covered",
+                    "impossible": False,
+                    "title": lab_title,
+                }
+            )
+        else:
+            if show_copy:
                 rows.append(
                     {
-                        "label": "copying / invention",
-                        "value": f"TE −{te:.1f}%",
+                        "label": "copying",
+                        "value": f"TE −{copy_te:.1f}%",
                         "state": "covered",
                         "impossible": False,
-                        "title": (
-                            "the lab-family rig's TE — decoded; the walk "
-                            "does not apply it yet (the pinned copy model "
-                            "is the measurement of record)"
-                        ),
+                        "title": lab_title,
                     }
                 )
-                break
-            if fit.family == "lab-invention" and te:
+            if show_invention:
                 rows.append(
                     {
                         "label": "invention",
-                        "value": f"TE −{te:.1f}%",
+                        "value": f"TE −{invention_te:.1f}%",
                         "state": "covered",
                         "impossible": False,
-                        "title": (
-                            "the lab-family rig's TE — decoded; the walk "
-                            "does not apply it yet (the pinned copy model "
-                            "is the measurement of record)"
-                        ),
+                        "title": lab_title,
                     }
                 )
-                break
     if "refining" in activities:
         for fit in rigs:
             if fit.family == "reprocessing" and fit.refine_base:
