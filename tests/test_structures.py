@@ -1485,6 +1485,79 @@ async def test_the_raitaru_reprocessing_path(app, client, db_session):
 
 
 @respx.mock
+async def test_the_grid_filter(app, client, db_session):
+    """The grid filter (the #399/#402 pattern): three selects over the
+    registry's own census — system, type, activity — riding query
+    params when present, remembered in the session otherwise, with
+    unknown or stale values self-healing to All. The 2026-12-20 owner
+    ask (a dozen structures across seven systems needed narrowing)."""
+    client = await _login(client)
+    amamake = await seed_structure(db_session, name="A - Amamake EC",
+                                   structure_type="azbel")
+    hek = await seed_structure(db_session, name="B - Hek Raitaru",
+                               structure_type="raitaru",
+                               system_id=30002053, system_name="Hek",
+                               security_class="high")
+    db_session.add_all([
+        StructureRegistration(structure_id=amamake.id,
+                              activity="manufacturing", is_default=True),
+        StructureRegistration(structure_id=hek.id, activity="copying"),
+    ])
+    await db_session.commit()
+
+    # Unfiltered: both panels, the census in the options.
+    page = await client.get("/structures")
+    assert "A - Amamake EC" in page.text and "B - Hek Raitaru" in page.text
+    assert "All systems (2)" in page.text
+    assert "Amamake (1)" in page.text and "Hek (1)" in page.text
+    assert "Azbel (large EC) (1)" in page.text
+    assert "Manufacturing (1)" in page.text and "Copying (1)" in page.text
+    assert "clear filters" not in page.text
+
+    # A system filter narrows the grid; the session remembers it.
+    page = await client.get("/structures", params={"system": amamake.system_id})
+    assert "A - Amamake EC" in page.text
+    assert "B - Hek Raitaru" not in page.text
+    assert "clear filters" in page.text
+    page = await client.get("/structures")  # no params: session restores
+    assert "B - Hek Raitaru" not in page.text
+
+    # An explicit empty param clears (present-as-empty beats session).
+    page = await client.get("/structures", params={"system": ""})
+    assert "B - Hek Raitaru" in page.text
+
+    # A type filter; combined with system.
+    page = await client.get("/structures", params={"type": "raitaru"})
+    assert "B - Hek Raitaru" in page.text
+    assert "A - Amamake EC" not in page.text
+    page = await client.get(
+        "/structures",
+        params={"system": amamake.system_id, "type": "raitaru"},
+    )
+    assert "No structures match the current filters" in page.text
+    assert "clear all filters" in page.text
+
+    # The activity filter keeps structures registered for it — with
+    # the other dimensions explicitly emptied (each dimension
+    # remembers in the session independently, so an absent param
+    # restores its last value; the explicit empty is the "All").
+    page = await client.get(
+        "/structures",
+        params={"system": "", "type": "", "activity": "copying"},
+    )
+    assert "B - Hek Raitaru" in page.text
+    assert "A - Amamake EC" not in page.text
+
+    # Unknown values self-heal to All (and store "all" back).
+    page = await client.get(
+        "/structures", params={"system": "999999", "type": "", "activity": ""}
+    )
+    assert "A - Amamake EC" in page.text and "B - Hek Raitaru" in page.text
+    page = await client.get("/structures")
+    assert "A - Amamake EC" in page.text and "B - Hek Raitaru" in page.text
+
+
+@respx.mock
 async def test_unfitted_panel_reads_the_empty_fit(app, client, db_session):
     """An unfitted structure renders the empty fitting window — three
     dashed slots, a 0/400 budget — and its registrations still read
