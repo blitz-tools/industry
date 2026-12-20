@@ -832,6 +832,70 @@ async def test_detail_renders_the_invention_surfaces(client, chain_db):  # noqa:
 
 
 @respx.mock
+async def test_detail_invention_window_reads_the_pinned_facility(client, chain_db):  # noqa: F811
+    """#442's window on the detail: the Invention tab's per-attempt
+    label reads the invention facility pin's hull × the pool's best
+    invention skill × the fitted lab rig — never raw SDE a8. The pin
+    reproduces the live Sotiyo fit (the six synced invention jobs'
+    constants of record): 96,000 × 0.70 × 0.85 × 0.62 = 35,414s →
+    9.8 h, where the raw-SDE display read 26.7 h (~2.7× reality)."""
+    plan_id = await _manual_plan(chain_db)
+    plan = await chain_db.get(BuildPlan, plan_id)
+    plan.invention_json = _pin(
+        plan_invention(
+            TRIMARK_RECIPE,
+            runs_needed=3,
+            confidence=0.80,
+            # The Algos blueprint's a8 — the synced-job pin of record.
+            facts=InventionFacts(
+                materials=(),
+                skills=(),
+                duration_seconds=96_000,
+            ),
+        )
+    )
+    # The XL-Set Laboratory Optimization I as a #436-shape pin: the
+    # decoded facts an export freezes (te base −20, standard security
+    # ×1.9 at lowsec → −38%).
+    plan.facilities_json = json.dumps(
+        {
+            "invention": {
+                "structure_name": "Amamake - Test Sotiyo",
+                "structure_type": "sotiyo",
+                "security_class": "low",
+                "rigs": [
+                    {
+                        "type_id": 37179,
+                        "name": "Standup XL-Set Laboratory Optimization I",
+                        "family": "lab",
+                        "size": "XL",
+                        "tier": "t1",
+                        "faction": False,
+                        "me_base": 0.0,
+                        "te_base": 20.0,
+                        "calibration": 100,
+                        "security": {"high": 1.0, "low": 1.9, "null": 2.1},
+                        "refine_base": 0.0,
+                    }
+                ],
+            }
+        }
+    )
+    plan.status = "active"
+    plan.activated_at = utc_now() - timedelta(hours=2)
+    await chain_db.commit()
+    await invention_loop_pass(chain_db, plan=plan)
+    await chain_db.commit()
+
+    await _login(client)
+    response = await client.get(f"/plans/{plan.id}?tab=invention")
+    assert response.status_code == 200
+    assert "9.8 h per attempt" in response.text
+    # The raw-SDE read is gone.
+    assert "26.7 h per attempt" not in response.text
+
+
+@respx.mock
 async def test_detail_renders_the_decision_row_when_exhausted(client, chain_db):  # noqa: F811
     """The exhaustion prompt renders in the Invention section with the
     three recorded choices — escalate never renders (owner direction

@@ -725,9 +725,15 @@ Two consequences worth stating outright:
   a5 × 0.75 × licensed × BPCs × hull × skill × (1 − lab_rig_te)`,
   linear in total copy runs), the old table reading exactly the
   measurement jobs' licensed settings (0.595 × 0.465 × {2, 10,
-  25}) and staying on as the historical record. The invention
-  attempt windows read raw SDE a8 until #442's wiring lands. The
-  ship family covers category Ship
+  25}) and staying on as the historical record. **The invention
+  windows landed with it (#442, same day)**: both surfaces — the
+  calculated page's Invention plan Window column and the detail's
+  invention-loop label — display `a8 × hull × skill × rig` per
+  attempt (the facility resolved invention pin → copying fallback →
+  manufacturing, mirroring the setup sheet's name chain; the pool's
+  best invention multiplier, the copy readout's own convention),
+  never raw SDE a8 (~2.7× reality at the live fit).
+  The ship family covers category Ship
   flat; the size/tech split boundaries (and capital ships, equipment,
   ammunition, structures) verify live before they bill.
   **The reprocessing rig folds into the fitted set** (the 2026-12-19

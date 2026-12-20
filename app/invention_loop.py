@@ -62,7 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import size_mix
 from .db import utc_now
-from .industry import type_names
+from .industry import active_skill_levels, type_names
 from .invention import (
     DECRYPTORS,
     INVENTION_BUDGET_FACTOR,
@@ -85,7 +85,16 @@ from .models import (
     Character,
     IndustryJob,
 )
-from .plans import _load_overlays, apply_sourcing_math, contract_backfill
+from .planner import (
+    invention_attempt_seconds,
+    pinned_lab_te_percent,
+    skill_time_multiplier,
+)
+from .plans import (
+    _load_overlays,
+    apply_sourcing_math,
+    contract_backfill,
+)
 from .templates import format_duration
 from .wave_views import _short_path, day_label
 
@@ -883,6 +892,7 @@ async def invention_loop_view(
     structure_name: str | None = None,
     home_path: str | None = None,
     bp_paths: Mapping[int, str] | None = None,
+    facility_pin: Mapping | None = None,
 ) -> dict | None:
     """The plan detail's invention loop readout (the Invention tab and
     the Wave installs tab's batch cards), one entry per overlay:
@@ -903,7 +913,11 @@ async def invention_loop_view(
     claim's home container full path (input/output expectation — #236:
     invention's own claim kind, none shown when unclaimed), and
     `bp_paths` the live location paths keyed by blueprint type (the
-    source BPC's pool)."""
+    source BPC's pool). `facility_pin` is that same resolution's PIN
+    (#442): the per-attempt window reads the invention facility's
+    hull and lab-family rig TE off it — the caller passes
+    plans.invention_facility_pin's resolution so the window and the
+    structure name never disagree."""
 
     loops = await read_loops(db, plan)
     if not loops:
@@ -939,6 +953,42 @@ async def invention_loop_view(
     peeks = (
         await contract_backfill(db, sorted(loops))
     ).get("peeks", {})
+
+    # #442's window: one attempt's duration at the run-in structure —
+    # hull × the pool's best invention multiplier × the lab-family rig
+    # TE — replacing the raw SDE a8 the label displayed before (~2.7×
+    # reality at the live fit). The readout convention is the copy
+    # readout's own: the pool's best, never a specific installer (the
+    # batch ledger names those).
+    participant_ids = [
+        row["character_id"] for row in json.loads(plan.participants_json)
+    ]
+    participant_levels = (
+        await active_skill_levels(db, participant_ids)
+        if participant_ids
+        else {}
+    )
+    best_invention = min(
+        (
+            skill_time_multiplier("invention", sheet)
+            for sheet in participant_levels.values()
+        ),
+        default=1.0,
+    )
+    window_structure = (facility_pin or {}).get("structure_type") or "station"
+    window_te = pinned_lab_te_percent(facility_pin, "invention")
+
+    def _window_label(overlay: InventionPlan) -> str | None:
+        if overlay.facts is None or not overlay.facts.duration_seconds:
+            return None
+        return format_duration(
+            invention_attempt_seconds(
+                overlay.facts.duration_seconds,
+                structure_type=window_structure,
+                skill_multiplier=best_invention,
+                lab_rig_te_percent=window_te,
+            )
+        )
 
     def _name(type_id: int | None) -> str:
         return names.get(type_id or 0, f"#{type_id}")
@@ -1138,12 +1188,7 @@ async def invention_loop_view(
                         if overlay.invented
                         else None
                     ),
-                    "window_label": (
-                        format_duration(overlay.facts.duration_seconds)
-                        if overlay.facts is not None
-                        and overlay.facts.duration_seconds
-                        else None
-                    ),
+                    "window_label": _window_label(overlay),
                     "material_lines": [
                         (_name(type_id), quantity)
                         for type_id, quantity in overlay.expected_materials

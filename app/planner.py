@@ -439,6 +439,37 @@ def copy_time_seconds(
     return max(1, round_half_up(product))
 
 
+def invention_attempt_seconds(
+    invention_duration_seconds: int,
+    *,
+    structure_type: str,
+    skill_multiplier: float = 1.0,
+    lab_rig_te_percent: float = 0.0,
+) -> int:
+    """One invention attempt's duration (#442's wired window,
+    live-pinned by the six synced invention jobs at the fitted
+    Sotiyo — the resolution's proof, four decimals):
+
+        attempt = a8 × hull × skill × (1 − lab_rig_te)
+
+    The jobs: Algos a8 96,000 × 0.70 × 0.85 × 0.62 = 35,414 per
+    attempt (the 2-attempt job read 70,828 exactly); Hammerhead I
+    a8 15,900 → 5,866 (the four 1-attempt jobs read 5,865–5,866 —
+    the game's own rounding edge at .51; the 8-attempt job read
+    46,923 against the model's 46,924, the same sub-second noise).
+    0.62 is the XL-Set Laboratory Optimization
+    I's decoded −38% at lowsec — the same rig the copy base's 0.75
+    composes with (#450). Both invention surfaces displayed raw SDE
+    a8 before this — ~2.7× reality at that fit."""
+    product = (
+        Decimal(invention_duration_seconds)
+        * Decimal(str(facility_time_multiplier(structure_type, "invention")))
+        * Decimal(str(skill_multiplier))
+        * (Decimal("1") - Decimal(str(lab_rig_te_percent)) / 100)
+    )
+    return max(1, round_half_up(product))
+
+
 @dataclass
 class InstallCost:
     """Install cost for the plan's jobs. `base_value` is the EIV — Σ

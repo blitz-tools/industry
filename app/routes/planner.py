@@ -73,7 +73,9 @@ from ..facilities import (
     ACTIVITIES,
     ACTIVITY_LABELS,
     STRUCTURE_TYPES,
+    RegistrationRow,
     family_factors,
+    lab_te_percent,
 )
 from ..industry import (
     ACTIVITY_SLOT_POOLS,
@@ -108,7 +110,9 @@ from ..planner import (
     chain_plan,
     facility_time_multiplier,
     fresh_node_state,
+    invention_attempt_seconds,
     phase_state,
+    skill_time_multiplier,
 )
 from ..plans import (
     HOME_KIND_LABELS,
@@ -678,6 +682,7 @@ async def _invention_views(
     db: DbDep,
     plan: ChainPlan,
     inventions: Mapping | None = None,
+    invention_facility: RegistrationRow | None = None,
 ) -> list[dict]:
     """The invention plan section's rows, one per overlay: the overlay
     carries ids and numbers, this reads the names once (blueprint,
@@ -686,7 +691,12 @@ async def _invention_views(
     output, so grades are alternatives, never by-products).
     `inventions` is the wave view's keyed source-provision rows (the
     Copy → Invention demand — pool netting, BPCs, lead time), threaded
-    from the schedule so the two readouts never disagree."""
+    from the schedule so the two readouts never disagree.
+    `invention_facility` is #442's window read: the pinned invention
+    facility (the caller's own resolution — invention, the copying
+    fallback, manufacturing the last resort, mirroring the detail's
+    pin chain so the two surfaces agree), whose hull and lab-family
+    rig TE window each attempt; None reads the station baseline."""
     if not plan.invention_overlays:
         return []
     name_ids: set[int] = set()
@@ -700,6 +710,45 @@ async def _invention_views(
 
     def _name(type_id: int | None) -> str:
         return names.get(type_id or 0, f"#{type_id}")
+
+    # #442's window: one attempt's duration at the run-in structure —
+    # hull × the pool's best invention multiplier × the lab-family rig
+    # TE — replacing the raw SDE a8 the column displayed before
+    # (~2.7× reality at the live fit). The readout convention is the
+    # copy readout's own: the pool's best, never a specific installer.
+    participant_ids = [row.character_id for row in plan.participants]
+    participant_levels = (
+        await active_skill_levels(db, participant_ids)
+        if participant_ids
+        else {}
+    )
+    best_invention = min(
+        (
+            skill_time_multiplier("invention", sheet)
+            for sheet in participant_levels.values()
+        ),
+        default=1.0,
+    )
+    window_structure = (
+        invention_facility.structure_type if invention_facility else "station"
+    )
+    window_te = (
+        lab_te_percent(
+            invention_facility.rigs, invention_facility.security_class, "invention"
+        )
+        if invention_facility is not None
+        else 0.0
+    )
+
+    def _window_seconds(overlay) -> int | None:
+        if overlay.facts is None or not overlay.facts.duration_seconds:
+            return None
+        return invention_attempt_seconds(
+            overlay.facts.duration_seconds,
+            structure_type=window_structure,
+            skill_multiplier=best_invention,
+            lab_rig_te_percent=window_te,
+        )
 
     rows = []
     for bp_type_id in sorted(plan.invention_overlays):
@@ -721,6 +770,7 @@ async def _invention_views(
                 ],
                 "is_t3": is_t3,
                 "provision": (inventions or {}).get(bp_type_id),
+                "window_seconds": _window_seconds(overlay),
                 "grade_alternatives": [
                     {
                         "name": _name(source.source_type_id),
@@ -1803,8 +1853,20 @@ async def planner_plan_page(
             "raw_groups": raw_groups,
             "covered_count": covered_count,
             "blueprints": _blueprint_views(plan.chain, plan.invention_overlays),
+            # #442's window facility: the invention pin first, then the
+            # copying fallback, manufacturing the last resort — the
+            # detail's invention_facility_pin chain mirrored, so the
+            # calculated page's windows and the exported detail's
+            # never disagree.
             "invention_views": await _invention_views(
-                db, plan, (waves_view or {}).get("inventions_by_blueprint")
+                db,
+                plan,
+                (waves_view or {}).get("inventions_by_blueprint"),
+                invention_facility=(
+                    chosen.get("invention")
+                    or chosen.get("copying")
+                    or chosen.get("manufacturing")
+                ),
             ),
             "decryptor_chips": decryptor_chips,
             "conf_chips": conf_chips,
