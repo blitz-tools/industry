@@ -758,6 +758,22 @@ Two consequences worth stating outright:
   capital components build at the standard rate), a live-verified
   boundary; the defense slots (high/medium/low) are deliberately
   out — nothing the planner multiplies.
+  **The post-merge review rounds (2026-12-20, PRs #445/#446)**: the
+  Reprocessing Facility service fits engineering complexes too (the
+  Eram - Forge Raitaru find — the 50% base rides the service module
+  on any Upwell hull; only the hull YIELD bonus is refinery
+  territory, and ECs read none; refining registers on ECs
+  service-gated); the lab family completed (the Raitaru scan — the
+  copy Accelerators/Optimizations cover copy time and join #442's
+  boundary, the research accelerators and cost variants are
+  record-only: the planner models activities 1/5/8/11, research
+  never); and the panel grid gained a filter bar (system / type /
+  activity, the assets-page #399 pattern — census-counted options,
+  URL + session state). The rig labels read the full game names
+  minus "Standup", and the picker offers every decodable rig
+  exactly once (a family→group mapping bug had silently dropped the
+  split families — the owner's Azbel scan caught the Capital Ship
+  rig absent).
 - **The planner selects a sell-side market** (2026-11-22): a
   market-location selector (trade hubs + player markets) on the
   planner sets the estimated sell price and the profit readout on
