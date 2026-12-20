@@ -121,17 +121,17 @@ domain; each issue holds its full context.
   re-checked against the real local books the same day, Hammerhead
   II the lead)
 - [#442](https://github.com/blitz.tools/industry/issues/442) —
-  Wire the lab-family copy/invention TE once a live copy quote
-  verifies the current fit (open, size S — **corrected 2026-12-20**:
-  the quote numbers offered in the verification session were
-  MANUFACTURING times (they verify the app's own manufacturing math
-  to the second), so the boundary question stands untested — ONE
-  real copy quote settles it. The Raitaru (its dedicated M-Set Copy
-  Accelerator, highsec) is the discriminating facility: a 1-BPC
-  10-licensed CTR copy reads ~5h58m if the decoded 0.465 constant is
-  rig-free, ~7h42m if it embeds the lab rig's discount, ~4h47m if
-  the rig applies on top. The synced-job decode on the issue shows
-  the copy model is licensed-runs-keyed — the refactor is #450)
+  Wire the lab-family copy/invention TE (open, size S — **the
+  boundary resolved without a quote, 2026-12-20**: the six synced
+  invention jobs are the live proof — every one reads exactly
+  a8 × attempts × hull × skill × 0.62, the XL Lab Optimization's
+  decoded −38% at lowsec — and the rig's official description names
+  copying, so the copy constant decodes as 0.465 = 0.75 × 0.62
+  (absorbed): rig-free base 0.75. The wiring: the copy rig term on
+  issue #450's licensed-keyed shape, and the invention windows (raw
+  SDE seconds today, ~2.7× reality). The earlier "quote" numbers
+  from the session were manufacturing times — they verify the app's
+  manufacturing math to the second)
 - [#443](https://github.com/blitz.tools/industry/issues/443) —
   The walk-side service gate: unserviced reaction classes force the
   purchase path (landing 2026-12-20 — the gate in `chain_plan`'s
