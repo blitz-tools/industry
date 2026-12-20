@@ -56,7 +56,7 @@ from .industry import (
     system_names,
 )
 from .models import Blueprint, Character
-from .planner import skill_time_multiplier
+from .planner import fresh_node_state, skill_time_multiplier
 
 
 @dataclass(frozen=True)
@@ -812,8 +812,20 @@ async def chain_assignment_nodes(db: AsyncSession, chain) -> list[AssignmentNode
     buildable node's identity, runs, and sizing inputs, with the skill
     gates read from the activity-skills mirror (the same
     skills_by_bp read chain_plan uses). The calculated page and the
-    export both feed the engine through this."""
-    buildable = [node for node in chain.buildable_nodes if node.buildable]
+    export both feed the engine through this.
+
+    #443's walk-side service gate drops a node whose top gating reason
+    is service-gated: the pinned reactions facility cannot install its
+    class, so no assignment exists to suggest — the node's story is the
+    tree's gating line (change the facility, or purchase the output),
+    never an "unassigned" badge. Skill-gated nodes stay (the engine
+    deals them zero jobs over an empty eligible pool) — their
+    remediation story is the deal's own."""
+    buildable = [
+        node
+        for node in chain.buildable_nodes
+        if node.buildable and fresh_node_state(node)[1] != "service-gated"
+    ]
     bp_types = list(
         {node.blueprint_type_id for node in buildable if node.blueprint_type_id}
     )

@@ -20,8 +20,10 @@ from app.models import (
     Blueprint,
     CostIndex,
     MarketPrice,
+    Skill,
     Structure,
     StructureRegistration,
+    StructureService,
 )
 from app.planner import (
     ChainAdjustments,
@@ -543,6 +545,16 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
             is_default=True,
         )
     )
+    # #443: the full reactor service set fitted, mirroring the live
+    # registry (the owner's refineries fit all three) — the walk-side
+    # service gate stays quiet and the fixture's deliberate skill gate
+    # owns the carbide's story.
+    planner_db.add_all(
+        StructureService(
+            structure_id=tatara.id, service_type_id=service, position=position
+        )
+        for position, service in enumerate((45537, 45538, 45539))
+    )
     planner_db.add(CostIndex(system_id=30002510, activity="reaction", cost_index=0.007))
 
     # BPC-only CPG pool (5 + 6 runs, ME/TE 0); owned originals for the
@@ -936,6 +948,93 @@ async def test_chain_plan_default_measures_nothing(chain_db):
     assert by_type[ICE].on_hand == 0
     fuel = _node(plan.chain, FUEL, phase=1)
     assert fresh_node_state(fuel) == ("missing", "stock-gap")
+
+
+async def test_service_gate_gates_unserviced_reaction_class(chain_db):
+    """#443's walk-side service gate: a reaction node whose class the
+    pinned reactions facility does not service reads a DISTINCT state
+    — the skill gate's vocabulary, never a dead node — and never
+    deals, while the serviced facility (the live registry's shape)
+    reads no gate at all."""
+    from app.assignment import chain_assignment_nodes
+
+    # The fixture's deliberate skill gate must not outrank the service
+    # gate here: grant a participant the level-5 reaction skill so the
+    # unserviced facility is the carbide's ONLY gating fact.
+    chain_db.add(
+        Skill(
+            owner_type=OWNER_CHARACTER,
+            owner_id=CORP_MEMBER,
+            skill_id=22242,
+            trained_skill_level=5,
+            active_skill_level=5,
+            skillpoints_in_skill=500_000,
+        )
+    )
+    # Strip the Tatara's reactor services — the drift case the gate
+    # exists to catch (services recorded never, or a refit lost).
+    tatara_id = (
+        await chain_db.execute(
+            select(Structure.id).where(Structure.name == "Amamake - Test Tatara")
+        )
+    ).scalar_one()
+    for row in (
+        await chain_db.execute(
+            select(StructureService).where(
+                StructureService.structure_id == tatara_id
+            )
+        )
+    ).scalars():
+        await chain_db.delete(row)
+    await chain_db.commit()
+
+    facilities = await _facilities(chain_db)
+    # The denormalized read: the registration row carries the (now
+    # empty) service set beside the rigs.
+    assert facilities["reactions"].services == []
+
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=facilities,
+        material_sources=["office:8000"],
+    )
+    carbide = _node(plan.chain, CARBIDE, phase=2)
+    assert carbide.calc.service_gate == "reactor-composite"
+    assert fresh_node_state(carbide) == ("missing", "service-gated")
+    # The gated node never deals — no assignment exists to suggest
+    # (its story is the tree's gating line), while every servable
+    # node stays in the engine's list.
+    assignment_nodes = await chain_assignment_nodes(chain_db, plan.chain)
+    dealt_types = {node.type_id for node in assignment_nodes}
+    assert CARBIDE not in dealt_types
+    assert {TYPHOON, CPG, FUEL} <= dealt_types
+
+    # Refit: the composite service lands and the gate clears — the
+    # node returns to the ordinary ladder rungs and the deal, with no
+    # re-derivation beyond the walk re-reading the registry.
+    chain_db.add(
+        StructureService(
+            structure_id=tatara_id, service_type_id=45537, position=0
+        )
+    )
+    await chain_db.commit()
+    plan = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=await _facilities(chain_db),
+        material_sources=["office:8000"],
+    )
+    carbide = _node(plan.chain, CARBIDE, phase=2)
+    assert carbide.calc.service_gate is None
+    # The ordinary ladder rungs: the carbide waits on its buildable fuel
+    # block input (the fresh side's waiting-upstream is structural —
+    # the ACTIVE ladder is where delivered stock un-gates it).
+    assert fresh_node_state(carbide) == ("missing", "waiting-upstream")
+    assignment_nodes = await chain_assignment_nodes(chain_db, plan.chain)
+    assert CARBIDE in {node.type_id for node in assignment_nodes}
 
 
 async def test_chain_plan_material_source_selection(chain_db):
@@ -1419,6 +1518,7 @@ def test_runs_short_compares_the_aggregate_across_phases():
                 inputs_ready=True,
                 bpc_pool_runs=pool,
                 bp_demand_runs=demand,
+                service_gate=None,  # #443: no facility gate in play
             ),
         )
 

@@ -27,6 +27,7 @@ from app.models import (
     AssetName,
     Blueprint,
     BuildPlan,
+    BuildPlanAssignment,
     BuildPlanMaterial,
     BuildPlanNode,
     MarketOrder,
@@ -194,6 +195,122 @@ async def test_plan_detail_blueprint_roster(client, chain_db):  # noqa: F811
     # the station, so the terminal degrades to its #id with the
     # division segment beside it.
     assert "#60003743 · Div 2" in text
+
+
+@respx.mock
+async def test_service_gated_node_renders_distinct_not_dead_not_unassigned(
+    client, chain_db  # noqa: F811
+):
+    """#443 on the plan detail: the service-gated node renders its
+    distinct gating line with the class word (the skill gate's
+    vocabulary), stays an ALIVE full row (the necessity walk never
+    applies the dead-node collapse — a facility change revives it),
+    never lists as unassigned (that line is the skill gate's story),
+    and carries no assignment rows (the scheduler never places it)."""
+    await _login(client)
+    # Grant the level-5 reaction skill so the service gate is the
+    # carbide's top gating reason, then strip the Tatara's reactor
+    # services — the drift case the gate exists to catch.
+    chain_db.add(
+        Skill(
+            owner_type=OWNER_CHARACTER,
+            owner_id=CORP_MEMBER,
+            skill_id=22242,
+            trained_skill_level=5,
+            active_skill_level=5,
+            skillpoints_in_skill=500_000,
+        )
+    )
+    tatara_id = (
+        await chain_db.execute(
+            select(Structure.id).where(Structure.name == "Amamake - Test Tatara")
+        )
+    ).scalar_one()
+    for row in (
+        await chain_db.execute(
+            select(StructureService).where(
+                StructureService.structure_id == tatara_id
+            )
+        )
+    ).scalars():
+        await chain_db.delete(row)
+    await chain_db.commit()
+
+    plan_id = await _export(client)
+    carbide = (
+        await chain_db.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id,
+                BuildPlanNode.type_id == CARBIDE,
+            )
+        )
+    ).scalar_one()
+    assert carbide.state == "missing"
+    assert carbide.state_reason == "service-gated"
+    # The export never dealt the gated node — no assignment rows exist
+    # for the scheduler to place jobs from.
+    assert (
+        await chain_db.execute(
+            select(BuildPlanAssignment).where(
+                BuildPlanAssignment.plan_id == plan_id,
+                BuildPlanAssignment.node_id == carbide.id,
+            )
+        )
+    ).scalar_one_or_none() is None
+
+    response = await client.get(f"/plans/{plan_id}")
+    assert response.status_code == 200
+    text = response.text
+    # The distinct gating line, class word composed from the walk's
+    # own classification.
+    assert "no composite reactor service at the pinned facility" in text
+    # Alive, never the dead-node collapse: the compact unnecessary
+    # markup belongs to purchase-superseded nodes alone.
+    assert "unnecessary — a later-phase purchase supplies its consumer" not in text
+    # Never "unassigned": the wave-installs section's no-eligible-
+    # builder line is the skill gate's story, and this node has none.
+    section = text.split('id="wave-installs"', 1)[1]
+    section = section.split('id="plan-tab-materials"', 1)[0]
+    assert "unassigned" not in section
+    assert "Tungsten Carbide" not in section
+
+
+@respx.mock
+async def test_service_gated_node_renders_on_calculated_page(
+    client, chain_db  # noqa: F811
+):
+    """#443 on the calculated page: the fresh phase tree carries the
+    service-gated line with the class word beside the state chip, the
+    skill gate's vocabulary on the pre-export surface too."""
+    await _login(client)
+    chain_db.add(
+        Skill(
+            owner_type=OWNER_CHARACTER,
+            owner_id=CORP_MEMBER,
+            skill_id=22242,
+            trained_skill_level=5,
+            active_skill_level=5,
+            skillpoints_in_skill=500_000,
+        )
+    )
+    tatara_id = (
+        await chain_db.execute(
+            select(Structure.id).where(Structure.name == "Amamake - Test Tatara")
+        )
+    ).scalar_one()
+    for row in (
+        await chain_db.execute(
+            select(StructureService).where(
+                StructureService.structure_id == tatara_id
+            )
+        )
+    ).scalars():
+        await chain_db.delete(row)
+    await chain_db.commit()
+
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "no composite reactor service at the pinned facility" in response.text
 
 
 @respx.mock

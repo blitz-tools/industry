@@ -19,10 +19,13 @@ from app.models import (
     Asset,
     Blueprint,
     BuildPlan,
+    BuildPlanAssignment,
     BuildPlanMaterial,
     BuildPlanNode,
     IndustryJob,
     Skill,
+    Structure,
+    StructureService,
 )
 from app.plans import (
     apply_sourcing_math,
@@ -255,6 +258,73 @@ async def test_skill_gate_refreshes_from_fresh_levels(chain_db):  # noqa: F811
             trained_skill_level=5,
             active_skill_level=5,
             skillpoints_in_skill=500_000,
+        )
+    )
+    await chain_db.commit()
+    await _refresh(chain_db, plan)
+    carbide = await _node(chain_db, plan.id, CARBIDE)
+    assert carbide.state == "ready" and carbide.state_reason is None
+
+
+async def test_service_gate_refreshes_from_fresh_services(chain_db):  # noqa: F811
+    """#443's gate follows the skill gate's fresh-read rule: the pinned
+    reactions facility's CURRENT fitted services decide the rung — an
+    unserviced class gates at export and on every refresh (the drift
+    answer), and a later-fitted service module un-gates without a
+    re-plan, exactly like a trained skill."""
+    # Grant the level-5 reaction skill so the service gate is the
+    # carbide's only gating fact, then strip the Tatara's services.
+    chain_db.add(
+        Skill(
+            owner_type="character",
+            owner_id=5678,  # CORP_MEMBER, a pinned participant
+            skill_id=22242,
+            trained_skill_level=5,
+            active_skill_level=5,
+            skillpoints_in_skill=500_000,
+        )
+    )
+    tatara_id = (
+        await chain_db.execute(
+            select(Structure.id).where(Structure.name == "Amamake - Test Tatara")
+        )
+    ).scalar_one()
+    for row in (
+        await chain_db.execute(
+            select(StructureService).where(
+                StructureService.structure_id == tatara_id
+            )
+        )
+    ).scalars():
+        await chain_db.delete(row)
+    await chain_db.commit()
+
+    plan = await _export(chain_db, sources=["office:8000"])
+    carbide = await _node(chain_db, plan.id, CARBIDE)
+    assert carbide.state == "missing" and carbide.state_reason == "service-gated"
+    # The export never dealt the gated node: no assignment rows exist
+    # to place jobs from.
+    assert (
+        await chain_db.execute(
+            select(BuildPlanAssignment).where(
+                BuildPlanAssignment.plan_id == plan.id,
+                BuildPlanAssignment.node_id == carbide.id,
+            )
+        )
+    ).scalar_one_or_none() is None
+
+    # Still gated on refresh — the drift answer stands until the fit
+    # changes.
+    await _refresh(chain_db, plan)
+    carbide = await _node(chain_db, plan.id, CARBIDE)
+    assert carbide.state_reason == "service-gated"
+
+    # Refit: the composite service module lands in the registry —
+    # refresh alone un-gates, the ladder falls through to ready (the
+    # fuel blocks and Tritanium sit stocked in the pinned office).
+    chain_db.add(
+        StructureService(
+            structure_id=tatara_id, service_type_id=45537, position=0
         )
     )
     await chain_db.commit()
