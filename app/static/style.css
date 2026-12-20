@@ -3129,7 +3129,7 @@ dialog.app-dialog::backdrop {
 }
 
 .structure-panel {
-  height: 46.8rem;
+  height: 47.9rem;
   overflow: hidden;
 }
 
@@ -3332,7 +3332,7 @@ dialog.app-dialog::backdrop {
    in the warning color (a class that cannot install at all), and
    structurally-impossible strikes through dotted. */
 .coverage-list {
-  height: 7.7rem;
+  height: 8.75rem;
   display: flex;
   flex-direction: column;
   gap: 0.15rem;

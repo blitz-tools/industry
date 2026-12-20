@@ -28,12 +28,13 @@ from ..facilities import (
     ACTIVITY_STRUCTURE_TYPES,
     ENGINEERING_COMPLEXES,
     REACTOR_SERVICE_BY_CLASS,
+    REFINING_ACTIVITY,
     REGISTRY_ACTIVITIES,
+    REPROCESSING_SERVICE,
     RIG_CALIBRATION_CAPACITY,
     RIG_FAMILY_COVERAGE,
     RIG_SLOT_COUNT,
     SERVICE_CATALOG,
-    SERVICE_CATEGORIES_BY_HULL,
     STRUCTURE_TYPE_IDS,
     STRUCTURE_TYPES,
     TAX_DIALS,
@@ -140,7 +141,11 @@ _RIG_GROUP_FAMILIES: dict[str, tuple[str, ...]] = {
     "component-capital": ("component-capital",),
     "structure-component": ("structure-component",),
     "structure": ("structure",),
-    "lab": ("lab", "lab-invention"),
+    "lab": (
+        "lab", "lab-invention", "lab-copy", "lab-me-research",
+        "lab-te-research", "lab-copy-cost", "lab-invention-cost",
+        "lab-me-research-cost", "lab-te-research-cost",
+    ),
     "reactor": (
         "reactor", "reactor-composite", "reactor-hybrid",
         "reactor-biochemical",
@@ -173,16 +178,17 @@ _STRIP_FAMILIES: dict[str, tuple[str, ...]] = {
     ),
     "reactions": ("reactor-composite", "reactor-hybrid", "reactor-biochemical"),
 }
-# The coverage list is a FIXED six-row block (label left, value
+# The coverage list is a FIXED seven-row block (label left, value
 # right; empty rows pad the shape): five manufacturing families plus
-# the lab line is the deepest case, three reaction classes plus the
+# the two lab rows (copy and invention accelerators with differing
+# tiers) is the deepest case, three reaction classes plus the
 # reprocessing line the other — never both (ECs host no reactions,
 # refineries host no manufacturing). The capital-ships row joined at
 # the 2026-12-20 comprehensive sweep: it is a walk family (capital
 # ship groups) the strip never showed — a Sotiyo can never cover
 # them (no XL capital rig), an Azbel can (the L-Set Capital Ship
 # rig, the owner's scan).
-_COVERAGE_ROWS = 6
+_COVERAGE_ROWS = 7
 
 # The services line's compact labels come from SERVICE_CATALOG's
 # "short" fields (the dialog's checkboxes keep the full module names;
@@ -349,39 +355,68 @@ def _coverage_strip(
                     ),
                 }
             )
+    # The lab rows (copy / invention TE), per activity (the 2026-12-20
+    # Raitaru scan completed the family: the copy accelerators cover
+    # copying, the invention accelerators invention, and the XL
+    # Laboratory Optimization covers both). Each row gates on its
+    # activity's registration; equal TEs merge into one row. #442's
+    # recorded boundary: decoded and displayed, not applied.
     if activities & {"copying", "invention"}:
+        lab_title = (
+            "the lab-family rig's TE — decoded; the walk does not "
+            "apply it yet (the pinned copy model is the measurement "
+            "of record)"
+        )
+        copy_te: float | None = None
+        invention_te: float | None = None
         for fit in rigs:
             te = fit.effective_percent("te", structure.security_class or "")
-            if fit.family == "lab" and te:
+            if not te:
+                continue
+            if fit.family == "lab":
+                copy_te = te
+                invention_te = te
+            elif fit.family == "lab-copy":
+                copy_te = te
+            elif fit.family == "lab-invention":
+                invention_te = te
+        show_copy = "copying" in activities and copy_te is not None
+        show_invention = "invention" in activities and invention_te is not None
+        if (
+            show_copy
+            and show_invention
+            and copy_te == invention_te
+        ):
+            rows.append(
+                {
+                    "label": "copying / invention",
+                    "value": f"TE −{copy_te:.1f}%",
+                    "state": "covered",
+                    "impossible": False,
+                    "title": lab_title,
+                }
+            )
+        else:
+            if show_copy:
                 rows.append(
                     {
-                        "label": "copying / invention",
-                        "value": f"TE −{te:.1f}%",
+                        "label": "copying",
+                        "value": f"TE −{copy_te:.1f}%",
                         "state": "covered",
                         "impossible": False,
-                        "title": (
-                            "the lab-family rig's TE — decoded; the walk "
-                            "does not apply it yet (the pinned copy model "
-                            "is the measurement of record)"
-                        ),
+                        "title": lab_title,
                     }
                 )
-                break
-            if fit.family == "lab-invention" and te:
+            if show_invention:
                 rows.append(
                     {
                         "label": "invention",
-                        "value": f"TE −{te:.1f}%",
+                        "value": f"TE −{invention_te:.1f}%",
                         "state": "covered",
                         "impossible": False,
-                        "title": (
-                            "the lab-family rig's TE — decoded; the walk "
-                            "does not apply it yet (the pinned copy model "
-                            "is the measurement of record)"
-                        ),
+                        "title": lab_title,
                     }
                 )
-                break
     if "refining" in activities:
         for fit in rigs:
             if fit.family == "reprocessing" and fit.refine_base:
@@ -553,7 +588,6 @@ async def _page_context(
         "form_dials": form_dials,
         "form_office_rate": form_office_rate,
         "service_catalog": SERVICE_CATALOG,
-        "service_categories_by_hull": SERVICE_CATEGORIES_BY_HULL,
         "tax_dials": TAX_DIALS,
         "imported": imported,
         "form_system_name": form_system_name,
@@ -660,6 +694,14 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
 
     # --- The registration matrix --------------------------------------------
     checked: dict[str, dict] = {}
+    # The refining registration requires the Reprocessing Facility
+    # service on Upwell hulls (the 2026-12-20 owner find: the service
+    # fits ECs too, and the 50% base rides it — a refining
+    # registration without the service is a default flag the Ore
+    # surfaces would silently drop). Stations are exempt (native).
+    refining_service_checked = (
+        form.get(f"service_{REPROCESSING_SERVICE}") == "on"
+    )
     for activity in REGISTRY_ACTIVITIES:
         if form.get(f"activity_{activity}") != "on":
             continue
@@ -669,6 +711,18 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
             errors.append(
                 f"{STRUCTURE_TYPES[structure_type]} cannot host "
                 f"{ACTIVITY_LABELS[activity].lower()} jobs."
+            )
+            continue
+        if (
+            activity == REFINING_ACTIVITY
+            and structure_type not in ("station",)
+            and structure_type in STRUCTURE_TYPES
+            and not refining_service_checked
+        ):
+            errors.append(
+                "Registering refining requires the Reprocessing Facility "
+                "service module — fit it in the service list above, or use "
+                "an NPC station."
             )
             continue
         try:
@@ -886,8 +940,7 @@ async def structures_save(request: Request, db: DbDep, esi: EsiDep):
                 "calibration_capacity": RIG_CALIBRATION_CAPACITY,
                 "slot_count": RIG_SLOT_COUNT,
                 "service_catalog": SERVICE_CATALOG,
-                "service_categories_by_hull": SERVICE_CATEGORIES_BY_HULL,
-                "tax_dials": TAX_DIALS,
+                        "tax_dials": TAX_DIALS,
                 "form_errors": errors,
                 # Echo the submitted values back into the form.
                 "form_values": {

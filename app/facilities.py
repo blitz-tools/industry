@@ -122,11 +122,17 @@ ACTIVITY_RIG_FIELDS: dict[str, tuple[str, ...]] = {
 # reads it as its refinery pick). Planner surfaces NEVER iterate this:
 # they iterate ACTIVITIES, so refining never gains a facility picker,
 # a pin, or a planner URL param; the Ore surfaces read the refining
-# default through `default_refinery` below.
+# default through `default_refinery` below. Hostable on every Upwell
+# hull (the 2026-12-20 owner find: the Reprocessing Facility service
+# fits ECs too — Eram - Forge's Raitaru has one — so an EC with the
+# service is a reprocessing facility; the save validates the service
+# is fitted, and only the hull YIELD bonus is refinery territory).
 REFINING_ACTIVITY = "refining"
 REGISTRY_ACTIVITIES: tuple[str, ...] = (*ACTIVITIES, REFINING_ACTIVITY)
 ACTIVITY_LABELS[REFINING_ACTIVITY] = "Refining"
-ACTIVITY_STRUCTURE_TYPES[REFINING_ACTIVITY] = ("station", "athanor", "tatara")
+ACTIVITY_STRUCTURE_TYPES[REFINING_ACTIVITY] = (
+    "station", "raitaru", "azbel", "sotiyo", "athanor", "tatara",
+)
 ACTIVITY_RIG_FIELDS[REFINING_ACTIVITY] = ()
 
 SECURITY_CLASSES: dict[str, str] = {
@@ -270,53 +276,65 @@ STRUCTURE_TYPE_IDS: dict[str, int] = {
 
 # The full service-module catalog (the fitting window's other slot
 # type — no calibration; a service ENABLES capability rather than
-# discounting it; verified against the mirror 2026-12-20 from the
-# owner's fitting-window reads). Grouped by the SDE's own service
-# groups, with the hull classes each group fits (engineering services
-# fit engineering complexes; resource processing and the moon drill
-# fit refineries; citadel and FLEX services fit any Upwell hull).
+# discounting it; verified against the mirror 2026-12-19/20 from the
+# owner's fitting-window reads). Every item carries its own HULL
+# list — the game is more permissive than the SDE's group split (the
+# 2026-12-20 owner find: the Reprocessing Facility fits engineering
+# complexes too — the Eram - Forge Raitaru has one installed), so
+# the category names the SDE group while the hull list owns the
+# filter.
 SERVICE_CATALOG: dict[int, dict] = {
     # Structure Engineering Service Module (ECs).
     35877: {"label": "Supercapital Shipyard", "short": "scap yard",
-            "category": "engineering"},
+            "category": "engineering", "hulls": ("raitaru", "azbel", "sotiyo")},
     35878: {"label": "Manufacturing Plant", "short": "mfg plant",
-            "category": "engineering"},
+            "category": "engineering", "hulls": ("raitaru", "azbel", "sotiyo")},
     35881: {"label": "Capital Shipyard", "short": "cap yard",
-            "category": "engineering"},
+            "category": "engineering", "hulls": ("raitaru", "azbel", "sotiyo")},
     35886: {"label": "Invention Lab", "short": "inv lab",
-            "category": "engineering"},
+            "category": "engineering", "hulls": ("raitaru", "azbel", "sotiyo")},
     35891: {"label": "Research Lab", "short": "research lab",
-            "category": "engineering"},
+            "category": "engineering", "hulls": ("raitaru", "azbel", "sotiyo")},
     45550: {"label": "Hyasyoda Research Lab", "short": "hyasyoda",
-            "category": "engineering"},
-    # Structure Resource Processing Service Module (refineries).
+            "category": "engineering", "hulls": ("raitaru", "azbel", "sotiyo")},
+    # Structure Resource Processing Service Module.
     45537: {"label": "Composite Reactor", "short": "comp",
-            "category": "processing"},
+            "category": "processing", "hulls": ("athanor", "tatara")},
     45538: {"label": "Hybrid Reactor", "short": "hybrid",
-            "category": "processing"},
+            "category": "processing", "hulls": ("athanor", "tatara")},
     45539: {"label": "Biochemical Reactor", "short": "bio",
-            "category": "processing"},
+            "category": "processing", "hulls": ("athanor", "tatara")},
+    # The Reprocessing Facility fits EVERY Upwell hull (the owner's
+    # Raitaru find — the 50% base rides the service module, so an EC
+    # with it fitted IS a reprocessing facility; only the hull YIELD
+    # bonus is refinery territory).
     35899: {"label": "Reprocessing Facility", "short": "reproc",
-            "category": "processing"},
+            "category": "processing",
+            "hulls": ("raitaru", "azbel", "sotiyo", "athanor", "tatara")},
     # Structure Moon Drilling Service Module (refineries).
     45009: {"label": "Moon Drill", "short": "moon drill",
-            "category": "moon"},
+            "category": "moon", "hulls": ("athanor", "tatara")},
     # Structure Citadel Service Module (any Upwell hull).
     35892: {"label": "Market Hub", "short": "market",
-            "category": "citadel"},
+            "category": "citadel",
+            "hulls": ("raitaru", "azbel", "sotiyo", "athanor", "tatara")},
     35894: {"label": "Cloning Center", "short": "cloning",
-            "category": "citadel"},
+            "category": "citadel",
+            "hulls": ("raitaru", "azbel", "sotiyo", "athanor", "tatara")},
     # Structure FLEX Service Module (any Upwell hull, sov-dependent).
     35913: {"label": "Conduit Generator", "short": "conduit",
-            "category": "flex"},
+            "category": "flex",
+            "hulls": ("raitaru", "azbel", "sotiyo", "athanor", "tatara")},
     35912: {"label": "Cynosural Field Generator", "short": "cyano gen",
-            "category": "flex"},
+            "category": "flex",
+            "hulls": ("raitaru", "azbel", "sotiyo", "athanor", "tatara")},
     35914: {"label": "Cynosural System Jammer", "short": "cyano jam",
-            "category": "flex"},
+            "category": "flex",
+            "hulls": ("raitaru", "azbel", "sotiyo", "athanor", "tatara")},
     # The automated moon drill (also FLEX-slot — the comprehensive
     # 2026-12-20 sweep caught it missing from the catalog).
     82941: {"label": "Metenox Moon Drill", "short": "metenox",
-            "category": "flex"},
+            "category": "flex", "hulls": ("athanor", "tatara")},
 }
 REPROCESSING_SERVICE = 35899
 # Which reaction class each reactor service permits.
@@ -324,17 +342,6 @@ REACTOR_SERVICE_BY_CLASS: dict[int, str] = {
     45537: "reactor-composite",
     45538: "reactor-hybrid",
     45539: "reactor-biochemical",
-}
-# The service categories each hull class fits (the SDE's group split:
-# engineering services fit ECs, processing and moon drilling fit
-# refineries, citadel and FLEX fit any Upwell hull — the vocabulary
-# the fitting window offers per hull).
-SERVICE_CATEGORIES_BY_HULL: dict[str, tuple[str, ...]] = {
-    "raitaru": ("engineering", "citadel", "flex"),
-    "azbel": ("engineering", "citadel", "flex"),
-    "sotiyo": ("engineering", "citadel", "flex"),
-    "athanor": ("processing", "moon", "citadel", "flex"),
-    "tatara": ("processing", "moon", "citadel", "flex"),
 }
 # The tax DIAL vocabulary (#436's tax-granularity rounds): the game
 # sets some taxes per family or per lab activity, beside the standard
@@ -419,6 +426,25 @@ _RIG_FAMILY_BY_CORE: dict[str, str] = {
     "Laboratory Optimization": "lab",
     "Invention Optimization": "lab-invention",
     "Invention Accelerator": "lab-invention",
+    # The lab family's remainder (the 2026-12-20 Raitaru scan): the
+    # M-Set splits copy / research into separate Accelerator items,
+    # the L-Set carries the same splits as Optimization items, and
+    # the cost variants carry no time bases (record-only — the
+    # planner does not model research jobs or the cost-optimization
+    # effects; they decode, fit, and display, never bill). The copy
+    # rigs join #442's boundary family; the original sweep missed
+    # them because their names contain "Blueprint" (the BPO filter
+    # was too broad).
+    "Blueprint Copy Accelerator": "lab-copy",
+    "Blueprint Copy Optimization": "lab-copy",
+    "ME Research Accelerator": "lab-me-research",
+    "ME Research Optimization": "lab-me-research",
+    "TE Research Accelerator": "lab-te-research",
+    "TE Research Optimization": "lab-te-research",
+    "Blueprint Copy Cost Optimization": "lab-copy-cost",
+    "Invention Cost Optimization": "lab-invention-cost",
+    "ME Research Cost Optimization": "lab-me-research-cost",
+    "TE Research Cost Optimization": "lab-te-research-cost",
     "Reactor Efficiency": "reactor",
     "Composite Reactor Efficiency": "reactor-composite",
     "Hybrid Reactor Efficiency": "reactor-hybrid",
@@ -469,16 +495,26 @@ RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
     "ammunition": frozenset(),
     "structure": frozenset(),
     # Lab: the XL Laboratory Optimization covers copy and invention
-    # time; the M/L invention rigs cover invention only (copying has
-    # no rig at those sizes — the pre-#436 stance). RECORDED BOUNDARY:
-    # the walk does not APPLY these yet — the pinned copy model
-    # (industry.copy_mpl_factor) is the measurement of record, taken
-    # against live jobs that carry no visible rig discount, and the
-    # invention attempt durations read raw SDE seconds. The families
-    # decode and display (the registry's coverage read); applying them
-    # waits on a live quote at the current fit.
+    # time; the M/L invention rigs cover invention only; the copy
+    # rigs (M Blueprint Copy Accelerator, L Blueprint Copy
+    # Optimization — the 2026-12-20 Raitaru scan) cover copying.
+    # RECORDED BOUNDARY: the walk does not APPLY these yet — the
+    # pinned copy model (industry.copy_mpl_factor) is the
+    # measurement of record, taken against live jobs that carry no
+    # visible rig discount, and the invention attempt durations read
+    # raw SDE seconds (#442). The families decode and display (the
+    # registry's coverage read); applying them waits on a live quote
+    # at the current fit. The research and cost variants cover
+    # nothing — record-only.
     "lab": frozenset({"copy", "invention"}),
     "lab-invention": frozenset({"invention"}),
+    "lab-copy": frozenset({"copy"}),
+    "lab-me-research": frozenset(),
+    "lab-te-research": frozenset(),
+    "lab-copy-cost": frozenset(),
+    "lab-invention-cost": frozenset(),
+    "lab-me-research-cost": frozenset(),
+    "lab-te-research-cost": frozenset(),
     # Reactors: the Tatara's L-Set covers every reactor class; the
     # Athanor's M-Set splits composite / hybrid / biochemical.
     "reactor": frozenset(
@@ -955,13 +991,14 @@ def _fitted_refinery_tier(rigs: list[RigFit]) -> str | None:
 
 async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
     """Every registered structure that can refine, name-ordered: NPC
-    stations and the refinery hulls (the Athanor and Tatara carry the
-    reprocessing trait rows; ECs do not) — a refinery hull ALSO needs
-    the Reprocessing Facility service module fitted (#436's review
-    rounds: the 50% base rides the service, dogma 717 = 0.5; without
-    it the structure cannot reprocess and drops out here, the same
-    conservative fall-back the unflagged registry takes). The rig
-    tier derives from each structure's fitted reprocessing rig."""
+    stations (native reprocessing), and ANY Upwell hull with the
+    Reprocessing Facility service fitted (the 2026-12-20 owner find:
+    the service fits ECs too — Eram - Forge's Raitaru has one — and
+    the 50% base rides the service module, dogma 717 = 0.5; only the
+    hull YIELD bonus is refinery territory, app/refinery.py). Without
+    the service the structure cannot reprocess and drops out here —
+    the same conservative fall-back the unflagged registry takes. The
+    rig tier derives from each structure's fitted reprocessing rig."""
     rows = (
         await db.execute(
             select(
@@ -969,11 +1006,7 @@ async def refinery_rows(db: AsyncSession) -> list[RefineryRow]:
                 Structure.name,
                 Structure.structure_type,
                 Structure.security_class,
-            )
-            .where(
-                Structure.structure_type.in_(("station", "athanor", "tatara"))
-            )
-            .order_by(Structure.name)
+            ).order_by(Structure.name)
         )
     ).all()
     refinery_ids = [row.id for row in rows if row.structure_type != "station"]
