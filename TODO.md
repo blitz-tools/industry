@@ -77,7 +77,7 @@ domain; each issue holds its full context.
 ### The board (updated 2026-12-20)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
-  — *current focus* — #333, #284, #216, #299, #442, #443, #419, #418, #420, #411
+  — *current focus* — #284, #216, #299, #442, #443, #419, #418, #420, #411, #333
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
   — #303, #307, #310
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
@@ -95,16 +95,7 @@ domain; each issue holds its full context.
 
 ### Waves & installs (current focus)
 
-- [#333](https://github.com/blitz.tools/industry/issues/333) —
-  Wave installs over-parallelize invention-sourced nodes (open,
-  size L — the sizing half landed via PR #334, 2026-12-14:
-  minimal-jobs-first `copy_bound_sizes` dealing 2×10 against seven
-  10-run BPCs, the slot pool out of the copy-bound branch entirely,
-  and the invention overlay's projected shape standing in
-  pre-settlement. Remaining: re-derivation — already-exported plans
-  keep their pinned deal until re-exported; options and the
-  exclusion-persistence caveat on the issue)
-- [#284](https://github.com/blitz-tools/industry/issues/284) —
+- [#284](https://github.com/blitz.tools/industry/issues/284) —
   The pipelining design call: cross-phase slot fill, per-edge
   eligibility (open, design-first — #266's F3/F4 findings and data;
   constrained by #325's landed delivered-fact gate)
@@ -177,6 +168,19 @@ domain; each issue holds its full context.
   un-clamped meters (`invention_current_bill`), all live-verified
   on the #299 run; the issue stays open by owner choice until a
   pinned-decryptor scenario verifies that branch live)
+- [#333](https://github.com/blitz.tools/industry/issues/333) —
+  Wave installs over-parallelize invention-sourced nodes (**landed
+  in three slices, 2026-12-14/18 — PRs #334/#415/#422**: the
+  minimal-jobs copy-bound sizing (#334 — 2×10 against seven 10-run
+  BPCs, the slot pool out of the copy-bound branch); the decryptor
+  pin for the plan's life and the redeal pass (#415 — the deal
+  re-derives from the BPC pool on the tick after
+  invention_loop_pass, zero-credited-claims guarded, the bill
+  following the deal per #378's per-job rounding, the deal_redealt
+  notification with the shortfall vocabulary); and the unbacked-job
+  wave gate (#422 — per-tile BPC backing, the invention-pending
+  flavor, the headless walk). The exclusion-persistence caveat
+  resolved by construction in the re-deal)
 
 ### Buy-side & haul logistics
 
