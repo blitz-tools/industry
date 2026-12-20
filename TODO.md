@@ -74,16 +74,16 @@ together, not what's next — the owner's queue order stays the priority
 signal, and the size labels say what fits the window. Labels carry the
 domain; each issue holds its full context.
 
-### The board (2026-12-17)
+### The board (updated 2026-12-20)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
-  — *current focus* — #333, #284, #216, #299
+  — *current focus* — #333, #284, #216, #299, #442, #443
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
   — #303, #307, #310
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #187, #198, #277
+  — #187, #198, #277, #438
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
   — #201, #202, #409
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
@@ -120,6 +120,21 @@ domain; each issue holds its full context.
   in Hek and sells in Rens under a ~40m outlay cap; commodity
   re-checked against the real local books the same day, Hammerhead
   II the lead)
+- [#442](https://github.com/blitz.tools/industry/issues/442) —
+  Wire the lab-family copy/invention TE once a live copy quote
+  verifies the current fit (open, size S — filed from the #436
+  close-out: the pinned copy model may already carry the rig
+  discount, so applying the decoded TE blind double-counts. ONE
+  clean in-game copy quote settles it — a Raitaru quote with the
+  Blueprint Copy Accelerator fitted is the cleaner test; the issue
+  body carries the decision tree)
+- [#443](https://github.com/blitz.tools/industry/issues/443) —
+  The walk-side service gate: unserviced reaction classes force the
+  purchase path (open, size M — filed from the #436 close-out: the
+  registry records the reactor services; the walk still schedules
+  classes a facility can't install. The skill-gate pattern is the
+  precedent — distinct state, remediation actions, never a dead
+  node. No live impact today: the refineries fit all three)
 
 ### Buy-side & haul logistics
 
@@ -192,6 +207,13 @@ domain; each issue holds its full context.
   EFT fit import → the multi-plan campaign builder (open,
   design-first; pairs with #198's plan-of-plans page carrying the
   Gantt)
+- [#438](https://github.com/blitz.tools/industry/issues/438) —
+  Per-family facility recommendation — flag the coverage mismatch on
+  the planner's facility selectors (open, size M — the owner's idea
+  from the #436 review rounds: when the selected facility leaves a
+  family the chain builds uncovered, say so at selection time and
+  name the best alternative. Rides the registry's per-family
+  coverage data; the registry-rebuild substrate)
 
 ### Small polish
 
