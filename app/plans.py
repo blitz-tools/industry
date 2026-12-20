@@ -391,6 +391,24 @@ def invention_structure_name(
     )
 
 
+def invention_facility_pin(
+    facilities: Mapping[str, Mapping | None],
+    copy_facility: Mapping | None,
+) -> Mapping | None:
+    """#442's invention-window facility pin: the same resolution
+    chain invention_structure_name follows — invention first, the
+    copying pin the null-row fallback, manufacturing the last
+    resort — returning the PIN itself (structure type, the frozen
+    rig set, security class) so the per-attempt window reads the
+    same structure the setup sheet names and the two never
+    disagree."""
+    return (
+        facilities.get("invention")
+        or copy_facility
+        or facilities.get("manufacturing")
+    )
+
+
 def unique_home_id(homes: Mapping[str, int]) -> int | None:
     """The single plan-wide home id: the claims' unique container when
     every kind agrees (the legacy #212 shape — the pre-#244 surfaces

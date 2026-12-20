@@ -191,7 +191,7 @@
       <th class="num">Attempts</th>
       <th>Consumes</th>
       <th>Decryptor / grade</th>
-      <th class="num">Window</th>
+      <th class="num" title="One attempt at the plan's invention facility — hull, the pool's best invention skill, and the fitted lab rig applied">Window</th>
       <th>Confidence</th>
     </tr>
   </thead>
@@ -206,7 +206,7 @@
         <span class="muted" style="font-size: 0.78rem;">E {{ '{:.1f}'.format(overlay.expected_attempts) }}</span></td>
       <td class="muted">{{ '{:,}'.format(overlay.attempts) }} {{ row.source_units }}{% if row.material_lines %} · {% for name, quantity in row.material_lines %}{{ '{:,}'.format(quantity) }}× {{ name }}{% if not loop.last %} + {% endif %}{% endfor %} expected{% endif %}</td>
       <td class="muted">{% if row.is_t3 %}{{ row.source_name }} — p {{ '{:.2f}'.format(overlay.probability) }} · {{ overlay.runs_per_success }} runs per success (best grade){% if row.grade_alternatives %}; alternatives {% for grade in row.grade_alternatives %}{{ grade.name }} {{ '{:.2f}'.format(grade.probability) }}/{{ grade.runs }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% elif overlay.decryptor %}{{ overlay.decryptor.name }} — p {{ '{:.2f}'.format(overlay.source.probability) }} → {{ '{:.2f}'.format(overlay.probability) }} · BPC ME {{ overlay.invented.me }} / TE {{ overlay.invented.te }} / {{ overlay.invented.runs }} runs{% else %}none — p {{ '{:.2f}'.format(overlay.probability) }} · BPC ME {{ overlay.invented.me }} / TE {{ overlay.invented.te }} / {{ overlay.invented.runs }} runs{% endif %}</td>
-      <td class="num">{% if overlay.facts and overlay.facts.duration_seconds %}{{ format_duration(overlay.facts.duration_seconds) }}{% else %}—{% endif %}</td>
+      <td class="num">{% if row.window_seconds %}{{ format_duration(row.window_seconds) }}{% else %}—{% endif %}</td>
       <td class="muted">P(≥{{ overlay.successes_needed }}) {{ ((overlay.achieved * 100) | round | int) }}% · E[successes] {{ '{:.1f}'.format(overlay.attempts * overlay.probability) }}{% if overlay.expected_surplus_runs > 0.05 %} · ≈{{ '{:.1f}'.format(overlay.expected_surplus_runs) }} surplus runs banked{% endif %}{% if row.sibling_lines %} · by-product {% for name, runs in row.sibling_lines %}≈{{ '{:.1f}'.format(runs) }} runs of {{ name }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}</td>
     </tr>
     {% endfor %}

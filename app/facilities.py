@@ -511,15 +511,15 @@ RIG_FAMILY_COVERAGE: dict[str, frozenset[str]] = {
     # time; the M/L invention rigs cover invention only; the copy
     # rigs (M Blueprint Copy Accelerator, L Blueprint Copy
     # Optimization — the 2026-12-20 Raitaru scan) cover copying.
-    # WIRED (#442's resolution, 2026-12-20): copy times bill through
-    # these families — planner.copy_time_seconds's rig term reads
-    # them live. The proof: six synced invention jobs at the fitted
+    # WIRED (#442's resolution, 2026-12-20): copy and invention times
+    # bill through these families — planner.copy_time_seconds's rig
+    # term and planner.invention_attempt_seconds's window read them
+    # live. The proof: six synced invention jobs at the fitted
     # Sotiyo all read exactly a8 × attempts × hull × skill × 0.62
     # (the decoded −38% at lowsec), and the old 0.465 copy constant
     # decomposes as 0.75 × 0.62 — the rig absorbed into the
-    # measurement, so the rig-free copy base is 0.75. The invention
-    # windows read the same families (#442's same-session wiring);
-    # the research and cost variants cover nothing — record-only.
+    # measurement, so the rig-free copy base is 0.75. The research
+    # and cost variants cover nothing — record-only.
     "lab": frozenset({"copy", "invention"}),
     "lab-invention": frozenset({"invention"}),
     "lab-copy": frozenset({"copy"}),

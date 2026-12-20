@@ -84,6 +84,7 @@ from ..plans import (
     container_label,
     contract_backfill,
     gating_text,
+    invention_facility_pin,
     invention_input_routes,
     invention_inputs_body,
     invention_structure_name,
@@ -1155,6 +1156,7 @@ async def _plan_detail_response(
         structure_name=invention_structure,
         home_path=home_kind_paths.get("invention"),
         bp_paths=bp_paths,
+        facility_pin=invention_facility_pin(facilities, copy_facility),
     )
     # The installs tab's invention group renders only while the plan
     # tracks its installs (an active plan with batches) — a draft's

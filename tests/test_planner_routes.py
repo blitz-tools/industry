@@ -849,6 +849,11 @@ async def test_plan_page_t2_invention_section(client, invention_chain_db):  # no
     assert "No decryptor" in response.text
     assert "decryptor=Attainment" in response.text
     assert "conf=0.9" in response.text
+    # #442's window: the attempt window at the manufacturing-fallback
+    # facility (the fixture's registry pins no invention row) — a8
+    # 192,000 × Azbel hull 0.80 × the pool's best AI-5 0.85, no lab
+    # rig fitted → 130,560s = 36.3 h, never the raw SDE 53.3 h.
+    assert '<td class="num">36.3 h</td>' in response.text
 
 
 @respx.mock

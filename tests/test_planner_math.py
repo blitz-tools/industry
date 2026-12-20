@@ -15,6 +15,7 @@ from app.planner import (
     bpc_pool_runs,
     copy_time_seconds,
     install_cost,
+    invention_attempt_seconds,
     job_count,
     job_time_seconds,
     pinned_family_factors,
@@ -810,6 +811,44 @@ def test_copy_time_raitaru_prediction():
         )
         == 27_744
     )
+
+
+def test_invention_attempt_reproduces_the_synced_jobs():
+    """#442's live pins: every synced invention job at the fitted Sotiyo
+    (hull 0.70, AI-5 installers, the XL-Set Laboratory Optimization
+    I's −38% at lowsec) reads exactly a8 × attempts × 0.62 through the
+    windowed model — the Algos job 682479849 (96,000 × 2 = 70,828
+    observed; per-attempt 35,414), the Hammerhead job 683314306
+    (15,900 × 8 = 46,923 observed against the model's 46,924 — the
+    game's own floor edge at .08), and the four Hammerhead 1-attempt
+    jobs (5,865–5,866 observed against the model's 5,866 — the .51
+    rounding edge). Six jobs, two blueprints, four decimals."""
+    algos = invention_attempt_seconds(
+        96_000,
+        structure_type="sotiyo",
+        skill_multiplier=0.85,
+        lab_rig_te_percent=38.0,
+    )
+    assert algos == 35_414  # × 2 attempts = 70,828, the observed window
+    hammerhead = invention_attempt_seconds(
+        15_900,
+        structure_type="sotiyo",
+        skill_multiplier=0.85,
+        lab_rig_te_percent=38.0,
+    )
+    assert hammerhead == 5_866
+    # The station baseline and the rig-free read: no lab rig, no
+    # hull bonus — the components compose independently.
+    assert (
+        invention_attempt_seconds(15_900, structure_type="station")
+        == 15_900
+    )
+    assert (
+        invention_attempt_seconds(
+            15_900, structure_type="station", lab_rig_te_percent=38.0
+        )
+        == 9_858
+    )  # 15,900 × 0.62 = 9,858
 
 
 # --- Install cost (the EIV composition, pinned 2026-12-10) ----------------------
