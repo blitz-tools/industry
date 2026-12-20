@@ -1107,29 +1107,26 @@ async def import_candidates(db: AsyncSession) -> list[ImportCandidate]:
 async def system_suggestions(
     db: AsyncSession, query: str, *, limit: int = 25
 ) -> list[dict]:
-    """Type-ahead over the systems the app has resolved (local only —
-    ESI's /search/ route is gone, so systems outside the synced
-    footprint can't be suggested yet; entering them lands when a sync
-    observes them, a recorded limitation). DB-pure (#330's slice, the
-    roster-page precedent): the security reads the SDE mirror's
-    mapSolarSystems — the same full-precision security_status the
-    live route returned, and the join needs zero ESI where the old
-    per-candidate fetch issued up to 25 serial calls per request when
-    cold. A system the mirror doesn't carry (never imported) degrades
-    its security to None: the chip stays unselected. Each suggestion
-    carries the classified security so the form can select the
-    matching chip on pick — the mockup's "security 0.3 · lowsec"
+    """Type-ahead over EVERY solar system in New Eden, read from the
+    SDE mirror's mapSolarSystems (the 2026-12-20 owner find: the
+    Auner system was absent — #330's slice had based the suggestions
+    on universe_locations, the ~56 systems the syncs had resolved, so
+    any system outside the synced footprint was unsuggestable; the
+    mirror knows all ~8,500). DB-pure as before — zero ESI where the
+    old per-candidate fetch issued up to 25 serial calls per request
+    when cold. A mirror row with no security (never happens in
+    practice) degrades to None: the chip stays unselected. Each
+    suggestion carries the classified security so the form can select
+    the matching chip on pick — the mockup's "security 0.3 · lowsec"
     row."""
     pattern = f"{query.strip()}%"
     rows = (
         await db.execute(
             text(
-                "SELECT ul.location_id, ul.name, m.security"
-                " FROM universe_locations ul"
-                " LEFT JOIN sde_mapSolarSystems m"
-                "   ON m.solarSystemID = ul.location_id"
-                " WHERE ul.kind = 'solar_system' AND ul.name LIKE :pattern"
-                " ORDER BY ul.name LIMIT :limit"
+                "SELECT solarSystemID, solarSystemName, security"
+                " FROM sde_mapSolarSystems"
+                " WHERE solarSystemName LIKE :pattern"
+                " ORDER BY solarSystemName LIMIT :limit"
             ),
             {"pattern": pattern, "limit": limit},
         )

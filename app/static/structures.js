@@ -224,7 +224,7 @@ window.initStructuresPage = () => {
       footer.className = "autocomplete-footer";
       footer.textContent =
         choices.length + " match" + (choices.length === 1 ? "" : "es") +
-        " · resolved systems only; others appear once a sync sees them";
+        " · the SDE mirror's complete system list";
       dropdown.append(footer);
       dropdown.hidden = choices.length === 0;
       activeIndex = active;

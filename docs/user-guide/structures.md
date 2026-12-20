@@ -108,12 +108,13 @@ hangars; nothing consumes it yet.
 
 ## Systems and security
 
-Pick a solar system from the type-ahead (the systems your syncs have
-resolved — ESI's search endpoint is gone, so anything else lands when a
-sync observes it). The security class derives from it at save time via
-ESI and is stored on the structure; the hand-set control only exists
-for registrations without a system, where rig effectiveness still needs a
-class.
+Pick a solar system from the type-ahead — **every system in New
+Eden**, read from the SDE mirror (the sync footprint no longer
+limits the list; the save resolves the picked system's name and
+security class through ESI). The security class derives at save time
+and is stored on the structure; the hand-set control only exists
+for registrations without a system, where rig effectiveness still
+needs a class.
 
 The **supercapital assembly** flag is validated, not trusted:
 engineering complexes in nullsec systems only. Community documentation
