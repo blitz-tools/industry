@@ -52,7 +52,12 @@ Start at **Industry → Planner**.
    personal hangars opt in per character per location. Narrowing to
    the local build system is the normal move — the acquisition table
    shows where stock sits either way, so what is not in place is
-   visible as a move.
+   visible as a move. A source can instead be staged as a **buffer**
+   (the `buf` tick beside the row): its stock shows per material line
+   as where-to-find hints — never counted, on any meter — until you
+   move it into a counted source (the home container). Buffering is
+   the holding stage: see what is available, move what you want
+   counted.
 
 7. **Calculate** — resolves the full chain: phases from raw
    terminators to the target, per-node runs and jobs, the stage states

@@ -488,7 +488,7 @@
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
     <tr>
-      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
+      <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}{% if buffer_by_type.get(row.row.type_id) %}<div class="stock-lines" title="Buffered (#413) — staged stock, never counted: move it into a counted source (the home container) to cover this line.">{% for path, qty in buffer_by_type[row.row.type_id] %}<div class="stock-line buffer-line">buffer: {{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.required_qty) }}</td>
       <td class="num">{{ format_m3(row.m3) }}</td>
       <td class="num">{{ '{:,}'.format(row.on_hand) }}</td>
@@ -815,7 +815,7 @@
       <td>{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.expected) }}</td>
       <td class="num qty">{{ '{:,}'.format(row.available) }}</td>
-      <td class="num qty">{{ '{:,}'.format(row.gap) }}</td>
+      <td class="num qty">{{ '{:,}'.format(row.gap) }}{% if row.buffer %} <span class="muted" style="font-size: 0.78rem;" title="Buffered (#413) — staged stock, never counted: move it into a counted source (the home container) to cover.">· buffer {{ '{:,}'.format(row.buffer) }}</span>{% endif %}</td>
       <td class="muted">{% if row.gap %}{{ '↗ plan export' if include_invention_inputs else '⚗ invention inputs list' }}{% else %}covered at the selected sources{% endif %}</td>
     </tr>
     {% endfor %}

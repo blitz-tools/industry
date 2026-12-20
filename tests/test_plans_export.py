@@ -21,7 +21,7 @@ from app.models import (
     Structure,
     StructureRegistration,
 )
-from app.plans import invention_structure_name
+from app.plans import invention_structure_name, pool_badge
 from tests.conftest import token_response
 from tests.test_planner_chain import chain_db  # noqa: F401  (fixture)
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
@@ -129,6 +129,43 @@ async def test_export_requires_auth(client, chain_db):  # noqa: F811
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/"
+
+
+@respx.mock
+async def test_export_pins_the_buffer_refs(client, chain_db):  # noqa: F811
+    """#413's export pin: a staged buffer rides sources_json beside the
+    counted selection (the dict shape); a buffer-less export keeps the
+    legacy plain-list shape; the detail's readers accept both, and the
+    Re-run query round-trips the buffer refs."""
+    await _login(client)
+    # The legacy shape: counted only, nothing staged.
+    plan_id = await _export(client, target=TYPHOON, qty=10, src="office:8000")
+    plan = await _plan_row(chain_db, plan_id)
+    assert json.loads(plan.sources_json) == ["office:8000"]
+    assert pool_badge(plan) == "1 source"
+    # The dict shape: a buffer staged beside the counted selection.
+    plan_id = await _export(
+        client,
+        target=TYPHOON,
+        qty=10,
+        src="office:8000",
+        buf="division:8000:1",
+    )
+    plan = await _plan_row(chain_db, plan_id)
+    assert json.loads(plan.sources_json) == {
+        "counted": ["office:8000"],
+        "buffer": ["division:8000:1"],
+    }
+    assert pool_badge(plan) == "1 source · 1 buffer"
+    assert "buf=division%3A8000%3A1" in plan.source_query
+    # A buffer with NOTHING counted is a real state (hints only).
+    plan_id = await _export(client, target=TYPHOON, qty=10, buf="office:8000")
+    plan = await _plan_row(chain_db, plan_id)
+    assert json.loads(plan.sources_json) == {
+        "counted": None,
+        "buffer": ["office:8000"],
+    }
+    assert pool_badge(plan) == "1 buffer"
 
 
 @respx.mock

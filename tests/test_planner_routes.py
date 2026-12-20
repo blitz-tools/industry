@@ -827,6 +827,33 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
 
 
 @respx.mock
+async def test_plan_page_renders_buffer_hints(client, chain_db):  # noqa: F811
+    """#413 on the calculated page: a staged buffer renders the
+    where-to-find hints per raw line ('buffer: N <path>') while the
+    coverage meters and the gaps read the counted sources only — the
+    hints never count, and the selector's chip names the staged set."""
+    await _login(client)
+    response = await client.get(
+        "/planner/plan",
+        params={"target": 644, "qty": 10, "buf": "office:8000"},
+    )
+    assert response.status_code == 200
+    # The chip names the staged buffer.
+    assert "· 1 buffered" in response.text
+    # The hint line renders under the raw material's name — the office
+    # holds 2,000,000 Tritanium, staged, never counted; the office
+    # subsumes its divisions (one hint line, never the division's
+    # beside the whole).
+    assert "buffer: 2,000,000 8000" in response.text
+    assert response.text.count("buffer: 2,000,000") == 1
+    # Never counted: the meters read the measure-nothing default — the
+    # full requirement stays the gap.
+    assert "short 68,582,845" in response.text
+    # The selector's buffer tick rides the row.
+    assert 'class="buf-option"' in response.text
+
+
+@respx.mock
 async def test_plan_page_t2_invention_section(client, invention_chain_db):  # noqa: F811
     await _login(client)
     response = await client.get("/planner/plan", params={"target": 22440})

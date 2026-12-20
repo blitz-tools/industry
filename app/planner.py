@@ -1450,6 +1450,11 @@ class ChainPlan:
     copy_total_seconds: int | None
     source_stock: list[MaterialSource] = field(default_factory=list)
     material_source_refs: list[str] | None = None
+    # #413's buffer: the staged refs (hints, never counts) and their
+    # summed stock per measured type — the where-to-find hints read
+    # from the same source_stock buckets, keyed off the refs.
+    buffer_source_refs: list[str] = field(default_factory=list)
+    buffer_stock: dict[int, int] = field(default_factory=dict)
     # #436: the walk's classification maps (node product type → rig
     # family, manufacturing and reaction sides) — surfaced so the
     # planner's "This plan multiplies" readout names exactly the
@@ -1543,6 +1548,7 @@ async def chain_plan(
     invention_confidence: float = INVENTION_CONFIDENCE_DEFAULT,
     default_exclude_refs: set[str] | None = None,
     job_splits: Mapping[tuple[int, int], Sequence[int]] | None = None,
+    buffer_sources: list[str] | None = None,
 ) -> ChainPlan | None:
     """Resolve and calculate the full chain for one commodity: the pure
     walk over the bulk-read catalog, then per-node enrichment (selection
@@ -1562,7 +1568,10 @@ async def chain_plan(
     (issue #212) is INERT on that default path (nothing counted to
     exclude from) and stays for an explicit selection's caller. An
     office ref subsumes its divisions (select_material_sources — the
-    measurement stays disjoint). `decryptor`
+    measurement stays disjoint). `buffer_sources` (#413) stages refs as
+    BUFFERS — measured for the where-to-find hints, never counted
+    toward any requirement; a ref carried in both lists reads buffer
+    only (server-side exclusivity). `decryptor`
     names the plan's fixed decryptor choice
     (the v1 UX pin — one decryptor per plan, unknown names raise), and
     `invention_confidence` is the target the invention overlays buy
@@ -1863,11 +1872,49 @@ async def chain_plan(
         # from — and stays for the explicit-selection caller.
         counted = []
     else:
-        counted = select_material_sources(source_stock, material_sources)
+        # #413's server-side exclusivity: a ref staged as a buffer is
+        # a hint, never a count — a hand-built URL carrying it in both
+        # lists reads buffer only.
+        buffer_set = set(buffer_sources or [])
+        counted = select_material_sources(
+            source_stock,
+            [ref for ref in material_sources if ref not in buffer_set],
+        )
     on_hand: dict[int, int] = {type_id: 0 for type_id in measured_ids}
     for source in counted:
         for type_id, quantity in source.quantities.items():
             on_hand[type_id] += quantity
+    # #413's buffer: the staged refs measured for the where-to-find
+    # hints — NEVER counted, against the raw materials or any input
+    # requirement. The owner moves buffer stock into a counted source
+    # (the home container) to satisfy; until then it only points at
+    # availability.
+    buffer_refs = sorted(set(buffer_sources or []))
+    buffered = select_material_sources(source_stock, buffer_refs) if buffer_refs else []
+    # Cross-direction subsumption: a buffered division whose office
+    # counts never hints — its content already counts (the same
+    # office-subsumes-division rule the counted selection applies,
+    # mirrored across the two lists). The reverse shape (a counted
+    # division under a buffered office) keeps the office's whole-bucket
+    # hint: the where-to-find read stays honest even when part of the
+    # bucket counts.
+    counted_offices = {
+        int(ref.split(":")[1])
+        for ref in (material_sources or [])
+        if ref.startswith("office:")
+    }
+    if counted_offices:
+        buffered = [
+            source
+            for source in buffered
+            if not (
+                source.kind == "division" and source.location_id in counted_offices
+            )
+        ]
+    buffer_stock: dict[int, int] = {type_id: 0 for type_id in measured_ids}
+    for source in buffered:
+        for type_id, quantity in source.quantities.items():
+            buffer_stock[type_id] += quantity
     decryptor_stock = (
         {row.type_id: on_hand.get(row.type_id, 0) for row in DECRYPTORS.values()}
         if invention_overlays
@@ -2169,6 +2216,8 @@ async def chain_plan(
         copy_total_seconds=copy_total_seconds,
         source_stock=source_stock,
         material_source_refs=material_sources,
+        buffer_source_refs=buffer_refs,
+        buffer_stock=buffer_stock,
         invention_overlays=invention_overlays,
         decryptor_stock=decryptor_stock,
         t1_inputs=t1_inputs,

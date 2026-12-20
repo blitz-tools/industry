@@ -1094,6 +1094,97 @@ async def test_chain_plan_material_source_selection(chain_db):
     assert f"hangar:{OUT_OF_CORP}:60003743" not in sources
 
 
+async def test_chain_plan_buffer_hints_never_count(chain_db):
+    """#413's buffer: a staged source's stock measures into buffer_stock
+    (the where-to-find hints) and NEVER counts — the raw totals'
+    on_hand, the coverage meters, and every requirement read stay at
+    the measure-nothing default. A ref carried in both lists reads
+    buffer only (the server-side exclusivity; the selector's ticks
+    enforce the same rule client-side)."""
+    facilities = await _facilities(chain_db)
+    office = "office:8000"
+
+    async def plan(**kwargs):
+        return await chain_plan(
+            chain_db,
+            target_type_id=TYPHOON,
+            units=10,
+            facilities=facilities,
+            **kwargs,
+        )
+
+    # Staged alone (nothing counted): the hints carry the stock, every
+    # counted read stays zero.
+    buffered = await plan(buffer_sources=[office])
+    assert buffered.buffer_source_refs == [office]
+    office_source = next(
+        source for source in buffered.source_stock if source.ref == office
+    )
+    assert buffered.buffer_stock[TRITANIUM] == office_source.quantities[TRITANIUM]
+    assert buffered.buffer_stock[TRITANIUM] == 2_000_000
+    raw_by_type = {row.type_id: row for row in buffered.chain.raw_totals}
+    assert raw_by_type[TRITANIUM].on_hand == 0
+
+    # Exclusivity: the same ref in both lists reads buffer only — the
+    # counted measurement drops it.
+    both = await plan(material_sources=[office], buffer_sources=[office])
+    assert both.buffer_source_refs == [office]
+    assert both.buffer_stock[TRITANIUM] == 2_000_000
+    raw_by_type = {row.type_id: row for row in both.chain.raw_totals}
+    assert raw_by_type[TRITANIUM].on_hand == 0
+
+    # The contrast: counted without staging reads the stock on_hand.
+    counted = await plan(material_sources=[office])
+    raw_by_type = {row.type_id: row for row in counted.chain.raw_totals}
+    assert raw_by_type[TRITANIUM].on_hand == 2_000_000
+
+
+async def test_chain_plan_buffer_subsumption(chain_db):
+    """The office-subsumption mirror, both directions (#413): a
+    buffered office subsumes its buffered divisions' own hints (the
+    office whole carries them), and a buffered division under a
+    COUNTED office never hints — its content already counts (the
+    cross-direction guard; the meters stay the single truth)."""
+    facilities = await _facilities(chain_db)
+    office = "office:8000"
+    division = "division:8000:1"
+
+    async def buffer_stock(**kwargs):
+        result = await chain_plan(
+            chain_db,
+            target_type_id=TYPHOON,
+            units=10,
+            facilities=facilities,
+            **kwargs,
+        )
+        return result.buffer_stock, {
+            row.type_id: row.on_hand
+            for row in result.chain.raw_totals
+        }
+
+    # Buffered office + buffered division: the office subsumes the
+    # division — one hint set, never doubled.
+    stock, on_hand = await buffer_stock(buffer_sources=[office, division])
+    assert stock[TRITANIUM] == 2_000_000
+    assert on_hand[TRITANIUM] == 0
+
+    # Counted office + buffered division: the division's hint drops
+    # (its content counts inside the office), the staged ref persists
+    # for the selector's tick.
+    result = await chain_plan(
+        chain_db,
+        target_type_id=TYPHOON,
+        units=10,
+        facilities=facilities,
+        material_sources=[office],
+        buffer_sources=[division],
+    )
+    assert result.buffer_source_refs == [division]
+    assert all(qty == 0 for qty in result.buffer_stock.values())
+    raw_by_type = {row.type_id: row for row in result.chain.raw_totals}
+    assert raw_by_type[TRITANIUM].on_hand == 2_000_000
+
+
 async def test_chain_plan_participants_and_copy_time(chain_db):
     """The chain-level participant readouts and the target's copy time.
     The copy multiplier is the COPYING skill map (Advanced Industry

@@ -2194,6 +2194,19 @@ reality over time.*
   *(Superseded 2026-12-08 by the plan-display revisit — issue #225's
   default-measure-nothing and per-division selection; see the
   plan-display revisit section.)*
+  *(Extended 2026-12-20 by #413's buffer — the staged hint layer: a
+  source ref stages as a BUFFER beside the counted selection (`buf`
+  params, mutually exclusive — a ref carried in both lists reads
+  buffer only), measuring its stock for where-to-find hints that
+  NEVER count toward any requirement surface (the raw rows and the
+  invention inputs alike). The office-subsumption runs both
+  directions: a buffered office subsumes its divisions' hints, and a
+  buffered division under a counted office never hints. The export
+  pin upgrades sources_json to the dict shape
+  (`{"counted": …, "buffer": …}`) only when a buffer is staged —
+  buffer-less plans keep the legacy plain-list shape. The move into
+  a counted source stays the single satisfying event; the imputed
+  ask-walk cost line for moved-in materials is the remaining slice.)*
 - **Export slice** (landed 2026-11-24, PR 5 of the M6 sequence): POST
   /plans re-resolves the chain DB-pure and snapshots it as a new draft
   plan — participants and facilities pinned at export, per-node

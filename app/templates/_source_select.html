@@ -35,7 +35,7 @@
    in play. #}
 <div class="ms-row">
 <div class="ms-select" id="material-source-select">
-  <button type="button" class="chip-button drop-chip">Material sources: {% if material_sources %}{{ material_sources | length }} selected{% else %}none selected{% endif %} ▾</button>
+  <button type="button" class="chip-button drop-chip">Material sources: {% if material_sources %}{{ material_sources | length }} selected{% else %}none selected{% endif %}{% if buffer_sources %} · {{ buffer_sources | length }} buffered{% endif %} ▾</button>
   <div class="drop-panel" hidden>
     <label class="ms-option ms-none">
       <input type="checkbox" id="src-none-box"{% if not material_sources %} checked{% endif %}>
@@ -62,11 +62,17 @@
     {# The container row carries the per-kind home picks beside its
        checkbox — outside the checkbox's label, since each pick brings
        its own kind tag. A claimed container (the grey-out rule) keeps
-       its row whole: no picks, never selectable per kind. #}
+       its row whole: no picks, never selectable per kind. The buffer
+       pick (#413) sits beside the counted checkbox on every row:
+       staging a location as where-to-find hints, never counts. #}
     <div class="ms-option{{ ' claimed' if claim }}{{ ' ms-nested' if view.nested }}">
       <label class="ms-option-main">
         <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}{{ ' disabled' if claim }}>
         {{ view.label }}{% if claim %} <span class="muted">— owned by {{ claim }}</span>{% endif %}
+      </label>
+      <label class="buf-pick" title="Buffer (#413) — stage this location as where-to-find hints: its stock shows per material line but never counts toward any requirement until moved into a counted source (the home container). Mutually exclusive with counting it.">
+        <input type="checkbox" class="buf-option" value="{{ view.ref }}"{% if view.buffered %} checked{% endif %}{{ ' disabled' if claim }}>
+        <span>buf</span>
       </label>
       {% if not claim and home_kinds %}
       <span class="home-radios">
@@ -80,10 +86,16 @@
       {% endif %}
     </div>
     {% else %}
-    <label class="ms-option{{ ' ms-nested' if view.nested }}">
-      <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}>
-      {{ view.label }}
-    </label>
+    <div class="ms-option{{ ' ms-nested' if view.nested }}">
+      <label class="ms-option-main">
+        <input type="checkbox" class="src-option" value="{{ view.ref }}"{% if view.selected %} checked{% endif %}>
+        {{ view.label }}
+      </label>
+      <label class="buf-pick" title="Buffer (#413) — stage this location as where-to-find hints: its stock shows per material line but never counts toward any requirement until moved into a counted source (the home container). Mutually exclusive with counting it.">
+        <input type="checkbox" class="buf-option" value="{{ view.ref }}"{% if view.buffered %} checked{% endif %}>
+        <span>buf</span>
+      </label>
+    </div>
     {% endif %}
     {% endfor %}
     {% endfor %}
