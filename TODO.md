@@ -121,16 +121,17 @@ domain; each issue holds its full context.
   re-checked against the real local books the same day, Hammerhead
   II the lead)
 - [#442](https://github.com/blitz.tools/industry/issues/442) —
-  The copy-model re-derivation (open, size L — **re-scoped 2026-12-20
-  by the live quote**: the CTR quote at the Sotiyo read 9.375× BELOW
-  the pinned `copy_mpl_factor` model, matching every December synced
-  copy job — the game's copy-time regime changed in the Nov 13 →
-  Dec 7 window, undocumented in the 24.02 patch notes, with a new
-  licensed-runs-per-copy dependence. Every derived copy number reads
-  ~9.4× high; the re-derivation is the work and needs a ~4-quote
-  campaign (licensed sweep, one more mpl group, one Raitaru quote
-  for the hull × rig differencing); the lab-TE wiring question rides
-  it — the finding, evidence, and campaign live on the issue)
+  Wire the lab-family copy/invention TE once a live copy quote
+  verifies the current fit (open, size S — **corrected 2026-12-20**:
+  the quote numbers offered in the verification session were
+  MANUFACTURING times (they verify the app's own manufacturing math
+  to the second), so the boundary question stands untested — ONE
+  real copy quote settles it. The Raitaru (its dedicated M-Set Copy
+  Accelerator, highsec) is the discriminating facility: a 1-BPC
+  10-licensed CTR copy reads ~5h58m if the decoded 0.465 constant is
+  rig-free, ~7h42m if it embeds the lab rig's discount, ~4h47m if
+  the rig applies on top. The synced-job decode on the issue shows
+  the copy model is licensed-runs-keyed — the refactor is #450)
 - [#443](https://github.com/blitz.tools/industry/issues/443) —
   The walk-side service gate: unserviced reaction classes force the
   purchase path (landing 2026-12-20 — the gate in `chain_plan`'s
