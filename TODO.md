@@ -226,7 +226,11 @@ domain; each issue holds its full context.
 - [#201](https://github.com/blitz.tools/industry/issues/201) —
   Paused skill queues on the roster — wording revisit
 - [#202](https://github.com/blitz-tools/industry/issues/202) —
-  Corporation filter on the Character Roster
+  Corporation filter on the Character Roster (open — the simpler
+  filter landed 2026-12-21: multi-select URL-state chips across the
+  top, session-remembered so the roster's own actions keep the
+  selection; the sections variant — grouped panels under the
+  filter — stays the issue's recorded follow-up, the owner's call)
 - [#409](https://github.com/blitz-tools/industry/issues/409) —
   Delete for retired records — the archived panel's records have
   no removal path (size S, priority: low by owner direction — the

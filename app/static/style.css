@@ -723,6 +723,25 @@ a:hover {
   margin: 0 0 1.25rem;
 }
 
+/* #202's corporation filter: multi-select chips across the top, the
+   assets page's corp-row vocabulary (logo + name + count) at chip
+   size — the logos shrink inside the chips so the row reads as one
+   control, never a second summary bar. */
+.roster-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  margin: 0 0 0.75rem;
+}
+
+.roster-filter .corp-logo {
+  width: 16px;
+  height: 16px;
+  margin-right: 0.25rem;
+  vertical-align: -3px;
+}
+
 /* Tight metadata block (corporation + labeled lines). */
 .meta-list {
   display: flex;

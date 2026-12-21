@@ -28,6 +28,70 @@ router = APIRouter()
 _SKILL_LEVELS = {1: "I", 2: "II", 3: "III", 4: "IV", 5: "V"}
 
 
+def _corp_filter(request: Request, groups: list[dict]) -> tuple[list[dict], dict]:
+    """The roster's corporation filter (#202): the structures grid's
+    #399/#402 pattern as multi-select URL-state chips — `corp` params
+    when present (an empty value IS present — All), the session
+    otherwise, every choice stores back, and unknown or stale ids
+    self-heal (dropped; an empty set means All — so the roster's POST
+    actions, which redirect to the bare page, keep the filter alive
+    through the session). Returns the filtered groups and the render
+    state: one chip per group in the assets page's corp-row vocabulary
+    (logo, name, member count) with self-contained toggle hrefs, never
+    an assignment."""
+    known = {g["corporation_id"] for g in groups if g["corporation_id"]}
+
+    raw = request.query_params.getlist("corp")
+    if not raw:
+        raw = list(request.session.get("roster_corps") or [])
+    selected = {
+        int(value) for value in raw if str(value).strip().isdigit()
+    } & known
+    # Store back — the validated set, so a stale session entry
+    # self-heals to All on the next render.
+    request.session["roster_corps"] = [str(value) for value in sorted(selected)]
+
+    active = bool(selected)
+    filtered = (
+        [g for g in groups if g["corporation_id"] in selected]
+        if active
+        else list(groups)
+    )
+
+    def _href(next_set: set[int]) -> str:
+        if not next_set:
+            return "/characters?corp="
+        return "/characters?" + "&".join(
+            f"corp={value}" for value in sorted(next_set)
+        )
+
+    chips = []
+    for group in groups:
+        corp_id = group["corporation_id"]
+        if corp_id is None:
+            # The unresolved-name panel carries no id to key a chip on;
+            # it renders only unfiltered (the "All" chip reaches it).
+            continue
+        chips.append(
+            {
+                "id": corp_id,
+                "label": group["name"],
+                "count": len(group["cards"]),
+                "selected": corp_id in selected,
+                "href": _href(
+                    (selected - {corp_id})
+                    if corp_id in selected
+                    else (selected | {corp_id})
+                ),
+            }
+        )
+    return filtered, {
+        "chips": chips,
+        "active": active,
+        "all_href": "/characters?corp=",
+    }
+
+
 async def _load_characters(db: AsyncSession) -> list[Character]:
     return (await db.execute(select(Character).order_by(Character.name))).scalars().all()
 
@@ -325,11 +389,21 @@ async def characters_page(request: Request, db: DbDep):
         }
         for name in sorted(by_corp, key=corp_order)
     ]
+    # The corporation filter (#202): URL-state chips over the groups —
+    # the sections variant (grouped cards under one selector) stays the
+    # issue's recorded follow-up; the simpler filter lands first per the
+    # pickup direction.
+    groups, corp_filter = _corp_filter(request, groups)
 
     return templates.TemplateResponse(
         request,
         "characters.html",
-        {"authenticated": True, "active": "characters", "groups": groups},
+        {
+            "authenticated": True,
+            "active": "characters",
+            "groups": groups,
+            "corp_filter": corp_filter,
+        },
     )
 
 

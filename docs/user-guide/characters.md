@@ -33,6 +33,15 @@ label-over-value: the label muted, the value white, so the information
 stands out. Panels remember their expanded/collapsed state between
 visits.
 
+Across the top sits a **corporation filter**: one chip per
+corporation (its logo, name, and member count) beside an **All**
+chip. Selecting one or more chips filters the panels to those
+corporations; clicking a selected chip (or All) clears back. The
+selection rides the page's URL and is also remembered in your
+session, so the roster's own actions — Set as main, Re-Auth, the
+assignment toggle — keep the filter when they land back on the page;
+a stale or unknown corporation in a link simply reads as All.
+
 Each row also carries a **Plan-eligible** fact: how many of the active
 plans' nodes that character holds the skill gates for (against their
 current skill sheets) — counted only over the plans they were planned
