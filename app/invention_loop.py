@@ -62,7 +62,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import size_mix
 from .db import utc_now
-from .industry import active_skill_levels, type_names
+from .industry import active_skill_levels, character_slots, type_names
 from .invention import (
     DECRYPTORS,
     INVENTION_BUDGET_FACTOR,
@@ -884,6 +884,34 @@ async def decide_loop(
 # --- The surfaces' view ------------------------------------------------------------
 
 
+def attempt_split(attempts: int, eligible: Sequence[Mapping]) -> list[dict] | None:
+    """#468's capacity-weighted split: one batch's attempts across the
+    eligible installers' FREE research slots — the round-robin the
+    copy track uses, one attempt per pass over installers with
+    remaining capacity. Equal budgets split evenly (the ideal); a
+    character already scheduled caps below even and the freest take
+    the remainder (the owner's 2026-12-21 refinement); capacity
+    exhausted leaves the rest unassigned (the caller renders the
+    shortfall honestly). Guidance, never an assignment — the loop
+    correlates installs regardless of who runs them."""
+    if not eligible or attempts <= 0:
+        return None
+    split = {row["character_id"]: 0 for row in eligible}
+    remaining = attempts
+    while remaining > 0:
+        progressed = False
+        for row in eligible:
+            if remaining == 0:
+                break
+            if split[row["character_id"]] < row["free"]:
+                split[row["character_id"]] += 1
+                remaining -= 1
+                progressed = True
+        if not progressed:
+            break
+    return [{**row, "attempts": split[row["character_id"]]} for row in eligible]
+
+
 async def invention_loop_view(
     db: AsyncSession,
     *,
@@ -922,6 +950,47 @@ async def invention_loop_view(
     loops = await read_loops(db, plan)
     if not loops:
         return None
+    # #468's alignment read (the owner's plan-7 find, 2026-12-21): the
+    # pool's eligible inventors — participants holding the overlay's
+    # activity-8 skill set at the required ACTIVE levels — each with
+    # their FREE research slots (the same pool the copy jobs occupy,
+    # live-read against current scheduling). Keyed by invented
+    # blueprint; the batch cards' suggested splits read from it.
+    participant_rows = [
+        row
+        for row in json.loads(plan.participants_json or "[]")
+        if isinstance(row, dict) and isinstance(row.get("character_id"), int)
+    ]
+    eligible_by_bp: dict[int, list[dict]] = {}
+    if participant_rows:
+        participant_ids = [row["character_id"] for row in participant_rows]
+        participant_names = {
+            row["character_id"]: row.get("name") or f"#{row['character_id']}"
+            for row in participant_rows
+        }
+        skill_sheets = await active_skill_levels(db, participant_ids)
+        slot_budgets = await character_slots(db, participant_ids)
+        for bp_type_id, loop in loops.items():
+            facts = loop.overlay.facts
+            if facts is None or not facts.skills:
+                continue
+            eligible = []
+            for pid in participant_ids:
+                sheet = skill_sheets.get(pid, {})
+                if not all(
+                    sheet.get(skill.skill_id, 0) >= skill.level
+                    for skill in facts.skills
+                ):
+                    continue
+                budget = slot_budgets.get(pid, {}).get("research")
+                eligible.append(
+                    {
+                        "character_id": pid,
+                        "name": participant_names[pid],
+                        "free": budget.available if budget is not None else 0,
+                    }
+                )
+            eligible_by_bp[bp_type_id] = eligible
     # The invention-source copy demands (9d slice 2), keyed by their
     # invented blueprint — the Copy → Invention readout threaded from
     # the schedule (pool netting, BPCs, lead time).
@@ -1098,6 +1167,18 @@ async def invention_loop_view(
                         "out_path": _short_path(home_path, structure_name),
                     },
                     "attempts": row.attempts,
+                    # #468's alignment: the pending batch's suggested
+                    # split across the pool's eligible installers, by
+                    # free research slots — guidance, never an
+                    # assignment (settled and installed batches read
+                    # their real installers in the jobs list).
+                    "alignment": (
+                        attempt_split(
+                            row.attempts, eligible_by_bp.get(bp_type_id, [])
+                        )
+                        if row.status == "pending"
+                        else None
+                    ),
                     "attempts_installed": (
                         row.attempts_installed
                         if row.attempts_installed is not None
