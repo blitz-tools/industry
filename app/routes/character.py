@@ -30,6 +30,7 @@ from ..industry import (
     blueprint_facet_options,
     blueprint_facets,
     blueprint_param_pairs,
+    blueprint_plan_chips,
     blueprint_sort_links,
     blueprints_page,
     character_skills,
@@ -115,6 +116,9 @@ async def character_blueprints_page(
         sort=sort,
         desc=sort_desc,
     )
+    # #187's plan chips: the page's rows carry their planner deep-links
+    # (a BPC at its max target, a BPO at 1).
+    await blueprint_plan_chips(db, rows)
     page_size = request.app.state.settings.assets_page_size
     notes, last = await character_sync_notes(
         db, KIND_CHAR_BLUEPRINTS, characters, owner_ids

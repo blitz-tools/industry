@@ -144,6 +144,44 @@ async def test_planner_with_target_renders_tiers(client, planner_db):  # noqa: F
 
 
 @respx.mock
+async def test_planner_owned_copies_plan_chips(client, planner_db):  # noqa: F811
+    """#187's overlay chips: the owned-copies rows deep-link into the
+    planner at the same target — a BPO at 1 (unlimited runs, the count
+    is the owner's to step up), a BPC at its max target (remaining
+    runs × products-per-run). The one-vocabulary rule: the blueprints
+    pages' twin."""
+    from app.esi.assets import OWNER_CORPORATION
+    from app.models import Blueprint
+
+    await _login(client)
+    # A 10-run BPC joins the pool's Typhoon original.
+    planner_db.add(
+        Blueprint(
+            owner_type=OWNER_CORPORATION,
+            owner_id=98000001,
+            item_id=1002,
+            type_id=998,
+            location_id=60003743,
+            location_flag="CorpSAG2",
+            quantity=-2,
+            runs=10,
+            material_efficiency=0,
+            time_efficiency=0,
+        )
+    )
+    await planner_db.commit()
+
+    response = await client.get("/planner", params={"target": 644})
+    assert response.status_code == 200
+    # The original loads at 1 — the planner's default count, no qty.
+    assert 'href="/planner?target=644"' in response.text
+    assert "Plan ×1" in response.text
+    # The copy loads at its max target: 10 runs × 1 per run.
+    assert "href=\"/planner?target=644&amp;qty=10\"" in response.text
+    assert "Plan ×10" in response.text
+
+
+@respx.mock
 async def test_planner_invalid_target_redirects(client, planner_db):  # noqa: F811
     await _login(client)
     response = await client.get("/planner", params={"target": 34}, follow_redirects=False)

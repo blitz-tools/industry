@@ -205,6 +205,12 @@ class BlueprintRow:
     # owner-scoped (the asset snapshot that provides the hops).
     owner_type: str | None = None
     owner_id: int | None = None
+    # #187's plan chips: this row's planner deep-links — one per
+    # activity 1/11 product the blueprint can load, carrying the
+    # pre-filled target and count ({'label', 'href', 'title'}). Filled
+    # by blueprint_plan_chips; empty means no chip (an exhausted copy,
+    # or a blueprint the mirror can't decode).
+    plan_chips: tuple[dict, ...] = ()
 
     @property
     def is_original(self) -> bool:
@@ -733,6 +739,73 @@ async def blueprints_page(
         for (item_id, type_id, name, me, te, runs, loc_name, flag, owner) in rows_raw
     ]
     return rows, total, page
+
+
+async def blueprint_plan_chips(db: AsyncSession, rows: Sequence[BlueprintRow]) -> None:
+    """#187's plan chips, filled in place: each blueprint row's planner
+    deep-links — one per activity 1/11 product the blueprint can build,
+    at the max target a copy supports (remaining runs × products per
+    run — the commodity-first rule: run math is computed, never asked)
+    and a BPO at 1 (unlimited runs, so the count is the owner's to
+    step up). An exhausted BPC loads nothing; a blueprint the mirror
+    can't decode offers no chip. Multi-product blueprints (reactions)
+    carry one chip per product, name-ordered; single-product chips keep
+    the compact label. The product of an activity 1/11 row is a catalog
+    member by construction (census parity), so every chip's target
+    resolves in the planner."""
+    type_ids = sorted({row.type_id for row in rows})
+    if not type_ids:
+        return
+    products = (
+        await db.execute(
+            text(
+                "SELECT p.typeID, p.productTypeID, p.quantity,"
+                " COALESCE(inv.typeName, uni.name,"
+                " '#' || p.productTypeID) AS product_name"
+                " FROM sde_industryActivityProducts p"
+                " LEFT JOIN sde_invTypes inv ON inv.typeID = p.productTypeID"
+                " LEFT JOIN universe_types uni ON uni.type_id = p.productTypeID"
+                " WHERE p.activityID IN (1, 11) AND p.typeID IN :ids"
+                " ORDER BY product_name, p.productTypeID"
+            ).bindparams(bindparam("ids", expanding=True)),
+            {"ids": type_ids},
+        )
+    ).all()
+    by_blueprint: dict[int, list] = {}
+    for bp_type_id, product_id, per_run, name in products:
+        by_blueprint.setdefault(bp_type_id, []).append(
+            (product_id, int(per_run or 1), name)
+        )
+    for row in rows:
+        chips = []
+        for product_id, per_run, name in by_blueprint.get(row.type_id, ()):
+            if row.is_original:
+                count = 1
+                basis = "a BPO — unlimited runs, so the target count is yours to step up"
+            elif (row.runs or 0) <= 0:
+                continue  # an exhausted copy loads nothing
+            else:
+                count = row.runs * per_run
+                basis = (
+                    f"the max target this copy supports — {row.runs} remaining run"
+                    f"{'s' if row.runs != 1 else ''} × {per_run} per run"
+                )
+            label = f"Plan ×{count:,}"
+            if len(by_blueprint[row.type_id]) > 1:
+                label = f"Plan {name} ×{count:,}"
+            chips.append(
+                {
+                    "label": label,
+                    "href": f"/planner?target={product_id}"
+                    + (f"&qty={count}" if count != 1 else ""),
+                    "title": (
+                        f"Load {name} into the planner at ×{count:,} — {basis}."
+                        " The commodity-first rule: the planner computes the run"
+                        " math; the count is the starting target."
+                    ),
+                }
+            )
+        row.plan_chips = tuple(chips)
 
 
 async def corporation_blueprints(

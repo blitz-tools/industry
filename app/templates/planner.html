@@ -210,6 +210,7 @@
           <th>ME / TE</th>
           <th>Location</th>
           <th>Owner</th>
+          <th>Plan</th>
         </tr>
       </thead>
       <tbody>
@@ -220,13 +221,24 @@
           <td class="num">{{ row.material_efficiency }} / {{ row.time_efficiency }}</td>
           <td class="muted">{{ row.location_name }}</td>
           <td class="muted">{{ row.owner_name }}</td>
+          <td class="plan-cell">
+            {# #187's blueprint → plan chip, the blueprints pages' twin
+               (the one-vocabulary rule): the row's deep-link into the
+               planner at the same target — a BPC at its max count
+               (remaining runs × products-per-run), a BPO at 1. #}
+            {% set count = 1 if row.is_original else (row.runs or 0) * (target.products_per_run or 1) %}
+            {% if count > 0 %}
+            {% set plan_href = '/planner?target=' ~ target.type_id ~ ('&qty=' ~ count if count != 1 else '') %}
+            <a class="chip-button" href="{{ plan_href }}" title="Load {{ target.name }} into the planner at ×{{ '{:,}'.format(count) }} — {{ 'a BPO: unlimited runs, so the count is yours to step up' if row.is_original else 'the max target this copy supports: ' ~ '{:,}'.format(row.runs) ~ ' runs × ' ~ '{:,}'.format(target.products_per_run or 1) ~ ' per run' }}. The planner computes the run math; the count is the starting target.">Plan ×{{ '{:,}'.format(count) }}</a>
+            {% endif %}
+          </td>
         </tr>
         {% else %}
-        <tr><td colspan="5" class="muted">No copies of this blueprint in the pool.</td></tr>
+        <tr><td colspan="6" class="muted">No copies of this blueprint in the pool.</td></tr>
         {% endfor %}
         {% if plan.target_owned and not target.calc.has_original %}
         <tr>
-          <td colspan="5"><span class="badge missing">No original owned</span> <span class="muted">copying unavailable for this type — the plan draws from owned BPCs</span></td>
+          <td colspan="6"><span class="badge missing">No original owned</span> <span class="muted">copying unavailable for this type — the plan draws from owned BPCs</span></td>
         </tr>
         {% endif %}
       </tbody>

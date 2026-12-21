@@ -190,8 +190,12 @@ domain; each issue holds its full context.
 
 ### Planning surfaces
 
-- [#187](https://github.com/blitz-tools/industry/issues/187) —
-  Blueprint → plan chip — deep-link a blueprint into the planner
+- [#187](https://github.com/blitz.tools/industry/issues/187) —
+  Blueprint → plan chip (open — the chip landed 2026-12-21 on both
+  surfaces the issue names, the blueprints pages and the planner's
+  owned-copies overlay: a BPC loads at its max target, a BPO at 1;
+  the companion price/skill-plan chips wait on M15's market data
+  and M13's calculator per the issue)
 - [#198](https://github.com/blitz-tools/industry/issues/198) —
   Plan-of-Plans overview — Gantt across every plan
 - [#277](https://github.com/blitz-tools/industry/issues/277) —
