@@ -295,7 +295,7 @@
   <div class="chain-phase{{ ' unnecessary' if view.dead }}">
     <span class="phase-label">Phase {{ view.phase }}</span>
     <span class="phase-name">{{ view.name }}</span>
-    <span class="phase-meta">{{ view.nodes | length }} node{{ 's' if view.nodes | length != 1 }}{% if view.purchased_count %} · {{ view.purchased_count }} purchased{% endif %}{% if view.dead %} · unnecessary{% endif %}</span>
+    <span class="phase-meta">{{ view.nodes | length }} node{{ 's' if view.nodes | length != 1 }}{% if view.purchased_count %} · {{ view.purchased_count }} purchased{% endif %}{% if view.moved_count %} · {{ view.moved_count }} moved{% endif %}{% if view.dead %} · unnecessary{% endif %}</span>
     <div class="phase-tags">
       {% for activity_id in view.activity_ids %}<span class="activity-tag {{ 'mfg' if activity_id == 1 else 'rxn' }}">{{ 'manufacture' if activity_id == 1 else 'reaction' }}</span>{% endfor %}
       {% if view.state %}<span class="stage-state {{ view.state }}">{{ stage_text(view.state) }}</span>{% endif %}
@@ -337,7 +337,7 @@
     <span class="phase-count">{{ view.nodes | length }} node{{ 's' if view.nodes | length != 1 }} · {{ '{:,}'.format(view.build_runs) }} run{{ 's' if view.build_runs != 1 }}{% if view.dead %} · unnecessary{% endif %}</span>
     <span class="summary-right">
       {% if view.state %}<span class="stage-state {{ view.state }}">{{ stage_text(view.state) }}</span>{% endif %}
-      {% if view.purchased_count and not view.dead %}<span class="node-gating">{{ view.build_count }} build · {{ view.purchased_count }} purchased</span>{% endif %}
+      {% if view.purchased_count and not view.dead %}<span class="node-gating">{{ view.build_count }} build · {{ view.purchased_count }} purchased{% if view.moved_count %} · {{ view.moved_count }} moved{% endif %}</span>{% endif %}
       {% if plan.status in ('draft', 'active') and not view.dead %}
       <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
         <input type="hidden" name="phase" value="{{ view.phase }}">
@@ -351,6 +351,7 @@
   <div class="phase-body">
     {% for node in view.nodes %}
     {% set purchased = node.sourcing == 'purchase' %}
+    {% set moving = node.sourcing == 'move' %}
     {% set dead = node.id not in needed %}
     {% if dead %}
     {# Dead nodes render compact (owner direction 2026-12-16): their
@@ -364,7 +365,7 @@
       <span class="node-gating" title="Unnecessary — a later-phase purchase supplies this node's consumer, so its build and its input bill are out of the plan. Flipping that purchase back to Build (the chip on the purchased consumer) revives this node.">unnecessary — a later-phase purchase supplies its consumer</span>
     </div>
     {% else %}
-    <div class="node-row{{ ' purchased' if purchased }}">
+    <div class="node-row{{ ' purchased' if purchased }}{{ ' moving' if moving }}">
       <img class="type-icon" src="{{ type_icon_url(node.type_id, 32) }}" alt="">
       <span class="node-name">{{ node.name }}</span>
       <span class="node-qty">×{{ '{:,}'.format(node.qty) }}</span>
@@ -374,13 +375,14 @@
          action — so long content wraps within its column and the row
          never re-shapes. Empty cells hold a variant's missing pieces
          in their column. #}
-      {% if purchased %}
+      {% if purchased or moving %}
       <span class="node-blueprint"></span>
       <span></span>
       <span class="node-gating">
-        {% set pct = (100 * node.available_qty / node.qty) | round | int if node.qty else 100 %}
+        {% set pct = [([100 * node.available_qty / node.qty] | min(100) | round | int), 0] | max if node.qty else 100 %}
         <span class="meter"><span class="meter-fill{{ '' if node.available_qty >= node.qty else ' warn' if pct >= 50 else ' low' }}" style="width: {{ pct }}%"></span></span>
-        purchased{% if node.available_qty >= node.qty %} — in pool{% else %} — short {{ '{:,}'.format(node.qty - node.available_qty) }}{% endif %}
+        {% if moving %}moving from buffer{% if node.available_qty >= node.qty %} — landed{% else %} — short {{ '{:,}'.format(node.qty - node.available_qty) }}{% endif %}
+        {% else %}purchased{% if node.available_qty >= node.qty %} — in pool{% else %} — short {{ '{:,}'.format(node.qty - node.available_qty) }}{% endif %}{% endif %}
       </span>
       {% else %}
       {% set bp_path = bp_paths.get(node.blueprint_type_id) or node.blueprint_location_name %}
@@ -410,7 +412,19 @@
       {% endif %}
       {% endif %}
       {% if plan.status in ('draft', 'active') %}
-      {% if node.id in locked_nodes %}
+      {% if moving %}
+      {# #413's Move verdict on the detail (the owner's plan-7 find,
+         2026-12-21): the acquired chip reads the actual path — the
+         requirement is satisfied by the buffer stock, never a build,
+         never a market purchase. The release toggles back to Build;
+         the blueprint never matters (no lock for a move node). #}
+      <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form">
+        <input type="hidden" name="node" value="{{ node.id }}">
+        <input type="hidden" name="sourcing" value="build">
+        {{ view_fields() }}
+        <button type="submit" class="stage-chip move" title="Move-marked — the requirement is satisfied by the staged buffer stock moved into the input home; nothing builds, nothing buys, and the ledger bills it as-if-purchased at the hub's ask walk. Click to release back to Build: its raw demands return to the acquisition table and the deal takes it again.">moving from buffer</button>
+      </form>
+      {% elif node.id in locked_nodes %}
       {% if node.blueprint_type_id in invented_type_ids %}
       {# The invented lock (the live run's find, 2026-12-18): the node
          IS a build node — the pool fills through the loop's
@@ -438,7 +452,7 @@
       </form>
       {% endif %}
       {% else %}
-      <button type="button" class="verdict-chip {{ node.sourcing }}" disabled>{{ 'Purchase' if purchased else 'Build' }}</button>
+      <button type="button" class="verdict-chip {{ node.sourcing }}" disabled>{{ 'moving from buffer' if moving else 'Purchase' if purchased else 'Build' }}</button>
       {% endif %}
     </div>
     {% endif %}
