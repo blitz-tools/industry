@@ -76,11 +76,24 @@ paid contracts), or **pick a better target**.
 | Plan-display revisit | ✅ **Complete — 2026-12-08, PRs #228–#233** (the #216-soak follow-up + issue #225: hangar division names synced, the location-path resolver, the Blueprints-tab full roster with live status, per-division source selection with default-measure-nothing, source chips + stacked stock lines, and the wave/invention setup sheets — the decisions of record live in the plan-display revisit section) |
 | M17 — realized P&L analytics & the plan record lifecycle | ✅ **Complete — 2026-12-16** (the lifecycle — manual Mark complete, the archived retirement, the wallet glyph/dialog consistency fix — plus the full analytics program: the dashboard's shell, totals tiles, per-plan realized rows with drill-down and server-side sorting, the plan-attributed P&L over-time chart, the one-implementation journal rows, the corp-orders sync kind with the Market tab's listings & burn-down block (#365), the sell-rate → target-quantity suggestion on the planner entry (#190), per-item profitability with the owner-settled attribution rule (#363), and the dashboard's current-orders table + relist suggestion (#362's remainders — the markets-to-target suggestion stays the named remainder on the issue); PRs #364/#366–#373) |
 
-**Pick up at**: **M17 complete — 2026-12-16**; the fork is the
-owner's: **M14 (capsuleer bidding & contracts — still blocked on the
-multi-user platform track) vs M11 (the chain DAG, free-floating)** —
-the platform track (local accounts, admin menu) is the only unblock
-for M14; M11 needs nothing. The M17 record: the lifecycle (manual
+**Pick up at**: **the live-run arc — the #299 plan-7 walkthrough is
+in flight** (the owner's 5/5/5 invention attempt split installed;
+the copy-wave legibility and the batch alignment landed beneath it,
+PRs #472/#473), with #413's move-workflow soak, #216's attribution
+slice 4, and #411's pinned-decryptor verification the named
+follow-ons. **The buffer/Move-verdict arc is complete**
+(2026-12-20/21, PRs #455/#462/#464/#465/#467/#469): the staging,
+the never-count hints, the node-level verdict with its bulk sweep
+and export exclusions, and the type-keyed half — the raw lines and
+invention inputs, one move list the ledger bills as-if-purchased —
+the records in the material-sources entry below. The 2026-12-21
+polish batch: #202's roster filter (PR #470), #187's plan chip
+(PR #471), and the UI pass #456/#457/#458 (PR #474). The longer fork
+remains the owner's: **M14 (capsuleer bidding & contracts — still
+blocked on the multi-user platform track) vs M11 (the chain DAG,
+free-floating)** — the platform track (local accounts, admin menu)
+is the only unblock for M14; M11 needs nothing. The M17 record: the
+lifecycle (manual
 complete, archived, the one-implementation journal rows) and the
 analytics program landed across PRs #364/#366–#373 — the dashboard
 (shell, tiles, sortable per-plan rows, the P&L chart, per-item
@@ -3727,6 +3740,19 @@ the cards, the decision row, the notification boxes, the routes'
 land-where-you-acted). Suite 736. The migration cycle
 (0027 → 0028 → 0027 → 0028) verified against a scratch copy of the
 dev DB.
+
+*(Extended 2026-12-21, #468 — the batch cards' ALIGNMENT read: the
+pending batch carries the suggested split across the pool's eligible
+installers — the overlay's activity-8 skill gate over the pinned
+participants, each with their FREE research slots (the same pool the
+copy jobs occupy, live-read against current scheduling) —
+capacity-weighted by the copy track's round-robin: equal budgets
+split evenly, an already-scheduled installer caps below even and the
+freest take the remainder. GUIDANCE, never an assignment — the loop
+stays installer-agnostic exactly as recorded above; the card answers
+"who can install, how many each can take" the way the build install
+cards answer "who builds what". Landed as PR #473, seeded by the
+plan-7 live run's find.)*
 
 **Scope**
 
