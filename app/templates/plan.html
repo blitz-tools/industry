@@ -91,6 +91,10 @@
   {# The profit-vs-throughput slider (M9 9e; the balanced middle went real with #378): three positions, each a working link — the chip picks the profit-loss threshold the shape calculator enforces per node, so the deal's job shapes follow the posture and the exported bill follows the deal. #}
   {% for chip in allocation.mode_links %}<a class="chip-button mode-chip{{ ' selected' if chip.selected }}" data-mode="{{ chip.key }}" href="{{ chip.href }}" title="{{ 'Efficiency-weighted — the fastest builders get the work. Job shapes stay at free parallelism only: no extra per-job rounding costs, no new BPCs.' if chip.key == 'efficiency' else ('Job shapes may spend up to ~5% of the plan\u2019s estimated profit on parallelism\u2019s extra rounding and copy costs — dealt even across the pool.' if chip.key == 'balanced' else 'Even split across the pool — fill every available build slot, maximum parallelism regardless of upfront costs.') }}">{{ chip.label }}</a> {% endfor %}
   {% if waves and waves.pager %}<span class="wall-time-readout" title="Estimated wall time at the current deal — participants, distribution, and the login window all move it (login-window chips: wave bar above).">wall time {{ waves.end_label }}</span>{% endif %}
+  {# The bulk Move sweep (#413, the owner's single-sweep ask): one
+     chip marks every buffer-covered node, the release flipping it —
+     the Market panel's bulk pattern, never the target. #}
+  {% if move_bulk %}<a class="chip-button" href="{{ move_bulk.href }}" title="{{ move_bulk.title }}">{{ move_bulk.label }}</a>{% endif %}
   <button type="button" class="chip-button section-bulk" data-open="0">Collapse all</button>
 </div>
 

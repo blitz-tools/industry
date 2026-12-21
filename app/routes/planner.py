@@ -1936,6 +1936,51 @@ async def planner_plan_page(
                 entry["move_href"] = _sourcing_href({**sourcing, key: "move"})
             else:
                 entry["move_href"] = None
+    # The bulk Move sweep (the owner's single-sweep ask, 2026-12-20):
+    # one chip marks every unmarked build node the staged buffer fully
+    # covers — never the target (#211's bulk rule). With moves marked
+    # the chip flips to the release, the Market panel's bulk pattern.
+    move_bulk_keys = {
+        (entry["node"].type_id, view["phase"].phase)
+        for view in views
+        for entry in view["nodes"]
+        if not entry["node"].is_target
+        and (entry["node"].qty or 0) > 0
+        and sourcing.get((entry["node"].type_id, view["phase"].phase)) is None
+        and entry["buffer_qty"] >= (entry["node"].qty or 0)
+    }
+    move_marked_keys = {k for k, v in sourcing.items() if v == "move"}
+    if move_marked_keys:
+        move_bulk = {
+            "label": f"Release moves ({len(move_marked_keys)})",
+            "href": _sourcing_href(
+                {k: v for k, v in sourcing.items() if v != "move"}
+            ),
+            "title": (
+                "Release every move-marked node back to Build — their raw "
+                "demands return to the acquisition table and the deal takes "
+                "them again. The per-node chips stay individually "
+                "flippable afterwards."
+            ),
+        }
+    elif move_bulk_keys:
+        move_bulk = {
+            "label": f"Move all from buffer ({len(move_bulk_keys)})",
+            "href": _sourcing_href(
+                {**sourcing, **{key: "move" for key in move_bulk_keys}}
+            ),
+            "title": (
+                "Mark every node the staged buffers fully cover as Move "
+                "from buffer — the requirements are satisfied by moving "
+                "stock into the input homes; nothing builds, nothing "
+                "buys, and the ledger bills each at the hub's ask walk. "
+                "Never the target; partially-covered nodes stay Build. "
+                "The per-node chips stay individually flippable "
+                "afterwards."
+            ),
+        }
+    else:
+        move_bulk = None
     return templates.TemplateResponse(
         request,
         "plan.html",
@@ -1945,6 +1990,7 @@ async def planner_plan_page(
             "plan": plan,
             "chain": plan.chain,
             "phase_views": views,
+            "move_bulk": move_bulk,
             "raw_groups": raw_groups,
             "covered_count": covered_count,
             "blueprints": _blueprint_views(plan.chain, plan.invention_overlays),
