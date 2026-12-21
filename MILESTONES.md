@@ -2207,6 +2207,21 @@ reality over time.*
   buffer-less plans keep the legacy plain-list shape. The move into
   a counted source stays the single satisfying event; the imputed
   ask-walk cost line for moved-in materials is the remaining slice.)*
+  *(Extended the same day — the BPC pool joins the exclusivity model,
+  the owner's plan-4 live find: blueprints sitting in a container
+  another LIVE plan exclusively claims read as not-this-plan's — the
+  claim IS the allocation — at every pool read (chain_plan's
+  selection/coverage/capacities, the refresh's fresh gate, the
+  detail's gate and roster, the Build-all lock, the redeal pass, and
+  the scheduler's originals/source-BPC pools). A claim releases on
+  complete/abandoned and the pool recovers on the next read; the
+  fork's origin keeps its own claims visible. The same find exposed
+  the copy-bound split's trailing-job bug: a pool-wide shortfall now
+  rides trailing jobs AT THE max production limit — never one
+  oversized job, which could not install and mis-billed the per-job
+  rounding (the 119-instead-of-120 GS/Robotics/Morphite read on a
+  40-run Hammerhead II target dealt [10, 10, 20] against 10-run
+  BPCs).)*
 - **Export slice** (landed 2026-11-24, PR 5 of the M6 sequence): POST
   /plans re-resolves the chain DB-pure and snapshots it as a new draft
   plan — participants and facilities pinned at export, per-node

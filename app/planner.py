@@ -1546,7 +1546,7 @@ async def chain_plan(
     material_sources: list[str] | None = None,
     decryptor: str | None = None,
     invention_confidence: float = INVENTION_CONFIDENCE_DEFAULT,
-    default_exclude_refs: set[str] | None = None,
+    claimed_container_ids: set[int] | None = None,
     job_splits: Mapping[tuple[int, int], Sequence[int]] | None = None,
     buffer_sources: list[str] | None = None,
 ) -> ChainPlan | None:
@@ -1564,11 +1564,17 @@ async def chain_plan(
     default-measure-nothing, superseding M6's source-from-all) — the
     full requirement reads as the gap until sources are picked through
     the selector. Refs the read doesn't know are ignored — an
-    unselected location is simply absent. `default_exclude_refs`
-    (issue #212) is INERT on that default path (nothing counted to
-    exclude from) and stays for an explicit selection's caller. An
+    unselected location is simply absent. An
     office ref subsumes its divisions (select_material_sources — the
-    measurement stays disjoint). `buffer_sources` (#413) stages refs as
+    measurement stays disjoint). `claimed_container_ids` (#212's
+    exclusivity, extended to the BPC pool by the owner's 2026-12-20
+    live find): the container item ids other LIVE plans exclusively
+    claim (the routes' container_claims read, the fork's origin kept
+    visible) — owned blueprints sitting in them read as not-this-
+    plan's pool, so the overlay's projection stands back in and the
+    deal sizes against the honest shape (the phantom 20-run pool that
+    dealt an impossible 20-run job and mis-billed GS/Robotics/Morphite
+    at 119 instead of 120). `buffer_sources` (#413) stages refs as
     BUFFERS — measured for the where-to-find hints, never counted
     toward any requirement; a ref carried in both lists reads buffer
     only (server-side exclusivity). `decryptor`
@@ -1630,6 +1636,23 @@ async def chain_plan(
         db,
         list({header.blueprint_type_id for header in catalog.headers.values()}),
     )
+    # #212's exclusivity, extended to the BPC pool (the owner's
+    # 2026-12-20 live find): blueprints sitting in a container another
+    # LIVE plan claims read as not-this-plan's — the claim IS the
+    # allocation. This filters EVERY pool read downstream (the
+    # selection/ME overlay, the coverage, bpc_capacities_for's copy
+    # pool, the invention overlay's owned runs): with the phantom pool
+    # gone, the overlay's projection stands back in and the deal sizes
+    # the honest shape.
+    if claimed_container_ids:
+        owned_map = {
+            type_id: [
+                row
+                for row in rows
+                if row.location_id not in claimed_container_ids
+            ]
+            for type_id, rows in owned_map.items()
+        }
     selected_by_type = {
         type_id: select_blueprint(owned_map.get(header.blueprint_type_id, []))
         for type_id, header in catalog.headers.items()

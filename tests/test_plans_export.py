@@ -338,19 +338,23 @@ async def test_export_bills_the_dealt_job_shapes(client, chain_db, db_session): 
     assert demands[CPG]["required_qty"] == 4_720  # 20 × ceil(5 × 55 × 0.857142)
 
     # The copy-bound CPG node's drift, covered: runs 1,574 against a
-    # 6+5 BPC pool deals [1563, 6, 5]; Carbide (base 100 × 0.95238)
-    # bills 148,857 + 572 + 477 = 149,906 — one above the even
+    # 6+5 BPC pool deals [600, 600, 363, 6, 5] — the two held copies
+    # plus the shortfall as trailing jobs AT THE LIMIT (never one
+    # oversized job: a 1,563-run trailing job exceeds the 600 maxPL
+    # and cannot install — the #419-class clamp, the owner's
+    # 2026-12-20 find). Carbide (base 100 × 0.95238) bills 57,143 +
+    # 57,143 + 34,572 + 572 + 477 = 149,907 — two above the even
     # split's ceil(149,904.61) = 149,905.
     cpg = nodes[CPG]
-    assert cpg.jobs == 3
+    assert cpg.jobs == 5
     cpg_rows = [row for row in assignments if row.node_id == cpg.id]
     cpg_sizes = sorted(
         (size for row in cpg_rows for size in json.loads(row.run_sizes_json)),
         reverse=True,
     )
-    assert cpg_sizes == [1563, 6, 5]
+    assert cpg_sizes == [600, 600, 363, 6, 5]
     cpg_demands = {m["type_id"]: m for m in json.loads(cpg.materials_json)}
-    assert cpg_demands[CARBIDE]["required_qty"] == 149_906
+    assert cpg_demands[CARBIDE]["required_qty"] == 149_907
 
     # The acquisition rows total the same dealt-billed chain:
     # Tritanium = the Typhoon's bill + the fuel block's (1 run,

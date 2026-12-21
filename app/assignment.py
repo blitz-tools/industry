@@ -432,10 +432,16 @@ def copy_bound_sizes(
     mapping onto the largest copies in order so the fewest copies are
     touched (the untouched remainder banks as residue). Copies (or the
     limit) below the per-job size force more jobs — the #219 provision
-    shape; a pool-wide shortfall rides one extra trailing job (the
-    target never silently shrinks, the runs-short gating flags the
-    shortage), and the split's lock keeps concurrency at the physical
-    copy count while the remainder serializes behind a freed copy."""
+    shape; a pool-wide shortfall rides trailing jobs AT THE LIMIT
+    (never one oversized job — a job's runs cap at the blueprint's
+    max production limit and at its BPC's licensed runs, and an
+    over-limit job both mis-bills the per-job rounding and cannot
+    install; the owner's 2026-12-20 find: a 20-run trailing job
+    against 10-run copies billed 30+30+59 instead of 4×30), each a
+    full-limit install the runs-short gate flags as unbacked — the
+    target never silently shrinks — and the split's lock keeps
+    concurrency at the physical copy count while the remainder
+    serializes behind a freed copy."""
     if runs <= 0 or not capacities:
         return []
     limit = runs if max_production_limit is None else max_production_limit
@@ -451,8 +457,9 @@ def copy_bound_sizes(
         size = min(limit, capacity, remaining)
         sizes.append(size)
         remaining -= size
-    if remaining > 0:
-        sizes.append(remaining)
+    while remaining > 0:
+        sizes.append(min(limit, remaining))
+        remaining -= min(limit, remaining)
     return sizes
 
 

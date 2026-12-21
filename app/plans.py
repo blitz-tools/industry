@@ -489,6 +489,33 @@ async def container_label(db: AsyncSession, item_id: int) -> str:
     return name or f"container #{item_id}"
 
 
+async def pool_blueprints_for_types(
+    db: AsyncSession,
+    blueprint_type_ids: list[int],
+    *,
+    exclude_plan_id: int | None = None,
+) -> dict[int, list[BlueprintRow]]:
+    """The plan-scoped BPC pool under #212's exclusivity (the owner's
+    live find, 2026-12-20): owned blueprints MINUS those sitting in a
+    container another LIVE plan exclusively claims — the claim IS the
+    allocation, so another plan's home container holds nothing for
+    this plan's pool (the BPC-pool twin of the selector's grey-out).
+    Stations, offices, hangar divisions, and this plan's own claims
+    pass; a claim releases on complete/abandoned and the pool
+    recovers on the next read. The blueprint ROSTER shares this read
+    (the plan's viewpoint is that the rows do not exist); corp-wide
+    analytics (margins) keep the unfiltered world view — this filter
+    is the plan-scoped pool's, never the catalog's."""
+    owned = await owned_blueprints_for_types(db, blueprint_type_ids)
+    claims = await container_claims(db, exclude_plan_id=exclude_plan_id)
+    if not claims:
+        return owned
+    return {
+        type_id: [row for row in rows if row.location_id not in claims]
+        for type_id, rows in owned.items()
+    }
+
+
 def parse_assignment_state(
     params,
 ) -> tuple[str, dict[tuple[int, int], set[int]]]:
@@ -3917,8 +3944,13 @@ async def refresh_plan(db: AsyncSession, plan: BuildPlan) -> BuildPlan:
             if job is not None:
                 jobs_by_node.setdefault(claim.node_id, []).append(job)
     participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
-    owned = await owned_blueprints_for_types(
-        db, list({node.blueprint_type_id for node in nodes})
+    # The plan-scoped pool (#212's exclusivity, extended to the BPC
+    # pool): blueprints in a container another live plan claims read
+    # as not-this-plan's — the claim is the allocation.
+    owned = await pool_blueprints_for_types(
+        db,
+        list({node.blueprint_type_id for node in nodes}),
+        exclude_plan_id=plan.id,
     )
     skill_levels = await active_skill_levels(db, participant_ids)
     # #443's fresh facility read: the pinned reactions structure's

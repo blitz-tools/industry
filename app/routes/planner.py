@@ -988,7 +988,9 @@ async def planner_page(
             te_override=te,
             material_sources=material_sources,
             buffer_sources=buffer_sources,
-            default_exclude_refs={f"container:{item}" for item in claims},
+            # #212's exclusivity, extended to the BPC pool: another live
+            # plan's claimed containers hold nothing for this plan's pool.
+            claimed_container_ids=set(claims),
         )
         if plan is None:
             return RedirectResponse("/planner", status_code=302)
@@ -1387,6 +1389,7 @@ async def _calculated_waves_view(
     views: list[dict],
     window_hours: int,
     href_for_window,  # choice -> the win chip's href (planner state)
+    exclude_plan_id: int | None = None,
 ) -> dict | None:
     """The calculated page's wave surfaces (M9 9c): the current
     allocation placed by the scheduler at the viewed window, day 0
@@ -1396,7 +1399,11 @@ async def _calculated_waves_view(
     owner's workflow calls: the install cards are the rendered plan's
     execution output; the bar stays as tuning feedback)."""
     schedule = await schedule_chain(
-        db, plan=resolved, allocation=allocation, window_hours=float(window_hours)
+        db,
+        plan=resolved,
+        allocation=allocation,
+        window_hours=float(window_hours),
+        exclude_plan_id=exclude_plan_id,
     )
     return await wave_surface_view(
         db,
@@ -1528,7 +1535,9 @@ async def planner_plan_page(
         buffer_sources=buffer_sources,
         decryptor=decryptor_name,
         invention_confidence=confidence,
-        default_exclude_refs={f"container:{item}" for item in claims},
+        # #212's exclusivity, extended to the BPC pool: another live
+            # plan's claimed containers hold nothing for this plan's pool.
+            claimed_container_ids=set(claims),
     )
     if plan is None:
         return RedirectResponse("/planner", status_code=302)
@@ -1804,6 +1813,7 @@ async def planner_plan_page(
         views=views,
         window_hours=window_hours,
         href_for_window=_win_href,
+        exclude_plan_id=fork_id,
     )
 
     def _sourcing_href(new_sourcing: dict[tuple[int, int], str]) -> str:

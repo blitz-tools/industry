@@ -26,7 +26,6 @@ from ..esi.universe import UniverseResolver
 from ..facilities import RIG_FAMILY_COVERAGE, default_refinery
 from ..industry import (
     material_source_stock,
-    owned_blueprints_for_types,
     product_families,
     reactor_families,
     select_material_sources,
@@ -116,6 +115,7 @@ from ..plans import (
     planner_state,
     plans_overview,
     pool_badge,
+    pool_blueprints_for_types,
     read_source_pin,
     refresh_job_claims,
     refresh_plan,
@@ -833,8 +833,13 @@ async def _plan_detail_response(
     # export-time calc snapshot) and the stock-gap meters — both DB
     # reads, so page-render purity holds. The necessity set (what the
     # current markings still need) drives the greying and the counts.
-    owned = await owned_blueprints_for_types(
-        db, list({node.blueprint_type_id for node in nodes})
+    # The pool read is plan-scoped (#212's exclusivity, extended to the
+    # BPC pool): blueprints in a container another live plan claims
+    # read as not-this-plan's.
+    owned = await pool_blueprints_for_types(
+        db,
+        list({node.blueprint_type_id for node in nodes}),
+        exclude_plan_id=plan_id,
     )
     needed = necessary_nodes(nodes)
     unassigned_nodes = [
@@ -1536,7 +1541,9 @@ async def plans_export(request: Request, db: DbDep):
         material_sources=material_sources,
         decryptor=decryptor,
         invention_confidence=conf,
-        default_exclude_refs={f"container:{item}" for item in claims},
+        # #212's exclusivity, extended to the BPC pool: another live
+            # plan's claimed containers hold nothing for this plan's pool.
+            claimed_container_ids=set(claims),
     )
     if resolved is None:
         return RedirectResponse("/planner", status_code=303)
@@ -1608,7 +1615,9 @@ async def plans_export(request: Request, db: DbDep):
             buffer_sources=buffer_sources,
             decryptor=decryptor,
             invention_confidence=conf,
-            default_exclude_refs={f"container:{item}" for item in claims},
+            # #212's exclusivity, extended to the BPC pool: another live
+            # plan's claimed containers hold nothing for this plan's pool.
+            claimed_container_ids=set(claims),
             job_splits=job_split_overrides(resolved.chain.phases, dealt_shapes),
         )
         if resolved is None:
@@ -2308,9 +2317,13 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         # The lock consults the FRESH gate — pool blueprint existence
         # as the refresh computes it — so a node whose blueprint left
         # the pool keeps its forced Purchase. Locked nodes drop out of
-        # a Build-all bulk silently: they cannot be built.
-        owned = await owned_blueprints_for_types(
-            db, list({node.blueprint_type_id for node in selected})
+        # a Build-all bulk silently: they cannot be built. The pool
+        # read is plan-scoped (#212's exclusivity): another plan's
+        # claimed container holds nothing here.
+        owned = await pool_blueprints_for_types(
+            db,
+            list({node.blueprint_type_id for node in selected}),
+            exclude_plan_id=plan.id,
         )
         selected = [node for node in selected if owned.get(node.blueprint_type_id)]
         if not selected:

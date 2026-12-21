@@ -860,15 +860,31 @@ def _provisioned_jobs(
     return provisions, jobs
 
 
+async def _claimed_container_ids(
+    db: AsyncSession, exclude_plan_id: int | None
+) -> set[int]:
+    """#212's exclusivity, extended to the BPC pools (the owner's
+    2026-12-20 live find): the containers other LIVE plans claim —
+    blueprints sitting in them read as not-this-plan's pool. Local
+    import: plans imports this module (the established cycle-break,
+    the _load_overlays pattern)."""
+    from .plans import container_claims
+
+    return set((await container_claims(db, exclude_plan_id=exclude_plan_id)).keys())
+
+
 async def _original_counts(
     db: AsyncSession,
     blueprint_type_ids: Sequence[int],
     corporation_id: int | None,
     character_ids: Sequence[int],
+    *,
+    exclude_plan_id: int | None = None,
 ) -> dict[int, int]:
     """Originals held per blueprint type (the copy sources — a BPC
     cannot copy), over the plan's corporation and participants (the
-    suggest_allocation owner scope)."""
+    suggest_allocation owner scope), minus another live plan's claimed
+    containers (#212's exclusivity)."""
     if not blueprint_type_ids:
         return {}
     owners: list[tuple[str, int]] = []
@@ -879,6 +895,7 @@ async def _original_counts(
         (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
         for owner_type, owner_id in owners
     ]
+    claimed = await _claimed_container_ids(db, exclude_plan_id)
     rows = (
         await db.execute(
             select(Blueprint.type_id, func.count())
@@ -886,6 +903,11 @@ async def _original_counts(
                 Blueprint.type_id.in_(list(blueprint_type_ids)),
                 Blueprint.runs == -1,
                 or_(*conditions),
+                *(
+                    [Blueprint.location_id.not_in(claimed)]
+                    if claimed
+                    else []
+                ),
             )
             .group_by(Blueprint.type_id)
         )
@@ -924,10 +946,14 @@ async def _bpc_pool_runs(
     blueprint_type_ids: Sequence[int],
     corporation_id: int | None,
     character_ids: Sequence[int],
+    *,
+    exclude_plan_id: int | None = None,
 ) -> dict[int, int]:
     """Owned BPC RUNS per blueprint type (the invention sources'
     measured inventory — the Rage chain's 98-of-100 pool), over the
-    plan's corporation and participants."""
+    plan's corporation and participants, minus another live plan's
+    claimed containers (#212's exclusivity — the claim is the
+    allocation)."""
 
     if not blueprint_type_ids:
         return {}
@@ -939,6 +965,7 @@ async def _bpc_pool_runs(
         (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
         for owner_type, owner_id in owners
     ]
+    claimed = await _claimed_container_ids(db, exclude_plan_id)
     rows = (
         await db.execute(
             select(Blueprint.type_id, func.sum(Blueprint.runs))
@@ -946,6 +973,11 @@ async def _bpc_pool_runs(
                 Blueprint.type_id.in_(list(blueprint_type_ids)),
                 Blueprint.runs >= 1,
                 or_(*conditions),
+                *(
+                    [Blueprint.location_id.not_in(claimed)]
+                    if claimed
+                    else []
+                ),
             )
             .group_by(Blueprint.type_id)
         )
@@ -1103,6 +1135,7 @@ async def _invention_demands(
     participant_ids: Sequence[int],
     ceilings: Mapping[int, Mapping[str, int]],
     consuming_phases: Mapping[int, int] | None = None,
+    exclude_plan_id: int | None = None,
 ) -> tuple[
     list,
     dict[int, tuple[int | None, int | None]],
@@ -1115,7 +1148,9 @@ async def _invention_demands(
     budgets), and the shared reads the job builder needs (source
     facts, BPO counts, type names). `consuming_phases` maps an
     invented blueprint type to the phase whose builds consume its
-    BPCs — the copy jobs' gate (#420)."""
+    BPCs — the copy jobs' gate (#420). `exclude_plan_id` scopes
+    #212's exclusivity: another live plan's claimed containers hold
+    nothing for this plan's pools."""
 
     from .copyplan import invention_copy_demand
 
@@ -1131,10 +1166,12 @@ async def _invention_demands(
     from .invention_loop import INVENTION_BUDGET_FACTOR
     facts = await _source_copy_facts(db, source_ids)
     pool = await _bpc_pool_runs(
-        db, source_ids, corporation_id, participant_ids
+        db, source_ids, corporation_id, participant_ids,
+        exclude_plan_id=exclude_plan_id,
     )
     bpos = await _original_counts(
-        db, source_ids, corporation_id, participant_ids
+        db, source_ids, corporation_id, participant_ids,
+        exclude_plan_id=exclude_plan_id,
     )
     names = await type_names(db, source_ids + sorted(overlays))
     slot_pool = sum(
@@ -1222,6 +1259,7 @@ async def schedule_chain(
     plan,
     allocation: ChainAllocation,
     window_hours: float = WINDOW_HOURS,
+    exclude_plan_id: int | None = None,
 ) -> WaveSchedule:
     """The calculated side's orchestrator: the resolved chain's node
     times (NodeCalculation.per_run_seconds — un-skilled at the node's
@@ -1230,7 +1268,10 @@ async def schedule_chain(
     copy layer (9d) provisions against the deal: manufacturing nodes
     with a held original run the copy-vs-direct rule two-pass — pass
     one places the build-only calendar (the dead zones), the provision
-    reads it, pass two places build + copy jobs together."""
+    reads it, pass two places build + copy jobs together.
+    `exclude_plan_id` scopes #212's exclusivity for the pools (the
+    fork's origin keeps its own claims visible — the same read
+    chain_plan's pool filter uses)."""
 
     ids = [participant.character_id for participant in plan.participants]
     levels = await active_skill_levels(db, ids) if ids else {}
@@ -1283,6 +1324,7 @@ async def schedule_chain(
             [node.blueprint_type_id for node in candidates],
             main.corporation_id if main is not None else None,
             ids,
+            exclude_plan_id=exclude_plan_id,
         )
         # recipe_headers keys by PRODUCT type id — the blueprint-id
         # read here returned an empty dict and silently dead-ended the
@@ -1383,6 +1425,7 @@ async def schedule_chain(
             participant_ids=ids,
             ceilings=ceilings,
             consuming_phases=consuming_phases,
+            exclude_plan_id=exclude_plan_id,
         )
         copy_structure = (
             plan.copy_facility.structure_type
@@ -1664,6 +1707,7 @@ async def _derive_plan_schedule(
             [node.blueprint_type_id for node in copy_candidates],
             plan.corporation_id,
             participant_ids,
+            exclude_plan_id=plan.id,
         )
         copy_structure = (facilities.get("copying") or {}).get(
             "structure_type"
@@ -1740,6 +1784,7 @@ async def _derive_plan_schedule(
             participant_ids=participant_ids,
             ceilings=ceilings,
             consuming_phases=consuming_phases,
+            exclude_plan_id=plan.id,
         )
         copy_structure = (
             (facilities.get("copying") or {}).get("structure_type")

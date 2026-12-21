@@ -662,6 +662,26 @@ def test_bpc_bound_sizes_respect_the_max_production_limit():
     assert split.lock == 2
 
 
+def test_bpc_bound_shortfall_jobs_never_exceed_the_limit():
+    """The owner's live find (2026-12-20, plan 4): a pool-wide
+    shortfall rides trailing jobs AT THE LIMIT, never one oversized
+    job — 40 runs at maxPL 10 against two 10-run BPCs deals
+    [10, 10, 10, 10] (two copy-backed, two flagged-short), never
+    [10, 10, 20]: a 20-run job cannot install against 10-run copies,
+    and its over-limit size mis-bills the per-job rounding (30+30+59
+    instead of 4×30 for base-3 inputs — the 119-instead-of-120 GS
+    read)."""
+    nodes = [_node(40, 1, 1, 40, mpl=10, bpc_capacities=(10, 10))]
+    result = allocate(nodes, LIVE_POOL)
+
+    split = result.splits[0]
+    sizes = [size for a in split.assignments for size in a.run_sizes]
+    assert sorted(sizes, reverse=True) == [10, 10, 10, 10]
+    assert sum(sizes) == 40  # the target never silently shrinks
+    assert split.jobs == 4
+    assert split.lock == 2  # the physical copy count stands
+
+
 def test_original_held_nodes_stay_slot_bound():
     """A node with a held original keeps the slot-bound deal — the copy
     track (9d) provisions BPCs against the suggestion, so parallelism

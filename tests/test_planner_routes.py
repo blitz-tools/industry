@@ -16,6 +16,8 @@ from app.esi.assets import OWNER_CORPORATION
 from app.models import (
     Asset,
     AssetName,
+    Blueprint,
+    BuildPlan,
     BuildPlanNode,
     MarketOrder,
     SyncHub,
@@ -862,6 +864,69 @@ async def test_plan_page_renders_buffer_hints(client, chain_db):  # noqa: F811
     assert "short 68,582,845" in response.text
     # The selector's buffer tick rides the row.
     assert 'class="buf-option"' in response.text
+
+
+@respx.mock
+async def test_pool_respects_other_plans_claims(client, chain_db):  # noqa: F811
+    """#212's exclusivity, extended to the BPC pool (the owner's live
+    find, plan 4 vs plan 3): a blueprint sitting in a container another
+    LIVE plan exclusively claims reads as not-this-plan's — the claim
+    IS the allocation. The phantom pool must not feed the coverage, the
+    ME/TE selection, or the deal's copy capacities; an abandoned claim
+    releases the container and the pool recovers on the next read."""
+    await _login(client)
+    # Another live plan claims container 9900 as its manufacturing
+    # home; a CPG BPC sits inside it.
+    chain_db.add(
+        BuildPlan(
+            name="The other plan",
+            target_type_id=644,
+            target_name="Typhoon",
+            units=10,
+            status="active",
+            corporation_id=98000001,
+            participants_json="[]",
+            facilities_json="{}",
+            source_query="",
+            cycles_json="[]",
+            owned_containers_json='{"manufacturing": 9900}',
+        )
+    )
+    chain_db.add(
+        Blueprint(
+            owner_type="corporation",
+            owner_id=98000001,
+            item_id=9901,
+            type_id=20411,
+            location_id=9900,
+            location_flag="CorpSAG3",
+            quantity=1,
+            runs=10,
+            material_efficiency=0,
+            time_efficiency=0,
+        )
+    )
+    await chain_db.commit()
+
+    # The fixture's CPG pool holds 5 + 6 runs at the station; the
+    # claimed container's 10-run BPC stays invisible — the coverage
+    # reads 11, never 21.
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "BPC ×11 runs" in response.text
+    assert "BPC ×21 runs" not in response.text
+
+    # The claim releases on abandon — the pool recovers.
+    other = (
+        await chain_db.execute(
+            select(BuildPlan).where(BuildPlan.name == "The other plan")
+        )
+    ).scalar_one()
+    other.status = "abandoned"
+    await chain_db.commit()
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    assert "BPC ×21 runs" in response.text
 
 
 @respx.mock
