@@ -2222,6 +2222,21 @@ reality over time.*
   rounding (the 119-instead-of-120 GS/Robotics/Morphite read on a
   40-run Hammerhead II target dealt [10, 10, 20] against 10-run
   BPCs).)*
+  *(Extended the same day, slice 2 — the Move verdict landed: the
+  Reverse chain's node rows carry the third acquisition action beside
+  the deal. `mv=<type_id>.<phase>` marks a node satisfied from the
+  staged buffer — the demand collapse, deal skip, and acquisition
+  line mirror the purchase marking exactly, but the line rides its
+  own flavor (never a purchase line, the multibuy excludes it, the
+  buffer hint names where the stock sits). The chip offers when the
+  buffer covers the node's output; the partial case reads the held
+  count. The plan bills the move at the buy market's ask walk —
+  as-if-purchased — through both the estimate (the raw-gap pricing)
+  and the realized ledger's `imputed_expense_total` line (no wallet
+  entry tags a container move; a future buffer ledger reconciles
+  actual stock costs). Necessity, the scheduler, and the economics
+  treat a moved node as acquired: its inputs never bill, its verdict
+  row renders no build-vs-buy, nothing installs.)*
 - **Export slice** (landed 2026-11-24, PR 5 of the M6 sequence): POST
   /plans re-resolves the chain DB-pure and snapshots it as a new draft
   plan — participants and facilities pinned at export, per-node

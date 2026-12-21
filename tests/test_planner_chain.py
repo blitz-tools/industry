@@ -1680,6 +1680,29 @@ def test_sourcing_amendment_target_purchased_means_all_acquisition():
     assert line.type_id == 100 and line.qty == 4
 
 
+def test_sourcing_amendment_move_marks_the_same_collapse():
+    """#413's Move verdict, the amendment half: a move-marked node
+    collapses exactly like a purchase-marked one — its demands drop
+    from the terminators, everything only it consumed dies — but the
+    acquisition line rides the MOVE flavor (never a purchase): the
+    buffer satisfies it, nothing buys it."""
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {(120, 1): "move"})
+    # The same collapse as the purchased case (test above): the
+    # component's raw demand drops, its own count is the line.
+    assert raw_by_type(result) == {1: 200, 2: 0, 120: 3}
+    (line,) = [row for row in result.raw_totals if row.moved]
+    assert line.type_id == 120 and line.qty == 3
+    assert not line.purchase
+    assert not [row for row in result.raw_totals if row.purchase]
+    # The target marked: everything is acquisition, the line moves.
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {(100, 3): "move"})
+    assert raw_by_type(result) == {1: 0, 2: 0, 100: 4}
+    (line,) = [row for row in result.raw_totals if row.moved]
+    assert line.type_id == 100 and line.qty == 4
+
+
 def test_sourcing_amendment_sums_recurring_marked_types():
     """A recurring commodity's marked occurrences sum into one purchase
     line — apply_sourcing_math's aggregation shape."""

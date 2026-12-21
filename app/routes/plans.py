@@ -893,7 +893,7 @@ async def _plan_detail_response(
         ]
         market_panel["settled"] = settled_entries
     build_nodes = [
-        node for node in nodes if node.id in needed and node.sourcing != "purchase"
+        node for node in nodes if node.id in needed and node.sourcing == "build"
     ]
     delivered_nodes = sum(
         1 for node in build_nodes if node.qty and node.delivered_qty >= node.qty
@@ -2272,7 +2272,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         return RedirectResponse(f"/plans/{plan.id}", status_code=303)
     form = await request.form()
     target = (form.get("sourcing") or "").strip()
-    if target not in ("build", "purchase"):
+    if target not in ("build", "purchase", "move"):
         return RedirectResponse(f"/plans/{plan.id}", status_code=303)
     # The viewed cost basis and the tab the action came from ride
     # the redirects back to the detail — landing at the ask-walk

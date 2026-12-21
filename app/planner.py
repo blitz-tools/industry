@@ -848,7 +848,11 @@ class RawTotal:
     chain_plan; None marks the pure walk. `purchase` marks a
     pre-render purchase line (#211): a purchase-marked node's
     requirement moved to acquisition, named by the node — the
-    raw-table shape the detail's purchase lines carry."""
+    raw-table shape the detail's purchase lines carry. `moved` marks
+    #413's Move line: a move-marked node's requirement satisfied from
+    the staged buffer stock — priced at the hub like a purchase
+    (as-if-purchased, the ledger rule) but never bought: the multibuy
+    excludes it, the move list carries it."""
 
     type_id: int
     name: str
@@ -857,6 +861,7 @@ class RawTotal:
     category_name: str | None = None
     group_name: str | None = None
     purchase: bool = False
+    moved: bool = False
 
 
 @dataclass
@@ -917,32 +922,38 @@ def apply_sourcing_amendments(
     chain: ChainResult,
     sourcing: Mapping[tuple[int, int], str] | None,
 ) -> set[tuple[int, int]]:
-    """The pre-render acquisition amendment (#211): the URL state's
-    purchase markings reshape the RESOLVED chain the way the detail's
-    apply_sourcing_math reshapes the snapshot — necessary_nodes' walk
-    over ChainResult, purchase-marked nodes acquired wholesale, dead
-    subtrees (whose only consumers are purchased) dropped, and one
-    purchase line per still-needed purchase-marked type joining the
-    acquisition table (RawTotal.purchase=True — the economics' raw
-    gap basis and the acquisition table read the same rows; the
-    economics EXCLUDES purchase lines from raw_demand_qty, whose
-    cost flows through the verdict walk's buy side instead).
+    """The pre-render acquisition amendment (#211, extended by #413's
+    Move verdict): the URL state's markings reshape the RESOLVED chain
+    the way the detail's apply_sourcing_math reshapes the snapshot —
+    necessary_nodes' walk over ChainResult, purchase-marked nodes
+    acquired wholesale at the market, MOVE-marked nodes satisfied from
+    the staged buffer stock (the warehouse as the source — the same
+    demand drop, a different acquisition line), dead subtrees (whose
+    only consumers are acquired) dropped, and one line per still-needed
+    marked type joining the acquisition table (RawTotal.purchase=True
+    for buys, RawTotal.moved=True for moves — the economics' raw gap
+    basis and the acquisition table read the same rows; the economics
+    EXCLUDES purchase lines from raw_demand_qty, whose cost flows
+    through the verdict walk's buy side instead; move lines price at
+    the hub too, the as-if-purchased ledger rule).
 
     The walk mirrors plans.necessary_nodes exactly: backward
     reachability from the target through the still-BUILD nodes'
     demands (a producer lives at the demanding node's phase − 1),
-    never expanding through a purchase-marked node — everything it
-    would have consumed is dead. A demand counts toward the raw
-    terminators when the row at (type, phase − 1) is terminal (the
-    walk renders every demand as a row there): buildable rows supply
-    their consumers, and the walk's cycle CUTS surface as cycle rows
-    at the same key (the cut demand bills nothing, exactly as the
-    resolver never accumulated it). The target purchase-marked means
-    nothing builds — everything is acquisition. Amends
-    chain.raw_totals in place; an empty marking set changes nothing
-    (the identity the export re-derives). Returns the marked keys."""
+    never expanding through a marked node — everything it would have
+    consumed is dead. A demand counts toward the raw terminators when
+    the row at (type, phase − 1) is terminal (the walk renders every
+    demand as a row there): buildable rows supply their consumers,
+    and the walk's cycle CUTS surface as cycle rows at the same key
+    (the cut demand bills nothing, exactly as the resolver never
+    accumulated it). The target marked means nothing builds —
+    everything is acquisition. Amends chain.raw_totals in place; an
+    empty marking set changes nothing (the identity the export
+    re-derives). Returns the marked keys."""
     marked = {
-        key for key, value in (sourcing or {}).items() if value == "purchase"
+        key
+        for key, value in (sourcing or {}).items()
+        if value in ("purchase", "move")
     }
     if not marked:
         return set()
@@ -1000,17 +1011,27 @@ def apply_sourcing_amendments(
         if not row.purchase:
             row.qty = demands_qty.get(row.type_id, 0)
 
-    # One purchase line per still-needed purchase-marked type — the
-    # node's own identity and pool measurement (a recurring commodity
-    # sums its marked occurrences, apply_sourcing_math's shape).
-    purchases: dict[int, tuple[int, ChainNode]] = {}
+    # One acquisition line per still-needed marked type — the node's
+    # own identity and pool measurement (a recurring commodity sums
+    # its marked occurrences, apply_sourcing_math's shape). Purchase
+    # lines and move lines share the walk; the flag tells the surfaces
+    # which acquisition path each rides (#413's Move: the warehouse as
+    # the source, the multibuy excludes it, the ledger bills it
+    # as-if-purchased).
+    lines: dict[int, tuple[int, ChainNode, str]] = {}
     for key in necessary:
         if key not in marked:
             continue
         node = buildable[key]
-        qty, sample = purchases.get(node.type_id, (0, node))
-        purchases[node.type_id] = (qty + node.qty, sample)
-    for type_id, (qty, node) in purchases.items():
+        value = (sourcing or {}).get(key, "purchase")
+        qty, _sample, existing = lines.get(node.type_id, (0, node, value))
+        if existing != value:
+            # A recurring type marked differently across phases keeps
+            # the first marking's flavor — the detail's amendment
+            # resolves the mixed case per node.
+            value = existing
+        lines[node.type_id] = (qty + node.qty, node, value)
+    for type_id, (qty, node, value) in lines.items():
         chain.raw_totals.append(
             RawTotal(
                 type_id=type_id,
@@ -1019,7 +1040,8 @@ def apply_sourcing_amendments(
                 on_hand=(node.calc.on_hand if node.calc is not None else None),
                 category_name=None,
                 group_name=node.group_name,
-                purchase=True,
+                purchase=value == "purchase",
+                moved=value == "move",
             )
         )
     return marked

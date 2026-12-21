@@ -1466,6 +1466,7 @@ async def realized_ledger(
                 "revenue": [],
                 "tagged_expense_total": snap.get("tagged_expense_total", 0.0),
                 "tagged_revenue_total": snap.get("tagged_revenue_total", 0.0),
+                "imputed_expense_total": snap.get("imputed_expense_total", 0.0),
                 "net_realized": snap.get("net_realized", 0.0),
                 "abandoned": True,
             }
@@ -1478,6 +1479,35 @@ async def realized_ledger(
             total = None
         if total is not None:
             install_estimated += total
+    # #413's imputed cost line: move-marked nodes satisfy from the
+    # staged buffer, and no wallet entry tags a container move — so
+    # the plan's realized P&L carries them at the pinned buy market's
+    # ask walk (as-if-purchased, the owner's 2026-12-20 rule). The
+    # basis re-derives at render from the live books; unpriceable
+    # moves read zero (the ledger's zeroed convention), the estimate
+    # side's degrade carrying the missing-price signal.
+    imputed_expense_total = 0.0
+    moves = [node for node in nodes if node.sourcing == "move"]
+    if moves:
+        pin = json.loads(plan.buy_market_json or "null") or json.loads(
+            plan.market_json or "null"
+        )
+        hub = None
+        if pin:
+            from .markets import hub_buy_quotes, hub_rows
+
+            hub = next(
+                (row for row in await hub_rows(db) if row.id == pin.get("id")),
+                None,
+            )
+        if hub is not None:
+            demands: dict[int, int] = {}
+            for node in moves:
+                demands[node.type_id] = demands.get(node.type_id, 0) + node.qty
+            quotes = await hub_buy_quotes(
+                db, hub.region_id, demands, location_id=hub.location_id
+            )
+            imputed_expense_total = sum(quote.total for quote in quotes.values())
     expenses = await _tagged_entries(db, plan.id, kind="expense")
     revenue = await _tagged_entries(db, plan.id, kind="revenue")
     tagged_expense_total = -sum(row.amount for row in expenses)
@@ -1491,10 +1521,15 @@ async def realized_ledger(
         "revenue": revenue,
         "tagged_expense_total": tagged_expense_total,
         "tagged_revenue_total": tagged_revenue_total,
+        # #413: the moved stock's as-if-purchased bill — no wallet
+        # entry tags a move, so the P&L carries the assumption
+        # explicitly, never as free inputs.
+        "imputed_expense_total": imputed_expense_total,
         "net_realized": (
             tagged_revenue_total
             - actuals["actual_total"]
             - tagged_expense_total
+            - imputed_expense_total
         ),
         "abandoned": False,
     }
@@ -1509,6 +1544,7 @@ _ABANDON_SNAPSHOT_KEYS = (
     "claimed_jobs",
     "tagged_expense_total",
     "tagged_revenue_total",
+    "imputed_expense_total",
     "net_realized",
 )
 

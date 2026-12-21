@@ -142,6 +142,31 @@ re-renders per click, and the markings ride the plan's links and the
 export form. At Render the markings pin onto the plan, and the plan
 detail owns the chips from there.
 
+## Mark what to move instead of build
+
+The Reverse chain's node rows carry a third acquisition action beside
+the deal: **Move from buffer**. When a staged buffer holds a node's
+output, the row names the staged count and offers the chip — clicking
+it marks the requirement satisfied by moving the staged stock from the
+buffer into the input home:
+
+- Nothing builds and nothing buys: the node's build demand drops out
+  exactly like a purchase marking, and the requirement joins the
+  acquisition table as a **move line** (never a purchase line — the
+  multibuy shopping list excludes it).
+- The buffer's where-to-find hint names where the stock sits; the
+  line reads short until the stock lands in the input home, exactly
+  like any acquisition row.
+- The plan still **bills the move** at the buy market's ask walk —
+  as-if-purchased — so the profit and the realized P&L never read
+  warehouse stock as free inputs. (The realized ledger's imputed line
+  carries it; a future buffer ledger reconciles actual stock costs
+  against it.)
+- The chip offers when the buffer covers the node's output; a partial
+  buffer reads the held count without a chip. The marked state
+  releases with a click, and the marking pins at Render like the
+  purchase markings do.
+
 ## Render the plan
 
 The **Render plan** button (▤, green highlight) on the calculated page
