@@ -660,6 +660,81 @@ async def test_phase_bulk_toggles_both_directions(client, chain_db):  # noqa: F8
 
 
 @respx.mock
+async def test_move_marked_nodes_render_their_path_not_build(client, chain_db):  # noqa: F811
+    """#413 on the detail (the owner's plan-7 find, 2026-12-21): a
+    move-marked node renders its actual path — the 'moving from buffer'
+    chip with the release toggle (never a Build chip, never the
+    purchase lock), the gating line naming the move with its landed /
+    short read, the phase header counting it as moved, and the
+    release POST flipping it back to Build. The data was always right;
+    the display said Build."""
+    await _login(client)
+    plan_id = await _export(client)
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+
+    # Move-mark the fuel node (the detail's own POST path — the amend
+    # route accepts move).
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "move"},
+        follow_redirects=False,
+    )
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    assert fuel.sourcing == "move"
+
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    # The chip reads the actual path — never the Build label a
+    # move-marked row used to carry.
+    assert "moving from buffer" in detail
+    assert 'class="stage-chip move"' in detail
+    # The gating line: the move's landed/short read with its meter
+    # (the fixture's office covers the fuel node's 4-unit need — the
+    # honest read is landed).
+    assert "moving from buffer — landed" in detail
+    # The phase header counts the path: build vs purchased vs moved.
+    assert "1 moved" in detail
+    # The acquired row mutes like the purchased row.
+    assert 'node-row moving' in detail
+    # The release toggle: the chip's form posts build, and the flip
+    # returns the node.
+    assert '<input type="hidden" name="sourcing" value="build">' in detail
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "build"},
+        follow_redirects=False,
+    )
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    assert fuel.sourcing == "build"
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    assert "moving from buffer" not in detail
+
+    # The lock exemption: a move-marked node never locks on the
+    # missing blueprint — the buffer satisfies it, the blueprint never
+    # matters. The CPG's pool BPCs leave the pool: a build CPG locks
+    # (no blueprint — forced Purchase); a move CPG must not.
+    from app.models import Blueprint as BpRow
+
+    cpg = await _reload_node(chain_db, plan_id, CPG)
+    for row in (
+        await chain_db.execute(select(BpRow).where(BpRow.type_id == 20411))
+    ).scalars():
+        await chain_db.delete(row)
+    await chain_db.commit()
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    assert "🔒 Purchase" in detail  # the build CPG with no pool blueprint locks
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": cpg.id, "sourcing": "move"},
+        follow_redirects=False,
+    )
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    # The move-marked CPG renders its path chip — never the lock.
+    assert "moving from buffer" in detail
+    phase3 = detail.split('id="phase-row-3"')[1].split("</details>")[0]
+    assert "🔒 Purchase" not in phase3
+
+
+@respx.mock
 async def test_marking_names_its_consequence(client, chain_db):  # noqa: F811
     """#314's named consequence: the marking action speaks. A Purchase
     flip that kills a subtree carries the count in the landing URL and

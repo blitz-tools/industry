@@ -855,7 +855,18 @@ async def _plan_detail_response(
         # builder".
         and node.state_reason != "service-gated"
     ]
-    locked_nodes = {node.id for node in nodes if not owned.get(node.blueprint_type_id)}
+    # The fresh-gate lock: a node without a pool blueprint cannot Build,
+    # so Purchase is forced — the lock renders on build- and
+    # purchase-marked nodes alike (#314's vocabulary). EXCEPT
+    # move-marked nodes (#413: the buffer stock satisfies them; the
+    # blueprint never matters, so the lock — and its forced-Purchase
+    # chip — never applies).
+    locked_nodes = {
+        node.id
+        for node in nodes
+        if node.sourcing != "move"
+        and not owned.get(node.blueprint_type_id)
+    }
     views = phase_views(nodes, needed)
     # The Market panel (M10): the snapshot chain walked at the pinned
     # market, chip states authoritative — prices are live reads (the

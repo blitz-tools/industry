@@ -3710,6 +3710,35 @@ dialog.app-dialog p {
   background: color-mix(in srgb, var(--cyan) 20%, transparent);
 }
 
+/* #413's Move verdict (the owner's plan-7 find, 2026-12-21): the
+   acquired chip reads the buffer path — the badge bpc purple, the
+   acquisition family's color (the invented/BPC vocabulary). The
+   disabled verdict-chip twin follows below. */
+.stage-chip.move {
+  border-color: var(--purple);
+  background: color-mix(in srgb, var(--purple) 12%, transparent);
+  color: var(--purple);
+}
+
+.stage-chip.move:hover {
+  background: color-mix(in srgb, var(--purple) 22%, transparent);
+}
+
+.verdict-chip.move {
+  border-color: var(--purple);
+  color: var(--purple);
+}
+
+/* The move-marked row reads like the purchased row — acquired, not
+   building — the muted acquisition treatment. */
+.node-row.moving {
+  color: var(--muted);
+}
+
+.node-row.moving .node-name {
+  color: var(--muted);
+}
+
 /* Green filled = planned to build in-corp. */
 .stage-chip.build {
   border-color: var(--green);

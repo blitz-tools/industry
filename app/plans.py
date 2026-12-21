@@ -2391,7 +2391,15 @@ def phase_views(nodes: list[BuildPlanNode], needed: set[int] | None = None) -> l
                 "needed_count": sum(1 for node in phase_nodes if node.id in needed),
                 "build_count": len(marked_build),
                 "build_runs": sum(node.runs for node in needed_build),
-                "purchased_count": len(phase_nodes) - len(marked_build),
+                # #413: the acquired counts split — purchase at the
+                # market vs move from the staged buffer (the header's
+                # per-path read).
+                "purchased_count": sum(
+                    1 for node in phase_nodes if node.sourcing == "purchase"
+                ),
+                "moved_count": sum(
+                    1 for node in phase_nodes if node.sourcing == "move"
+                ),
                 "all_purchased": not marked_build,
                 "dead": not any(node.id in needed for node in phase_nodes),
                 "state": (
