@@ -2339,6 +2339,74 @@ async def test_invention_input_move_chips(client, invention_chain_db):  # noqa: 
 
 
 @respx.mock
+async def test_copy_wave_reads_in_progress(client, invention_chain_db):  # noqa: F811
+    """#299's plan-7 find (the owner's duplicate-install risk): while
+    synced copy work runs on a copy wave's blueprint, the tile renders
+    its PROGRESS — the runs in flight and the delivery — never its
+    install ask, so a shrinking count can't read as a forgotten
+    install; the ask returns once the work lands. The hover names the
+    live-derivation mechanics either way (the count is a remaining
+    need re-derived each refresh, never a second ask)."""
+    from datetime import timedelta
+
+    from app.db import utc_now
+    from app.esi.assets import OWNER_CORPORATION
+    from app.models import IndustryJob
+
+    await _login(client)
+    export = await client.post(
+        "/plans",
+        data={"target": 22440, "qty": 1, "name": "Copy Progress Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+    # Without in-flight work: the copy tile asks (its job-runs line)
+    # with the live-derivation hover.
+    detail = (await client.get(f"/plans/{plan_id}?tab=installs")).text
+    assert "Job Runs" in detail
+    assert "re-derived each refresh" in detail
+
+    # An active copy job on the source blueprint, installed by a plan
+    # participant: the tile reads in progress — the runs in flight and
+    # the delivery — and the ask hides.
+    invention_chain_db.add(
+        IndustryJob(
+            owner_type=OWNER_CORPORATION,
+            owner_id=98000001,
+            job_id=555001,
+            installer_id=MAIN,
+            activity_id=5,
+            blueprint_type_id=998,
+            runs=14,
+            successful_runs=None,
+            status="active",
+            start_date=utc_now() - timedelta(hours=1),
+            end_date=utc_now() + timedelta(hours=2),
+            station_id=None,
+        )
+    )
+    await invention_chain_db.commit()
+    detail = (await client.get(f"/plans/{plan_id}?tab=installs")).text
+    assert "in progress" in detail
+    assert "14 runs copying" in detail
+    assert "delivers in" in detail
+    assert "Job Runs" not in detail  # the ask never reads as a second install
+    # The hover stays — the mechanics explain the state either way.
+    assert "re-derived each refresh" in detail
+
+    # The work lands: the ask returns (the remaining need re-derives).
+    job = await invention_chain_db.get(
+        IndustryJob, (OWNER_CORPORATION, 98000001, 555001)
+    )
+    job.status = "delivered"
+    await invention_chain_db.commit()
+    detail = (await client.get(f"/plans/{plan_id}?tab=installs")).text
+    assert "Job Runs" in detail
+
+
+@respx.mock
 async def test_plan_page_split_market_selections(client, chain_db):  # noqa: F811
     """Issue #189's split: with bmkt pointing at a second hub, the buy
     side (the raw-gap walk) prices at the BUY hub's book while the

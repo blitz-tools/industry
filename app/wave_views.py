@@ -65,7 +65,7 @@ from .esi.assets import (
     OWNER_CORPORATION,
 )
 from .industry import ACTIVITY_SLOT_POOLS, character_slots
-from .models import DataSync
+from .models import DataSync, IndustryJob
 from .scheduler import WaveSchedule
 from .templates import format_age, format_duration
 
@@ -927,6 +927,59 @@ def _short_path(path: str | None, station: str | None) -> str | None:
     return path
 
 
+async def active_copy_progress(
+    db: AsyncSession,
+    blueprint_type_ids: Sequence[int],
+    installer_ids: Sequence[int],
+) -> dict[int, dict]:
+    """#299's in-progress read for the copy waves (the owner's
+    plan-7 find, 2026-12-21): the synced ACTIVE copy jobs on the given
+    blueprint types, installed by the given installers — the in-flight
+    work that makes a copy wave's remaining count a LIVE read, never a
+    fresh install instruction. Keyed by blueprint type: the total runs
+    in flight, the job count, and the earliest delivery as a duration
+    from now. The count a tile would ask is hidden while work runs
+    (the duplicate-install guard: coming back to a shrinking number
+    must never read as a forgotten install); the remaining need
+    re-derives when the delivery lands and the pool jumps."""
+    if not blueprint_type_ids or not installer_ids:
+        return {}
+    rows = (
+        (
+            await db.execute(
+                select(IndustryJob).where(
+                    IndustryJob.activity_id == 5,
+                    IndustryJob.blueprint_type_id.in_(list(blueprint_type_ids)),
+                    IndustryJob.installer_id.in_(list(installer_ids)),
+                    IndustryJob.status == "active",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    now = utc_now()
+    progress: dict[int, dict] = {}
+    for job in rows:
+        entry = progress.setdefault(
+            job.blueprint_type_id,
+            {"runs": 0, "jobs": 0, "delivers_in": None, "_end_at": None},
+        )
+        entry["runs"] += job.runs or 0
+        entry["jobs"] += 1
+        if job.end_date is not None:
+            end = job.end_date if job.end_date > now else now
+            if entry["_end_at"] is None or end < entry["_end_at"]:
+                entry["_end_at"] = end
+    for entry in progress.values():
+        end_at = entry.pop("_end_at", None)
+        if end_at is not None:
+            entry["delivers_in"] = format_duration(
+                int((end_at - now).total_seconds())
+            )
+    return progress
+
+
 async def wave_surface_view(
     db: AsyncSession,
     *,
@@ -947,6 +1000,7 @@ async def wave_surface_view(
     home_paths: Mapping[str, str | None] | None = None,
     observation: WaveObservation | None = None,
     realized: bool = False,
+    copy_progress: Mapping[int, Mapping] | None = None,
 ) -> dict | None:
     """Both plan surfaces' wave render state: the bar (above the
     sections, per the mockup layout), the pager and per-character
@@ -983,6 +1037,11 @@ async def wave_surface_view(
     bar alone — the pager, cards, unscheduled, and copy readouts are
     tracking-era surfaces that hide from sales onward (the Wave
     installs tab is gone), so their computation goes with them.
+    `copy_progress` (#299's plan-7 find) keys the ACTIVE copy jobs by
+    blueprint type (active_copy_progress's read): a copy tile whose
+    blueprint has work in flight renders the in-progress note instead
+    of its install ask — the count never reads as a forgotten
+    install while the job runs. None keeps the plain ask.
     None when nothing
     waves, nothing is unschedulable, and nothing is unassigned — the
     honest empty state (a pre-9b plan with no assignment rows)."""
@@ -1292,6 +1351,16 @@ async def wave_surface_view(
                 )
                 raw_in = None if entry.activity_id == 5 else _tile_home(pool)
                 raw_out = _tile_home(pool)
+                # #299's in-progress read (the plan-7 find): a copy
+                # tile whose blueprint has ACTIVE synced work reads
+                # its progress, never its ask — the remaining count is
+                # a live need that re-derives when the delivery lands,
+                # never an instruction to install again.
+                entry_progress = (
+                    (copy_progress or {}).get(entry.lock_type_id)
+                    if entry.activity_id == 5 and entry.lock_type_id
+                    else None
+                )
                 present = [p for p in (raw_bp, raw_in, raw_out) if p]
                 firsts = {p.split(" · ")[0] for p in present}
                 common_station = (
@@ -1322,6 +1391,13 @@ async def wave_surface_view(
                         ).get("product_group"),
                         "job_runs": entry.job_runs,
                         "runs_per_copy": entry.runs_per_copy,
+                        # #299's in-progress state: the synced active
+                        # copy work on this tile's blueprint — the ask
+                        # hides while it runs (the duplicate-install
+                        # guard the owner directed).
+                        "copy_in_progress": dict(entry_progress)
+                        if entry_progress
+                        else None,
                         # The invention-copy distinction (the live
                         # run's conflation find): a muted-orange
                         # background and a link to the batch panel —

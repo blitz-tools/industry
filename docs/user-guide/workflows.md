@@ -401,6 +401,15 @@ build adds the observed split to its wall tile against the modeled
 one — *Actual — work X + wait Y over Z wall* — the end-of-run
 accounting of every gap where nothing was running.
 
+A copy tile's install line is a **live remaining-need**, not a pinned
+instruction: it re-derives with every refresh against the synced BPC
+pool (hover the line for the mechanics). While synced copy work is
+running on the tile's blueprint — installed by one of the plan's own
+participants — the tile reads **in progress** with the runs in flight
+and the delivery time instead of its ask, so a moving count can never
+read as a forgotten install; the ask returns when the work lands and
+the remaining need re-derives.
+
 While the plan is active, a **Live · 30s** chip rides the bar's
 header: the bar re-reads the plan's observation on a timer and
 redraws itself in place — the page never reloads, so your scroll,
