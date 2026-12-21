@@ -117,6 +117,7 @@ from ..planner import (
 from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
+    MOVE_ACQUIRE,
     RAW_ACQUIRE,
     REASON_TEXT,
     container_claims,
@@ -677,7 +678,13 @@ def _raw_groups(
                 "pct": min(100, int(100 * on_hand / row.qty)) if row.qty else 0,
                 "meter": meter,
                 "gap": max(0, row.qty - on_hand),
-                "acquire": RAW_ACQUIRE.get(label, "Market"),
+                # #413: the move line's acquisition flavor — never the
+                # market strings.
+                "acquire": (
+                    MOVE_ACQUIRE
+                    if row.moved
+                    else RAW_ACQUIRE.get(label, "Market")
+                ),
                 "t1": row.type_id in (t1_input_types or set()),
                 "m3": row.qty * unit if unit is not None else None,
             }
@@ -1909,6 +1916,26 @@ async def planner_plan_page(
         else None
     )
     avg_prices = await adjusted_prices(db, [row.type_id for row in plan.chain.raw_totals])
+    # #413's Move verdict on the Reverse chain: each node row carries
+    # the staged buffer's availability and the working-native Move
+    # chip — offered when the buffer covers the node's output (the
+    # partial case reads the availability with no chip), the marked
+    # state rendering the release. The _sourcing_href pattern: every
+    # chip re-renders the page; the marking pins at export.
+    for view in views:
+        for entry in view["nodes"]:
+            node = entry["node"]
+            entry["buffer_qty"] = plan.buffer_stock.get(node.type_id, 0)
+            key = (node.type_id, view["phase"].phase)
+            entry["move_marked"] = sourcing.get(key) == "move"
+            if entry["move_marked"]:
+                entry["move_href"] = _sourcing_href(
+                    {k: v for k, v in sourcing.items() if k != key}
+                )
+            elif entry["buffer_qty"] >= (node.qty or 0):
+                entry["move_href"] = _sourcing_href({**sourcing, key: "move"})
+            else:
+                entry["move_href"] = None
     return templates.TemplateResponse(
         request,
         "plan.html",

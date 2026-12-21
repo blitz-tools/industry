@@ -175,6 +175,45 @@ def test_buffer_state_round_trips():
     assert not [key for key, _ in pairs if key == "buf"]
 
 
+def test_move_state_round_trips():
+    """#413's Move verdict state: the `mv` params parse beside `buy`
+    (purchase at the market, move from the staged buffer — the same
+    (type_id, phase) node keys) and serialize into every state_qs
+    link and the export form."""
+    from app.plans import parse_sourcing_state, state_pairs
+
+    class Params:
+        def __init__(self, params):
+            self._params = params
+
+        def getlist(self, key):
+            return self._params.get(key, [])
+
+    sourcing = parse_sourcing_state(
+        Params({"buy": ["16672.2"], "mv": ["20410.3"]})
+    )
+    assert sourcing == {(16672, 2): "purchase", (20410, 3): "move"}
+    # Malformed values drop; absence means Build.
+    assert parse_sourcing_state(Params({"mv": ["bogus", "4100.1"]})) == {
+        (4100, 1): "move"
+    }
+    assert parse_sourcing_state(Params({})) == {}
+    # The serialization: one mv param per move-marked node, sorted.
+    pairs = state_pairs(
+        644,
+        10,
+        None,
+        {},
+        None,
+        sourcing={(20410, 3): "move", (16672, 2): "move", (644, 4): "purchase"},
+    )
+    assert [value for key, value in pairs if key == "mv"] == [
+        "16672.2",
+        "20410.3",
+    ]
+    assert [value for key, value in pairs if key == "buy"] == ["644.4"]
+
+
 # --- The calculated page's section ----------------------------------------------------
 
 

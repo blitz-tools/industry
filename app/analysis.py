@@ -293,6 +293,13 @@ def chain_economics(
             return
         visited.add(key)
         decision = (sourcing or {}).get(key) or verdict_by_key[key].verdict
+        if decision == "move":
+            # #413's Move verdict: acquired from the staged buffer —
+            # no build side (its inputs never bill), no market verdict
+            # (the chip is authoritative), and the cost flows through
+            # the move line's raw-gap row below (as-if-purchased at
+            # the hub, the ledger rule).
+            return
         if not node.is_target and decision in ("buy", "purchase"):
             buy_cost = verdict_by_key[key].buy_cost
             if buy_cost is None:

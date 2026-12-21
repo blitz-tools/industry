@@ -177,6 +177,12 @@ RAW_ACQUIRE: dict[str, str] = {
     "Salvaged Materials": "Wreck salvaging / market",
 }
 
+# #413's Move lines' acquisition flavor — the identity the amendment,
+# the multibuy's exclusion, and the move-list surfaces key on. Never
+# a purchase line (nothing buys a move); the requirement is satisfied
+# by moving the staged buffer stock into the input home.
+MOVE_ACQUIRE = "Move from buffer"
+
 # Stage-state reason → the static gating text (fixed template, computed
 # slot values only — no scenario-composed sentences).
 REASON_TEXT: dict[str, str] = {
@@ -225,7 +231,7 @@ def stamp_build_complete(nodes: list[BuildPlanNode]) -> None:
     keep their pool facts — acquisition observations, not job
     completion; nothing jobs them."""
     for node in nodes:
-        if node.sourcing == "purchase":
+        if node.sourcing != "build":
             continue
         node.delivered_qty = node.qty
         node.running_qty = 0
@@ -543,20 +549,28 @@ def parse_assignment_state(
 
 
 def parse_sourcing_state(params) -> dict[tuple[int, int], str]:
-    """The calculated page's pre-render Purchase⇄Build markings
-    (#211): each `buy` param is one purchase-marked node,
+    """The calculated page's pre-render acquisition markings (#211,
+    extended by #413's Move verdict): each `buy` param is one
+    purchase-marked node and each `mv` param one move-marked node,
     `type_id.phase` — the deal param's serialization shape, keyed by
     the (type_id, phase) node unit the economics and the export
-    consume. Absence means Build (the default); malformed values
-    drop silently (the server stays authoritative over link
-    construction). Only purchase markings ride the URL — the detail
-    keeps the full chip surface once the plan exists."""
+    consume. Purchase acquires at the market; Move satisfies from the
+    staged buffer stock (the warehouse as the source). Absence means
+    Build (the default); malformed values drop silently (the server
+    stays authoritative over link construction). Only purchase and
+    move markings ride the URL — the detail keeps the full chip
+    surface once the plan exists."""
     sourcing: dict[tuple[int, int], str] = {}
     for raw in params.getlist("buy"):
         type_id, dot, phase = raw.strip().partition(".")
         if not dot or not (type_id.isdigit() and phase.isdigit()):
             continue
         sourcing[(int(type_id), int(phase))] = "purchase"
+    for raw in params.getlist("mv"):
+        type_id, dot, phase = raw.strip().partition(".")
+        if not dot or not (type_id.isdigit() and phase.isdigit()):
+            continue
+        sourcing[(int(type_id), int(phase))] = "move"
     return sourcing
 
 
@@ -692,6 +706,10 @@ def state_pairs(
         key for key, value in (sourcing or {}).items() if value == "purchase"
     ):
         params.append(("buy", f"{type_id}.{phase}"))
+    for type_id, phase in sorted(
+        key for key, value in (sourcing or {}).items() if value == "move"
+    ):
+        params.append(("mv", f"{type_id}.{phase}"))
     return params
 
 
@@ -984,7 +1002,13 @@ async def snapshot_plan(
                 skills_json=json.dumps(skills),
                 materials_json=json.dumps([asdict(m) for m in calc.materials]),
                 sourcing=(
-                    "purchase" if (node.type_id, node.phase) in marked else "build"
+                    # #413's Move verdict extends the marking: the
+                    # resolved dict carries the value (purchase at the
+                    # market, move from the staged buffer), the marked
+                    # set only the keys — build is the default.
+                    (sourcing or {}).get((node.type_id, node.phase), "build")
+                    if (node.type_id, node.phase) in marked
+                    else "build"
                 ),
                 available_qty=calc.on_hand or 0,
                 delivered_qty=0,
@@ -1054,9 +1078,17 @@ async def snapshot_plan(
                 # #211's pre-render purchase lines pin as purchase
                 # lines — the detail's amendment shape, reached at
                 # export instead of by a later marking click.
+                # #413's move lines pin as their own acquisition
+                # flavor: never a purchase line (nothing buys them),
+                # identified by their acquire_via — the move list's
+                # identity, the multibuy's exclusion.
                 is_purchase_line=row.purchase,
                 required_qty=row.qty,
-                acquire_via=RAW_ACQUIRE.get(label, "Market"),
+                acquire_via=(
+                    "Move from buffer"
+                    if row.moved
+                    else RAW_ACQUIRE.get(label, "Market")
+                ),
                 available_qty=row.on_hand or 0,
             )
         )
@@ -2094,7 +2126,7 @@ async def _plan_economics(
         sourcing={
             (node.type_id, node.phase): node.sourcing
             for node in nodes
-            if node.sourcing == "purchase"
+            if node.sourcing in ("purchase", "move")
         },
         basis=basis,
         buy_hub=buy_hub,
@@ -2153,7 +2185,7 @@ async def plan_market_view(
         for node in nodes
         if node.id in needed
         and (node.type_id, node.phase) in buy_keys
-        and node.sourcing != "purchase"
+        and node.sourcing == "build"
         and not node.is_target
     )
     raw_names = {row.type_id: row.name for row in materials if not row.is_purchase_line}
@@ -2203,7 +2235,7 @@ async def plan_verdict_purchases(
         for node in nodes
         if node.id in needed
         and (node.type_id, node.phase) in buy_keys
-        and node.sourcing != "purchase"
+        and node.sourcing == "build"
         and not node.is_target
     ]
 
@@ -2268,7 +2300,7 @@ async def plans_overview(db: AsyncSession) -> tuple[list[dict], list[dict]]:
         nodes = nodes_by_plan.get(plan.id, [])
         needed = necessary_nodes(nodes)
         build = [
-            node for node in nodes if node.id in needed and node.sourcing != "purchase"
+            node for node in nodes if node.id in needed and node.sourcing == "build"
         ]
         row = {
             "plan": plan,
@@ -2349,7 +2381,7 @@ def phase_views(nodes: list[BuildPlanNode], needed: set[int] | None = None) -> l
         if not any(node.group_name for node in phase_nodes):
             name = max(phase_nodes, key=lambda n: n.qty).name
         activity_ids = sorted({node.activity_id for node in phase_nodes})
-        marked_build = [node for node in phase_nodes if node.sourcing != "purchase"]
+        marked_build = [node for node in phase_nodes if node.sourcing == "build"]
         needed_build = [node for node in marked_build if node.id in needed]
         views.append(
             {
@@ -2390,7 +2422,7 @@ def type_facility_routes(nodes: list[BuildPlanNode]) -> dict[int, set[str]]:
     needed = necessary_nodes(nodes)
     routes: dict[int, set[str]] = {}
     for node in nodes:
-        if node.id not in needed or node.sourcing == "purchase":
+        if node.id not in needed or node.sourcing != "build":
             continue
         activity = SDE_ACTIVITY_KEYS.get(node.activity_id)
         if activity is None:
@@ -2627,6 +2659,8 @@ async def apply_sourcing_math(
     demands: dict[int, int] = {}
     purchase_qty: dict[int, int] = {}
     sample: dict[int, BuildPlanNode] = {}
+    move_qty: dict[int, int] = {}
+    move_sample: dict[int, BuildPlanNode] = {}
     invention = invention_demands or {}
     for node in nodes:
         if node.id not in needed:
@@ -2634,6 +2668,13 @@ async def apply_sourcing_math(
         if node.sourcing == "purchase":
             purchase_qty[node.type_id] = purchase_qty.get(node.type_id, 0) + node.qty
             sample.setdefault(node.type_id, node)
+            continue
+        if node.sourcing == "move":
+            # #413's move lines: the buffer satisfies them — never a
+            # market purchase, never in the multibuy, the requirement
+            # carried as its own acquisition flavor.
+            move_qty[node.type_id] = move_qty.get(node.type_id, 0) + node.qty
+            move_sample.setdefault(node.type_id, node)
             continue
         for demand in json.loads(node.materials_json):
             demands[demand["type_id"]] = (
@@ -2646,6 +2687,11 @@ async def apply_sourcing_math(
                 row.required_qty = purchase_qty[row.type_id]
             else:
                 await db.delete(row)  # no needed occurrence remains
+        elif row.acquire_via == MOVE_ACQUIRE:
+            if row.type_id in move_qty:
+                row.required_qty = move_qty[row.type_id]
+            else:
+                await db.delete(row)  # unmarked: back to the ordinary rows
         else:
             row.required_qty = (
                 demands.get(row.type_id, 0) + invention.get(row.type_id, 0)
@@ -2667,6 +2713,23 @@ async def apply_sourcing_math(
                 available_qty=0,
             )
         )
+    for type_id, qty in move_qty.items():
+        if type_id in known_types:
+            continue
+        node = move_sample[type_id]
+        db.add(
+            BuildPlanMaterial(
+                plan_id=node.plan_id,
+                type_id=type_id,
+                name=node.name,
+                category_name=None,
+                group_name=node.group_name,
+                is_purchase_line=False,
+                required_qty=qty,
+                acquire_via=MOVE_ACQUIRE,
+                available_qty=0,
+            )
+        )
 
 
 def multibuy_lines(
@@ -2674,12 +2737,14 @@ def multibuy_lines(
 ) -> list[tuple[str, int]]:
     """The multibuy export's rows: one (name, quantity) per acquisition
     line short against its marking-amended requirement — raw-material
-    gaps plus purchase lines — name-sorted, ready to paste into the
-    in-game multibuy window."""
+    gaps plus purchase lines, move lines excluded (#413: nothing buys
+    a move; the move list owns them) — name-sorted, ready to paste
+    into the in-game multibuy window."""
     return sorted(
         (row.name, row.required_qty - row.available_qty)
         for row in materials
-        if row.required_qty > row.available_qty
+        if row.acquire_via != MOVE_ACQUIRE
+        and row.required_qty > row.available_qty
     )
 
 
@@ -3849,7 +3914,7 @@ def _node_satisfied(node: BuildPlanNode, node_jobs: Sequence[IndustryJob]) -> bo
     a never-installed run never completes: the claims must cover the
     plan before their timers mean anything)."""
 
-    if node.sourcing == "purchase":
+    if node.sourcing != "build":
         return node.available_qty >= node.qty
     if node.delivered_qty >= node.qty:
         return True

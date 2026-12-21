@@ -127,7 +127,16 @@
       </span>
       <span class="stage-state {{ entry.state }}">{{ 'Ready to build' if entry.state == 'ready' else 'Missing inputs' }}</span>
       <span class="node-gating">{% if entry.gating %}{{ entry.gating }}{% endif %}</span>
-      <span></span>
+      {# #413's Move verdict: the third acquisition action beside the
+         deal — the staged buffer's availability and the working chip
+         (the purchase marking's URL-state pattern). Offered when the
+         buffer covers the node's output; the partial case reads the
+         availability; the marked state releases. #}
+      <span class="node-move">
+        {% if entry.move_marked %}<a class="chip-button selected" href="{{ entry.move_href }}" title="Move-marked — the requirement is satisfied by moving the staged buffer stock into the input home; nothing builds, nothing buys, the ledger bills it as-if-purchased at the hub. Click to release back to Build.">moving from buffer ⤴</a>
+        {% elif entry.move_href %}<a class="chip-button" href="{{ entry.move_href }}" title="Move from the staged buffer instead of building: the requirement is satisfied by moving stock into the input home — nothing builds, nothing buys, the ledger bills it as-if-purchased at the hub's ask walk. The buffer holds {{ '{:,}'.format(entry.buffer_qty) }}.">Move from buffer · {{ '{:,}'.format(entry.buffer_qty) }}</a>
+        {% elif entry.buffer_qty %}<span class="muted" style="font-size: 0.78rem;" title="The staged buffers hold {{ '{:,}'.format(entry.buffer_qty) }} of this — stage more to cover the full requirement, or build.">buffer holds {{ '{:,}'.format(entry.buffer_qty) }}</span>{% endif %}
+      </span>
       {% if deal %}
       <div class="node-deal">
         <div class="deal-chips">
@@ -303,7 +312,7 @@
           <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
         </div>
       </td>
-      <td class="muted">{% if row.row.purchase %}<span class="badge owned" title="A purchase-marked commodity's requirement — moved here by its marking (#211); marking it Build returns its raw demands to this table.">purchase</span> {{ row.acquire }}{% else %}{{ row.acquire }}{% endif %}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
+      <td class="muted">{% if row.row.purchase %}<span class="badge owned" title="A purchase-marked commodity's requirement — moved here by its marking (#211); marking it Build returns its raw demands to this table.">purchase</span> {{ row.acquire }}{% elif row.row.moved %}<span class="badge owned" title="A move-marked node's requirement (#413) — satisfied by moving the staged buffer stock into the input home; nothing builds, nothing buys, and the ledger bills it as-if-purchased at the hub. The buffer hint below names where the stock sits.">move</span> from the staged buffer{% else %}{{ row.acquire }}{% endif %}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
     </tr>
     {% endif %}
     {% endfor %}

@@ -189,6 +189,46 @@ async def test_realized_ledger_composes_both_halves(chain_db):  # noqa: F811
 
     # Net realized: revenue − install actual − tagged expenses.
     assert ledger["net_realized"] == 250_000_000.0 - 110.0 - 50_000_000.0
+    # #413's imputed line rides the shape at zero — no move-marked
+    # nodes here, and the key is part of the ledger's contract.
+    assert ledger["imputed_expense_total"] == 0.0
+
+
+async def test_realized_ledger_carries_the_imputed_move_line(chain_db):  # noqa: F811
+    """#413's imputed cost line: a move-marked node satisfies from the
+    staged buffer, no wallet entry tags a move, so the realized P&L
+    carries the assumption explicitly — the move-marked nodes read at
+    the pinned buy market's ask walk. Without a market pin (or without
+    a book at the hub) the line reads zero — the ledger's zeroed
+    convention, the estimate side's degrade carrying the signal — and
+    net_realized subtracts it."""
+    plan = await _export(chain_db)
+    # Move-mark the fuel node directly (the export's own marking path
+    # is the route test's story; the ledger reads the pinned value).
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    fuel = next(node for node in nodes if node.type_id == 4100)
+    fuel.sourcing = "move"
+    await chain_db.commit()
+
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    # No market pin on this fixture's plan: the imputed read degrades
+    # to zero (never None — the zeroed convention).
+    assert ledger["imputed_expense_total"] == 0.0
+    assert (
+        ledger["net_realized"]
+        == ledger["tagged_revenue_total"]
+        - ledger["install_actual"]
+        - ledger["tagged_expense_total"]
+        - ledger["imputed_expense_total"]
+    )
 
 
 async def test_abandon_releases_the_tags_and_pins_the_pnl(chain_db):  # noqa: F811

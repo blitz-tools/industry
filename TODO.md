@@ -190,14 +190,12 @@ domain; each issue holds its full context.
   mutually exclusive with counting), the where-to-find hints on the
   raw rows and the invention inputs — never counted on any meter,
   the office-subsumption both directions, and the export pin's dict
-  shape. Remaining — **the Move verdict** (the owner's 2026-12-20
-  direction, recorded on the issue): the third per-item acquisition
-  option beside Build/Purchase, composed like #211's actionable
-  verdicts — a line the buffer holds gains a Move chip; the marked
-  line leaves the buy bill and joins the move list, and the imputed
-  ask-walk cost line prices it so the realized P&L never reads moved
-  materials as free. The marking IS the declared move — the
-  mechanism this issue left open, resolved)
+  shape. **Slice 2 — the Move verdict — landed 2026-12-20, PR #462**:
+  the node-level third acquisition action (the Reverse chain's Move
+  from buffer chips, the `mv` marking, the move line, the imputed
+  ledger line). Remaining: the raw-line and invention-input Move
+  chips — the same marking on the terminators and the datacore rows,
+  keyed per type)
 - [#303](https://github.com/blitz-tools/industry/issues/303) —
   Buy-side depth awareness (open, design-first, size L — the
   buy-market pin is binary today; when a line's requirement exceeds

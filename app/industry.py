@@ -785,7 +785,7 @@ def necessary_nodes(nodes: list[BuildPlanNode]) -> set[int]:
     target = next((node for node in nodes if node.is_target), None)
     if target is None:
         return {node.id for node in nodes}
-    if target.sourcing == "purchase":
+    if target.sourcing != "build":
         return {target.id}
     try:
         target_demands = json.loads(target.materials_json or "[]")
@@ -809,7 +809,7 @@ def necessary_nodes(nodes: list[BuildPlanNode]) -> set[int]:
             if child is None or child.id in needed:
                 continue
             needed.add(child.id)
-            if child.sourcing != "purchase":
+            if child.sourcing == "build":
                 stack.append(child.id)
     return needed
 

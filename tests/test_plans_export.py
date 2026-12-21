@@ -718,3 +718,57 @@ async def test_export_pins_pre_render_purchase_markings(client, chain_db):  # no
     }
     assert CARBIDE not in assigned_nodes
     assert TYPHOON in assigned_nodes  # the rest of the deal survives
+
+
+@respx.mock
+async def test_export_pins_pre_render_move_markings(client, chain_db):  # noqa: F811
+    """#413's Move verdict, the export half: the `mv` params persist
+    exactly as the page rendered them — the marked node pins
+    sourcing=Move, its requirement joins the acquisition rows as a MOVE
+    line (never a purchase line, nothing buys it), its raw demands
+    dropped, the deal never assigns it, and the multibuy EXCLUDES the
+    move line (the move list owns it, not the shopping list)."""
+    from app.models import BuildPlanAssignment
+
+    await _login(client)
+    plan_id = await _export(
+        client,
+        target=TYPHOON,
+        qty=10,
+        mv=[f"{CARBIDE}.2"],
+    )
+
+    nodes = await _nodes(chain_db, plan_id)
+    assert nodes[CARBIDE].sourcing == "move"
+    assert nodes[TYPHOON].sourcing == "build"  # the target never flips
+    # The move line: the carbide's requirement joined the acquisition
+    # rows under its own flavor — never a purchase line, never in the
+    # multibuy.
+    materials = await _materials(chain_db, plan_id)
+    carbide_rows = [row for row in materials.values() if row.type_id == CARBIDE]
+    assert len(carbide_rows) == 1
+    move_row = carbide_rows[0]
+    assert move_row.acquire_via == "Move from buffer"
+    assert not move_row.is_purchase_line
+    # The deal excludes the moved node: no assignment rows for it.
+    assignments = (
+        (
+            await chain_db.execute(
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assigned_nodes = {
+        (await chain_db.get(BuildPlanNode, row.node_id)).type_id
+        for row in assignments
+    }
+    assert CARBIDE not in assigned_nodes
+    assert TYPHOON in assigned_nodes
+    # The multibuy excludes the move line — nothing buys a move.
+    from app.plans import multibuy_body
+
+    assert "Tungsten Carbide" not in multibuy_body(list(materials.values()))

@@ -867,6 +867,56 @@ async def test_plan_page_renders_buffer_hints(client, chain_db):  # noqa: F811
 
 
 @respx.mock
+async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
+    """#413's Move verdict on the Reverse chain: the staged buffer's
+    availability renders per node row — full coverage offers the Move
+    chip, the partial case reads the held count without one — and
+    marking flips the node to the moving state: the move line joins
+    the acquisition table under the move badge (its raw demands
+    dropped — the ice requirement vanishes), never a purchase."""
+    await _login(client)
+    base = {"target": 644, "qty": 10, "buf": "office:8000"}
+
+    # Full coverage by the fixture's own staging: the office's 40 fuel
+    # blocks cover the fuel node's 4-unit build — the chip offers with
+    # the staged count.
+    offered = await client.get("/planner/plan", params=base)
+    assert offered.status_code == 200
+    assert "Move from buffer · 40" in offered.text
+    assert "Test Ice Product" in offered.text  # the fuel node still builds
+
+    # The partial case: the office's fuel falls to 2 — the readout
+    # renders, no chip.
+
+    fuel_row = (
+        await chain_db.execute(
+            select(Asset).where(Asset.item_id == 9102)
+        )
+    ).scalar_one()
+    fuel_row.quantity = 2
+    await chain_db.commit()
+    partial = await client.get("/planner/plan", params=base)
+    assert partial.status_code == 200
+    assert "buffer holds 2" in partial.text
+    assert "Move from buffer" not in partial.text
+
+    # Restore the stock for the marked case.
+    fuel_row.quantity = 40
+    await chain_db.commit()
+    marked = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("buf", "office:8000"),
+                ("mv", "4100.1")],
+    )
+    assert marked.status_code == 200
+    assert "moving from buffer" in marked.text
+    assert "from the staged buffer" in marked.text  # the move line's badge text
+    # The fuel node's inputs never bill: the ice requirement drops to
+    # zero and its row leaves the gaps-only table.
+    assert "Test Ice Product" not in marked.text
+
+
+@respx.mock
 async def test_pool_respects_other_plans_claims(client, chain_db):  # noqa: F811
     """#212's exclusivity, extended to the BPC pool (the owner's live
     find, plan 4 vs plan 3): a blueprint sitting in a container another
