@@ -2237,6 +2237,25 @@ reality over time.*
   actual stock costs). Necessity, the scheduler, and the economics
   treat a moved node as acquired: its inputs never bill, its verdict
   row renders no build-vs-buy, nothing installs.)*
+   *(Extended 2026-12-21, slice 2's type-keyed half — the raw lines and
+   invention inputs join the one vocabulary: every requirement surface
+   carries the same satisfy-from-the-warehouse action, keyed per TYPE
+   (`mv=<type_id>`, the dotless sibling of the node markings' shape —
+   raw terminators and invention inputs are never (type, phase) nodes,
+   and the recorded design call makes the marking answer "where does
+   THIS line's requirement come from"). The marking is a FLAVOR on the
+   acquisition row, never a collapse: the requirement and its meters
+   never move; the multibuy and both invention-input exports exclude
+   it; the Market panel's raw-gap rows read the move flavor so no
+   surface says "buy this" for a line nothing buys. The invention
+   chips compose with #411's ceiling bill — the coverage test reads
+   the ceiling row (the haul target), and the marking SURVIVES every
+   recompute including `rebill_invention_bill`'s walk, until released.
+   The realized ledger's imputed line walks the ONE move list — the
+   acquisition rows' MOVE_ACQUIRE flavor (a node's collapsed line, a
+   raw line's flagged row, an invention input's flagged row) — never a
+   per-surface re-derivation. The chip offers at full buffer coverage
+   on every surface; partial reads the where-to-find hint.)*
 - **Export slice** (landed 2026-11-24, PR 5 of the M6 sequence): POST
   /plans re-resolves the chain DB-pure and snapshots it as a new draft
   plan — participants and facilities pinned at export, per-node

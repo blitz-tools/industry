@@ -214,6 +214,45 @@ def test_move_state_round_trips():
     assert [value for key, value in pairs if key == "buy"] == ["644.4"]
 
 
+def test_type_move_state_round_trips():
+    """#413's type-keyed Move state: the DOTLESS `mv` params parse as
+    the raw-line and invention-input markings (one type id each, never
+    a (type, phase) node key — the recorded design call) beside the
+    dotted node markings, and serialize into every state_qs link and
+    the export form beside them."""
+    from app.plans import parse_sourcing_state, parse_type_moves, state_pairs
+
+    class Params:
+        def __init__(self, params):
+            self._params = params
+
+        def getlist(self, key):
+            return self._params.get(key, [])
+
+    params = Params({"mv": ["4102", "16672.2", "bogus", "20410"]})
+    # The dotless half keys by type; the dotted half stays the node
+    # markings' own parse; malformed values drop silently.
+    assert parse_type_moves(params) == {4102, 20410}
+    assert parse_sourcing_state(params) == {(16672, 2): "move"}
+    assert parse_type_moves(Params({})) == set()
+    # The serialization: one dotless mv per move-marked type, sorted,
+    # riding beside the node markings' dotted forms.
+    pairs = state_pairs(
+        644,
+        10,
+        None,
+        {},
+        None,
+        sourcing={(16672, 2): "move"},
+        raw_moves={20410, 4102},
+    )
+    assert [value for key, value in pairs if key == "mv"] == [
+        "16672.2",
+        "4102",
+        "20410",
+    ]
+
+
 # --- The calculated page's section ----------------------------------------------------
 
 

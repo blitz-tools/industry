@@ -1717,3 +1717,35 @@ def test_sourcing_amendment_sums_recurring_marked_types():
     purchase = [row for row in result.raw_totals if row.purchase]
     assert len(purchase) == 1
     assert purchase[0].qty == 8
+
+
+def test_sourcing_amendment_type_moves_flag_flavor():
+    """#413's Move verdict, the type-keyed half: a raw terminator's
+    move marking is a FLAVOR on the line, never a collapse — the
+    requirement and every other row stay exactly as the resolver
+    computed them; only the acquire path reads
+    satisfied-from-the-buffer (the multibuy exclusion, the move list,
+    the imputed ledger). A marking with no row is inert; the node and
+    type dimensions compose without disturbing each other."""
+    # The flavor: raw A (200 units) marked Move keeps its requirement.
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {}, raw_moves={1})
+    assert raw_by_type(result) == {1: 200, 2: 5}
+    (moved,) = [row for row in result.raw_totals if row.moved]
+    assert moved.type_id == 1 and moved.qty == 200
+    assert not moved.purchase
+    assert not [row for row in result.raw_totals if row.purchase]
+    # The type-keyed flag never touches the node-marked line: marking
+    # the intermediate as a NODE move appends its own line, and the
+    # raw flag stays on raw A alone.
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {(120, 1): "move"}, raw_moves={1})
+    moved_rows = {row.type_id: row for row in result.raw_totals if row.moved}
+    assert set(moved_rows) == {1, 120}
+    assert raw_by_type(result) == {1: 200, 2: 0, 120: 3}
+    # A hand-built marking with no raw row is inert — the server stays
+    # authoritative over link construction.
+    result = resolve_chain(100, 4, CATALOG)
+    apply_sourcing_amendments(result, {}, raw_moves={999})
+    assert raw_by_type(result) == {1: 200, 2: 5}
+    assert not [row for row in result.raw_totals if row.moved]

@@ -316,7 +316,7 @@
           <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
         </div>
       </td>
-      <td class="muted">{% if row.row.purchase %}<span class="badge owned" title="A purchase-marked commodity's requirement — moved here by its marking (#211); marking it Build returns its raw demands to this table.">purchase</span> {{ row.acquire }}{% elif row.row.moved %}<span class="badge owned" title="A move-marked node's requirement (#413) — satisfied by moving the staged buffer stock into the input home; nothing builds, nothing buys, and the ledger bills it as-if-purchased at the hub. The buffer hint below names where the stock sits.">move</span> from the staged buffer{% else %}{{ row.acquire }}{% endif %}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
+      <td class="muted">{% if row.row.purchase %}<span class="badge owned" title="A purchase-marked commodity's requirement — moved here by its marking (#211); marking it Build returns its raw demands to this table.">purchase</span> {{ row.acquire }}{% elif row.row.moved %}<span class="badge owned" title="A move-marked line's requirement (#413) — satisfied by moving the staged buffer stock into the input home; nothing builds, nothing buys, and the ledger bills it as-if-purchased at the hub. The buffer hint names where the stock sits.">move</span> from the staged buffer{% if row.move_marked %} <a class="chip-button selected" href="{{ row.move_href }}" title="Move-marked — this line's requirement is satisfied by moving the staged buffer stock into the input home; nothing buys it, and the ledger bills it as-if-purchased at the hub. Click to release back to the market.">moving from buffer</a>{% endif %}{% elif row.move_href %}<a class="chip-button" href="{{ row.move_href }}" title="Move this line from the staged buffer instead of buying it: the requirement is satisfied by moving stock into the input home — nothing buys it, and the ledger bills it as-if-purchased at the hub's ask walk. The buffer holds {{ '{:,}'.format(row.buffer_qty) }}.">Move from buffer</a>{% else %}{{ row.acquire }}{% endif %}{% if avg_prices.get(row.row.type_id) %} · avg {{ format_isk_compact(avg_prices.get(row.row.type_id)) }}{% endif %}</td>
     </tr>
     {% endif %}
     {% endfor %}
@@ -517,7 +517,7 @@
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
       <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
-      <td><span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span></td>
+      <td>{% if row.moved %}<span class="verdict-chip move" title="A move-marked line — the gap is satisfied by moving the staged buffer stock into the input home, never bought. The price stays the as-if-purchased fact the ledger bills.">Move from buffer</span>{% else %}<span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span>{% endif %}</td>
     </tr>
     {% endfor %}
     {% endif %}

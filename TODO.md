@@ -121,14 +121,14 @@ domain; each issue holds its full context.
 ### Buy-side & haul logistics
 
 - [#413](https://github.com/blitz.tools/industry/issues/413) —
-  Hint hangars / the buffer (open, size L — the buffer core and
-  the node-level Move verdict landed 2026-12-20, PRs #455/#462
-  plus #464/#465: the staging, the never-count hints, the mv
-  marking with its demand collapse and imputed ledger line, the
-  bulk sweep, and the export exclusions — the records on the
-  issue and in MILESTONES. Remaining: the raw-line and
-  invention-input Move chips — the same marking on the
-  terminators and the datacore rows, keyed per type)
+  Hint hangars / the buffer (open, size L — the buffer core and the
+  node-level Move verdict landed 2026-12-20, PRs #455/#462/#464/#465,
+  and the type-keyed half — the raw-line and invention-input Move
+  chips, keyed per type, with the one move list the ledger bills —
+  landed 2026-12-21: the staging, the never-count hints, the mv
+  markings, the bulk sweep, and the export exclusions, the records on
+  the issue and in MILESTONES. Remaining: the owner's live soak of
+  the full move workflow)
 - [#303](https://github.com/blitz-tools/industry/issues/303) —
   Buy-side depth awareness (open, design-first, size L — the
   buy-market pin is binary today; when a line's requirement exceeds

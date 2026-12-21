@@ -17,13 +17,15 @@ from sqlalchemy import select
 from app.db import utc_now
 from app.models import (
     BuildPlan,
+    BuildPlanMaterial,
     BuildPlanNode,
+    MarketOrder,
     WalletDivision,
     WalletEntryTag,
     WalletJournal,
     WalletTransaction,
 )
-from app.plans import refresh_job_claims
+from app.plans import MOVE_ACQUIRE, apply_sourcing_math, refresh_job_claims
 from app.wallet import (
     dismiss_entry,
     realized_ledger,
@@ -197,14 +199,18 @@ async def test_realized_ledger_composes_both_halves(chain_db):  # noqa: F811
 async def test_realized_ledger_carries_the_imputed_move_line(chain_db):  # noqa: F811
     """#413's imputed cost line: a move-marked node satisfies from the
     staged buffer, no wallet entry tags a move, so the realized P&L
-    carries the assumption explicitly — the move-marked nodes read at
-    the pinned buy market's ask walk. Without a market pin (or without
-    a book at the hub) the line reads zero — the ledger's zeroed
-    convention, the estimate side's degrade carrying the signal — and
+    carries the assumption explicitly — the ONE move list is the
+    acquisition rows' MOVE flavor (the amend guarantees the row), and
+    the ledger walks the rows. Without a market pin (or without a book
+    at the hub) the line reads zero — the ledger's zeroed convention,
+    the estimate side's degrade carrying the signal — and
     net_realized subtracts it."""
+    from app.plans import apply_sourcing_math
+
     plan = await _export(chain_db)
-    # Move-mark the fuel node directly (the export's own marking path
-    # is the route test's story; the ledger reads the pinned value).
+    # Move-mark the fuel node and run the marking amend — the route's
+    # own shape, so the MOVE row exists (the ledger's walk reads rows,
+    # never a per-surface re-derivation).
     nodes = (
         (
             await chain_db.execute(
@@ -214,14 +220,141 @@ async def test_realized_ledger_carries_the_imputed_move_line(chain_db):  # noqa:
         .scalars()
         .all()
     )
+    materials = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
     fuel = next(node for node in nodes if node.type_id == 4100)
     fuel.sourcing = "move"
+    await apply_sourcing_math(chain_db, list(nodes), list(materials))
     await chain_db.commit()
 
     ledger = await realized_ledger(chain_db, plan, nodes)
     # No market pin on this fixture's plan: the imputed read degrades
     # to zero (never None — the zeroed convention).
     assert ledger["imputed_expense_total"] == 0.0
+    assert (
+        ledger["net_realized"]
+        == ledger["tagged_revenue_total"]
+        - ledger["install_actual"]
+        - ledger["tagged_expense_total"]
+        - ledger["imputed_expense_total"]
+    )
+
+
+async def test_realized_ledger_bills_the_one_move_list(chain_db):  # noqa: F811
+    """#413's imputed line bills the ONE move list — every move marking
+    lands as a MOVE_ACQUIRE acquisition row (a node's collapsed line, a
+    raw terminator's flagged flavor), and the ledger prices each row's
+    requirement at the pinned buy market's ask walk: as-if-purchased,
+    the owner's rule, never free inputs."""
+
+    plan = await _export(chain_db)
+    # Pin The Forge (the seeded hub id 1) and give it a book: fuel
+    # blocks at 10.0, ice products at 5.0.
+    plan.market_json = json.dumps(
+        {"id": 1, "kind": "region", "name": "The Forge", "region_id": 10000002}
+    )
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=9101,
+                region_id=10000002,
+                type_id=4100,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=10.0,
+                volume_remain=1_000,
+                volume_total=1_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=9102,
+                region_id=10000002,
+                type_id=34,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=2.5,
+                volume_remain=100_000_000,
+                volume_total=100_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    materials = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # The node move (the route's amend shape) and the raw-line flavor,
+    # keyed per type — two markings, one move list. The raw move rides
+    # Tritanium (a demand the fuel node's collapse never touches —
+    # the ice line's only consumer IS the fuel node, so that pair
+    # composes to a zero-requirement flavor, the preservation rule).
+    fuel = next(node for node in nodes if node.type_id == 4100)
+    fuel.sourcing = "move"
+    trit = next(row for row in materials if row.type_id == 34)
+    trit.acquire_via = MOVE_ACQUIRE
+    await apply_sourcing_math(chain_db, list(nodes), list(materials))
+    await chain_db.commit()
+
+    # The move rows carry the requirements the ledger bills: the fuel
+    # node's 4-unit build and the Tritanium line's surviving need.
+    move_rows = [
+        row
+        for row in (
+            (
+                await chain_db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id == plan.id,
+                        BuildPlanMaterial.acquire_via == MOVE_ACQUIRE,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    ]
+    billed = {row.type_id: row.required_qty for row in move_rows}
+    assert set(billed) == {4100, 34}
+    assert billed[4100] == 4
+    trit_qty = billed[34]
+
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    # The ask-walk bill: the fuel node's 4-unit build at 10.0 and the
+    # Tritanium line's full requirement at 2.5 — as-if-purchased, never
+    # free inputs.
+    assert ledger["imputed_expense_total"] == 4 * 10.0 + trit_qty * 2.5
     assert (
         ledger["net_realized"]
         == ledger["tagged_revenue_total"]

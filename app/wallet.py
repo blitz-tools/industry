@@ -43,6 +43,7 @@ from .models import (
     BuildPlan,
     BuildPlanFee,
     BuildPlanJob,
+    BuildPlanMaterial,
     BuildPlanNode,
     Character,
     IndustryJob,
@@ -1479,16 +1480,36 @@ async def realized_ledger(
             total = None
         if total is not None:
             install_estimated += total
-    # #413's imputed cost line: move-marked nodes satisfy from the
-    # staged buffer, and no wallet entry tags a container move — so
+    # #413's imputed cost line: move-marked requirements satisfy from
+    # the staged buffer, and no wallet entry tags a container move — so
     # the plan's realized P&L carries them at the pinned buy market's
-    # ask walk (as-if-purchased, the owner's 2026-12-20 rule). The
+    # ask walk (as-if-purchased, the owner's 2026-12-20 rule). The ONE
+    # move list is the acquisition rows' own flavor: every move marking
+    # — a node's collapsed line, a raw terminator's flagged row, an
+    # invention input's flagged row — lands as a MOVE_ACQUIRE row
+    # (the export pin and the marking amend both guarantee it), so the
+    # ledger walks the rows, never a per-surface re-derivation. The
     # basis re-derives at render from the live books; unpriceable
     # moves read zero (the ledger's zeroed convention), the estimate
     # side's degrade carrying the missing-price signal.
     imputed_expense_total = 0.0
-    moves = [node for node in nodes if node.sourcing == "move"]
-    if moves:
+    # MOVE_ACQUIRE rides a local import — plans imports wallet at module
+    # level, so the constant flows through the cycle-break pattern.
+    from .plans import MOVE_ACQUIRE  # noqa: PLC0415 (the cycle break)
+
+    move_rows = (
+        (
+            await db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id,
+                    BuildPlanMaterial.acquire_via == MOVE_ACQUIRE,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if move_rows:
         pin = json.loads(plan.buy_market_json or "null") or json.loads(
             plan.market_json or "null"
         )
@@ -1502,8 +1523,8 @@ async def realized_ledger(
             )
         if hub is not None:
             demands: dict[int, int] = {}
-            for node in moves:
-                demands[node.type_id] = demands.get(node.type_id, 0) + node.qty
+            for row in move_rows:
+                demands[row.type_id] = demands.get(row.type_id, 0) + row.required_qty
             quotes = await hub_buy_quotes(
                 db, hub.region_id, demands, location_id=hub.location_id
             )

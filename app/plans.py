@@ -574,6 +574,27 @@ def parse_sourcing_state(params) -> dict[tuple[int, int], str]:
     return sourcing
 
 
+def parse_type_moves(params) -> set[int]:
+    """#413's Move verdict, the type-keyed half: each dotless `mv` param
+    is one move-marked TYPE — a raw terminator's acquisition line or an
+    invention input's row (the datacores, the decryptor, a T3 relic),
+    satisfied from the staged buffer instead of the market. The node
+    markings' `type_id.phase` shape rides the same param WITH its dot;
+    the two halves never collide (a chain's raw terminators are never
+    its buildable nodes, and invention inputs are never terminators).
+    Keyed per type, never per (type, phase) — the recorded design call:
+    the marking answers "where does THIS line's requirement come from,"
+    and a recurring type carries one acquisition row either way.
+    Malformed values drop silently (the server stays authoritative over
+    link construction)."""
+    moves: set[int] = set()
+    for raw in params.getlist("mv"):
+        value = raw.strip()
+        if value.isdigit():
+            moves.add(int(value))
+    return moves
+
+
 def parse_window_hours(params) -> int:
     """The wave scheduler's login window (M9 9c): `win` in hours — 0
     the continuous mode (no grid; installs the moment slots free) —
@@ -636,6 +657,7 @@ def state_pairs(
     owned_containers: dict[str, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
     buffer_sources: list[str] | None = None,
+    raw_moves: set[int] | None = None,
 ) -> list[tuple[str, str]]:
     """The URL state both planner pages share, as param pairs (the
     export form serializes the same pairs as hidden fields): target,
@@ -656,8 +678,11 @@ def state_pairs(
     every kind agrees on serializes as the legacy single
     `container:<item id>` ref, absent = no claim), the pre-render
     purchase markings (#211 — one `buy` ref per purchase-marked node,
-    `type_id.phase`; absence means Build everywhere), and the buffer
-    refs (#413 — one `buf` per staged source; hints never count)."""
+    `type_id.phase`; absence means Build everywhere), the buffer
+    refs (#413 — one `buf` per staged source; hints never count), and
+    the pre-render type-keyed Move markings (#413 — one dotless `mv`
+    per move-marked type: raw terminators and invention inputs,
+    satisfied from the staged buffer)."""
     params: list[tuple[str, str]] = []
     if target is not None:
         params.append(("target", str(target)))
@@ -710,6 +735,7 @@ def state_pairs(
         key for key, value in (sourcing or {}).items() if value == "move"
     ):
         params.append(("mv", f"{type_id}.{phase}"))
+    params.extend(("mv", str(type_id)) for type_id in sorted(raw_moves or set()))
     return params
 
 
@@ -734,6 +760,7 @@ def state_qs(
     owned_containers: dict[str, int] | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
     buffer_sources: list[str] | None = None,
+    raw_moves: set[int] | None = None,
 ) -> str:
     """state_pairs as a query string (empty string when stateless)."""
     params = state_pairs(
@@ -757,6 +784,7 @@ def state_qs(
         owned_containers,
         sourcing,
         buffer_sources,
+        raw_moves,
     )
     return ("?" + urlencode(params)) if params else ""
 
@@ -857,6 +885,7 @@ async def snapshot_plan(
     sourcing: dict[tuple[int, int], str] | None = None,
     allocation: ChainAllocation | None = None,
     buffer_sources: list[str] | None = None,
+    raw_moves: set[int] | None = None,
 ) -> BuildPlan:
     """Persist a resolved chain as the plan of record (one transaction;
     the caller commits). Snapshots the resolved participants and pinned
@@ -888,7 +917,7 @@ async def snapshot_plan(
     path: the Re-run fork marks that plan abandoned and superseded.
     Fresh exports never touch sibling plans."""
     chain = resolved.chain
-    marked = apply_sourcing_amendments(chain, sourcing)
+    marked = apply_sourcing_amendments(chain, sourcing, raw_moves)
     target = chain.target_node
     assert target.calc is not None  # chain_plan enriches every buildable
 
@@ -1103,7 +1132,10 @@ async def snapshot_plan(
     # The loop's settle re-derives the bill to the actual consumed
     # attempts (rebill_invention_bill); the marking amend recomputes
     # it additively (apply_sourcing_math). The post-export refresh
-    # measures stock; zero here is the pin.
+    # measures stock; zero here is the pin. #413's type-keyed Move
+    # markings ride here too: a move-marked input satisfies from the
+    # staged buffer (never a market line, never in the multibuy), the
+    # row keeping its requirement — the ceiling bill it reads at.
     invention_demands = invention_ceiling_bill(
         (resolved.invention_overlays or {}).values()
     )
@@ -1121,7 +1153,11 @@ async def snapshot_plan(
                     group_name=group,
                     is_purchase_line=False,
                     required_qty=qty,
-                    acquire_via="Market",
+                    acquire_via=(
+                        MOVE_ACQUIRE
+                        if type_id in (raw_moves or set())
+                        else "Market"
+                    ),
                     available_qty=0,
                 )
             )
@@ -2669,6 +2705,11 @@ async def apply_sourcing_math(
     sample: dict[int, BuildPlanNode] = {}
     move_qty: dict[int, int] = {}
     move_sample: dict[int, BuildPlanNode] = {}
+    # #413's type-keyed moves: a raw terminator's or an invention
+    # input's move-marked row is a FLAVOR on the ordinary acquisition
+    # row, never a node's collapsed line — the walk distinguishes them
+    # by the node set (a chain's terminators are never its buildables).
+    node_types = {node.type_id for node in nodes}
     invention = invention_demands or {}
     for node in nodes:
         if node.id not in needed:
@@ -2698,8 +2739,16 @@ async def apply_sourcing_math(
         elif row.acquire_via == MOVE_ACQUIRE:
             if row.type_id in move_qty:
                 row.required_qty = move_qty[row.type_id]
-            else:
+            elif row.type_id in node_types:
                 await db.delete(row)  # unmarked: back to the ordinary rows
+            else:
+                # #413's type-keyed move lines: a raw terminator or an
+                # invention input marked Move — the flavor survives every
+                # recompute (the rebill included), the requirement reading
+                # the ordinary demands exactly as an unmarked row does.
+                row.required_qty = (
+                    demands.get(row.type_id, 0) + invention.get(row.type_id, 0)
+                )
         else:
             row.required_qty = (
                 demands.get(row.type_id, 0) + invention.get(row.type_id, 0)
@@ -2780,10 +2829,14 @@ def parse_invention_export(params) -> bool:
 def invention_inputs_body(rows) -> str:
     """The standalone invention-inputs export's paste body — the ⚗
     overlay's copy/paste contents, one `Item Name<TAB>Quantity` line
-    per input net of measured stock, gaps only. The ore-export rule:
-    the overlay IS the export, never a file download."""
+    per input net of measured stock, gaps only. #413's move-marked
+    inputs drop (nothing buys a move — the buffer satisfies it); the
+    ore-export rule holds: the overlay IS the export, never a file
+    download."""
     return "".join(
-        f"{row['name']}\t{row['gap']}\n" for row in rows if row["gap"]
+        f"{row['name']}\t{row['gap']}\n"
+        for row in rows
+        if row["gap"] and not row.get("moved")
     )
 
 
