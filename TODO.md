@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
-  — #201, #202, #409, #456, #457, #458
+  — #201, #202, #409
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318
 - [Scale sweep](https://github.com/blitz-tools/industry/milestone/2)
@@ -212,21 +212,6 @@ domain; each issue holds its full context.
 
 ### Small polish
 
-- [#456](https://github.com/blitz.tools/industry/issues/456),
-  [#457](https://github.com/blitz.tools/industry/issues/457),
-  [#458](https://github.com/blitz.tools/industry/issues/458) —
-  The save-for-the-end UI pass (open, size S each, **owner direction
-  2026-12-20: hold until the current queue clears** — the #413
-  remainder and the #299 verification run): #456 the Markets
-  selectors' drop panels clip their content — the fix is the #252
-  cost-basis precedent's family in the owner's table form (a 1x2
-  table filling the cell width with padding, so the panel derives
-  from the row's real width); #457 the Distribution chips stretch to
-  the `.phase-tools` row height (no `align-items` — the flex default
-  grows them; they should be static); #458 the Market — build vs buy
-  panel's selector chips share #456's clipping (the Cost basis
-  selector's long labels and the Buy at / Sell at twins). One fix
-  pass covers all three.
 - [#201](https://github.com/blitz.tools/industry/issues/201) —
   Paused skill queues on the roster — wording revisit
 - [#202](https://github.com/blitz-tools/industry/issues/202) —
