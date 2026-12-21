@@ -7,6 +7,7 @@ and the plan-shaping redirects. Conventions follow the structures
 routes (one form, 303 redirects, the server validates everything)."""
 
 import json
+from collections.abc import Sequence
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
@@ -59,6 +60,7 @@ from ..models import (
     BuildPlan,
     BuildPlanAssignment,
     BuildPlanJob,
+    BuildPlanMaterial,
     BuildPlanNode,
     BuildPlanNotification,
     Character,
@@ -74,8 +76,10 @@ from ..planner import (
 from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
+    MOVE_ACQUIRE,
     ORE_MINERALS_ORE,
     ORE_STATION,
+    RAW_ACQUIRE,
     apply_sourcing_math,
     assets_synced_at,
     blueprint_roster_view,
@@ -102,6 +106,7 @@ from ..plans import (
     parse_ore_view,
     parse_owned_containers,
     parse_sourcing_state,
+    parse_type_moves,
     parse_window_hours,
     phase_views,
     plan_buffer_view,
@@ -116,6 +121,7 @@ from ..plans import (
     plans_overview,
     pool_badge,
     pool_blueprints_for_types,
+    raw_label,
     read_source_pin,
     refresh_job_claims,
     refresh_plan,
@@ -428,7 +434,9 @@ async def plans_page(request: Request, db: DbDep):
     )
 
 
-async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]:
+async def _invention_input_rows(
+    db: AsyncSession, plan: BuildPlan, materials: Sequence[BuildPlanMaterial] = ()
+) -> list[dict]:
     """The invention overlay's input bill as acquisition rows (the
     owner's 2026-12-11 datacore-export ask): one row per input type —
     datacores for T2, datacores plus the relic for T3 — with the
@@ -438,8 +446,10 @@ async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]
     read; a plan with no source selection measures nothing), and the
     net gap every export composes from. Reads the persisted overlays,
     never the loop state, so a draft the tick has not yet armed
-    carries its bill identically. Empty when the plan invents
-    nothing."""
+    carries its bill identically. #413's type-keyed Move markings ride
+    the acquisition rows: a move-marked input carries its material row
+    id and moved flag — the chip's POST target, the multibuy's
+    exclusion. Empty when the plan invents nothing."""
     if not plan.invention_json:
         return []
     expected: dict[int, int] = {}
@@ -455,6 +465,7 @@ async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]
         for row in json.loads(plan.participants_json or "[]")
         if isinstance(row, dict) and isinstance(row.get("character_id"), int)
     ]
+    by_type = {row.type_id: row for row in materials}
     counted_refs, buffer_refs = read_source_pin(plan.sources_json)
     sources = await material_source_stock(
         db,
@@ -485,6 +496,22 @@ async def _invention_input_rows(db: AsyncSession, plan: BuildPlan) -> list[dict]
             "available": on_hand.get(type_id, 0),
             "gap": max(expected[type_id] - on_hand.get(type_id, 0), 0),
             "buffer": buffer_by_type.get(type_id, 0),
+            # The acquisition row the marking rides: the TYPE id (the
+            # table's own key with the plan — the per-type design call)
+            # and its requirement — the CEILING bill (#411's haul
+            # target), the number the move satisfies, never the pinned
+            # per-attempt Expected the columns read. None when the plan
+            # predates the invention rows (no row, no chip; the gap
+            # still reads).
+            "material_type": type_id if type_id in by_type else None,
+            "required": (
+                by_type[type_id].required_qty if type_id in by_type else None
+            ),
+            "moved": (
+                by_type[type_id].acquire_via == MOVE_ACQUIRE
+                if type_id in by_type
+                else False
+            ),
         }
         for type_id in type_ids
     ]
@@ -810,6 +837,30 @@ async def _plan_detail_response(
                 buffer_by_type.setdefault(type_id, []).append(
                     (source["path"], quantity)
                 )
+    # #413's type-keyed Move chips (the raw-line and invention-input
+    # half): each acquisition row carries the buffer's total count and
+    # its markability — a purchase line's action lives on the Market
+    # panel, a node-move line's on its node row (the Reverse chain
+    # chips), and everything else (raw terminators, invention inputs)
+    # takes the type-keyed chip: offered when the staged buffer covers
+    # the full requirement, the marked state releasing. Keyed per type,
+    # the same rule both surfaces read.
+    buffer_totals = {
+        type_id: sum(qty for _path, qty in lines)
+        for type_id, lines in buffer_by_type.items()
+    }
+    node_move_types = {node.type_id for node in nodes if node.sourcing == "move"}
+    for _label, group_rows in groups:
+        for row in group_rows:
+            material = row["row"]
+            row["buffer_total"] = buffer_totals.get(material.type_id, 0)
+            row["type_markable"] = (
+                not material.is_purchase_line
+                and material.type_id not in node_move_types
+            )
+            row["type_marked"] = (
+                row["type_markable"] and material.acquire_via == MOVE_ACQUIRE
+            )
     # The pinned assignment facts the Wave installs section carries
     # (the owner's 2026-12-04 review call: the detail's Job allocation
     # section dropped — the phase tree and the install cards carry the
@@ -903,6 +954,16 @@ async def _plan_detail_response(
             group for group in market_panel["groups"] if group["rows"]
         ]
         market_panel["settled"] = settled_entries
+        # #413's type-keyed moves on the raw-gap rows: a move-marked
+        # line's gap is satisfied from the staged buffer, never bought —
+        # the row's chip reads the move flavor so the panel never says
+        # "buy this" for a line nothing buys (the price stays: the
+        # as-if-purchased fact the ledger bills).
+        move_types = {
+            row.type_id for row in materials if row.acquire_via == MOVE_ACQUIRE
+        }
+        for row in market_panel["raw_rows"]:
+            row["moved"] = row["type_id"] in move_types
     build_nodes = [
         node for node in nodes if node.id in needed and node.sourcing == "build"
     ]
@@ -942,7 +1003,7 @@ async def _plan_detail_response(
     # overlay's input bill in the buy export, the recorded carve-out
     # the unselected default; the param rides the href beside the ore
     # view so the no-script fallback agrees with the dialog.
-    invention_inputs = await _invention_input_rows(db, plan)
+    invention_inputs = await _invention_input_rows(db, plan, materials)
     include_inputs = bool(invention_inputs) and parse_invention_export(
         request.query_params
     )
@@ -1382,6 +1443,7 @@ async def _plan_detail_response(
                         (row["name"], row["gap"])
                         for row in invention_inputs
                         if row["gap"]
+                        and not row["moved"]
                         # #411's persistent rows carry the invention
                         # inputs at their ceiling — the ad hoc
                         # composition never re-adds a type the rows
@@ -1515,8 +1577,10 @@ async def plans_export(request: Request, db: DbDep):
     window_hours = parse_window_hours(form)
     # The pre-render purchase markings (#211): the form carries them
     # as the same `buy` pairs the URL state serializes — the snapshot
-    # pins what the page rendered.
+    # pins what the page rendered. #413's type-keyed Move markings
+    # ride the same form as the dotless `mv` pairs.
     sourcing = parse_sourcing_state(form)
+    raw_moves = parse_type_moves(form)
     # The staging-home claims (issues #212/#244): same parse as the
     # pages, session-remembered (#316's autosave — a wiped form saves
     # the remembered claims instead of silently saving none). The
@@ -1550,6 +1614,12 @@ async def plans_export(request: Request, db: DbDep):
         me_override=me,
         te_override=te,
         material_sources=material_sources,
+        # #413's buffer stages here too — the export's FIRST resolve
+        # must measure exactly what the page rendered (the converge
+        # loop's re-resolve already did; a first-pass miss left the
+        # exclusivity unapplied on hand-built forms carrying a ref in
+        # both lists).
+        buffer_sources=buffer_sources,
         decryptor=decryptor,
         invention_confidence=conf,
         # #212's exclusivity, extended to the BPC pool: another live
@@ -1681,6 +1751,7 @@ async def plans_export(request: Request, db: DbDep):
             window_hours=window_hours,
             owned_containers=owned_containers,
             sourcing=sourcing,
+            raw_moves=raw_moves,
         ),
         sources=material_sources,
         buffer_sources=buffer_sources,
@@ -1695,6 +1766,7 @@ async def plans_export(request: Request, db: DbDep):
         owned_containers=owned_containers,
         sourcing=sourcing,
         allocation=allocation,
+        raw_moves=raw_moves,
     )
     # One synchronous refresh so the redirect lands materialized —
     # availability re-measured, refreshed_at set (the claims pass stays
@@ -2272,8 +2344,11 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     type, and one synchronous refresh lands the redirect materialized
     at the phase that changed. The fresh-gate lock: a node whose
     blueprint the pool no longer holds cannot be marked Build (missing
-    blueprint forces Purchase); Purchase markings always land. Terminal
-    plans reject markings."""
+    blueprint forces Purchase); Purchase markings always land. #413's
+    type-keyed Move markings ride the same route with a `material`
+    field (raw terminators and invention inputs): a flavor flip on the
+    acquisition row, never a collapse. Terminal plans reject
+    markings."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
@@ -2302,6 +2377,58 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     assert read is not None  # the row loaded above
     _plan, nodes, materials = read
     apply_mode = (form.get("apply") or "").strip()
+    if "material" in form:
+        # #413's type-keyed Move marking (the raw-line and
+        # invention-input half): the acquisition row's flavor flips —
+        # Move satisfies from the staged buffer (never a market line,
+        # never in the multibuy, the ledger's imputed line carrying it
+        # as-if-purchased), the release restoring the ordinary flavor
+        # exactly as the export pinned it. A FLAVOR, never a collapse:
+        # the requirement recomputes through the marking amend like any
+        # ordinary row, so the rebill (the invention loop's settle)
+        # preserves the marking. Nothing structural changes — no
+        # necessity delta, no fresh-gate lock (no blueprint involved).
+        if target not in ("build", "move"):
+            return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
+        # The material rows key (plan, type) — the per-type design call
+        # made real: the form posts the TYPE id, the route resolves the
+        # plan's own row for it.
+        material_type = _int_field(form, "material")
+        selected_rows = [row for row in materials if row.type_id == material_type]
+        if not selected_rows:
+            return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
+        for row in selected_rows:
+            if target == "move":
+                row.acquire_via = MOVE_ACQUIRE
+            else:
+                row.acquire_via = RAW_ACQUIRE.get(
+                    raw_label(row.category_name, row.group_name, row.name),
+                    "Market",
+                )
+        loops = await read_loops(db, plan)
+        await apply_sourcing_math(
+            db,
+            nodes,
+            materials,
+            invention_demands=invention_current_bill(loops),
+        )
+        await refresh_plan(db, plan)
+        await db.commit()
+        # The marking is the one mutation that redraws the calendar
+        # itself (#329's cache) — the fetch path's in-place render
+        # below, or the redirect's, must re-derive.
+        invalidate_plan_schedule(plan.id)
+        # The fetch path skips the 303-then-refetch round trip (the
+        # node markings' own pattern); the no-script path keeps the
+        # plain landing — no phase anchor, the row lives in a table.
+        if request.headers.get("X-Requested-With") == "fetch":
+            response = await _plan_detail_response(
+                request, db, plan.id, basis=basis, tab=tab
+            )
+            if not isinstance(response, RedirectResponse):
+                response.headers["X-Final-Url"] = f"/plans/{plan.id}{view_qs}"
+                return response
+        return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
     if apply_mode == "verdicts":
         # The Market panel's bulk action: every still-build-marked node
         # whose price verdict says Buy flips to Purchase in one shot —
@@ -2422,7 +2549,7 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
         ore_panel = await ore_panel_view(
             db, plan, materials, ore_view, [("tab", "ore")]
         )
-    invention_inputs = await _invention_input_rows(db, plan)
+    invention_inputs = await _invention_input_rows(db, plan, materials)
     # #411's persistent rows carry the invention inputs at their
     # ceiling — the ad hoc composition never re-adds a type the rows
     # already bill (legacy plans keep it).
@@ -2435,7 +2562,9 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
                 [
                     (row["name"], row["gap"])
                     for row in invention_inputs
-                    if row["gap"] and row["type_id"] not in material_type_ids
+                    if row["gap"]
+                    and not row["moved"]
+                    and row["type_id"] not in material_type_ids
                 ]
                 if invention_inputs and parse_invention_export(
                     request.query_params

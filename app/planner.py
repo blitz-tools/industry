@@ -921,6 +921,7 @@ class ChainResult:
 def apply_sourcing_amendments(
     chain: ChainResult,
     sourcing: Mapping[tuple[int, int], str] | None,
+    raw_moves: set[int] | None = None,
 ) -> set[tuple[int, int]]:
     """The pre-render acquisition amendment (#211, extended by #413's
     Move verdict): the URL state's markings reshape the RESOLVED chain
@@ -937,6 +938,14 @@ def apply_sourcing_amendments(
     through the verdict walk's buy side instead; move lines price at
     the hub too, the as-if-purchased ledger rule).
 
+    `raw_moves` carries #413's type-keyed half — the raw terminators
+    and invention inputs marked Move. The marking is a FLAVOR on the
+    line, never a demand collapse: the row keeps its requirement and
+    pool measurement and reads satisfied-from-the-buffer (the multibuy
+    excludes it, the move list carries it, the ledger bills it
+    as-if-purchased). A marking with no row is inert — the server
+    stays authoritative over link construction.
+
     The walk mirrors plans.necessary_nodes exactly: backward
     reachability from the target through the still-BUILD nodes'
     demands (a producer lives at the demanding node's phase − 1),
@@ -949,101 +958,117 @@ def apply_sourcing_amendments(
     accumulated it). The target marked means nothing builds —
     everything is acquisition. Amends chain.raw_totals in place; an
     empty marking set changes nothing (the identity the export
-    re-derives). Returns the marked keys."""
+    re-derives). Returns the marked node keys."""
     marked = {
         key
         for key, value in (sourcing or {}).items()
         if value in ("purchase", "move")
     }
-    if not marked:
+    type_moves = raw_moves or set()
+    if not marked and not type_moves:
         return set()
 
-    rows: dict[tuple[int, int], ChainNode] = {
-        (node.type_id, node.phase): node
-        for phase in chain.phases
-        for node in phase.nodes  # cycle rows included: they gate raw
-    }
-    buildable = {(node.type_id, node.phase): node for node in chain.buildable_nodes}
-    target = chain.target_node
+    if marked:
+        rows: dict[tuple[int, int], ChainNode] = {
+            (node.type_id, node.phase): node
+            for phase in chain.phases
+            for node in phase.nodes  # cycle rows included: they gate raw
+        }
+        buildable = {
+            (node.type_id, node.phase): node for node in chain.buildable_nodes
+        }
+        target = chain.target_node
 
-    # The necessary walk, keyed by the (type, phase) node unit. The
-    # target is always necessary — purchase-marked, its own line is
-    # the acquisition and nothing else builds.
-    necessary: set[tuple[int, int]] = set()
-    stack: list[tuple[int, int]] = []
-    target_key = (target.type_id, target.phase)
-    necessary.add(target_key)
-    if target_key not in marked:
-        stack.append(target_key)
-    while stack:
-        node = buildable[stack.pop()]
-        for demand in node.demands:
-            child_key = (demand.type_id, node.phase - 1)
-            if child_key not in buildable or child_key in necessary:
-                continue
-            necessary.add(child_key)
-            if child_key not in marked:
-                stack.append(child_key)
+        # The necessary walk, keyed by the (type, phase) node unit. The
+        # target is always necessary — purchase-marked, its own line is
+        # the acquisition and nothing else builds.
+        necessary: set[tuple[int, int]] = set()
+        stack: list[tuple[int, int]] = []
+        target_key = (target.type_id, target.phase)
+        necessary.add(target_key)
+        if target_key not in marked:
+            stack.append(target_key)
+        while stack:
+            node = buildable[stack.pop()]
+            for demand in node.demands:
+                child_key = (demand.type_id, node.phase - 1)
+                if child_key not in buildable or child_key in necessary:
+                    continue
+                necessary.add(child_key)
+                if child_key not in marked:
+                    stack.append(child_key)
 
-    # The raw terminators recomputed over the necessary BUILD nodes —
-    # dead subtrees and purchased nodes contribute nothing. A demand
-    # counts toward the terminators when the row sitting at (type,
-    # phase − 1) is a TERMINAL row (or nothing): buildable rows supply
-    # their consumers, and the walk's cycle CUTS surface as cycle rows
-    # there (the cut demand bills nothing, exactly as the resolver
-    # never accumulated it). Terminal rows land at the same key — the
-    # walk renders every demand as a row at the demanding node's
-    # phase − 1 — so the row's kind, never its mere existence, is the
-    # test.
-    demands_qty: dict[int, int] = {}
-    for key in necessary:
-        if key in marked:
-            continue
-        node = buildable[key]
-        for demand in node.demands:
-            row = rows.get((demand.type_id, node.phase - 1))
-            if row is not None and (row.buildable or row.cycle):
+        # The raw terminators recomputed over the necessary BUILD nodes —
+        # dead subtrees and purchased nodes contribute nothing. A demand
+        # counts toward the terminators when the row sitting at (type,
+        # phase − 1) is a TERMINAL row (or nothing): buildable rows supply
+        # their consumers, and the walk's cycle CUTS surface as cycle rows
+        # there (the cut demand bills nothing, exactly as the resolver
+        # never accumulated it). Terminal rows land at the same key — the
+        # walk renders every demand as a row at the demanding node's
+        # phase − 1 — so the row's kind, never its mere existence, is the
+        # test.
+        demands_qty: dict[int, int] = {}
+        for key in necessary:
+            if key in marked:
                 continue
-            demands_qty[demand.type_id] = (
-                demands_qty.get(demand.type_id, 0) + demand.required_qty
+            node = buildable[key]
+            for demand in node.demands:
+                row = rows.get((demand.type_id, node.phase - 1))
+                if row is not None and (row.buildable or row.cycle):
+                    continue
+                demands_qty[demand.type_id] = (
+                    demands_qty.get(demand.type_id, 0) + demand.required_qty
+                )
+        for row in chain.raw_totals:
+            if not row.purchase:
+                row.qty = demands_qty.get(row.type_id, 0)
+
+        # One acquisition line per still-needed marked type — the node's
+        # own identity and pool measurement (a recurring commodity sums
+        # its marked occurrences, apply_sourcing_math's shape). Purchase
+        # lines and move lines share the walk; the flag tells the surfaces
+        # which acquisition path each rides (#413's Move: the warehouse as
+        # the source, the multibuy excludes it, the ledger bills it
+        # as-if-purchased).
+        lines: dict[int, tuple[int, ChainNode, str]] = {}
+        for key in necessary:
+            if key not in marked:
+                continue
+            node = buildable[key]
+            value = (sourcing or {}).get(key, "purchase")
+            qty, _sample, existing = lines.get(node.type_id, (0, node, value))
+            if existing != value:
+                # A recurring type marked differently across phases keeps
+                # the first marking's flavor — the detail's amendment
+                # resolves the mixed case per node.
+                value = existing
+            lines[node.type_id] = (qty + node.qty, node, value)
+        for type_id, (qty, node, value) in lines.items():
+            chain.raw_totals.append(
+                RawTotal(
+                    type_id=type_id,
+                    name=node.name,
+                    qty=qty,
+                    on_hand=(node.calc.on_hand if node.calc is not None else None),
+                    category_name=None,
+                    group_name=node.group_name,
+                    purchase=value == "purchase",
+                    moved=value == "move",
+                )
             )
+
+    # #413's type-keyed Move flags, independent of the node walk: the
+    # raw terminators marked Move keep their requirement and pool
+    # measurement (a flavor, never a collapse) and read
+    # satisfied-from-the-buffer on every surface the node marking
+    # feeds — the acquisition table, the multibuy exclusion, the
+    # export pin. A type with no raw row is inert (an invention
+    # input's row pins at export instead; anything else never
+    # renders a chip to click).
     for row in chain.raw_totals:
-        if not row.purchase:
-            row.qty = demands_qty.get(row.type_id, 0)
-
-    # One acquisition line per still-needed marked type — the node's
-    # own identity and pool measurement (a recurring commodity sums
-    # its marked occurrences, apply_sourcing_math's shape). Purchase
-    # lines and move lines share the walk; the flag tells the surfaces
-    # which acquisition path each rides (#413's Move: the warehouse as
-    # the source, the multibuy excludes it, the ledger bills it
-    # as-if-purchased).
-    lines: dict[int, tuple[int, ChainNode, str]] = {}
-    for key in necessary:
-        if key not in marked:
-            continue
-        node = buildable[key]
-        value = (sourcing or {}).get(key, "purchase")
-        qty, _sample, existing = lines.get(node.type_id, (0, node, value))
-        if existing != value:
-            # A recurring type marked differently across phases keeps
-            # the first marking's flavor — the detail's amendment
-            # resolves the mixed case per node.
-            value = existing
-        lines[node.type_id] = (qty + node.qty, node, value)
-    for type_id, (qty, node, value) in lines.items():
-        chain.raw_totals.append(
-            RawTotal(
-                type_id=type_id,
-                name=node.name,
-                qty=qty,
-                on_hand=(node.calc.on_hand if node.calc is not None else None),
-                category_name=None,
-                group_name=node.group_name,
-                purchase=value == "purchase",
-                moved=value == "move",
-            )
-        )
+        if row.type_id in type_moves and not row.purchase:
+            row.moved = True
     return marked
 
 

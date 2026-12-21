@@ -522,7 +522,7 @@
         <span class="route-chips">{% for stage in row.stages_at %}<span class="route-chip" title="{{ stage.kind }} materials at {{ stage.structure }} — claim a staging home in the Material sources panel to name the container and measure job inputs from it.">{{ stage.kind }} → {{ stage.structure }} · {{ stage.container if stage.container else 'no home claimed' }}</span>{% endfor %}</span>
         {% else %}<span class="muted">—</span>{% endif %}
       </td>
-      <td class="muted">{% if 'arket' in (row.row.acquire_via or 'Market') and market_panel %}{{ row.row.acquire_via or 'Market' }} · {{ market_panel.buy_hub_label or market_panel.hub_label }}{% else %}{{ row.row.acquire_via or 'Market' }}{% endif %}</td>
+      <td class="muted">{% if row.type_marked %}{{ row.row.acquire_via }}{% if plan.status in ('draft', 'active') %} <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form"><input type="hidden" name="material" value="{{ row.row.type_id }}"><input type="hidden" name="sourcing" value="build">{{ view_fields() }}<button type="submit" class="chip-button selected" title="Move-marked — this line's requirement is satisfied by moving the staged buffer stock into the input home; nothing buys it, and the ledger bills it as-if-purchased at the hub. Click to release back to the market.">moving from buffer</button></form>{% endif %}{% elif row.type_markable and row.buffer_total >= row.row.required_qty > 0 and plan.status in ('draft', 'active') %}<form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form"><input type="hidden" name="material" value="{{ row.row.type_id }}"><input type="hidden" name="sourcing" value="move">{{ view_fields() }}<button type="submit" class="chip-button" title="Move this line from the staged buffer instead of buying it: the requirement is satisfied by moving stock into the input home — nothing buys it, and the ledger bills it as-if-purchased at the hub's ask walk. The buffer holds {{ '{:,}'.format(row.buffer_total) }}.">Move from buffer</button></form>{% elif 'arket' in (row.row.acquire_via or 'Market') and market_panel %}{{ row.row.acquire_via or 'Market' }} · {{ market_panel.buy_hub_label or market_panel.hub_label }}{% else %}{{ row.row.acquire_via or 'Market' }}{% endif %}</td>
     </tr>
     {% endif %}
     {% endfor %}
@@ -820,6 +820,7 @@
       <th class="num">Expected</th>
       <th class="num">Measured stock</th>
       <th class="num">To acquire</th>
+      <th>Acquire via</th>
       <th>Export</th>
     </tr>
   </thead>
@@ -830,7 +831,15 @@
       <td class="num qty">{{ '{:,}'.format(row.expected) }}</td>
       <td class="num qty">{{ '{:,}'.format(row.available) }}</td>
       <td class="num qty">{{ '{:,}'.format(row.gap) }}{% if row.buffer %} <span class="muted" style="font-size: 0.78rem;" title="Buffered (#413) — staged stock, never counted: move it into a counted source (the home container) to cover.">· buffer {{ '{:,}'.format(row.buffer) }}</span>{% endif %}</td>
-      <td class="muted">{% if row.gap %}{{ '↗ plan export' if include_invention_inputs else '⚗ invention inputs list' }}{% else %}covered at the selected sources{% endif %}</td>
+      {# #413's type-keyed Move chip (the invention-input half): the
+         buffer satisfies the ceiling bill's line — offered at full
+         coverage (a partial buffer keeps the where-to-find hint as
+         the read), the marked state releasing. The marking rides the
+         acquisition row, so the rebill (the loop's settle) preserves
+         it and every export excludes the moved input — nothing buys
+         a move. #}
+      <td class="muted">{% if row.moved %}Move from buffer{% if plan.status in ('draft', 'active') and row.material_type %} <form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form"><input type="hidden" name="material" value="{{ row.material_type }}"><input type="hidden" name="sourcing" value="build">{{ view_fields() }}<button type="submit" class="chip-button selected" title="Move-marked — this input's requirement is satisfied by moving the staged buffer stock into the invention home; nothing buys it, and the ledger bills it as-if-purchased at the hub. Click to release back to the market.">moving from buffer</button></form>{% endif %}{% elif row.material_type and row.required and row.buffer >= row.required > 0 and plan.status in ('draft', 'active') %}<form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form"><input type="hidden" name="material" value="{{ row.material_type }}"><input type="hidden" name="sourcing" value="move">{{ view_fields() }}<button type="submit" class="chip-button" title="Move this input from the staged buffer instead of buying it: the ceiling bill's requirement is satisfied by moving stock into the invention home — nothing buys it, and the ledger bills it as-if-purchased at the hub's ask walk. The buffer holds {{ '{:,}'.format(row.buffer) }}.">Move from buffer</button></form>{% else %}Market{% endif %}</td>
+      <td class="muted">{% if row.moved %}moved from the buffer — never bought{% elif row.gap %}{{ '↗ plan export' if include_invention_inputs else '⚗ invention inputs list' }}{% else %}covered at the selected sources{% endif %}</td>
     </tr>
     {% endfor %}
   </tbody>
@@ -1074,7 +1083,7 @@
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
       <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
-      <td><span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span></td>
+      <td>{% if row.moved %}<span class="verdict-chip move" title="A move-marked line — the gap is satisfied by moving the staged buffer stock into the input home, never bought. The price stays the as-if-purchased fact the ledger bills.">Move from buffer</span>{% else %}<span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span>{% endif %}</td>
     </tr>
     {% endfor %}
     {% endif %}

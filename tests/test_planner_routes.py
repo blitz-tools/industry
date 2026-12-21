@@ -906,7 +906,9 @@ async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
     assert "Move all from buffer (1)" in released.text
 
     # The partial case: the office's fuel falls to 2 — the readout
-    # renders, no chip.
+    # renders, no chip. The node chip's absence is the `mv=4100.1`
+    # href's absence (the raw-line chips — the ice line the office
+    # fully covers — carry dotless `mv` params and stay offered).
 
     fuel_row = (
         await chain_db.execute(
@@ -918,7 +920,7 @@ async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
     partial = await client.get("/planner/plan", params=base)
     assert partial.status_code == 200
     assert "buffer holds 2" in partial.text
-    assert "Move from buffer" not in partial.text
+    assert "mv=4100.1" not in partial.text  # the node's chip, gone
 
     # Restore the stock for the marked case.
     fuel_row.quantity = 40
@@ -934,6 +936,54 @@ async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
     # The fuel node's inputs never bill: the ice requirement drops to
     # zero and its row leaves the gaps-only table.
     assert "Test Ice Product" not in marked.text
+
+
+@respx.mock
+async def test_plan_page_renders_raw_move_chips(client, chain_db):  # noqa: F811
+    """#413's Move verdict on the raw terminators (the type-keyed half):
+    the acquisition table's lines carry the working-native Move chip —
+    offered when the staged buffer covers the FULL requirement (the
+    node-level rule), the partial case reading the where-to-find hint
+    with no chip — and marking flips the line to its move flavor: the
+    release chip, the Market panel's raw row reading the buffer path
+    (never "buy this" for a line nothing buys), and the export form
+    round-tripping the dotless `mv` beside the node markings. The
+    requirement and the meters never move — a flavor, never a
+    collapse."""
+    await _login(client)
+    base = {"target": 644, "qty": 10, "buf": "office:8000"}
+
+    offered = await client.get("/planner/plan", params=base)
+    assert offered.status_code == 200
+    # The ice line: the office holds exactly the 10 the chain needs —
+    # the chip offers, its href the dotless mv param (the node
+    # markings' own shape carries the phase).
+    assert "mv=4102" in offered.text
+    # The Tritanium line: 2,000,000 staged against the ~68.6M need —
+    # partial, so the hint renders and no chip offers for it.
+    assert "buffer: 2,000,000" in offered.text
+    assert "mv=34" not in offered.text
+
+    # Marking the ice line: the flavor flips — the release chip beside
+    # the move badge, the requirement unchanged (the line keeps its
+    # quantity; only the acquire path reads satisfied-from-the-buffer).
+    marked = await client.get(
+        "/planner/plan",
+        params=[("target", 644), ("qty", 10), ("buf", "office:8000"),
+                ("mv", "4102")],
+    )
+    assert marked.status_code == 200
+    assert "moving from buffer" in marked.text
+    assert "from the staged buffer" in marked.text
+    # The Market panel's raw row never says "buy this" for a move line.
+    assert 'class="verdict-chip move"' in marked.text
+    # The marking rides the export form (the snapshot pins it) and the
+    # node chips' state survives beside it.
+    assert 'name="mv" value="4102"' in marked.text
+    assert "mv=4100.1" in marked.text  # the fuel node's chip still offers
+    # Never counted, never collapsed: the requirement stays the gap the
+    # counted sources read.
+    assert "short 68,582,845" in marked.text
 
 
 @respx.mock
@@ -2119,6 +2169,135 @@ async def test_plan_detail_carries_invention_inputs(client, invention_chain_db):
     assert f'href="/plans/{plan_id}?tab=market"' in detail.text
     # 224 datacores of each type at the seeded prices.
     assert "+ invention" in detail.text
+
+
+@respx.mock
+async def test_invention_input_move_chips(client, invention_chain_db):  # noqa: F811
+    """#413's type-keyed Move markings on the invention inputs: the
+    Invention tab's datacore rows carry the working chip — offered when
+    the staged buffer covers the CEILING bill (the haul target the move
+    satisfies, never the pinned per-attempt Expected the columns read)
+    — and the POST flips the acquisition row's flavor: never a market
+    line, never in the ⚗ list, the requirement keeping its ceiling
+    basis. A partial buffer reads the where-to-find hint with no chip
+    (the node-level rule)."""
+    from sqlalchemy import select
+
+    from app.models import BuildPlanMaterial
+
+    await _login(client)
+    # The office staged as the buffer: one datacore's full ceiling (14
+    # attempts — 2× the 7 bought — × 32 per attempt = 448), the other
+    # partial (300 of 448).
+    invention_chain_db.add_all(
+        [
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9400,
+                type_id=27,
+                quantity=1,
+                location_id=8000,
+                location_flag="OfficeFolder",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=True,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9401,
+                type_id=20172,
+                quantity=448,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+            Asset(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=9402,
+                type_id=20416,
+                quantity=300,
+                location_id=8000,
+                location_flag="CorpSAG1",
+                location_type="item",
+                parent_location_id=8000,
+                is_blueprint_copy=False,
+                is_singleton=False,
+            ),
+        ]
+    )
+    await invention_chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 22440, "qty": 1, "buf": "office:8000"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+    # The Invention tab: the covered datacore offers its chip; the
+    # partial one reads the where-to-find hint with no chip.
+    detail = (await client.get(f"/plans/{plan_id}?tab=invention")).text
+    assert 'name="material" value="20172"' in detail
+    assert 'name="material" value="20416"' not in detail
+    assert "· buffer 300" in detail
+
+    # Marking: the row flips — the ceiling requirement keeps its basis,
+    # the release chip renders, and the ⚗ list drops the moved input
+    # (nothing buys a move) while the partial one stays.
+    marked = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"material": 20172, "sourcing": "move", "tab": "invention"},
+        follow_redirects=False,
+    )
+    assert marked.status_code == 303
+    row = (
+        await invention_chain_db.execute(
+            select(BuildPlanMaterial)
+            .where(
+                BuildPlanMaterial.plan_id == plan_id,
+                BuildPlanMaterial.type_id == 20172,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert row.acquire_via == "Move from buffer"
+    assert not row.is_purchase_line
+    assert row.required_qty == 448  # the ceiling bill, unchanged
+    detail = (await client.get(f"/plans/{plan_id}?tab=invention")).text
+    assert "moving from buffer" in detail
+    dialog = detail.split('id="inv-multibuy-text"')[1].split("</textarea>")[0]
+    assert "Datacore - Minmatar Starship Engineering" not in dialog
+    assert "Datacore - Nanite Engineering" in dialog
+    # The Export column reads the move, never a buy routing.
+    assert "moved from the buffer — never bought" in detail
+
+    # Releasing restores the market flavor and the ⚗ line.
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"material": 20172, "sourcing": "build", "tab": "invention"},
+        follow_redirects=False,
+    )
+    row = (
+        await invention_chain_db.execute(
+            select(BuildPlanMaterial)
+            .where(
+                BuildPlanMaterial.plan_id == plan_id,
+                BuildPlanMaterial.type_id == 20172,
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert row.acquire_via == "Market"
+    detail = (await client.get(f"/plans/{plan_id}?tab=invention")).text
+    dialog = detail.split('id="inv-multibuy-text"')[1].split("</textarea>")[0]
+    assert "Datacore - Minmatar Starship Engineering" in dialog
 
 
 @respx.mock

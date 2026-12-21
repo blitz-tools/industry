@@ -735,6 +735,89 @@ async def test_move_marked_nodes_render_their_path_not_build(client, chain_db): 
 
 
 @respx.mock
+async def test_type_move_markings_on_the_detail(client, chain_db):  # noqa: F811
+    """#413's type-keyed Move markings on the plan detail: the
+    acquisition rows carry the working chip — offered when the pinned
+    buffer covers the full requirement, the marked state releasing —
+    and the POST flips the row's flavor in place: never a purchase
+    line, never in the multibuy, the requirement recomputing through
+    the marking amend so the marking SURVIVES every recompute (the
+    node flips' own walk, the rebill's basis). The release restores
+    the ordinary flavor exactly as the export pinned it."""
+    await _login(client)
+    # Export with the office staged as the buffer and nothing counted:
+    # every line reads its full gap (the rows render), the ice line's
+    # 10-unit requirement exactly covered by the buffer's 10.
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "buf": "office:8000"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    # The ice row's chip offers (the buffer covers it); the Tritanium
+    # row reads the where-to-find hint with no chip (2M of ~68.6M).
+    assert 'name="material" value="4102"' in detail
+    assert "buffer: 2,000,000" in detail
+    assert 'name="material" value="34"' not in detail
+
+    # Marking: the POST flips the row's flavor — the re-render carries
+    # the release chip, and the multibuy drops the line (nothing buys
+    # a move).
+    marked = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"material": ICE, "sourcing": "move", "tab": "materials"},
+        follow_redirects=False,
+    )
+    assert marked.status_code == 303
+    row = await _reload_material(chain_db, plan_id, ICE)
+    assert row is not None
+    assert row.acquire_via == "Move from buffer"
+    assert not row.is_purchase_line
+    assert row.required_qty == 10  # a flavor, never a collapse
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    assert "moving from buffer" in detail
+    from app.plans import multibuy_body, plan_read
+
+    read = await plan_read(chain_db, plan_id)
+    assert "Test Ice Product" not in multibuy_body(list(read[2]))
+
+    # The marking survives the recompute: move-marking the fuel NODE
+    # (its own POST) runs the amend's full walk — the ice demand drops
+    # to zero with the fuel build gone, and the move flavor STAYS (the
+    # rebill read, rebill_invention_bill's own basis).
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "move", "tab": "materials"},
+        follow_redirects=False,
+    )
+    row = await _reload_material(chain_db, plan_id, ICE)
+    assert row is not None
+    assert row.acquire_via == "Move from buffer"
+    assert row.required_qty == 0
+
+    # Releasing the node revives the demand; releasing the line
+    # restores the ordinary flavor exactly as the export pinned it.
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "build", "tab": "materials"},
+        follow_redirects=False,
+    )
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"material": ICE, "sourcing": "build", "tab": "materials"},
+        follow_redirects=False,
+    )
+    row = await _reload_material(chain_db, plan_id, ICE)
+    assert row is not None
+    assert row.acquire_via == "Ice mining / market"
+    assert row.required_qty == 10
+
+
+@respx.mock
 async def test_marking_names_its_consequence(client, chain_db):  # noqa: F811
     """#314's named consequence: the marking action speaks. A Purchase
     flip that kills a subtree carries the count in the landing URL and

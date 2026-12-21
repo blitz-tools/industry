@@ -132,6 +132,7 @@ from ..plans import (
     parse_material_sources,
     parse_owned_containers,
     parse_sourcing_state,
+    parse_type_moves,
     parse_window_hours,
     planner_state,
     raw_label,
@@ -1497,8 +1498,12 @@ async def planner_plan_page(
     # The pre-render Purchase⇄Build markings (#211): the calculated
     # page's URL state, keyed (type, phase) like the deal — purchase-
     # marked nodes are acquired wholesale, their build demand drops
-    # out, and the markings flow into the export snapshot.
+    # out, and the markings flow into the export snapshot. #413's
+    # type-keyed Move markings ride the same `mv` params dotless —
+    # raw terminators and invention inputs satisfied from the staged
+    # buffer, the flavor never a collapse.
     sourcing = parse_sourcing_state(request.query_params)
+    raw_moves = parse_type_moves(request.query_params)
     cost_basis = parse_cost_basis(request.query_params)
     # The fork context rides every link (the acquisition toggle, the
     # back-to-planner link, Calculate's round trips) so a save from a
@@ -1553,7 +1558,7 @@ async def planner_plan_page(
     # (#211): the acquisition table, the economics' raw basis, and the
     # snapshot at export all read the amended chain — one truth, the
     # same amendment the export re-derives.
-    marked = apply_sourcing_amendments(plan.chain, sourcing)
+    marked = apply_sourcing_amendments(plan.chain, sourcing, raw_moves)
 
     def _state(decryptor=None, conf=None) -> str:
         return state_qs(
@@ -1576,6 +1581,7 @@ async def planner_plan_page(
             window_hours=window_hours,
             owned_containers=owned_containers,
             sourcing=sourcing,
+            raw_moves=raw_moves,
         )
 
     def _href_for(mode, node_exclusions) -> str:
@@ -1599,6 +1605,7 @@ async def planner_plan_page(
             window_hours=window_hours,
             owned_containers=owned_containers,
             sourcing=sourcing,
+            raw_moves=raw_moves,
         )
         # The fork context rides every link (a save from a Re-run visit
         # keeps its source plan) — the assignment chips included.
@@ -1809,6 +1816,7 @@ async def planner_plan_page(
             exclusions=exclusions,
             window_hours=choice,
             sourcing=sourcing,
+            raw_moves=raw_moves,
         )
         return "/planner/plan" + query + fork_qs
 
@@ -1823,10 +1831,16 @@ async def planner_plan_page(
         exclude_plan_id=fork_id,
     )
 
-    def _sourcing_href(new_sourcing: dict[tuple[int, int], str]) -> str:
+    def _sourcing_href(
+        new_sourcing: dict[tuple[int, int], str],
+        new_raw_moves: set[int] | None = None,
+    ) -> str:
         """The calculated page's own query at a hypothetical marking
         set (#211): every chip is a working native link — the deal
-        chips' pattern, the whole page re-rendering per click."""
+        chips' pattern, the whole page re-rendering per click. The
+        type-keyed Move set defaults to the page's current one (#413):
+        a node chip never disturbs the raw-line markings, and
+        _raw_move_href below owns the reverse direction."""
         return "/planner/plan" + state_qs(
             target,
             qty,
@@ -1847,7 +1861,17 @@ async def planner_plan_page(
             window_hours=window_hours,
             owned_containers=owned_containers,
             sourcing=new_sourcing,
+            raw_moves=(
+                raw_moves if new_raw_moves is None else new_raw_moves
+            ),
         ) + fork_qs
+
+    def _raw_move_href(new_raw_moves: set[int]) -> str:
+        """The type-keyed Move chips' href (#413): the node markings
+        stay as they are — the two state dimensions flip
+        independently, each chip's link carrying the other's current
+        set."""
+        return _sourcing_href(sourcing, new_raw_moves)
 
     market_panel = (
         market_panel_view(
@@ -1903,6 +1927,13 @@ async def planner_plan_page(
             }
         )
         market_panel["reset_href"] = _sourcing_href({})
+        # #413's type-keyed moves on the raw-gap rows: a move-marked
+        # line's gap is satisfied from the staged buffer, never bought
+        # — the row's chip reads the move flavor so the panel never
+        # says "buy this" for a line nothing buys (the price fact
+        # stays: as-if-purchased at the hub).
+        for row in market_panel["raw_rows"]:
+            row["moved"] = row["type_id"] in raw_moves
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
     # the from-zero profit against the wave-scheduled wall time — the
     # profitability rate of the plan as designed, moving with every
@@ -1936,6 +1967,31 @@ async def planner_plan_page(
                 entry["move_href"] = _sourcing_href({**sourcing, key: "move"})
             else:
                 entry["move_href"] = None
+    # #413's Move verdict on the raw terminators (the type-keyed half):
+    # each acquisition-table line carries the staged buffer's count and
+    # the working-native Move chip — offered at full buffer coverage
+    # (the node-level rule; a partial buffer keeps the where-to-find
+    # hint as the read), the marked state rendering the release. The
+    # marking is a FLAVOR: the requirement and its meter never change,
+    # only the acquire path — nothing buys a move. A node-marked line
+    # (purchase or move) never carries the type chip — its action lives
+    # on its node row, the Reverse chain chips.
+    node_marked_types = {key[0] for key in marked}
+    for _label, group_rows in raw_groups:
+        for row in group_rows:
+            type_id = row["row"].type_id
+            row["buffer_qty"] = plan.buffer_stock.get(type_id, 0)
+            if type_id in node_marked_types or row["row"].purchase:
+                row["move_marked"] = False
+                row["move_href"] = None
+                continue
+            row["move_marked"] = type_id in raw_moves
+            if row["move_marked"]:
+                row["move_href"] = _raw_move_href(raw_moves - {type_id})
+            elif row["buffer_qty"] >= row["row"].qty > 0:
+                row["move_href"] = _raw_move_href(raw_moves | {type_id})
+            else:
+                row["move_href"] = None
     # The bulk Move sweep (the owner's single-sweep ask, 2026-12-20):
     # one chip marks every unmarked build node the staged buffer fully
     # covers — never the target (#211's bulk rule). With moves marked
@@ -2076,6 +2132,7 @@ async def planner_plan_page(
                 window_hours=window_hours,
                 owned_containers=owned_containers,
                 sourcing=sourcing,
+                raw_moves=raw_moves,
             ),
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,

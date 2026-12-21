@@ -167,6 +167,26 @@ buffer into the input home:
   releases with a click, and the marking pins at Render like the
   purchase markings do.
 
+The same action carries on every requirement surface — **raw lines
+and invention inputs too**, keyed per type:
+
+- The acquisition table's raw-material lines offer **Move from
+  buffer** when the staged buffer covers the full requirement (the
+  node-level rule; a partial buffer keeps the where-to-find hint as
+  the read). Marking is a flavor on the line, never a collapse: the
+  requirement and its meter never move — only the acquire path reads
+  satisfied-from-the-buffer, the shopping list drops it, and the
+  realized ledger's imputed line bills it as-if-purchased.
+- The Invention tab's input rows (the datacores; a T3 relic) carry the
+  same chip against the **ceiling bill** — the haul target the move
+  satisfies, never the per-attempt expected count the columns read.
+  A moved input never joins the ⚗ invention-inputs list or the buy
+  export, and the marking survives every recompute (the invention
+  loop's re-bill included) until released.
+- On the plan detail the chips are working toggles beside each row's
+  acquire path; the Market panel's raw-gap rows read the move flavor
+  too, so no surface says "buy this" for a line nothing buys.
+
 ## Render the plan
 
 The **Render plan** button (▤, green highlight) on the calculated page

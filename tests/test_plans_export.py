@@ -772,3 +772,40 @@ async def test_export_pins_pre_render_move_markings(client, chain_db):  # noqa: 
     from app.plans import multibuy_body
 
     assert "Tungsten Carbide" not in multibuy_body(list(materials.values()))
+
+
+@respx.mock
+async def test_export_pins_type_move_markings(client, chain_db):  # noqa: F811
+    """#413's type-keyed Move markings, the export half: a dotless `mv`
+    pins the raw terminator's row under the MOVE flavor — never a
+    purchase line, never in the multibuy — while its requirement and
+    every other row stay exactly what the resolver computed (a FLAVOR,
+    never a collapse). The node markings ride beside it undisturbed."""
+    from app.plans import multibuy_body
+
+    await _login(client)
+    plan_id = await _export(
+        client,
+        target=TYPHOON,
+        qty=10,
+        src="office:8000",
+        mv=[str(ICE)],
+    )
+
+    # The flavor flip: the ice row carries the move identity, its
+    # requirement unchanged (10 per fuel-block run × 1 run).
+    materials = await _materials(chain_db, plan_id)
+    ice_row = materials[ICE]
+    assert ice_row.acquire_via == "Move from buffer"
+    assert not ice_row.is_purchase_line
+    assert ice_row.required_qty == 10
+    # Nothing structural moved: no node changed sourcing and no OTHER
+    # row changed flavor (a raw marking, never a collapse).
+    nodes = await _nodes(chain_db, plan_id)
+    assert all(node.sourcing == "build" for node in nodes.values())
+    assert materials[TRITANIUM].acquire_via != "Move from buffer"
+    # The multibuy excludes the moved line — nothing buys a move.
+    assert "Test Ice Product" not in multibuy_body(list(materials.values()))
+    # ...while the unmoved gaps stay in the shopping list.
+    body = multibuy_body(list(materials.values()))
+    assert "Tritanium" in body
