@@ -95,6 +95,34 @@ the plan, and the export re-resolves the chain billing the dealt
 shapes — so the plan of record's numbers match what the jobs quote
 in game.
 
+### The character chips' reach flags
+
+A chip may carry a small flag beside the name. Each flag answers one
+question: **can this character install this node's jobs from where
+they are right now, without traveling?** The app compares their
+synced current system against the node's pinned facility system (a
+gate-path jump count) and the remote-install range their skills
+grant — five jumps per level of the pool's remote skill, capped at
+25 (Supply Chain Management for manufacturing, Scientific Networking
+for research-pool work like copying and invention, Remote Reactions
+for reactions):
+
+- *(no flag)* — **same-system**: they sit in the facility's system.
+- **in-range** — within their remote range: the install works
+  remotely, as dealt.
+- **out-of-range** — farther than their skills grant: the job waits
+  until they travel into range.
+- **location-unknown** — no synced location for them yet.
+- **unreachable** — no gate path exists between the two systems.
+
+The flags are information, never gates: an out-of-range character
+still joins the deal and can be toggled in — the marker only says
+whether the install needs a trip first. A character out of the
+plan's corporation carries the **out-of-corp** flag instead (they
+need the distribution step). Because facilities are pinned per
+activity, the same character can read in-range on one node and
+out-of-range on another in the same plan.
+
 ## Mark what to buy instead of build
 
 The calculated page's Market panel carries build-vs-buy verdicts at
