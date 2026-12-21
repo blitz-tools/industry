@@ -569,6 +569,11 @@ async def test_corp_blueprints_page(client, db_session):
     assert f"Location #{OFFICE_ITEM}" not in response.text
     # ESI's quantity sentinels (-2 copies, -1 originals) never render.
     assert ">-1<" not in response.text and ">-2<" not in response.text
+    # #187's plan chips ride the rows: the original loads at 1, the
+    # copy at its max target (the one-vocabulary rule — the character
+    # page's twin).
+    assert 'href="/planner?target=644"' in response.text
+    assert "href=\"/planner?target=22440&amp;qty=5\"" in response.text
     # DB-pure apart from the role gate.
     assert bp_route.call_count == 0
     assert roles_route.call_count == 1

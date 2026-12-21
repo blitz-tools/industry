@@ -603,6 +603,98 @@ async def test_blueprints_page(client, db_session):
 
 
 @respx.mock
+async def test_blueprints_plan_chips(client, db_session):
+    """#187: every blueprints row carries its planner deep-link — a BPC
+    at its max target (remaining runs × products-per-run, computed never
+    asked), a BPO at 1 (unlimited runs, the count is the owner's to
+    step up). Multi-product blueprints carry one chip per product;
+    an exhausted copy loads nothing."""
+    from sqlalchemy import text
+
+    from app.models import Blueprint, UniverseType
+
+    await _login(client)
+    await _seed_data_world(db_session)
+    # Extra world: a formula with two products (the reaction shape), an
+    # original, a working copy, and an exhausted copy of it.
+    await db_session.execute(
+        text(
+            "INSERT INTO sde_industryActivityProducts VALUES"
+            " (700, 11, 645, 20), (700, 11, 646, 5)"
+        )
+    )
+    db_session.add_all(
+        [
+            UniverseType(type_id=700, name="Test Reaction Formula"),
+            UniverseType(type_id=645, name="Test Product A"),
+            UniverseType(type_id=646, name="Test Product B"),
+            Blueprint(
+                owner_type="character",
+                owner_id=ALPHA,
+                item_id=203,
+                type_id=700,
+                location_id=STATION,
+                location_flag="Hangar",
+                quantity=1,
+                runs=-1,
+                material_efficiency=0,
+                time_efficiency=0,
+            ),
+            Blueprint(
+                owner_type="character",
+                owner_id=ALPHA,
+                item_id=204,
+                type_id=700,
+                location_id=STATION,
+                location_flag="Hangar",
+                quantity=-2,
+                runs=3,
+                material_efficiency=0,
+                time_efficiency=0,
+            ),
+            Blueprint(
+                owner_type="character",
+                owner_id=ALPHA,
+                item_id=205,
+                type_id=700,
+                location_id=STATION,
+                location_flag="Hangar",
+                quantity=-2,
+                runs=0,
+                material_efficiency=0,
+                time_efficiency=0,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await client.get("/blueprints")
+
+    assert response.status_code == 200
+    # The original loads at 1 — the planner's default count, so no qty.
+    assert 'href="/planner?target=644"' in response.text
+    assert "Plan ×1" in response.text
+    # The copy loads at its max target: 5 remaining runs × 1 per run.
+    assert "href=\"/planner?target=22440&amp;qty=5\"" in response.text
+    assert "Plan ×5" in response.text
+    # The multi-product formula: one chip per product, named to
+    # disambiguate — the original at 1 per product (unlimited runs,
+    # the count is the owner's to step up), the 3-run copy at its
+    # computed max per product (3 × 20 and 3 × 5).
+    assert 'href="/planner?target=645"' in response.text
+    assert 'href="/planner?target=646"' in response.text
+    assert "Plan Test Product A ×1" in response.text
+    assert "Plan Test Product B ×1" in response.text
+    assert "href=\"/planner?target=645&amp;qty=60\"" in response.text
+    assert "href=\"/planner?target=646&amp;qty=15\"" in response.text
+    assert "Plan Test Product A ×60" in response.text
+    assert "Plan Test Product B ×15" in response.text
+    # The exhausted copy loads nothing — the named chips render exactly
+    # twice (the original and the working copy), never for it.
+    assert response.text.count("Plan Test Product A") == 2
+
+
+@respx.mock
 async def test_skills_page_overview_and_sheet(client, db_session):
     await _login(client)
     await _seed_data_world(db_session)

@@ -55,6 +55,7 @@
       <th class="num"{% if sort == 'runs' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'runs' %} active{% endif %}" href="{{ sort_links.runs }}" title="Sort by runs">Runs{% if sort == 'runs' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
       <th{% if sort == 'location' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'location' %} active{% endif %}" href="{{ sort_links.location }}" title="Sort by location">Location{% if sort == 'location' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
       <th{% if sort == 'flag' %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == 'flag' %} active{% endif %}" href="{{ sort_links.flag }}" title="Sort by flag">Flag{% if sort == 'flag' %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+      <th>Plan</th>
     </tr>
   </thead>
   <tbody>
@@ -73,6 +74,12 @@
       <td class="num">{% if row.is_original %}—{% else %}{{ '{:,}'.format(row.runs) }}{% endif %}</td>
       <td>{{ row.location_name }}</td>
       <td class="flag">{{ row.location_flag }}</td>
+      <td class="plan-cell">
+        {# #187's blueprint → plan chip: the row's deep-link into the
+           planner — a BPC at its max target (remaining runs ×
+           products-per-run), a BPO at 1. #}
+        {% for chip in row.plan_chips %}<a class="chip-button" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>

@@ -16,10 +16,18 @@ Everything the registered characters own, original and copy:
 - **Runs remaining** on copies.
 - **Location** — resolved to a real station or structure name where the
   character's data allows it.
+- **Plan** — a chip that loads the blueprint into the planner: a copy
+  at its **max target** (remaining runs × products per run), an
+  original at 1 (unlimited runs, so the count is yours to step up
+  from there). Multi-product blueprints (reactions) carry one chip
+  per product; an exhausted copy offers none. The planner computes
+  the run math — the count is just the starting target.
 
 These are the rows the planner's owned-blueprint overlay will join
 against: which chains can be built today, from which blueprints, sitting
-where.
+where. The corporation's blueprints page carries the same Plan chips,
+and the planner's owned-copies table carries them too — one vocabulary
+across every surface.
 
 ## Skills
 
