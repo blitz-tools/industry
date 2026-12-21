@@ -111,7 +111,9 @@ domain; each issue holds its full context.
   in Hek and sells in Rens under a ~40m outlay cap. The ×40
   Hammerhead II scenario, the scaled stage table, the pre-flight
   checklist, and the plan-3 findings record all live on the issue
-  — the run is unblocked and is the owner's next action)
+  — the run is in flight: plan 7 active, the 5/5/5 invention attempt
+  split installed, the copy-wave legibility and the batch alignment
+  landed beneath it, PRs #472/#473)
 - [#411](https://github.com/blitz.tools/industry/issues/411) —
   Invention inputs bill the worst case (open by owner choice — the
   completion record on the issue: all four scope items landed and
