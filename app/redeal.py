@@ -58,7 +58,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .assignment import copy_bound_sizes, size_mix
-from .industry import owned_blueprints_for_types, product_families
+from .industry import product_families
 from .invention_loop import invention_current_bill, read_loops
 from .models import (
     BuildPlan,
@@ -76,7 +76,7 @@ from .planner import (
     facility_material_multiplier,
     pinned_family_factors,
 )
-from .plans import _load_overlays, apply_sourcing_math
+from .plans import _load_overlays, apply_sourcing_math, pool_blueprints_for_types
 
 # The re-deal's notification kind (plan_detail's notice chain renders
 # it; the unique constraint is one row per node, upserted).
@@ -204,8 +204,10 @@ async def redeal_pass(
     by_node: dict[int, list[BuildPlanAssignment]] = {}
     for row in rows:
         by_node.setdefault(row.node_id, []).append(row)
-    owned_by_type = await owned_blueprints_for_types(
-        db, sorted({node.blueprint_type_id for node in candidates})
+    owned_by_type = await pool_blueprints_for_types(
+        db,
+        sorted({node.blueprint_type_id for node in candidates}),
+        exclude_plan_id=plan.id,
     )
     facilities = json.loads(plan.facilities_json or "{}")
     # The pinned manufacturing facility's factors (#436): per-family
