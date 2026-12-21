@@ -129,6 +129,17 @@ async def test_planner_with_target_renders_tiers(client, planner_db):  # noqa: F
     # Participants: the default pool (corp members) with the main.
     assert "Test Pilot" in response.text and "Corp Mate" in response.text
 
+    # #413: the staged buffer refs ride Calculate (the owner's live
+    # find — the entry page's ticks dropped at the hop because this
+    # link's state_qs passed the sources positionally; the buffer now
+    # threads beside them).
+    buffered = await client.get(
+        "/planner",
+        params=[("target", 644), ("qty", 10), ("buf", "office:8000")],
+    )
+    assert buffered.status_code == 200
+    assert "buf=office%3A8000" in buffered.text
+
 
 @respx.mock
 async def test_planner_invalid_target_redirects(client, planner_db):  # noqa: F811

@@ -1016,6 +1016,11 @@ async def planner_page(
         market_default=market_default,
         buy_market=buy_market_chosen,
         owned_containers=owned_containers,
+        # #413: the staged buffer refs ride Calculate like the counted
+        # selection — the entry page's ticks survive the hop to the
+        # calculated page (the positional form above evaded the keyword
+        # threading; the owner's live find, 2026-12-20).
+        buffer_sources=buffer_sources,
     )
     labeled_sources = await _labeled_sources(db, plan)
     _apply_container_claims(labeled_sources, claims, set(owned_containers.values()))
