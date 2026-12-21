@@ -557,6 +557,17 @@ install in-game off those BPCs: one run per attempt, batched as the
 card's setup sheet reads them. Nothing downstream schedules until
 the copies deliver — the consuming phase's start waits them out.
 
+The pending batch card carries the **suggested split** across the
+pool's eligible installers: the characters holding the invention's
+skill set, each with their **free research slots** (the same slots
+the copy jobs occupy, live-read against current scheduling). The
+split is capacity-weighted — equal budgets divide evenly, and an
+installer already scheduled caps below an even share while the
+freest take the remainder; hover for each installer's free slots.
+It is guidance, never an assignment: the loop counts installs
+regardless of who runs them, so any eligible installer taking any
+share of the attempts lands the same batch.
+
 **The deal follows the successes.** When a batch settles, the plan's
 install deal re-derives against the BPCs that actually materialized
 — same characters, same target, the shape the pool backs. A settled

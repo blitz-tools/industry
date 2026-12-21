@@ -29,7 +29,11 @@ from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     chain_db,
     invention_chain_db,
 )
-from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
+from tests.test_planner_plan import (  # noqa: F401  (fixture)
+    CORP_MEMBER,
+    MAIN,
+    planner_db,
+)
 
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 
@@ -2404,6 +2408,91 @@ async def test_copy_wave_reads_in_progress(client, invention_chain_db):  # noqa:
     await invention_chain_db.commit()
     detail = (await client.get(f"/plans/{plan_id}?tab=installs")).text
     assert "Job Runs" in detail
+
+
+@respx.mock
+async def test_invention_batch_alignment(client, invention_chain_db):  # noqa: F811
+    """#468 (the plan-7 find, the owner's refinement): the pending
+    batch card carries the suggested split across the pool's ELIGIBLE
+    installers — the overlay's activity-8 skill gate over the
+    participants, each with their FREE research slots (the same pool
+    the copy jobs occupy) — capacity-weighted: a sole inventor takes
+    everything, and when an already-scheduled installer can't hold an
+    even share the freest cover for them. Guidance, never an
+    assignment."""
+    from datetime import timedelta
+
+    from app.db import utc_now
+    from app.esi.assets import OWNER_CORPORATION
+    from app.models import IndustryJob, Skill
+
+    await _login(client)
+
+    def skills(owner_id, levels):
+        return [
+            Skill(
+                owner_type="character",
+                owner_id=owner_id,
+                skill_id=skill_id,
+                trained_skill_level=level,
+                active_skill_level=level,
+                skillpoints_in_skill=1000 * level,
+            )
+            for skill_id, level in levels.items()
+        ]
+
+    # The main holds the Panther's invention skill set with a full lab
+    # budget (1 base + Laboratory Operation 5 + Advanced 4 = 10
+    # research slots).
+    invention_chain_db.add_all(
+        skills(MAIN, {11433: 1, 11445: 1, 21791: 1, 3406: 5, 24624: 4})
+    )
+    await invention_chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 22440, "qty": 1, "name": "Alignment Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+    # Sole eligible inventor: the split lands the batch on the main,
+    # the hover carrying the free-slot basis.
+    detail = (await client.get(f"/plans/{plan_id}?tab=invention")).text
+    assert "align Test Pilot ×7" in detail
+    assert "free slot" in detail
+
+    # The corp-mate gains the skills but is already scheduled — four
+    # active copy jobs occupy their research slots (1 + 5 − 4 = 2
+    # free against the main's 10): the split weights by FREE capacity,
+    # 5/2 over 7 attempts, never a blind even split.
+    invention_chain_db.add_all(
+        skills(CORP_MEMBER, {11433: 1, 11445: 1, 21791: 1, 3406: 5})
+    )
+    invention_chain_db.add_all(
+        IndustryJob(
+            owner_type=OWNER_CORPORATION,
+            owner_id=98000001,
+            job_id=556000 + index,
+            installer_id=CORP_MEMBER,
+            activity_id=5,
+            blueprint_type_id=998,
+            runs=1,
+            successful_runs=None,
+            status="active",
+            start_date=utc_now() - timedelta(hours=1),
+            end_date=utc_now() + timedelta(hours=2),
+            station_id=None,
+        )
+        for index in range(4)
+    )
+    await invention_chain_db.commit()
+    detail = (await client.get(f"/plans/{plan_id}?tab=invention")).text
+    assert "align Corp Mate ×2 · Test Pilot ×5" in detail
+    # The uneven case explains itself: the hover names each
+    # installer's free slots.
+    assert "Corp Mate: 2 attempts (2 free slots)" in detail
+    assert "Test Pilot: 5 attempts (10 free slots)" in detail
 
 
 @respx.mock

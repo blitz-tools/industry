@@ -39,7 +39,13 @@
     <span class="slot-name">Invention batches</span>
   </div>
   {% if latest %}
-  <span class="slot-action">{{ '{:,}'.format(latest.attempts) }} attempt{{ 's' if latest.attempts != 1 }} — batch {{ latest.seq }} {{ latest.status }}</span>
+  {# #468's alignment (the plan-7 find): the pending batch's suggested
+     split across the pool's eligible installers, capacity-weighted by
+     their FREE research slots (even when budgets are equal; the
+     freest cover for the already-scheduled). Guidance, never an
+     assignment — the loop counts installs regardless of who runs
+     them — the hover carrying each installer's free slots. #}
+  <span class="slot-action"{% if latest.alignment %} title="The suggested split — guidance, never an assignment (the loop counts installs regardless of who runs them). Invention jobs occupy each installer's research slots — the same pool the copy jobs hold.{% for a in latest.alignment %} {{ a.name }}: {{ '{:,}'.format(a.attempts) }} attempt{{ 's' if a.attempts != 1 }} ({{ '{:,}'.format(a.free) }} free slot{{ 's' if a.free != 1 }}).{% endfor %}"{% endif %}>{{ '{:,}'.format(latest.attempts) }} attempt{{ 's' if latest.attempts != 1 }} — batch {{ latest.seq }} {{ latest.status }}{% if latest.alignment %} · align {% for a in latest.alignment %}{{ a.name }} ×{{ '{:,}'.format(a.attempts) }}{% if not loop.last %} · {% endif %}{% endfor %}{% endif %}</span>
   <span class="slot-meta">{% if ready %}BPCs copied — ready to install at the next login{% else %}waiting on the BPC copy — the orange (invention) copy tile on the Waves tab{% endif %}{% if latest.successes is not none %} · {{ latest.successes }} of {{ latest.successes_target }} {{ 'success' if latest.successes_target == 1 else 'successes' }}{% endif %}</span>
   {% else %}
   <span class="slot-action">the batch ledger reads below</span>
