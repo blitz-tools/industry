@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
-  — #201, #202, #409
+  — #201, #202, #409, #456, #457, #458
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318
 - [Scale sweep](https://github.com/blitz-tools/industry/milestone/2)
@@ -190,10 +190,14 @@ domain; each issue holds its full context.
   mutually exclusive with counting), the where-to-find hints on the
   raw rows and the invention inputs — never counted on any meter,
   the office-subsumption both directions, and the export pin's dict
-  shape. Remaining: the imputed ask-walk cost line for moved-in
-  materials — no wallet entry tags a move, so the realized ledger
-  carries the as-if-purchased assumption; the mechanism proposal
-  rides the PR)
+  shape. Remaining — **the Move verdict** (the owner's 2026-12-20
+  direction, recorded on the issue): the third per-item acquisition
+  option beside Build/Purchase, composed like #211's actionable
+  verdicts — a line the buffer holds gains a Move chip; the marked
+  line leaves the buy bill and joins the move list, and the imputed
+  ask-walk cost line prices it so the realized P&L never reads moved
+  materials as free. The marking IS the declared move — the
+  mechanism this issue left open, resolved)
 - [#303](https://github.com/blitz-tools/industry/issues/303) —
   Buy-side depth awareness (open, design-first, size L — the
   buy-market pin is binary today; when a line's requirement exceeds
@@ -273,7 +277,22 @@ domain; each issue holds its full context.
 
 ### Small polish
 
-- [#201](https://github.com/blitz-tools/industry/issues/201) —
+- [#456](https://github.com/blitz.tools/industry/issues/456),
+  [#457](https://github.com/blitz.tools/industry/issues/457),
+  [#458](https://github.com/blitz.tools/industry/issues/458) —
+  The save-for-the-end UI pass (open, size S each, **owner direction
+  2026-12-20: hold until the current queue clears** — the #413 buffer
+  slice 2 and the #299 plan-4 verification): #456 the Markets
+  selectors' drop panels clip their content — the fix is the #252
+  cost-basis precedent's family in the owner's table form (a 1x2
+  table filling the cell width with padding, so the panel derives
+  from the row's real width); #457 the Distribution chips stretch to
+  the `.phase-tools` row height (no `align-items` — the flex default
+  grows them; they should be static); #458 the Market — build vs buy
+  panel's selector chips share #456's clipping (the Cost basis
+  selector's long labels and the Buy at / Sell at twins). One fix
+  pass covers all three.
+- [#201](https://github.com/blitz.tools/industry/issues/201) —
   Paused skill queues on the roster — wording revisit
 - [#202](https://github.com/blitz-tools/industry/issues/202) —
   Corporation filter on the Character Roster
