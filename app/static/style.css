@@ -1869,19 +1869,49 @@ button.danger:hover {
   width: max-content;
 }
 
+/* #456/#458 (the owner's 2026-12-20 find, the save-for-the-end pass):
+   the market and cost-basis selectors FILL THEIR TABLE CELL — a 1×2
+   row for the buy/sell twins (#456), a 1×1 for the basis (#458) —
+   each chip and open panel deriving its width from the row's real
+   width with padding, instead of max-content off a flex-12rem chip
+   (the panel) or a fixed 20rem box (the chip). The longest hub label
+   never clips: the cell is as wide as the row the owner renders. */
+.selector-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.selector-table td {
+  width: 50%;
+  padding: 0;
+  vertical-align: top;
+}
+
+.selector-table.single td {
+  width: 100%;
+}
+
+.selector-table td + td {
+  padding-left: 0.75rem;
+}
+
+.selector-table .drop-select {
+  display: block;
+}
+
+.selector-table .facility-drop > .drop-chip {
+  width: 100%;
+}
+
+.selector-table .drop-panel {
+  width: 100%;
+  min-width: 0;
+}
+
 /* The markets panel (issue #189): the buy selector (input) left, the
    sell selector (output) right; the buy drop's first option is "Same
    as sell-side" — the drop's default id, so picking it drops the
    override (the absence-means-default rule). */
-.market-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.market-row .drop-select {
-  flex: 1 1 12rem;
-}
 
 /* Option rows: buttons (single-select) and checkbox labels
    (multi-select) share the row shape. One line per option — nowrap
@@ -1911,14 +1941,10 @@ button.danger:hover {
   white-space: nowrap;
 }
 
-/* The cost-basis dropdown (issue #252's owner call): priced at two
-   stat panels wide — every option, including its "— <description>"
-   clause, reads on one line instead of sitting at the drop panel's
-   18rem floor. Both instances share the data-activity hook (the
-   plan page's and the plan detail's market panel). */
-.facility-drop[data-activity="basis"] .drop-panel {
-  width: 34rem;
-}
+/* The cost-basis dropdown (#252's owner call, superseded by #458's
+   table-fill form): the selector-table wrap sizes the chip and panel
+   off the row's real width — the "— <description>" clauses read on
+   one line at any rendering width, never a magic-rem panel. */
 
 /* The facility/market/basis selector chips (issue #252's follow-up,
    the owner's sizing call): one consistent box across the
@@ -1927,7 +1953,8 @@ button.danger:hover {
    it can carry (the basis's "Buy order (+N% over the top bid)"), so
    the box never bounces as a selection changes. Left-aligned — the
    chips read as form fields — and the width moves them off the pill
-   radius onto the standard one. */
+   radius onto the standard one. Inside a selector-table (#456/#458)
+   the chip fills its cell instead. */
 .facility-drop > .drop-chip {
   width: 20rem;
   max-width: 100%;
@@ -4301,6 +4328,11 @@ main.is-loading::after {
   display: flex;
   gap: 0.375rem;
   margin: 0 0 0.5rem;
+  /* #457 (the owner's 2026-12-20 find): the flex default (stretch)
+     grew the Distribution chips to the row's tallest member — the
+     chips keep their natural height and center, matching every other
+     chip-button on the page. */
+  align-items: center;
 }
 
 /* The Market panels' verdict chips: visual-only, never selectable —
