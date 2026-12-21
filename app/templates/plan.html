@@ -133,8 +133,8 @@
          buffer covers the node's output; the partial case reads the
          availability; the marked state releases. #}
       <span class="node-move">
-        {% if entry.move_marked %}<a class="chip-button selected" href="{{ entry.move_href }}" title="Move-marked — the requirement is satisfied by moving the staged buffer stock into the input home; nothing builds, nothing buys, the ledger bills it as-if-purchased at the hub. Click to release back to Build.">moving from buffer ⤴</a>
-        {% elif entry.move_href %}<a class="chip-button" href="{{ entry.move_href }}" title="Move from the staged buffer instead of building: the requirement is satisfied by moving stock into the input home — nothing builds, nothing buys, the ledger bills it as-if-purchased at the hub's ask walk. The buffer holds {{ '{:,}'.format(entry.buffer_qty) }}.">Move from buffer · {{ '{:,}'.format(entry.buffer_qty) }}</a>
+        {% if entry.move_marked %}<a class="chip-button selected" href="{{ entry.move_href }}" title="Move-marked — the requirement is satisfied by moving the staged buffer stock into the input home; nothing builds, nothing buys, the ledger bills it as-if-purchased at the hub. Click to release back to Build.">moving from buffer</a>
+        {% elif entry.move_href %}<a class="chip-button" href="{{ entry.move_href }}" title="Move from the staged buffer instead of building: the requirement is satisfied by moving stock into the input home — nothing builds, nothing buys, the ledger bills it as-if-purchased at the hub's ask walk. The buffer holds {{ '{:,}'.format(entry.buffer_qty) }}.">Move from buffer</a>
         {% elif entry.buffer_qty %}<span class="muted" style="font-size: 0.78rem;" title="The staged buffers hold {{ '{:,}'.format(entry.buffer_qty) }} of this — stage more to cover the full requirement, or build.">buffer holds {{ '{:,}'.format(entry.buffer_qty) }}</span>{% endif %}
       </span>
       {% if deal %}

@@ -3818,8 +3818,15 @@ dialog.app-dialog p {
      gating note in its own box); the row's shape never changes.
      Sized against the 84rem content floor. */
   display: grid;
+  /* #413's Move chip (2026-12-20, the owner's live-run find): the
+     action column widens to hold the static-width acquisition chips —
+     "Move from buffer" sized once, the staged count riding the
+     tooltip, so every row's chip reads identically and the column
+     never reshapes per node. The stage column sizes to its chips
+     (max-content — the same find: a fixed 8rem read wider than
+     "Missing inputs" needed, the widest value the slot carries). */
   grid-template-columns:
-    2.2rem 13.5rem 4rem 9.5rem 14.5rem 8rem minmax(12rem, 1fr) 5.5rem;
+    2.2rem 13.5rem 4rem 9.5rem 14.5rem max-content minmax(12rem, 1fr) 11rem;
   gap: 0.35rem 0.6rem;
   align-items: center;
   padding: 0.4rem 0.3rem;

@@ -878,11 +878,13 @@ async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
     base = {"target": 644, "qty": 10, "buf": "office:8000"}
 
     # Full coverage by the fixture's own staging: the office's 40 fuel
-    # blocks cover the fuel node's 4-unit build — the chip offers with
-    # the staged count.
+    # blocks cover the fuel node's 4-unit build — the chip offers at a
+    # static width, the staged count riding the tooltip.
     offered = await client.get("/planner/plan", params=base)
     assert offered.status_code == 200
-    assert "Move from buffer · 40" in offered.text
+    assert "Move from buffer" in offered.text
+    assert "Move from buffer ·" not in offered.text  # the count never widens the chip
+    assert "The buffer holds 40" in offered.text  # the tooltip carries it
     assert "Test Ice Product" in offered.text  # the fuel node still builds
 
     # The partial case: the office's fuel falls to 2 — the readout
