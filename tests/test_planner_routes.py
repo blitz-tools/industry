@@ -887,6 +887,24 @@ async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
     assert "The buffer holds 40" in offered.text  # the tooltip carries it
     assert "Test Ice Product" in offered.text  # the fuel node still builds
 
+    # The bulk sweep: the tools strip carries the one-click chip over
+    # every covered node (never the target), and following its href
+    # marks the set in one pass.
+    assert "Move all from buffer (1)" in offered.text
+    bulk_href = offered.text.split("Move all from buffer (1)</a>")[0]
+    bulk_href = bulk_href[bulk_href.rfind('href="') + 6 :].split('"', 1)[0]
+    bulk = await client.get(bulk_href.replace("&amp;", "&"))
+    assert bulk.status_code == 200
+    assert "moving from buffer" in bulk.text
+    # The bulk flips to the release; following it clears the set.
+    assert "Release moves (1)" in bulk.text
+    release_href = bulk.text.split("Release moves (1)</a>")[0]
+    release_href = release_href[release_href.rfind('href="') + 6 :].split('"', 1)[0]
+    released = await client.get(release_href.replace("&amp;", "&"))
+    assert released.status_code == 200
+    assert "moving from buffer" not in released.text
+    assert "Move all from buffer (1)" in released.text
+
     # The partial case: the office's fuel falls to 2 — the readout
     # renders, no chip.
 
