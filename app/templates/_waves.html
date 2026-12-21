@@ -137,7 +137,12 @@
         <span class="activity-glyph {{ {5: 'copy', 8: 'invention', 11: 'reaction'}.get(tile.activity_id, 'mfg') }}" title="{{ {5: 'Copy job', 8: 'Invention', 11: 'Reaction'}.get(tile.activity_id, 'Manufacturing') }}">{{ {5: '⧉', 8: '💡', 11: '⚗'}.get(tile.activity_id, '⚒') }}</span>
         <span class="slot-name">{{ tile.name }}</span>
       </div>
-      <span class="slot-action">{% if tile.activity_id == 5 %}{% if tile.job_runs is not none %}Job Runs {{ tile.job_runs }} · Runs Per Copy {{ tile.runs_per_copy }}{% else %}1 copy · {{ tile.runs }} run{{ 's' if tile.runs != 1 }} on the BPC{% endif %}{% else %}{{ tile.runs }} run{{ 's' if tile.runs != 1 }}{% endif %}</span>
+      {# #299's plan-7 find: a copy tile's ask is a LIVE remaining-need
+         (re-derived each refresh against the synced BPC pool), so the
+         hover names the mechanics; while synced copy work runs on the
+         blueprint the ask hides and the progress reads instead — a
+         shrinking count must never read as a forgotten install. #}
+      <span class="slot-action"{% if tile.activity_id == 5 %} title="A live remaining-need — re-derived each refresh against the synced BPC pool (the invention ceiling stays twice the batch's attempts); the count moves as stock lands or is consumed, never as a second install ask. In-flight copy work reads as in progress here."{% endif %}>{% if tile.activity_id == 5 %}{% if tile.copy_in_progress %}<span class="badge owned">in progress</span> {{ '{:,}'.format(tile.copy_in_progress.runs) }} run{{ 's' if tile.copy_in_progress.runs != 1 }} copying{% if tile.copy_in_progress.delivers_in %} · delivers in {{ tile.copy_in_progress.delivers_in }}{% endif %}{% elif tile.job_runs is not none %}Job Runs {{ tile.job_runs }} · Runs Per Copy {{ tile.runs_per_copy }}{% else %}1 copy · {{ tile.runs }} run{{ 's' if tile.runs != 1 }} on the BPC{% endif %}{% else %}{{ tile.runs }} run{{ 's' if tile.runs != 1 }}{% endif %}</span>
       <span class="slot-meta">{{ tile.duration }}</span>
       {% if tile.facility %}<span class="slot-facility" title="Every job on this tile installs here — the from/to lines below carry only the hangar and container.">{{ tile.facility }}</span>{% endif %}
       {% if tile.status %}<span class="slot-status">{{ tile.status }}</span>{% endif %}

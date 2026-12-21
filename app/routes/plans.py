@@ -152,6 +152,7 @@ from ..sync_now import spawn_sync
 from ..templates import templates
 from ..wallet import realized_ledger, recent_unassociated_entries
 from ..wave_views import (
+    active_copy_progress,
     bar_surface,
     observed_wall,
     plan_observation,
@@ -1337,6 +1338,31 @@ async def _plan_detail_response(
     if show_all:
         pager_params.append(("all", "1"))
     pager_params += tuple(cost_basis_pairs(cost_basis))
+    # #299's in-progress read (the plan-7 find): the ACTIVE copy jobs
+    # on the schedule's copy blueprints, installed by the plan's own
+    # participants — a copy tile with work in flight renders its
+    # progress, never its ask (the duplicate-install guard).
+    copy_lock_types = sorted(
+        {
+            entry.lock_type_id
+            for sched_wave in schedule.waves
+            for entry in sched_wave.jobs
+            if entry.activity_id == 5 and entry.lock_type_id
+        }
+    )
+    copy_progress = (
+        await active_copy_progress(
+            db,
+            copy_lock_types,
+            [
+                row["character_id"]
+                for row in participants
+                if isinstance(row, dict) and isinstance(row.get("character_id"), int)
+            ],
+        )
+        if copy_lock_types and plan.status in ("draft", "active")
+        else {}
+    )
     waves = await wave_surface_view(
         db,
         schedule=schedule,
@@ -1379,6 +1405,7 @@ async def _plan_detail_response(
             }
             for source in sources_view
         ],
+        copy_progress=copy_progress,
     )
     # The ISK-per-wall-hour readout (the owner's 2026-12-04 direction):
     # the running-estimate profit against the wave-scheduled wall
