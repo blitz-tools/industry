@@ -2800,10 +2800,15 @@ def plan_multibuy_lines(
         lines = multibuy_lines(materials)
     else:
         unmet = set(ore_panel.get("unmet_type_ids") or ())
+        # #413: move lines never join the buy export in either mode —
+        # nothing buys a move (the raw mode's multibuy_lines filter,
+        # mirrored here where the replacement mode composes its own
+        # list; the owner's plan-6 find, 2026-12-20).
         lines = [
             (row.name, row.required_qty - row.available_qty)
             for row in materials
-            if row.required_qty > row.available_qty
+            if row.acquire_via != MOVE_ACQUIRE
+            and row.required_qty > row.available_qty
             and not (row.type_id in MINERAL_IDS and row.type_id not in unmet)
         ]
         lines.extend(

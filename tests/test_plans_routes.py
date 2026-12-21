@@ -4395,6 +4395,27 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
         f"Test Fuel Block\t{fuel.qty}\nTritanium\t{amended_gap}\n"
     )
 
+    # #413 (the owner's plan-6 find): a MOVE line never composes into
+    # the buy export in either mode — nothing buys a move. Flipping the
+    # fuel to Move drops its line (and its raw demands) from the
+    # composed ore body.
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "move"},
+        follow_redirects=False,
+    )
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    moved_gap = trit.required_qty - trit.available_qty
+    moved_units = -(-moved_gap // 248) * 100 if moved_gap > 0 else 0
+    body = (await client.get(f"/plans/{plan_id}/multibuy")).text
+    assert "Test Fuel Block" not in body
+    assert body == f"Compressed Veldspar\t{moved_units}\n"
+    # And the raw mode agrees: the move line stays out there too.
+    raw_body = (
+        await client.get(f"/plans/{plan_id}/multibuy", params={"orem": "raw"})
+    ).text
+    assert "Test Fuel Block" not in raw_body
+
 
 @respx.mock
 async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
