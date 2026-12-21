@@ -231,6 +231,96 @@ async def test_roster_shows_set_as_main_button(client):
 
 
 @respx.mock
+async def test_roster_corp_filter_selects_and_remembers(client, db_session):
+    """#202's filter behavior: `corp` params filter the groups (other
+    corporations' panels and cards leave the page), multi-select keeps
+    both, the session remembers the choice across a bare visit (the
+    roster's POST actions redirect bare — the filter survives them),
+    `?corp=` clears, and unknown ids self-heal to All."""
+    await _login(client)
+    # Three corporations: ALPHA's (the login flow's), a second seeded
+    # corp, and an uncorped character sharing the unknown-name panel.
+    alpha = await db_session.get(Character, ALPHA)
+    alpha.corporation_id = 98000001
+    db_session.add(
+        UniverseCorporation(corporation_id=98000001, name="Federal Freight")
+    )
+    await _seed_with_corp(
+        db_session, BRAVO, corporation_id=98777777, name="Bravo Pilot"
+    )
+    db_session.add(
+        UniverseCorporation(corporation_id=98777777, name="Dark Tribe Test")
+    )
+    await _seed_with_corp(
+        db_session, 91001, corporation_id=None, name="Charly NoCorp"
+    )
+    await db_session.commit()
+
+    # Unfiltered: every panel, the All chip selected, one chip per
+    # named corp with its member count.
+    bare = await client.get("/characters")
+    assert bare.status_code == 200
+    assert "Charly NoCorp" in bare.text
+    assert "Federal Freight · 1" in bare.text
+    assert "Dark Tribe Test · 1" in bare.text
+    assert 'class="chip-button selected" href="/characters?corp="' in bare.text
+
+    # One corporation: the other panels and cards leave (the chip row
+    # keeps every label — the selector stays switchable), exactly the
+    # one chip selected, and its href releases to All (releasing the
+    # only selection).
+    filtered = await client.get("/characters", params={"corp": 98777777})
+    assert filtered.status_code == 200
+    assert "Bravo Pilot" in filtered.text
+    assert "Charly NoCorp" not in filtered.text
+    assert "Test Pilot" not in filtered.text  # ALPHA's card
+    assert '<span class="corp-name">Federal Freight</span>' not in filtered.text
+    assert filtered.text.count('class="chip-button selected"') == 1
+
+    # Multi-select keeps both corporations; the unknown panel still
+    # hides (no chip keys it).
+    both = await client.get(
+        "/characters", params=[("corp", 98000001), ("corp", 98777777)]
+    )
+    assert both.status_code == 200
+    assert "Test Pilot" in both.text
+    assert "Bravo Pilot" in both.text
+    assert "Charly NoCorp" not in both.text
+
+    # The session remembers: a bare visit keeps the filter (the POST
+    # actions' own landing).
+    remembered = await client.get("/characters")
+    assert "Bravo Pilot" in remembered.text
+    assert "Charly NoCorp" not in remembered.text
+
+    # `?corp=` is the explicit clear.
+    cleared = await client.get("/characters", params={"corp": ""})
+    assert "Charly NoCorp" in cleared.text
+    assert "Test Pilot" in cleared.text
+
+    # Unknown ids self-heal to All (a stale link, a deleted corp).
+    stale = await client.get("/characters", params={"corp": 999})
+    assert "Charly NoCorp" in stale.text
+
+
+async def _seed_with_corp(
+    db_session, character_id, *, corporation_id, name
+) -> Character:
+    row = Character(
+        character_id=character_id,
+        name=name,
+        owner_hash=f"owner-{character_id}",
+        scopes="publicData",
+        access_token=f"tok-{character_id}",
+        access_token_expires_at=utc_now() + timedelta(minutes=30),
+        refresh_token=f"R-{character_id}",
+        corporation_id=corporation_id,
+    )
+    db_session.add(row)
+    return row
+
+
+@respx.mock
 async def test_corp_overview_no_main(client):
     await _login(client)
 

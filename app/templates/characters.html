@@ -6,6 +6,21 @@
 <div class="roster-actions">
   <a class="button" href="/auth/eve/login?next=/characters">Add character</a>
 </div>
+{# The corporation filter (#202): multi-select URL-state chips across
+   the top — one per corporation in the assets page's corp-row
+   vocabulary (logo, name, member count), the All chip clearing the
+   set. The selection rides the session too, so the roster's own POST
+   actions (Set as main, assignment toggles) keep the filter alive
+   through their bare redirects. #}
+<div class="roster-filter">
+  <a class="chip-button{{ ' selected' if not corp_filter.active }}" href="{{ corp_filter.all_href }}" title="Every corporation's characters — clears the filter.">All</a>
+  {% for chip in corp_filter.chips %}
+  <a class="chip-button{{ ' selected' if chip.selected }}" href="{{ chip.href }}" title="{{ chip.count }} member{{ 's' if chip.count != 1 }} — {{ 'selected; click to clear' if chip.selected else 'click to filter the roster to this corporation' }}.">
+    {% if chip.id %}<img class="corp-logo" loading="lazy" src="{{ corporation_logo_url(chip.id, 64) }}" alt="" width="16" height="16">{% endif %}
+    {{ chip.label }} · {{ chip.count }}
+  </a>
+  {% endfor %}
+</div>
 {% for group in groups %}
 <details class="corp-row roster-corp" open>
   <summary>
