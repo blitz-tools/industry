@@ -317,7 +317,12 @@ window.initPlanPage = () => {
     });
   }
   const select = document.getElementById("material-source-select");
-  if (select) {
+  if (select && !select.dataset.liveWired) {
+    // The live island's wiring mark: a panel preserved through its
+    // own swap (swapMain's panelKeepAlive) keeps its listeners and
+    // open state — re-wiring would double every handler. Fresh
+    // panels (a full render, a non-panel swap) carry no mark.
+    select.dataset.liveWired = "1";
     const button = select.querySelector(".drop-chip");
     const panel = select.querySelector(".drop-panel");
     const noneBox = select.querySelector("#src-none-box");
@@ -366,18 +371,19 @@ window.initPlanPage = () => {
       [...select.querySelectorAll(".home-radio")]
         .filter((radio) => radio.checked && radio.value)
         .forEach((radio) => next.append("home", `${radio.name.slice(5)}:${radio.value}`));
-      // The panel re-opens after its own swap (the rebuild resets it
-      // hidden) — a live selection must not abandon the list mid-click.
-      // The panel's own scroll rides along: it is the whole interaction
-      // now that selections apply live (the centered 90vh panel, not
-      // the page, is where mid-list selecting happens — the owner's
-      // 2026-12-13 find: every selection reset the panel to its top
-      // because the re-rendered element reopens at scrollTop 0).
-      msPanelReopen = true;
-      msPanelScroll = panel.scrollTop;
+      // The panel rides its own swap as a live island (owner direction
+      // 2026-12-23): ticks land in the live DOM the moment they are
+      // clicked — the recompute fetch behind them can take seconds,
+      // and a panel rebuilt from the server's response would drop
+      // every tick made in flight (the lost-selection find behind
+      // this rework). The chip carries the wait's signal instead of
+      // the render overlay, so the list stays clickable while the
+      // page behind it catches up.
+      button.classList.add("busy");
       const query = next.toString();
       const base = window.location.pathname;
-      swapMain(base + (query ? "?" + query : ""), true, true);
+      const done = () => button.classList.remove("busy");
+      swapMain(base + (query ? "?" + query : ""), true, true, true).then(done, done);
     };
     const queueApply = () => {
       window.clearTimeout(applyTimer);
@@ -429,11 +435,6 @@ window.initPlanPage = () => {
     select.querySelectorAll(".home-radio").forEach((radio) => {
       radio.addEventListener("change", queueApply);
     });
-    if (msPanelReopen) {
-      msPanelReopen = false;
-      panel.hidden = false;
-      panel.scrollTop = msPanelScroll;
-    }
   }
   // The Ore panel's family table (the 2026-12-09 review call:
   // informational rows, not chips): the Refine checkbox applies
@@ -483,15 +484,6 @@ window.initPlanPage = () => {
 let unsavedPlanUrl = null;
 let pendingLeave = null;
 let pendingStay = null;
-// The Material sources panel's self-apply handoff: set before the
-// apply-swap, consumed by the rebuilt panel's init so the list stays
-// open across its own re-render (owner direction 2026-12-09). The
-// panel's scroll position travels with it — the centered 90vh panel
-// scrolls internally over the long source list, and a selection
-// mid-list must not restart the list at its top (the 2026-12-13
-// panel-reset find).
-let msPanelReopen = false;
-let msPanelScroll = 0;
 
 function refreshUnsavedPlan() {
   unsavedPlanUrl = document.querySelector("main .export-form")
@@ -659,7 +651,13 @@ function hideRenderOverlay() {
   renderOverlayTimer = null;
 }
 
-function swapMain(url, push = true, keepScroll = true) {
+// Any in-flight swap is superseded by a newer one (the sequence
+// guard): the ms panel's live applies can overlap — a burst paused
+// mid-selection fires one fetch, the next burst another — and the
+// older response must never land over the newer page state.
+let swapSeq = 0;
+
+function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
   const scrollY = window.scrollY;
   // An in-place swap that keeps the viewport must also keep the phase
   // tree's expanded rows (the sourcing swap's rule): fresh markup
@@ -672,17 +670,34 @@ function swapMain(url, push = true, keepScroll = true) {
         (row) => row.open
       )
     : [];
-  showRenderOverlay();
-  fetch(url, { headers: { "X-Requested-With": "fetch" } })
+  // The Material sources panel rides its own swap as a live island
+  // (owner direction 2026-12-23): the render overlay stays OFF for
+  // these swaps — the panel must stay clickable while the recompute
+  // runs behind it, and the drop-chip's busy state is the wait's
+  // signal instead. The live panel node grafts into the incoming
+  // content below, so every tick made in flight survives the swap.
+  if (!panelKeepAlive) showRenderOverlay();
+  const mySeq = ++swapSeq;
+  return fetch(url, { headers: { "X-Requested-With": "fetch" } })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.text();
     })
     .then(async (html) => {
+      if (mySeq !== swapSeq) {
+        // A newer swap owns the page — this response is stale.
+        if (!panelKeepAlive) hideRenderOverlay();
+        return;
+      }
       const doc = new DOMParser().parseFromString(html, "text/html");
       const current = document.querySelector("main");
       const next = doc.querySelector("main");
       if (!current || !next) throw new Error("unexpected page shape");
+      if (panelKeepAlive) {
+        const liveSelect = document.getElementById("material-source-select");
+        const incomingSelect = next.querySelector("#material-source-select");
+        if (liveSelect && incomingSelect) incomingSelect.replaceWith(liveSelect);
+      }
       current.replaceChildren(...next.childNodes);
       if (push) history.pushState({}, "", url);
       refreshUnsavedPlan();
@@ -711,7 +726,7 @@ function swapMain(url, push = true, keepScroll = true) {
       hideRenderOverlay();
     })
     .catch(() => {
-      window.location.assign(url);
+      if (mySeq === swapSeq) window.location.assign(url);
     });
 }
 
