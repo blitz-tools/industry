@@ -353,56 +353,6 @@ async def plan_sell_rate(db: AsyncSession, plan: BuildPlan) -> SellRate | None:
     )
 
 
-async def _live_listings(
-    db: AsyncSession, corporation_id: int | None, type_id: int
-) -> list[dict]:
-    """The corporation's live SELL orders for the type (#365's listed
-    half), with location names and the derived expiry (issued +
-    duration — never stored, the mirror philosophy). Buy orders stay
-    out: the block tracks sell-side presence."""
-    if corporation_id is None:
-        return []
-    rows = (
-        await db.execute(
-            select(CorpMarketOrder)
-            .where(
-                CorpMarketOrder.owner_type == OWNER_CORPORATION,
-                CorpMarketOrder.owner_id == corporation_id,
-                CorpMarketOrder.type_id == type_id,
-                CorpMarketOrder.is_buy_order.is_(False),
-            )
-            .order_by(CorpMarketOrder.price)
-        )
-    ).scalars().all()
-    if not rows:
-        return []
-    names = dict(
-        (
-            await db.execute(
-                select(UniverseLocation.location_id, UniverseLocation.name).where(
-                    UniverseLocation.location_id.in_(
-                        {row.location_id for row in rows}
-                    )
-                )
-            )
-        ).all()
-    )
-    now = utc_now()
-    return [
-        {
-            "order_id": row.order_id,
-            "price": row.price,
-            "volume_remain": row.volume_remain,
-            "volume_total": row.volume_total,
-            "issued": row.issued,
-            "expires_at": row.issued + timedelta(days=row.duration),
-            "expires_in_days": (row.issued + timedelta(days=row.duration) - now).days,
-            "location_label": names.get(row.location_id, f"#{row.location_id}"),
-        }
-        for row in rows
-    ]
-
-
 def _burn_down_chart(rate: SellRate, units: int) -> str:
     """The burn-down curve as server-rendered SVG (the charts module's
     zero-dependency convention): cumulative sold over time against the
@@ -571,27 +521,31 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
 
 
 async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None:
-    """The Market tab's listings + burn-down block (#365): everything
-    the plan's output actually did on the market — sold, listed, the
-    rate between them. None when neither half holds anything (a draft
-    plan that has neither sold nor listed renders no block).
+    """The Market tab's burn-down block (#365, the 2026-12-23 rework):
+    what the plan's own campaign did on the market — sold, proceeds,
+    the realized rate. The listed half MOVED to the analytics surfaces
+    (owner direction 2026-12-23: the corp's live orders are the
+    market's state, not one plan's — the same type's orders can belong
+    to another campaign, and the plan tab never shows another plan's
+    state); the book context the break-even needs reads the hub's ask
+    book instead. None when nothing renders: a pre-build plan that has
+    not sold, and a post-build plan with neither sales nor a pinned
+    market.
 
     For a plan past the build — sales, finished, or archived — the
     block also carries the **relist suggestion** (#362's market-facing
     expansion, owner direction 2026-12-15: "suggest sell prices for
-    our commodities after they are marked as completed"): the pricing
+    our commodities after they are marked as completed") and the
+    **break-even readout** (owner direction 2026-12-23): the pricing
     facts at the plan's pinned market — the current floor ask, the
-    30-day 5th–95th percentile range, and the realized average per
-    unit — fixed-template slots, the price stays the owner's."""
+    30-day 5th–95th percentile range, the realized average per unit,
+    the observed drag, and the break-even list price — fixed-template
+    slots, the price stays the owner's. A freshly completed plan
+    renders the readout before its first sale."""
     # The plan-owned sold half (the tag-first rule,
     # _sale_counts_for_plan): the same rule the plans list's sold bar
     # and the sold-out pass read, so the surfaces never disagree.
     rate = await plan_sell_rate(db, plan)
-    listings = await _live_listings(db, plan.corporation_id, plan.target_type_id)
-    if rate is None and not listings:
-        return None
-    listed_qty = sum(row["volume_remain"] for row in listings)
-    per_day = rate.per_day if rate is not None else None
     relist = None
     if plan.status in POST_BUILD_STATUSES:
         hub = await resolve_pinned_market(db, plan.market_json)
@@ -673,6 +627,8 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
                 market_per_day=market_per_day
                 or (rate.per_day if rate is not None else None),
             )
+    if rate is None and relist is None:
+        return None
     # The cumulative series the panel backgrounds draw (#387 slice 4,
     # owner direction 2026-12-17): sold units and proceeds over the
     # campaign, from the rate's own sales points — the over-time graph
@@ -698,17 +654,7 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         "last_sale": rate.last_sale if rate else None,
         "span_hours": rate.span_hours if rate else None,
         "per_hour": rate.per_hour if rate else None,
-        "per_day": per_day,
-        # The listed half.
-        "listings": listings,
-        "listed_qty": listed_qty,
-        "sold_out": rate is not None and listed_qty == 0,
-        # Listed quantity against the realized rate: how long the
-        # remaining listing takes to clear if the pattern holds. None
-        # without a rate (never sold) or a listing (nothing to clear).
-        "days_to_clear": (
-            listed_qty / per_day if per_day and listed_qty else None
-        ),
+        "per_day": rate.per_day if rate else None,
         "relist": relist,
         "chart_svg": Markup(_burn_down_chart(rate, plan.units)) if rate else "",
         "cumulative_units": cumulative_units,

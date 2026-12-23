@@ -511,7 +511,11 @@ async def test_markets_analytics_renders_per_item(client, chain_db):  # noqa: F8
     page = await client.get("/markets/analytics")
 
     assert page.status_code == 200
-    assert "Per-item realized" in page.text
+    assert "Item ledger — what earns, what burns" in page.text
+    # The two-lens note (owner direction 2026-12-23): the type lens
+    # never reads as campaign profit, and the pointer to the P&L lens.
+    assert "Realized by campaign" in page.text
+    assert "never a campaign's profit" in page.text
     # #owner 2026-12-17: the dense sections fold into closed-by-default
     # panels keyed for the per-browser memory, the summary count keeping
     # a closed panel informing.

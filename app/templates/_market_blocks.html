@@ -162,16 +162,18 @@
 
 {% macro presence_block(presence, projection=None) %}
 {% if presence %}
-{# The plan's market presence (#365): the listings + burn-down block
-   beside the ledger — what the output actually did on the market,
-   composed from the two synced halves. The sold half is the wallet
-   transactions' ground truth; the listed half is the corp-orders sync
-   kind. Sales join on the plan's pinned target type (the association
+{# The plan's market presence (#365, the 2026-12-23 rework): the
+   burn-down block beside the ledger — what the plan's own campaign
+   did on the market. The sold half is the wallet transactions' ground
+   truth, joining on the plan's pinned target type (the association
    discipline: materials and incidental sales never enter the curve)
-   and are bounded at the plan's export (this campaign, not the
-   type's whole history). #}
+   and bounded at the plan's export (this campaign, not the type's
+   whole history). The listed half moved to the analytics surfaces
+   (owner direction 2026-12-23: the corp's live orders are the
+   market's state, not one plan's — the same type's orders can belong
+   to another campaign). #}
 <div class="market-presence" id="market-presence">
-  <h3>Listings &amp; burn-down — {{ presence.type_name }}</h3>
+  <h3>Burn-down — {{ presence.type_name }}</h3>
   <div class="stats">
     <div class="stat stat-chart">
       {# The over-time background (#387 slice 4, owner direction
@@ -183,47 +185,11 @@
       <p class="stat-label">Sold since the plan exported{% if presence.sold %} · {{ format_isk_compact(presence.proceeds) }} proceeds{% endif %}</p>
     </div>
     <div class="stat">
-      <p class="stat-value">{{ format_qty(presence.listed_qty) }}</p>
-      <p class="stat-label">Listed now{% if presence.listings %} · {{ presence.listings|length }} order{{ 's' if presence.listings|length != 1 }}{% elif presence.sold_out %} · sold out{% endif %}</p>
-    </div>
-    <div class="stat">
       <p class="stat-value">{% if presence.per_hour is not none %}{{ '%.1f'|format(presence.per_hour) }}/h{% else %}—{% endif %}</p>
       <p class="stat-label">Realized sell rate{% if presence.sold %} · {{ format_qty(presence.sold) }} in {{ format_duration((presence.span_hours * 3600)|int) }}{% endif %}</p>
     </div>
-    <div class="stat">
-      <p class="stat-value">{% if presence.days_to_clear is not none %}{{ '%.1f'|format(presence.days_to_clear) }} d{% else %}—{% endif %}</p>
-      <p class="stat-label">Listed clears in at this rate</p>
-    </div>
   </div>
   {% if presence.chart_svg %}{{ presence.chart_svg }}{% endif %}
-  {% if presence.listings %}
-  <table class="asset-table">
-    <thead>
-      <tr>
-        <th class="num">Price</th>
-        <th class="num">Remaining</th>
-        <th class="num">Of</th>
-        <th>Location</th>
-        <th>Issued</th>
-        <th>Expires</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in presence.listings %}
-      <tr>
-        <td class="num" title="{{ format_isk(row.price) }}">{{ format_isk(row.price) }}</td>
-        <td class="num">{{ '{:,}'.format(row.volume_remain) }}</td>
-        <td class="num muted">{{ '{:,}'.format(row.volume_total) }}</td>
-        <td>{{ row.location_label }}</td>
-        <td title="{{ row.issued.strftime('%Y-%m-%d %H:%M') }}">{{ format_age(row.issued) }}</td>
-        <td title="{{ row.expires_at.strftime('%Y-%m-%d %H:%M') }}">{{ 'in {:,} d'.format(row.expires_in_days) if row.expires_in_days >= 1 else 'any moment' }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  {% elif presence.sold %}
-  <p class="stat-note">Nothing of {{ presence.type_name }} is listed right now — the campaign's output either sold through or was never listed. New listings appear here as the corp-orders sync picks them up.</p>
-  {% endif %}
   {% if presence.relist %}
   {# The relist suggestion (#362's market-facing expansion): the
      pricing facts at the plan's pinned market for a completed
