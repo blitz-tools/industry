@@ -12,7 +12,7 @@ import pytest
 import respx
 from sqlalchemy import select
 
-from app.esi.client import ESIClient, ESIError
+from app.esi.client import ESIClient, ESIError, ESIUnparseableBodyError
 from app.esi.etag import make_key, parse_http_date
 from app.esi.limiter import ESILimiter
 from app.models import Character, EsiCache
@@ -245,7 +245,7 @@ async def test_unparseable_200_gives_up_after_max_attempts(app, db_session):
     )
     esi = _make_client(app, db_session)
 
-    with pytest.raises(ESIError, match="unparseable body"):
+    with pytest.raises(ESIUnparseableBodyError, match="unparseable body"):
         await esi.get_public("/markets/prices/")
     cached = (
         await db_session.execute(select(EsiCache))

@@ -1,9 +1,10 @@
 """Public-contracts sync tests (M15's contracts family): the per-region
 listing upsert over the enabled hub set, the items-once fetch with its
-volume-band candidate filter, absence/region pruning, error and 404
-tolerance, and the admin surfaces going live. ESI is respx-mocked with
-the live-verified payload shapes (2026-12-01): the listing carries no
-status field, the items lines key on record_id and carry the BPC facts.
+volume-band candidate filter, absence/region pruning, error, 404, and
+unparseable-body tolerance, and the admin surfaces going live. ESI is
+respx-mocked with the live-verified payload shapes (2026-12-01): the
+listing carries no status field, the items lines key on record_id and
+carry the BPC facts.
 """
 
 from urllib.parse import parse_qs, urlparse
@@ -276,6 +277,38 @@ async def test_items_404_flags_fetched(app, db_session):
         .all()
     )
     assert items == []
+
+
+@respx.mock
+async def test_items_unparseable_defers_without_flagging(app, db_session):
+    """A zero-length 200 (live: ESI cache poison on a live contract's
+    items, 2026-12-22, 239441019) defers the candidate — not flagged
+    fetched, no items rows, retried next pass — while the family and
+    the sibling candidates land. Unlike a 404 there is nothing to
+    prune: the contract is live and its contents immutable-once-issued,
+    so flagging fetched would silently lose them."""
+    _listing_routes([PAGE_ONE, PAGE_TWO])
+    respx.get(f"{ITEMS_URL}101/").respond(content=b"")
+    respx.get(f"{ITEMS_URL}104/").respond(json=MATERIAL_ITEMS)
+
+    outcome = await sync_public_contracts(db_session, _make_esi(app, db_session))
+
+    assert outcome.status == "synced"  # one poison contract is not family news
+    contracts = await _contracts(db_session)
+    assert not contracts[101].items_fetched  # deferred, retried next pass
+    assert contracts[104].items_fetched  # the sweep kept moving
+    items = (
+        (
+            await db_session.execute(
+                select(ContractItem).where(ContractItem.contract_id == 101)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert items == []
+    sync = await _sync_row(db_session, KIND_PUBLIC_CONTRACTS)
+    assert sync is not None and sync.status == "ok"
 
 
 @respx.mock
