@@ -26,6 +26,7 @@ from app.models import (
     WalletTransaction,
 )
 from app.presence import (
+    break_even_composition,
     campaign_window_ends,
     market_presence_view,
     markets_to_target_types,
@@ -353,6 +354,89 @@ async def test_tagged_sales_stop_at_the_plans_own_sold_out(chain_db):  # noqa: F
 
 
 # --- The realization projection (#387 slice 4) ---------------------------------------
+
+
+def test_break_even_composition_reads_the_live_case():
+    """The owner's live plan-7 numbers (2026-12-23): the corrected
+    basis (43.63M over 40 units, after the attribution fix) at the
+    observed Amamake drag — 3.375% per sale, ~1.2% to list — reads a
+    break-even the 1,219,000 ask clears, and the campaign's realized
+    average stands as the sell-likely target."""
+    composition = break_even_composition(
+        units=40,
+        basis_total=43_627_370.0,
+        sale_rate=0.03375,
+        listing_rate=0.011996,
+        floor_ask=1_219_000.0,
+        range_low=None,
+        range_high=None,
+        realized_average=1_194_000.0,
+        book_qty=582.0,
+        market_per_day=80.0,
+    )
+    assert composition["drag"] == pytest.approx(0.045746)
+    assert composition["basis_per_unit"] == pytest.approx(43_627_370.0 / 40)
+    assert composition["break_even"] == pytest.approx(
+        (43_627_370.0 / 40) / (1 - 0.045746)
+    )
+    assert composition["break_even"] < 1_219_000.0  # the live ask clears it
+    assert composition["feasible"] is True
+    assert composition["signal_label"] == "realized"
+    assert composition["target"] == 1_194_000.0
+    assert composition["net_at_target"] == pytest.approx(
+        1_194_000.0 * (1 - 0.045746) - 43_627_370.0 / 40
+    )
+    assert composition["days_to_clear"] == pytest.approx(582.0 / 80.0)
+
+
+def test_break_even_composition_states_the_infeasible_market():
+    """The honest verdict (owner direction 2026-12-23: 'unless of
+    course that's not feasible in the market being targeted'): when
+    the break-even sits above the market's whole clearing band, the
+    target reads None and feasible reads False — the readout states
+    plainly that the market cannot clear a positive price."""
+    composition = break_even_composition(
+        units=40,
+        basis_total=90_000_000.0,
+        sale_rate=0.03375,
+        listing_rate=0.012,
+        floor_ask=850_000.0,
+        range_low=842_000.0,
+        range_high=998_000.0,
+        realized_average=None,
+        book_qty=2_510.0,
+        market_per_day=335.0,
+    )
+    assert composition["break_even"] == pytest.approx(2_250_000.0 / (1 - 0.04575))
+    assert composition["break_even"] > 998_000.0  # above the band's top
+    assert composition["feasible"] is False
+    assert composition["target"] is None
+    assert composition["signal"] == pytest.approx((842_000.0 + 998_000.0) / 2)
+    assert composition["signal_label"] == "band"
+
+
+def test_break_even_composition_degrades_without_observations():
+    """Never a guessed number: an unobserved rate (a market with no
+    located sales yet) leaves the drag and the break-even None while
+    the known facts still read — the target falls to the market's
+    signal with its positive-ness unverifiable."""
+    composition = break_even_composition(
+        units=20,
+        basis_total=28_181_393.0,
+        sale_rate=None,
+        listing_rate=None,
+        floor_ask=1_219_000.0,
+        range_low=None,
+        range_high=None,
+        realized_average=1_194_000.0,
+        book_qty=None,
+        market_per_day=None,
+    )
+    assert composition["drag"] is None
+    assert composition["break_even"] is None
+    assert composition["feasible"] is None
+    assert composition["target"] == 1_194_000.0  # the signal, unverified
+    assert composition["net_at_target"] is None
 
 
 def test_projection_reads_the_working_case():

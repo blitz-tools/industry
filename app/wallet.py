@@ -39,6 +39,7 @@ from sqlalchemy import asc, bindparam, delete, func, select, text
 from sqlalchemy import desc as sql_desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .db import utc_now
 from .esi.assets import OWNER_CORPORATION
 from .models import (
     BuildPlan,
@@ -47,6 +48,7 @@ from .models import (
     BuildPlanMaterial,
     BuildPlanNode,
     Character,
+    CorpMarketOrder,
     IndustryJob,
     UniverseCorporation,
     WalletBalance,
@@ -402,6 +404,149 @@ async def tagged_transaction_plans(
         ):
             ownership[tx_id] = entry.plan_id
     return ownership
+
+
+@dataclass(frozen=True)
+class ObservedMarketRates:
+    """One market's observed drag for one type (owner direction
+    2026-12-23, the break-even readout): the rates the corporation
+    actually paid there, read from the wallet's own record — never a
+    formula guess. None on a rate with no observations (the honest
+    absence: history predating the located-transaction column, or a
+    market the corporation has not traded)."""
+
+    sale_rate: float | None
+    listing_rate: float | None
+
+
+async def observed_market_rates(
+    db: AsyncSession,
+    corporation_id: int,
+    location_id: int,
+    type_id: int,
+    *,
+    window_days: int = 30,
+) -> ObservedMarketRates:
+    """The market's drag for the type, located and type-scoped (the
+    break-even readout's rate source, owner direction 2026-12-23 —
+    observed only, never derived from CCP's formulas):
+
+    - **sale_rate** — the per-sale levy over proceeds: the located
+      sell-side transactions of the type at the location, their
+      transaction_tax entries paired on division + timestamp.
+    - **listing_rate** — the placement levy over order value: the live
+      sell orders of the type at the location issued inside the
+      window, with their brokers_fee + market_provider_tax pairs
+      matched on the issue stamp (division + timestamp). Expired and
+      sold-out orders drop out of the numerator and the denominator
+      together — their fees match no live order, self-consistent. A
+      stamp shared by several orders, or matched by no complete pair,
+      stays out — never a guess; modification fees charge without an
+      order row and stay out too (the read is the placement drag).
+    """
+    since = utc_now() - timedelta(days=window_days)
+
+    # The sale half: located sales of the type at the market.
+    sales = (
+        await db.execute(
+            select(
+                WalletTransaction.division,
+                WalletTransaction.date,
+                WalletTransaction.quantity,
+                WalletTransaction.unit_price,
+            ).where(
+                WalletTransaction.owner_type == OWNER_CORPORATION,
+                WalletTransaction.owner_id == corporation_id,
+                WalletTransaction.type_id == type_id,
+                WalletTransaction.is_buy.is_(False),
+                WalletTransaction.location_id == location_id,
+                WalletTransaction.date >= since,
+            )
+        )
+    ).all()
+    sale_rate = None
+    if sales:
+        proceeds = sum(row.quantity * row.unit_price for row in sales)
+        stamps = {(row.division, row.date) for row in sales}
+        tax_rows = (
+            await db.execute(
+                select(
+                    WalletJournal.division,
+                    WalletJournal.date,
+                    WalletJournal.amount,
+                ).where(
+                    WalletJournal.owner_type == OWNER_CORPORATION,
+                    WalletJournal.owner_id == corporation_id,
+                    WalletJournal.ref_type == "transaction_tax",
+                    WalletJournal.date >= since,
+                )
+            )
+        ).all()
+        tax = sum(
+            abs(row.amount) for row in tax_rows if (row.division, row.date) in stamps
+        )
+        if proceeds > 0 and tax > 0:
+            sale_rate = tax / proceeds
+
+    # The listing half: live orders of the type at the market, placed
+    # in the window, with their placement fee pairs.
+    orders = (
+        await db.execute(
+            select(
+                CorpMarketOrder.wallet_division,
+                CorpMarketOrder.issued,
+                CorpMarketOrder.price,
+                CorpMarketOrder.volume_total,
+            ).where(
+                CorpMarketOrder.owner_type == OWNER_CORPORATION,
+                CorpMarketOrder.owner_id == corporation_id,
+                CorpMarketOrder.type_id == type_id,
+                CorpMarketOrder.is_buy_order.is_(False),
+                CorpMarketOrder.location_id == location_id,
+                CorpMarketOrder.issued >= since,
+            )
+        )
+    ).all()
+    listing_rate = None
+    if orders:
+        fee_rows = (
+            await db.execute(
+                select(
+                    WalletJournal.division,
+                    WalletJournal.date,
+                    WalletJournal.ref_type,
+                    WalletJournal.amount,
+                ).where(
+                    WalletJournal.owner_type == OWNER_CORPORATION,
+                    WalletJournal.owner_id == corporation_id,
+                    WalletJournal.ref_type.in_(
+                        ("brokers_fee", "market_provider_tax")
+                    ),
+                    WalletJournal.date >= since,
+                )
+            )
+        ).all()
+        fees_by_stamp: dict[tuple[int, datetime], dict[str, float]] = {}
+        for row in fee_rows:
+            fees_by_stamp.setdefault((row.division, row.date), {})[
+                row.ref_type
+            ] = abs(row.amount)
+        stamp_counts: dict[tuple[int, datetime], int] = {}
+        for row in orders:
+            key = (row.wallet_division, row.issued)
+            stamp_counts[key] = stamp_counts.get(key, 0) + 1
+        order_value = 0.0
+        fee_total = 0.0
+        for row in orders:
+            key = (row.wallet_division, row.issued)
+            pair = fees_by_stamp.get(key)
+            if not pair or stamp_counts[key] != 1:
+                continue
+            order_value += row.price * row.volume_total
+            fee_total += sum(pair.values())
+        if order_value > 0:
+            listing_rate = fee_total / order_value
+    return ObservedMarketRates(sale_rate=sale_rate, listing_rate=listing_rate)
 
 
 def _line_share(
