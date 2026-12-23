@@ -5,6 +5,10 @@ dependency installs. The only host requirements are `uv` (to build) and a
 container runtime with compose — `podman compose` on Fedora
 (Docker-compatible runtimes work as well).
 
+Coming back to a machine where the container already exists (after a
+reboot, for example)? [Restarting the dev container](restart.md) is
+the stand-up runbook — this page is the one-time setup.
+
 ```sh
 cp .env.example .env
 # fill in ESI_CLIENT_ID, ESI_CLIENT_SECRET, SECRET_KEY (openssl rand -hex 32)
