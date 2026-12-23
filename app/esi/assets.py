@@ -1800,6 +1800,7 @@ def _transaction_values(
                 "unit_price": row.get("unit_price") or row.get("price") or 0.0,
                 "client_id": row.get("client_id"),
                 "date": date,
+                "location_id": row.get("location_id"),
             }
         )
     return values

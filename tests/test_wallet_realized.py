@@ -19,14 +19,21 @@ refresh path."""
 import json
 from datetime import timedelta
 
+import pytest
 import respx
 
 from app.db import utc_now
-from app.models import WalletDivision, WalletJournal
+from app.models import (
+    CorpMarketOrder,
+    WalletDivision,
+    WalletJournal,
+    WalletTransaction,
+)
 from app.plans import refresh_job_claims
 from app.wallet import (
     capture_plan_fees,
     job_fee_entries,
+    observed_market_rates,
     plan_install_actuals,
 )
 from tests.test_planner_chain import (  # noqa: F401 (fixtures)
@@ -543,3 +550,107 @@ async def test_plan_detail_install_tile_shows_actuals(client, chain_db):  # noqa
     assert response.status_code == 200
     assert "every claimed job's fees recorded" in response.text
     assert "125.00 Ƶ" in response.text
+
+
+async def test_observed_market_rates_reads_the_wallets_own_record(chain_db):  # noqa: F811
+    """The observed drag (owner direction 2026-12-23): located sales
+    pair with their per-sale tax on division + timestamp; live orders
+    pair with their placement fee stamps — unlocated history stays out
+    (never a guessed location), and a stamp shared by two orders
+    never guesses. Both rates read from the wallet's own record."""
+    station = 60005686
+    await _seed_divisions(chain_db)
+    now = utc_now()
+
+    def _entry(ref_type: str, amount: float, date, *, division: int = 1):
+        return WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=division,
+            entry_id=next(_entry_seq),
+            date=date,
+            ref_type=ref_type,
+            description="fee",
+            reason=None,
+            amount=amount,
+            balance=0.0,
+            context_id=None,
+            first_party_id=CORP,
+            second_party_id=None,
+        )
+
+    def _order(order_id: int, issued, *, price: float, volume: int = 10):
+        return CorpMarketOrder(
+            owner_type="corporation",
+            owner_id=CORP,
+            order_id=order_id,
+            region_id=10000002,
+            type_id=FUEL,
+            location_id=station,
+            is_buy_order=False,
+            price=price,
+            volume_remain=volume,
+            volume_total=volume,
+            min_volume=1,
+            escrow=None,
+            range="station",
+            issued=issued,
+            duration=90,
+            issued_by=1234,
+            wallet_division=1,
+        )
+
+    def _tx(tx_id: int, date, *, quantity: int, unit_price: float, location):
+        return WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=tx_id,
+            journal_ref_id=None,
+            type_id=FUEL,
+            is_buy=False,
+            quantity=quantity,
+            unit_price=unit_price,
+            client_id=9000001,
+            date=date,
+            location_id=location,
+        )
+
+    sale_date = now - timedelta(days=1)
+    chain_db.add_all(
+        [
+            # A located sale (10M proceeds) with its 3.375% tax pair…
+            _tx(
+                700_600_001,
+                sale_date,
+                quantity=10,
+                unit_price=1_000_000.0,
+                location=station,
+            ),
+            _entry("transaction_tax", -337_500.0, sale_date),
+            # …and unlocated history whose tax stays out of the rate.
+            _tx(
+                700_600_002,
+                now - timedelta(days=2),
+                quantity=5,
+                unit_price=1_000_000.0,
+                location=None,
+            ),
+            _entry("transaction_tax", -168_750.0, now - timedelta(days=2)),
+            # A live order (11M value) with its placement fee pair…
+            _order(710_000_001, now - timedelta(days=3), price=1_100_000.0),
+            _entry("brokers_fee", -7_700.0, now - timedelta(days=3)),
+            _entry("market_provider_tax", -5_500.0, now - timedelta(days=3)),
+            # …and two orders sharing one fee stamp — never a guess.
+            _order(710_000_002, now - timedelta(days=4), price=900_000.0),
+            _order(710_000_003, now - timedelta(days=4), price=800_000.0),
+            _entry("brokers_fee", -6_600.0, now - timedelta(days=4)),
+            _entry("market_provider_tax", -4_400.0, now - timedelta(days=4)),
+        ]
+    )
+    await chain_db.commit()
+
+    rates = await observed_market_rates(chain_db, CORP, station, FUEL)
+
+    assert rates.sale_rate == pytest.approx(337_500.0 / 10_000_000.0)
+    assert rates.listing_rate == pytest.approx(13_200.0 / 11_000_000.0)

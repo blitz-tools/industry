@@ -56,13 +56,14 @@ from .markets import (
 )
 from .models import (
     BuildPlan,
+    BuildPlanNode,
     CorpMarketOrder,
     MarketHistory,
     UniverseLocation,
     WalletTransaction,
 )
 from .plans import resolve_pinned_market
-from .wallet import tagged_transaction_plans
+from .wallet import observed_market_rates, realized_ledger, tagged_transaction_plans
 
 OWNER_CORPORATION = "corporation"
 
@@ -139,6 +140,111 @@ async def sell_rate(
         type_id,
         [(row.date, row.quantity, row.unit_price) for row in rows],
     )
+
+
+def break_even_composition(
+    *,
+    units: int,
+    basis_total: float | None,
+    sale_rate: float | None,
+    listing_rate: float | None,
+    floor_ask: float | None,
+    range_low: float | None,
+    range_high: float | None,
+    realized_average: float | None,
+    book_qty: float | None,
+    market_per_day: float | None,
+) -> dict:
+    """The break-even & sell-likely composition (owner direction
+    2026-12-23): what the plan's output must LIST FOR at its pinned
+    market to cover the realized basis after the observed drag, the
+    price likely to sell there, and the honest verdict when the market
+    cannot support a positive price.
+
+    - **drag** — the observed rates' sum; either rate unknown leaves
+      the break-even unread (never a guessed number) while the known
+      half still shows.
+    - **break_even** — the basis per unit over (1 − drag): the list
+      price whose full sell-through nets the basis exactly.
+    - **target** — the market's own clearing signal bounded below by
+      break-even: the 30-day band's middle where candles exist, the
+      campaign's realized average (or the floor ask) where they
+      don't. When break-even sits above the signal's ceiling
+      (range_high, or the signal itself at a structure) the market
+      cannot clear a positive price — `feasible` reads False and
+      target stays None, the verdict for the readout to state
+      plainly.
+    - **days_to_clear** — the book over the market's (or the
+      campaign's own) pace, where either holds a number.
+    """
+    drag = (
+        sale_rate + listing_rate
+        if sale_rate is not None and listing_rate is not None
+        else None
+    )
+    basis_per_unit = basis_total / units if basis_total is not None and units else None
+    break_even = (
+        basis_per_unit / (1 - drag)
+        if basis_per_unit is not None and drag is not None and drag < 1
+        else None
+    )
+    # The market's own clearing signal: the candle band's middle at a
+    # region market, the campaign's realized average (then the floor
+    # ask) at a structure — where candles cannot exist.
+    if range_low is not None and range_high is not None:
+        signal = (range_low + range_high) / 2
+        signal_label = "band"
+        signal_top = range_high
+    elif realized_average is not None:
+        signal = realized_average
+        signal_label = "realized"
+        signal_top = realized_average
+    elif floor_ask is not None:
+        signal = floor_ask
+        signal_label = "floor"
+        signal_top = floor_ask
+    else:
+        signal = signal_label = signal_top = None
+    if break_even is None:
+        # The drag or the basis is unread — the market's signal still
+        # shows, its positive-ness unverifiable.
+        feasible = None
+        target = signal
+    elif signal_top is None:
+        # No market signal at all — the break-even floor stands alone;
+        # whether it clears is unknown.
+        feasible = None
+        target = break_even
+    else:
+        feasible = break_even <= signal_top
+        target = max(break_even, signal) if feasible else None
+    net_at_target = (
+        target * (1 - drag) - basis_per_unit
+        if target is not None and drag is not None and basis_per_unit is not None
+        else None
+    )
+    floor_net = (
+        floor_ask * (1 - drag) - basis_per_unit
+        if floor_ask is not None and drag is not None and basis_per_unit is not None
+        else None
+    )
+    return {
+        "sale_rate": sale_rate,
+        "listing_rate": listing_rate,
+        "drag": drag,
+        "basis_total": basis_total,
+        "basis_per_unit": basis_per_unit,
+        "break_even": break_even,
+        "signal": signal,
+        "signal_label": signal_label,
+        "target": target,
+        "feasible": feasible,
+        "net_at_target": net_at_target,
+        "floor_net": floor_net,
+        "days_to_clear": (
+            book_qty / market_per_day if book_qty and market_per_day else None
+        ),
+    }
 
 
 def _aggregate_rate(
@@ -505,15 +611,68 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
                     db, hub.region_id, plan.target_type_id
                 )
                 low, high = bracket if bracket else (None, None)
+            realized_average = (
+                rate.proceeds / rate.sold if rate is not None and rate.sold else None
+            )
             relist = {
                 "hub_label": hub_label(hub),
                 "floor_ask": floor_ask,
                 "range_low": low,
                 "range_high": high,
-                "realized_average": (
-                    rate.proceeds / rate.sold if rate is not None and rate.sold else None
-                ),
+                "realized_average": realized_average,
             }
+            # The break-even readout (owner direction 2026-12-23): the
+            # observed drag at the pinned market, the realized basis,
+            # the break-even list price, the sell-likely target, and
+            # the honest verdict when the market cannot clear a
+            # positive price. Observed rates are LOCATED — a structure
+            # market's location keys them; region hubs degrade (the
+            # candles carry no per-station drag).
+            rates = None
+            book_qty = None
+            market_per_day = None
+            if hub.kind == "structure":
+                rates = await observed_market_rates(
+                    db, plan.corporation_id, hub.location_id, plan.target_type_id
+                )
+                book_qty = (
+                    await hub_ask_volumes(
+                        db, None, [plan.target_type_id], location_id=hub.location_id
+                    )
+                ).get(plan.target_type_id)
+            else:
+                market_per_day, _candle_days = await _candle_velocity(
+                    db, hub.region_id, plan.target_type_id, window_days=30
+                )
+                book_qty = (
+                    await hub_ask_volumes(db, hub.region_id, [plan.target_type_id])
+                ).get(plan.target_type_id)
+            nodes = (
+                (
+                    await db.execute(
+                        select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            ledger = await realized_ledger(db, plan, list(nodes))
+            relist["break_even"] = break_even_composition(
+                units=plan.units,
+                basis_total=(
+                    ledger["tagged_expense_total"]
+                    + (ledger["install_actual"] or ledger["install_estimated"])
+                ),
+                sale_rate=rates.sale_rate if rates else None,
+                listing_rate=rates.listing_rate if rates else None,
+                floor_ask=floor_ask,
+                range_low=low,
+                range_high=high,
+                realized_average=realized_average,
+                book_qty=book_qty,
+                market_per_day=market_per_day
+                or (rate.per_day if rate is not None else None),
+            )
     # The cumulative series the panel backgrounds draw (#387 slice 4,
     # owner direction 2026-12-17): sold units and proceeds over the
     # campaign, from the rate's own sales points — the over-time graph

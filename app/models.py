@@ -1570,9 +1570,12 @@ class WalletTransaction(Base, TimestampMixin):
     needs this join). Append-only on the game-global transaction id;
     `journal_ref_id` is the exact join back to the wallet_journal entry
     carrying the same transfer — #318's recommended-tag matching rides
-    the same join. Division sits in the primary key with the walk's
-    per-division shape (the journal's pattern), though transaction ids
-    are game-global."""
+    the same join. `location_id` is where the trade executed (the
+    break-even readout's observed rates read it, owner direction
+    2026-12-23) — NULL on history predating the column, and the
+    observation degrades honestly. Division sits in the primary key
+    with the walk's per-division shape (the journal's pattern), though
+    transaction ids are game-global."""
 
     __tablename__ = "wallet_transactions"
     __table_args__ = (
@@ -1595,6 +1598,7 @@ class WalletTransaction(Base, TimestampMixin):
     unit_price: Mapped[float] = mapped_column(Float, nullable=False)
     client_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     date: Mapped[datetime] = mapped_column(DateTime(), nullable=False)
+    location_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
 
 class WalletDivision(Base, TimestampMixin):
