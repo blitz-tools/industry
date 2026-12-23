@@ -35,6 +35,8 @@ from app.models import (
     BuildPlanNotification,
     IndustryJob,
     MarketOrder,
+    WalletEntryTag,
+    WalletJournal,
     WalletTransaction,
 )
 from app.scheduler import SchedJob, schedule_waves
@@ -435,6 +437,46 @@ async def _sales_plan(db) -> BuildPlan:
     return plan
 
 
+# Journal entry ids unique across the file.
+_entry_seq = iter(range(810_000, 820_000))
+
+
+def _tagged_sale(quantity: int, plan_id: int, *, date=None):
+    """A sale whose journal entry carries a tagged revenue claim to
+    the plan — the ledger association the tag-first rule reads: the
+    entry's id is the transaction's journal_ref_id, so the ownership
+    map's primary join claims it."""
+    tx = _sale(quantity, date=date)
+    tx.journal_ref_id = next(_entry_seq)
+    entry = WalletJournal(
+        owner_type="corporation",
+        owner_id=CORP,
+        division=1,
+        entry_id=tx.journal_ref_id,
+        date=tx.date,
+        ref_type="market_transaction",
+        description="Market sale",
+        reason=None,
+        amount=quantity * tx.unit_price,
+        balance=0.0,
+        context_id=tx.transaction_id,
+        first_party_id=CORP,
+        second_party_id=tx.client_id,
+    )
+    tag = WalletEntryTag(
+        owner_type="corporation",
+        owner_id=CORP,
+        division=1,
+        entry_id=entry.entry_id,
+        state="tagged",
+        plan_id=plan_id,
+        node_id=None,
+        kind="revenue",
+        note=None,
+    )
+    return [tx, entry, tag]
+
+
 async def test_sold_out_pass_finishes_on_the_target_count(chain_db):  # noqa: F811
     """Sales → finished is automatic: the sold count against the plan's
     target units (the wallet-transactions join, bounded at export —
@@ -510,6 +552,45 @@ async def test_sold_out_pass_counts_the_plans_own_campaign(chain_db):  # noqa: F
     assert [row.kind for row in written] == ["sold_out"]
     payload = json.loads(written[0].payload_json)
     assert payload["units"] == 10
+    assert payload["sold"] == 10
+    assert payload["proceeds"] == 700_000_000.0
+
+
+async def test_sold_out_pass_reads_the_tag_attribution(chain_db):  # noqa: F811
+    """The tag-first rule (owner direction 2026-12-22, the live plan-7
+    case): a sale tagged to the PREDECESSOR's campaign never counts
+    toward the successor — even inside its window — so a predecessor's
+    sell-down cannot finish the successor early; the successor's own
+    tagged sales still do."""
+    predecessor = await _sales_plan(chain_db)
+    predecessor.created_at = utc_now() - timedelta(hours=10)
+    predecessor.completed_at = utc_now() - timedelta(hours=9)
+    await chain_db.commit()
+    successor_id = await _manual_plan(chain_db)
+    successor = await chain_db.get(BuildPlan, successor_id)
+    successor.status = "sales"
+    successor.created_at = utc_now() - timedelta(hours=5)
+    successor.completed_at = utc_now() - timedelta(hours=4)
+    await chain_db.commit()
+
+    # Ten tagged to the predecessor, inside the successor's window —
+    # without the tag the successor (units 10) would finish on them.
+    chain_db.add_all(
+        _tagged_sale(10, predecessor.id, date=utc_now() - timedelta(hours=3))
+    )
+    await chain_db.commit()
+    assert await sold_out_pass(chain_db, successor) == []
+    successor = await _reload_plan(chain_db, successor.id)
+    assert successor.status == "sales" and successor.finished_at is None
+
+    # The successor's own ten, tagged to its campaign — the tag counts
+    # them: finished, with its own count and proceeds alone.
+    chain_db.add_all(_tagged_sale(10, successor.id, date=utc_now() - timedelta(hours=2)))
+    await chain_db.commit()
+    written = await sold_out_pass(chain_db, successor)
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["sold_out"]
+    payload = json.loads(written[0].payload_json)
     assert payload["sold"] == 10
     assert payload["proceeds"] == 700_000_000.0
 

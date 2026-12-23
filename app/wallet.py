@@ -173,17 +173,21 @@ async def wallet_divisions_view(
     ]
 
 
-async def _entry_transaction_lines(
+async def _entry_transaction_rows(
     db: AsyncSession,
     owner_type: str,
     owner_id: int,
     entries: list,
-) -> dict[tuple[int, int], list[tuple[int, int, float]]]:
-    """The market record's core join (owner direction 2026-12-14):
-    per-entry item lines keyed (division, entry id) →
-    (type_id, quantity, unit_price) — the SOLD type the per-item
-    attribution reads (#363), names applied by _entry_transactions on
-    top. The primary join keys the transaction's journal_ref_id —
+) -> dict[tuple[int, int], list[tuple[int, int, int, float]]]:
+    """The two-stage transaction join, the market record's core (owner
+    direction 2026-12-14): per-entry matched transaction rows keyed
+    (division, entry id) → (transaction_id, type_id, quantity,
+    unit_price) — the rich core the item lines (_entry_transaction_lines,
+    names applied on top) and the tag-first sold attribution's
+    ownership map (tagged_transaction_plans) both project, so every
+    surface reads one join.
+
+    The primary join keys the transaction's journal_ref_id —
     buys land it on their escrow release rows. The fallback (owner
     direction 2026-12-15) covers the sell side: ESI points a SELL
     transaction's journal_ref_id at a journal row that never exists
@@ -215,12 +219,12 @@ async def _entry_transaction_lines(
             )
         )
     ).all()
-    raw: dict[tuple[int, int], list[tuple[int, int, float]]] = {}
+    raw: dict[tuple[int, int], list[tuple[int, int, int, float]]] = {}
     matched_tx: set[int] = set()
     for tx_id, division, entry_id, type_id, quantity, unit_price in tx_rows:
         matched_tx.add(tx_id)
         raw.setdefault((division, int(entry_id or 0)), []).append(
-            (type_id, quantity, unit_price)
+            (tx_id, type_id, quantity, unit_price)
         )
     # The sell-side fallback: unmatched market_transaction rows
     # only — taxes, fees, and escrow releases are not item-bearing
@@ -270,9 +274,30 @@ async def _entry_transaction_lines(
                 tx_id, _, _, type_id, _, quantity, unit_price = fits[0]
                 matched_tx.add(tx_id)
                 raw.setdefault((entry.division, entry.entry_id), []).append(
-                    (type_id, quantity, unit_price)
+                    (tx_id, type_id, quantity, unit_price)
                 )
     return raw
+
+
+async def _entry_transaction_lines(
+    db: AsyncSession,
+    owner_type: str,
+    owner_id: int,
+    entries: list,
+) -> dict[tuple[int, int], list[tuple[int, int, float]]]:
+    """The market record's item lines: _entry_transaction_rows
+    projected to (type_id, quantity, unit_price) — the SOLD type the
+    per-item attribution reads (#363), names applied by
+    _entry_transactions on top."""
+    return {
+        key: [
+            (type_id, quantity, unit_price)
+            for _tx_id, type_id, quantity, unit_price in rows
+        ]
+        for key, rows in (
+            await _entry_transaction_rows(db, owner_type, owner_id, entries)
+        ).items()
+    }
 
 
 async def _entry_transactions(
@@ -322,6 +347,60 @@ async def _apply_tx_names(
         ]
         for key, lines in raw.items()
     }
+
+
+async def tagged_transaction_plans(
+    db: AsyncSession, owner_type: str, owner_id: int
+) -> dict[int, int]:
+    """The tag-first sold attribution's ownership map (owner direction
+    2026-12-22, the live plan-7 case: a successor drafted while the
+    predecessor still sells — "association matters"):
+    transaction_id → plan_id for every transaction whose journal
+    entry carries a tagged REVENUE claim — the ledger's explicit
+    sale-to-plan association. The sold-count surfaces read it to
+    attribute each tagged sale to its plan alone; the campaign-window
+    heuristic keeps the untagged residue. The revenue kind is the
+    claim (an expense tag carries fees, never units); dismissed or
+    untagged entries key nothing. Built on _entry_transaction_rows —
+    the same join the ledger's Item column reads, so the sold bar and
+    the ledger never disagree about which entry a transaction belongs
+    to."""
+    entries = (
+        await db.execute(
+            select(
+                WalletEntryTag.plan_id,
+                WalletJournal.division,
+                WalletJournal.entry_id,
+                WalletJournal.ref_type,
+                WalletJournal.date,
+                WalletJournal.amount,
+            )
+            .join(
+                WalletJournal,
+                (WalletJournal.owner_type == WalletEntryTag.owner_type)
+                & (WalletJournal.owner_id == WalletEntryTag.owner_id)
+                & (WalletJournal.division == WalletEntryTag.division)
+                & (WalletJournal.entry_id == WalletEntryTag.entry_id),
+            )
+            .where(
+                WalletEntryTag.owner_type == owner_type,
+                WalletEntryTag.owner_id == owner_id,
+                WalletEntryTag.state == "tagged",
+                WalletEntryTag.kind == "revenue",
+                WalletEntryTag.plan_id.is_not(None),
+            )
+        )
+    ).all()
+    if not entries:
+        return {}
+    raw = await _entry_transaction_rows(db, owner_type, owner_id, entries)
+    ownership: dict[int, int] = {}
+    for entry in entries:
+        for tx_id, _type_id, _quantity, _unit_price in raw.get(
+            (entry.division, entry.entry_id), []
+        ):
+            ownership[tx_id] = entry.plan_id
+    return ownership
 
 
 def _line_share(

@@ -18,6 +18,14 @@ the window CLOSES at the next campaign's export (once that plan went
 on to sell) or this plan's own sold-out, whichever comes first: a
 later campaign is not this plan's burn-down either, so every sold
 count is plan-owned, never the type's additive total across plans.
+The ledger's tags outrank the window (owner direction 2026-12-22,
+the plan-7 case: a successor drafted while the predecessor still
+sells opens an overlapping window the type-only heuristic cannot
+split — "association matters"): a sale whose journal entry carries a
+tagged revenue claim belongs to that plan and to no other, whatever
+the windows read. The window heuristic attributes only the untagged
+residue (_sale_counts_for_plan is the one rule, shared by the plans
+list's sold bar, this block, and the sold-out pass).
 
 The sell-rate readout is deliberately its own function — ``sell_rate``
 — because it feeds beyond this block: #190's target-quantity
@@ -54,6 +62,7 @@ from .models import (
     WalletTransaction,
 )
 from .plans import resolve_pinned_market
+from .wallet import tagged_transaction_plans
 
 OWNER_CORPORATION = "corporation"
 
@@ -126,6 +135,20 @@ async def sell_rate(
     ).all()
     if not rows:
         return None
+    return _aggregate_rate(
+        type_id,
+        [(row.date, row.quantity, row.unit_price) for row in rows],
+    )
+
+
+def _aggregate_rate(
+    type_id: int, rows: list[tuple[datetime, int, float]]
+) -> SellRate | None:
+    """The SellRate aggregation over (date, quantity, unit_price)
+    ascending — the shared tail of the type-level rate and the
+    plan-owned one."""
+    if not rows:
+        return None
     sold = 0
     proceeds = 0.0
     sales: list[tuple[datetime, int, float]] = []
@@ -133,7 +156,7 @@ async def sell_rate(
         sold += quantity
         proceeds += quantity * unit_price
         sales.append((date, quantity, unit_price))
-    first_sale, last_sale = rows[0].date, rows[-1].date
+    first_sale, last_sale = rows[0][0], rows[-1][0]
     span_hours = max((last_sale - first_sale).total_seconds() / 3600.0, 1.0)
     per_hour = sold / span_hours
     return SellRate(
@@ -146,6 +169,81 @@ async def sell_rate(
         per_hour=per_hour,
         per_day=per_hour * 24.0,
         sales=sales,
+    )
+
+
+def _sale_counts_for_plan(
+    row,
+    plan: BuildPlan,
+    tx_plans: dict[int, int],
+    heuristic_end: datetime | None,
+) -> bool:
+    """The tag-first attribution rule (owner direction 2026-12-22, the
+    live plan-7 case) — one sale row against one plan, the single
+    rule the plans list's sold bar, the Market tab's burn-down, and
+    the sold-out pass all read:
+
+    - tagged to ANOTHER plan: never counts — the ledger's revenue
+      claim is the owner's explicit association, and two overlapping
+      campaigns of one type never read each other's tagged sales;
+    - tagged to THIS plan: counts within the plan's OWN bounds —
+      export on the open end, its sold-out stamp on the close. The
+      tag overrides the successor-export heuristic (explicit
+      association beats the time window) but not the plan's own
+      sold-out freeze (the 2026-12-17 recorded rule: late stragglers
+      belong to the ledger's tagging, never the bar);
+    - untagged: the campaign-window heuristic, unchanged — bounded at
+      the next campaign's export or this plan's sold-out, whichever
+      comes first.
+    """
+    owner = tx_plans.get(row.transaction_id)
+    if owner is not None and owner != plan.id:
+        return False
+    if row.date < plan.created_at:
+        return False
+    end = plan.finished_at if owner == plan.id else heuristic_end
+    return end is None or row.date <= end
+
+
+async def plan_sell_rate(db: AsyncSession, plan: BuildPlan) -> SellRate | None:
+    """The plan-OWNED sell rate: sell_rate's facts over the tag-first
+    attribution — the burn-down's sold half belongs to the plan's
+    campaign (never the type's additive total, never another
+    campaign's tagged sales). The Market tab's block, the plans
+    list's sold bar, and the sold-out pass read this same rule, so
+    the surfaces never disagree. None when nothing sold (the same
+    honest absence sell_rate reads)."""
+    if plan.corporation_id is None:
+        return None
+    window_end = (await campaign_window_ends(db, [plan])).get(plan.id)
+    tx_plans = await tagged_transaction_plans(
+        db, OWNER_CORPORATION, plan.corporation_id
+    )
+    rows = (
+        await db.execute(
+            select(
+                WalletTransaction.date,
+                WalletTransaction.quantity,
+                WalletTransaction.unit_price,
+                WalletTransaction.transaction_id,
+            )
+            .where(
+                WalletTransaction.owner_type == OWNER_CORPORATION,
+                WalletTransaction.owner_id == plan.corporation_id,
+                WalletTransaction.type_id == plan.target_type_id,
+                WalletTransaction.is_buy.is_(False),
+                WalletTransaction.date >= plan.created_at,
+            )
+            .order_by(WalletTransaction.date, WalletTransaction.transaction_id)
+        )
+    ).all()
+    return _aggregate_rate(
+        plan.target_type_id,
+        [
+            (row.date, row.quantity, row.unit_price)
+            for row in rows
+            if _sale_counts_for_plan(row, plan, tx_plans, window_end)
+        ],
     )
 
 
@@ -303,11 +401,12 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
     the sell-down count per plan, batched over the post-build rows —
     the same wallet-transactions join the Market tab's burn-down reads
     (the corporation's sell-side transactions of the target type),
-    each plan bounded to its own campaign window: its export on the
-    open end, the next campaign's export or its own sold-out on the
-    close. The list's bar and the detail's burn-down never disagree,
-    and two campaigns of one type never read each other's sales —
-    the count is plan-owned, never the type's additive total."""
+    each plan attributed by the tag-first rule (_sale_counts_for_plan:
+    the ledger's revenue tags own their sales, the campaign window
+    keeps the untagged residue). The list's bar and the detail's
+    burn-down never disagree, and two campaigns of one type never
+    read each other's sales — the count is plan-owned, never the
+    type's additive total."""
     if not plans:
         return {}
     corporation_ids = {
@@ -316,6 +415,12 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
     type_ids = {plan.target_type_id for plan in plans}
     earliest = min(plan.created_at for plan in plans)
     ends = await campaign_window_ends(db, plans)
+    ownership = {
+        corporation_id: await tagged_transaction_plans(
+            db, OWNER_CORPORATION, corporation_id
+        )
+        for corporation_id in corporation_ids
+    }
     rows = (
         await db.execute(
             select(
@@ -323,6 +428,7 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
                 WalletTransaction.type_id,
                 WalletTransaction.date,
                 WalletTransaction.quantity,
+                WalletTransaction.transaction_id,
             )
             .where(
                 WalletTransaction.owner_type == OWNER_CORPORATION,
@@ -334,20 +440,22 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
             .order_by(WalletTransaction.date, WalletTransaction.transaction_id)
         )
     ).all()
-    by_key: dict[tuple[int, int], list[tuple[datetime, int]]] = {}
+    by_key: dict[tuple[int, int], list] = {}
     for row in rows:
-        by_key.setdefault((row.owner_id, row.type_id), []).append(
-            (row.date, row.quantity)
-        )
+        by_key.setdefault((row.owner_id, row.type_id), []).append(row)
     return {
         plan.id: (
             sum(
-                quantity
-                for date, quantity in by_key.get(
+                row.quantity
+                for row in by_key.get(
                     (plan.corporation_id, plan.target_type_id), []
                 )
-                if date >= plan.created_at
-                and (ends[plan.id] is None or date <= ends[plan.id])
+                if _sale_counts_for_plan(
+                    row,
+                    plan,
+                    ownership.get(plan.corporation_id, {}),
+                    ends[plan.id],
+                )
             )
             if plan.corporation_id is not None
             else 0
@@ -369,18 +477,10 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     facts at the plan's pinned market — the current floor ask, the
     30-day 5th–95th percentile range, and the realized average per
     unit — fixed-template slots, the price stays the owner's."""
-    # The campaign window's close (the plan-owned rule): the next
-    # campaign of the type or this plan's own sold-out — the same
-    # bound the plans list's sold bar reads, so the two surfaces
-    # never disagree.
-    window_end = (await campaign_window_ends(db, [plan])).get(plan.id)
-    rate = await sell_rate(
-        db,
-        plan.corporation_id,
-        plan.target_type_id,
-        since=plan.created_at,
-        until=window_end,
-    )
+    # The plan-owned sold half (the tag-first rule,
+    # _sale_counts_for_plan): the same rule the plans list's sold bar
+    # and the sold-out pass read, so the surfaces never disagree.
+    rate = await plan_sell_rate(db, plan)
     listings = await _live_listings(db, plan.corporation_id, plan.target_type_id)
     if rate is None and not listings:
         return None
