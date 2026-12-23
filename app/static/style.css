@@ -1758,6 +1758,15 @@ button.danger:hover {
   max-width: 24rem;
 }
 
+/* The trigger's in-flight state (the live island, owner direction
+   2026-12-23): the panel stays open and clickable while its
+   recompute runs behind it — the render overlay never covers it —
+   so the chip itself is the wait's signal: a quiet fade, nothing
+   spinning over the list. */
+#material-source-select .drop-chip.busy {
+  opacity: 0.65;
+}
+
 /* The menu panel any drop-chip opens. Content-sized (the owner's
    2026-12-04 review catch: the cost-basis options' descriptive text
    wrapped hard at the old 18rem floor, and wider font renderings

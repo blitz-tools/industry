@@ -317,7 +317,12 @@ window.initPlanPage = () => {
     });
   }
   const select = document.getElementById("material-source-select");
-  if (select) {
+  if (select && !select.dataset.liveWired) {
+    // The wiring mark: a panel preserved through a swap (swapMain's
+    // panelKeepAlive) keeps its listeners and open state — re-wiring
+    // would double every handler. Fresh panels (a full render, a
+    // non-panel swap) carry no mark.
+    select.dataset.liveWired = "1";
     const button = select.querySelector(".drop-chip");
     const panel = select.querySelector(".drop-panel");
     const noneBox = select.querySelector("#src-none-box");
@@ -333,14 +338,21 @@ window.initPlanPage = () => {
       noneBox.checked = selectable().every((box) => !box.checked);
     };
 
-    // Selections apply THEMSELVES: every change builds exactly the URL
-    // the old Apply button built and swaps the page. Rapid toggles
-    // coalesce into one swap (a 300ms trailing debounce) — picking
-    // several sources is the common case, and one re-render per burst
-    // keeps the list stable under the cursor instead of rebuilding per
-    // click.
-    let applyTimer = null;
-    const applySelection = () => {
+    // The chip's summary mirrors the template's server-side shape —
+    // the only live-changing text while the panel is open.
+    const syncChipLabel = () => {
+      const srcCount = selectable().filter((box) => box.checked).length;
+      const bufCount = [...select.querySelectorAll(".buf-option")]
+        .filter((box) => box.checked).length;
+      button.textContent =
+        `Material sources: ${srcCount ? srcCount + " selected" : "none selected"}` +
+        (bufCount ? ` · ${bufCount} buffered` : "") + " ▾";
+    };
+
+    // The URL the selections describe (issue #225's none-default,
+    // #413's buf params, #212/#244's home params) — one builder for
+    // both the instant history touch and the deferred apply.
+    const buildSourceUrl = () => {
       const next = new URLSearchParams(window.location.search);
       next.delete("src");
       const refs = [...select.querySelectorAll(".src-option")]
@@ -349,54 +361,73 @@ window.initPlanPage = () => {
       // No checked refs = no src param: absent and empty both measure
       // nothing under issue #225's default.
       if (refs.length) refs.forEach((ref) => next.append("src", ref));
-      // #413's buffers ride the same apply: the staged refs serialize
+      // #413's buffers ride the same state: the staged refs serialize
       // as `buf` params — hints, never counts. Absent = no buffer.
       next.delete("buf");
       const bufs = [...select.querySelectorAll(".buf-option")]
         .filter((box) => box.checked)
         .map((box) => box.value);
       if (bufs.length) bufs.forEach((ref) => next.append("buf", ref));
-      // The per-kind home radios ride the same apply (issues #212/#244):
-      // each facility kind's group (home-<kind>) claims one container
-      // (the radio's container ref) or none (the empty clearer). The
-      // params rebuild from the groups present — a kind with no pinned
-      // facility renders no group, so its stale claim drops — and the
-      // server stays authoritative over whatever lands.
+      // The per-kind home radios ride the same state (issues
+      // #212/#244): each facility kind's group (home-<kind>) claims
+      // one container (the radio's container ref) or none (the empty
+      // clearer). The params rebuild from the groups present — a kind
+      // with no pinned facility renders no group, so its stale claim
+      // drops — and the server stays authoritative over whatever
+      // lands.
       next.delete("home");
       [...select.querySelectorAll(".home-radio")]
         .filter((radio) => radio.checked && radio.value)
         .forEach((radio) => next.append("home", `${radio.name.slice(5)}:${radio.value}`));
-      // The panel re-opens after its own swap (the rebuild resets it
-      // hidden) — a live selection must not abandon the list mid-click.
-      // The panel's own scroll rides along: it is the whole interaction
-      // now that selections apply live (the centered 90vh panel, not
-      // the page, is where mid-list selecting happens — the owner's
-      // 2026-12-13 find: every selection reset the panel to its top
-      // because the re-rendered element reopens at scrollTop 0).
-      msPanelReopen = true;
-      msPanelScroll = panel.scrollTop;
       const query = next.toString();
-      const base = window.location.pathname;
-      swapMain(base + (query ? "?" + query : ""), true, true);
+      return window.location.pathname + (query ? "?" + query : "");
     };
-    const queueApply = () => {
-      window.clearTimeout(applyTimer);
-      applyTimer = window.setTimeout(applySelection, 300);
+
+    // Ticks are LOCAL and instant (owner direction 2026-12-23, the
+    // second pass): the centered 90vh panel covers the page, so
+    // swapping the hidden page per burst was pure disruption — the
+    // scroll restore fought the reader who moved on, and the rewrite
+    // landed under them mid-read. NOTHING fetches while the panel is
+    // open. The URL (the state, unchanged server-side) replaceStates
+    // per tick so history and the unsaved-plan guard stay current,
+    // and the chip's count is the live feedback.
+    let dirty = false;
+    const markDirty = () => {
+      dirty = true;
+      history.replaceState({}, "", buildSourceUrl());
+      refreshUnsavedPlan();
+      syncChipLabel();
     };
+
+    // Closing the list IS the apply (owner direction 2026-12-23): one
+    // swap at a moment the reader chose — the chip toggle, an outside
+    // click, or Escape. The history entry already carries the ticked
+    // URL (markDirty's replaceState), so the swap re-reads it without
+    // pushing a duplicate entry; the panel-preserve mode keeps a
+    // reopened panel's in-flight ticks safe when this swap lands.
+    const applySelection = () => {
+      if (!dirty) return;
+      dirty = false;
+      button.classList.add("busy");
+      const done = () => button.classList.remove("busy");
+      swapMain(buildSourceUrl(), false, true, true).then(done, done);
+    };
+    window.msPanelClosed = applySelection;
 
     button.addEventListener("click", () => {
       panel.hidden = !panel.hidden;
+      if (panel.hidden) window.msPanelClosed();
     });
     // "Measure nothing" clears every selectable source (claimed
-    // containers stay untouched) and applies; unchecking it does
-    // nothing by itself until sources are picked individually.
-    // Buffered rows survive the clear — staging is orthogonal to
-    // counting (#413).
+    // containers stay untouched); unchecking it does nothing by
+    // itself until sources are picked individually. Buffered rows
+    // survive the clear — staging is orthogonal to counting (#413).
     noneBox?.addEventListener("change", () => {
       if (noneBox.checked) {
         selectable().forEach((box) => (box.checked = false));
       }
-      queueApply();
+      syncNoneBox();
+      markDirty();
     });
     select.querySelectorAll(".src-option").forEach((box) => {
       box.addEventListener("change", () => {
@@ -410,7 +441,7 @@ window.initPlanPage = () => {
           if (buf) buf.checked = false;
         }
         syncNoneBox();
-        queueApply();
+        markDirty();
       });
     });
     select.querySelectorAll(".buf-option").forEach((box) => {
@@ -423,24 +454,19 @@ window.initPlanPage = () => {
           if (src) src.checked = false;
         }
         syncNoneBox();
-        queueApply();
+        markDirty();
       });
     });
     select.querySelectorAll(".home-radio").forEach((radio) => {
-      radio.addEventListener("change", queueApply);
+      radio.addEventListener("change", markDirty);
     });
-    if (msPanelReopen) {
-      msPanelReopen = false;
-      panel.hidden = false;
-      panel.scrollTop = msPanelScroll;
-    }
   }
   // The Ore panel's family table (the 2026-12-09 review call:
   // informational rows, not chips): the Refine checkbox applies
   // itself — the excluded-family set (`orexf`) rebuilds from every
   // checkbox's live state, so rapid toggles coalesce into one
-  // re-solve (the sources selector's 300ms trailing debounce) instead
-  // of one full detail-page refetch per click. OUTSIDE the
+  // re-solve (the 300ms trailing debounce) instead of one full
+  // detail-page refetch per click. OUTSIDE the
   // sources-selector block: that block runs only where
   // #material-source-select exists (the planner pages), but the Ore
   // tab lives on the plan DETAIL page — the first wiring sat inside
@@ -483,15 +509,6 @@ window.initPlanPage = () => {
 let unsavedPlanUrl = null;
 let pendingLeave = null;
 let pendingStay = null;
-// The Material sources panel's self-apply handoff: set before the
-// apply-swap, consumed by the rebuilt panel's init so the list stays
-// open across its own re-render (owner direction 2026-12-09). The
-// panel's scroll position travels with it — the centered 90vh panel
-// scrolls internally over the long source list, and a selection
-// mid-list must not restart the list at its top (the 2026-12-13
-// panel-reset find).
-let msPanelReopen = false;
-let msPanelScroll = 0;
 
 function refreshUnsavedPlan() {
   unsavedPlanUrl = document.querySelector("main .export-form")
@@ -659,7 +676,13 @@ function hideRenderOverlay() {
   renderOverlayTimer = null;
 }
 
-function swapMain(url, push = true, keepScroll = true) {
+// Any in-flight swap is superseded by a newer one (the sequence
+// guard): the ms panel's live applies can overlap — a burst paused
+// mid-selection fires one fetch, the next burst another — and the
+// older response must never land over the newer page state.
+let swapSeq = 0;
+
+function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
   const scrollY = window.scrollY;
   // An in-place swap that keeps the viewport must also keep the phase
   // tree's expanded rows (the sourcing swap's rule): fresh markup
@@ -672,17 +695,34 @@ function swapMain(url, push = true, keepScroll = true) {
         (row) => row.open
       )
     : [];
-  showRenderOverlay();
-  fetch(url, { headers: { "X-Requested-With": "fetch" } })
+  // The Material sources panel rides its own swap as a live island
+  // (owner direction 2026-12-23): the render overlay stays OFF for
+  // these swaps — the panel must stay clickable while the recompute
+  // runs behind it, and the drop-chip's busy state is the wait's
+  // signal instead. The live panel node grafts into the incoming
+  // content below, so every tick made in flight survives the swap.
+  if (!panelKeepAlive) showRenderOverlay();
+  const mySeq = ++swapSeq;
+  return fetch(url, { headers: { "X-Requested-With": "fetch" } })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.text();
     })
     .then(async (html) => {
+      if (mySeq !== swapSeq) {
+        // A newer swap owns the page — this response is stale.
+        if (!panelKeepAlive) hideRenderOverlay();
+        return;
+      }
       const doc = new DOMParser().parseFromString(html, "text/html");
       const current = document.querySelector("main");
       const next = doc.querySelector("main");
       if (!current || !next) throw new Error("unexpected page shape");
+      if (panelKeepAlive) {
+        const liveSelect = document.getElementById("material-source-select");
+        const incomingSelect = next.querySelector("#material-source-select");
+        if (liveSelect && incomingSelect) incomingSelect.replaceWith(liveSelect);
+      }
       current.replaceChildren(...next.childNodes);
       if (push) history.pushState({}, "", url);
       refreshUnsavedPlan();
@@ -706,12 +746,16 @@ function swapMain(url, push = true, keepScroll = true) {
       // standing call: a control deep in the page must never bounce the
       // reader to the top); only cross-page navigations (Calculate,
       // back to planner) land at the top of the arriving page.
-      if (keepScroll) window.scrollTo({ top: scrollY });
-      else window.scrollTo({ top: 0 });
+      // Panel-preserve swaps never touch the viewport at all (owner
+      // direction 2026-12-23, the second pass): restoring the
+      // apply-time position fought readers who moved on during the
+      // fetch — the swap lands wherever they are now.
+      if (!keepScroll) window.scrollTo({ top: 0 });
+      else if (!panelKeepAlive) window.scrollTo({ top: scrollY });
       hideRenderOverlay();
     })
     .catch(() => {
-      window.location.assign(url);
+      if (mySeq === swapSeq) window.location.assign(url);
     });
 }
 
@@ -727,11 +771,31 @@ if (!window.initPlannerPageWired) {
         event.target !== searchInput) {
       dropdown.hidden = true;
     }
+    let closedSourcePanel = false;
     document.querySelectorAll(".drop-panel").forEach((panel) => {
       if (!panel.hidden && !panel.parentElement.contains(event.target)) {
         panel.hidden = true;
+        if (panel.parentElement.id === "material-source-select") {
+          closedSourcePanel = true;
+        }
       }
     });
+    // The Material sources panel's deferred apply (owner direction
+    // 2026-12-23): closing the list IS the apply — one swap, at a
+    // moment the reader chose.
+    if (closedSourcePanel) window.msPanelClosed?.();
+  });
+
+  // Escape closes the Material sources panel too — same deferred
+  // apply. Re-queried at event time so it survives main swaps.
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const select = document.getElementById("material-source-select");
+    const panel = select?.querySelector(".drop-panel");
+    if (panel && !panel.hidden) {
+      panel.hidden = true;
+      window.msPanelClosed?.();
+    }
   });
 
   // Facility/market selectors (chip-model dropdowns), delegated at the
