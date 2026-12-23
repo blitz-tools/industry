@@ -371,11 +371,13 @@ async def sold_out_pass(
     completion): the sold count against the plan's target units, from
     the market presence's wallet-transactions join (the sold half's
     ground truth — the corporation's sell-side transactions of the
-    target type, bounded to the plan's own campaign window: its
-    export on the open end, the next campaign's export on the close;
-    split targets included: 25+25 at two markets reads as 50 sold
-    against the single plan, while a successor campaign's sales never
-    count here). Sold out → finished (automatic), with the sold_out
+    target type, attributed tag-first: the ledger's revenue tags own
+    their sales, the campaign window — its export on the open end,
+    the next campaign's export on the close — keeps the untagged
+    residue; split targets included: 25+25 at two markets reads as 50
+    sold against the single plan, while another campaign's sales —
+    tagged or windowed — never count here). Sold out → finished
+    (automatic), with the sold_out
     notification — final ledger tagging remains; archive is the
     manual step after. The caller commits."""
 
@@ -384,19 +386,13 @@ async def sold_out_pass(
         return written
     # Local import: presence reads the plans module (the cycle break,
     # the bpo_ladder pattern).
-    from .presence import campaign_window_ends, sell_rate
+    from .presence import plan_sell_rate
 
-    # The campaign window (the plan-owned rule): the count reads this
-    # plan's own sales — bounded at the next campaign of the type — so
-    # a successor's sell-down never finishes this plan early.
-    window_end = (await campaign_window_ends(db, [plan])).get(plan.id)
-    rate = await sell_rate(
-        db,
-        plan.corporation_id,
-        plan.target_type_id,
-        since=plan.created_at,
-        until=window_end,
-    )
+    # The plan-owned count (the tag-first rule): the ledger's revenue
+    # tags own their sales, the campaign window keeps the untagged
+    # residue — a predecessor's tagged sell-down never finishes this
+    # plan early, and this plan's own tagged sales still do.
+    rate = await plan_sell_rate(db, plan)
     sold = rate.sold if rate is not None else 0
     if sold < plan.units:
         return written

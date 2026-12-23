@@ -21,6 +21,8 @@ from app.models import (
     MarketHistory,
     MarketOrder,
     UniverseLocation,
+    WalletEntryTag,
+    WalletJournal,
     WalletTransaction,
 )
 from app.presence import (
@@ -116,6 +118,52 @@ async def _aged_plan(db, units: int = 20) -> BuildPlan:
     return plan
 
 
+# Journal entry ids unique across the file.
+_entry_seq = iter(range(910_000, 920_000))
+
+
+def _tagged_sale(
+    type_id: int,
+    quantity: int,
+    unit_price: float,
+    date,
+    plan_id: int,
+) -> list:
+    """A sale with its journal entry and a tagged revenue claim — the
+    ledger association the tag-first rule reads (_sale_counts_for_plan):
+    the entry's id is the transaction's journal_ref_id, so the
+    ownership map's primary join claims it."""
+    tx = _sale(type_id, quantity, unit_price, date)
+    tx.journal_ref_id = next(_entry_seq)
+    entry = WalletJournal(
+        owner_type="corporation",
+        owner_id=CORP,
+        division=1,
+        entry_id=tx.journal_ref_id,
+        date=date,
+        ref_type="market_transaction",
+        description="Market sale",
+        reason=None,
+        amount=quantity * unit_price,
+        balance=0.0,
+        context_id=tx.transaction_id,
+        first_party_id=CORP,
+        second_party_id=tx.client_id,
+    )
+    tag = WalletEntryTag(
+        owner_type="corporation",
+        owner_id=CORP,
+        division=1,
+        entry_id=entry.entry_id,
+        state="tagged",
+        plan_id=plan_id,
+        node_id=None,
+        kind="revenue",
+        note=None,
+    )
+    return [tx, entry, tag]
+
+
 async def test_sell_rate_reads_the_sold_half(chain_db):  # noqa: F811
     """The owner's worked example: 20 sold across a 5-hour span reads
     4/hour (and 96/day for the target math)."""
@@ -198,6 +246,110 @@ async def test_campaign_window_closes_at_the_next_campaign(chain_db):  # noqa: F
     assert view["sold"] == 20
     assert view["proceeds"] == 20 * 73_900_000.0
     assert view["sold_out"] is True
+
+
+async def test_tagged_sales_belong_to_their_plan(chain_db):  # noqa: F811
+    """The tag-first attribution (owner direction 2026-12-22, the live
+    plan-7 case): a successor drafted while the predecessor still
+    sells opens an overlapping window — the type-only heuristic cannot
+    split whose stock sold, but the ledger's revenue tags can. A
+    tagged sale counts for its tagged plan alone; the untagged
+    residue keeps the heuristic (and genuinely-shared sales stay
+    shared until tagged). Both surfaces read the same rule."""
+    first = await _aged_plan(chain_db, units=20)
+    first.status = "sales"
+    first.completed_at = first.created_at + timedelta(hours=6)
+    await chain_db.commit()
+
+    # The successor drafted a day in, still building (completed_at
+    # unset): its export closes nothing yet, so the windows genuinely
+    # overlap — the live shape.
+    successor = await _export(chain_db, units=40)
+    successor.created_at = first.created_at + timedelta(days=1)
+    successor.status = "active"
+    await chain_db.commit()
+
+    # The predecessor's twenty, tagged to its campaign — the successor
+    # never counts them, open window or not.
+    tagged = _tagged_sale(
+        TYPHOON,
+        20,
+        73_900_000.0,
+        first.created_at + timedelta(days=2, hours=12),
+        first.id,
+    )
+    # An untagged ten inside BOTH open windows — the heuristic's to
+    # keep for each until someone tags it.
+    untagged = _sale(
+        TYPHOON,
+        10,
+        73_900_000.0,
+        first.created_at + timedelta(days=2, hours=18),
+    )
+    chain_db.add_all([*tagged, untagged])
+    await chain_db.commit()
+
+    counts = await plan_sold_counts(chain_db, [first, successor])
+    assert counts[first.id] == 30  # its tagged twenty + the untagged ten
+    assert counts[successor.id] == 10  # never the predecessor's tagged twenty
+
+    # The detail burn-down reads the same rule — the surfaces never
+    # disagree.
+    view_first = await market_presence_view(chain_db, first)
+    assert view_first["sold"] == 30
+    view_successor = await market_presence_view(chain_db, successor)
+    assert view_successor["sold"] == 10
+
+
+async def test_tagged_sales_stop_at_the_plans_own_sold_out(chain_db):  # noqa: F811
+    """The tag outranks the successor-export heuristic but not the
+    plan's own sold-out freeze (the 2026-12-17 rule, kept): a tagged
+    sale past the successor's export still counts for its plan, one
+    past the plan's own sold-out stamp does not (late stragglers
+    belong to the ledger's tagging, never the bar) — and none of them
+    ever spill into the successor's count."""
+    now = utc_now()
+    first = await _aged_plan(chain_db, units=20)
+    first.status = "finished"
+    first.completed_at = first.created_at + timedelta(hours=6)
+    first.finished_at = now - timedelta(hours=30)
+    await chain_db.commit()
+    successor = await _export(chain_db, units=40)
+    successor.created_at = first.created_at + timedelta(hours=24)
+    successor.status = "sales"
+    successor.completed_at = successor.created_at + timedelta(hours=6)
+    await chain_db.commit()
+
+    # An untagged five after the successor's export: the heuristic
+    # close (the export) drops it from first and the successor keeps
+    # it — the untagged residue, unchanged.
+    untagged = _sale(
+        TYPHOON, 5, 73_900_000.0, first.finished_at - timedelta(hours=6)
+    )
+    # A tagged fifteen after the export but before the sold-out stamp:
+    # the tag overrides the heuristic close — first keeps it.
+    override = _tagged_sale(
+        TYPHOON,
+        15,
+        73_900_000.0,
+        first.finished_at - timedelta(hours=1),
+        first.id,
+    )
+    # A tagged ten after the sold-out stamp: the freeze stands — the
+    # ledger's, not the bar's.
+    late = _tagged_sale(
+        TYPHOON,
+        10,
+        73_900_000.0,
+        first.finished_at + timedelta(hours=12),
+        first.id,
+    )
+    chain_db.add_all([untagged, *override, *late])
+    await chain_db.commit()
+
+    counts = await plan_sold_counts(chain_db, [first, successor])
+    assert counts[first.id] == 15  # the override, never the late ten
+    assert counts[successor.id] == 5  # the untagged residue alone
 
 
 # --- The realization projection (#387 slice 4) ---------------------------------------

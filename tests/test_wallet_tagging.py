@@ -31,6 +31,7 @@ from app.wallet import (
     realized_ledger,
     recent_unassociated_entries,
     tag_entry,
+    tagged_transaction_plans,
     untag_entry,
 )
 from tests.test_planner_chain import (  # noqa: F401 (fixtures)
@@ -118,6 +119,102 @@ async def test_tag_untag_dismiss_round_trip(chain_db):  # noqa: F811
         await tag_entry(chain_db, CORP, division=1, entry_id=42, plan_id=plan.id)
         is None
     )
+
+
+async def test_tagged_transaction_plans_claims_both_join_ways(chain_db):  # noqa: F811
+    """The tag-first attribution's ownership map (owner direction
+    2026-12-22): a tagged revenue entry claims its transaction through
+    the primary journal_ref_id join; a SELL whose journal_ref_id
+    dangles (live: ESI points it at a journal row that never exists)
+    still claims through the division + timestamp + amount fallback.
+    An expense tag and a dismissed tag claim nothing — the revenue
+    kind is the claim, and dismissed entries never count."""
+    plan = await _export(chain_db)
+    now = utc_now()
+    seq = iter(range(700_500_001, 700_500_010))
+
+    def _market_entry(hours_ago, amount):
+        return WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=next(_entry_seq),
+            date=now - timedelta(hours=hours_ago),
+            ref_type="market_transaction",
+            description="Market sale",
+            reason=None,
+            amount=amount,
+            balance=0.0,
+            context_id=None,
+            first_party_id=CORP,
+            second_party_id=None,
+        )
+
+    def _sale_tx(entry, quantity, unit_price, *, ref_id=None):
+        return WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=next(seq),
+            journal_ref_id=ref_id if ref_id is not None else entry.entry_id,
+            type_id=FUEL_BP,
+            is_buy=False,
+            quantity=quantity,
+            unit_price=unit_price,
+            client_id=9000001,
+            date=entry.date,
+        )
+
+    def _tag(entry, *, kind="revenue", state="tagged"):
+        return WalletEntryTag(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=entry.entry_id,
+            state=state,
+            plan_id=plan.id,
+            node_id=None,
+            kind=kind,
+            note=None,
+        )
+
+    primary = _market_entry(4, 5_000_000.0)
+    dangling = _market_entry(3, 6_000_000.0)
+    expense = _market_entry(2, 7_000_000.0)
+    dismissed = _market_entry(1, 8_000_000.0)
+    tx_primary = _sale_tx(primary, 5, 1_000_000.0)
+    # The dangling shape: journal_ref_id points at a row that never
+    # exists — the fallback claims it (division + timestamp + amount,
+    # UNIQUE match only).
+    tx_dangling = _sale_tx(dangling, 3, 2_000_000.0, ref_id=999_999_999)
+    tx_expense = _sale_tx(expense, 7, 1_000_000.0)
+    tx_dismissed = _sale_tx(dismissed, 8, 1_000_000.0)
+    chain_db.add_all(
+        [
+            tx_primary,
+            tx_dangling,
+            tx_expense,
+            tx_dismissed,
+            primary,
+            dangling,
+            expense,
+            dismissed,
+            _tag(primary),
+            _tag(dangling),
+            _tag(expense, kind="expense"),
+            _tag(dismissed, state="dismissed"),
+        ]
+    )
+    await chain_db.commit()
+
+    ownership = await tagged_transaction_plans(chain_db, "corporation", CORP)
+
+    assert set(ownership) == {
+        tx_primary.transaction_id,
+        tx_dangling.transaction_id,
+    }
+    assert ownership[tx_primary.transaction_id] == plan.id  # primary join
+    assert ownership[tx_dangling.transaction_id] == plan.id  # fallback join
 
 
 async def test_realized_ledger_composes_both_halves(chain_db):  # noqa: F811
