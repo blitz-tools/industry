@@ -50,7 +50,7 @@
 {% endif %}
 
 {% if rows %}
-<h2>Per-plan realized</h2>
+<h2>Realized by campaign</h2>
 {% if target %}
 {# The commodity drill-down (owner direction 2026-12-17) and its clear
    control: the filtered read needs to be OBVIOUS — a badge naming the
@@ -115,18 +115,26 @@
      closed-by-default panels (the plan-sections data-section memory
      rides them) — the summary count keeps a closed panel informing. #}
   <summary>
-    <span class="plan-section-title">Per-item realized</span>
+    <span class="plan-section-title">Item ledger — what earns, what burns</span>
     <span class="plan-section-count">{{ per_item.rows|length }} type{{ 's' if per_item.rows|length != 1 }}{% if per_item.unattributed.entries %} · {{ per_item.unattributed.entries }} unattributed entr{{ 'y' if per_item.unattributed.entries == 1 else 'ies' }}{% endif %}</span>
   </summary>
   <div class="plan-section-body">
-  {# Type-level gains and losses across plans (#363): which items the
-     corporation earns isk building and which burn it. The attribution
-     rule (owner decision 2026-12-16): revenue reads the transactions
-     join first (the market record names the sold type), a curated node
-     tag stands in where no transaction matches, and the plan's target
-     type catches the residue; expenses never fall back to the target —
-     unsignaled costs roll into the unattributed line below, never a
-     type's row. Earns-first order; the burns sit at the bottom. #}
+  {# The TYPE lens (owner direction 2026-12-23, the two-lens call):
+     which items the corporation earns isk selling and which burn it
+     buying — revenue lands on the sold type, costs on the types that
+     burned. A row's net is its own earn-vs-burn, NEVER a campaign's
+     profit: the +109M Hammerhead II row earns its revenue while the
+     materials that produced it burn in their own rows below — the
+     actual realized gains and losses of the sold line items live in
+     "Realized by campaign" above. The attribution rule (owner
+     decision 2026-12-16): revenue reads the transactions join first
+     (the market record names the sold type), a curated node tag
+     stands in where no transaction matches, and the plan's target
+     type catches the residue; expenses never fall back to the
+     target — unsignaled costs roll into the unattributed line
+     below, never a type's row. Earns-first order; the burns sit at
+     the bottom. #}
+  <p class="meta-line" style="margin: 0 0 0.75rem;">The type lens — each item's own earn-vs-burn, never a campaign's profit (the outputs' production costs burn in the input rows): the campaigns' actual realized gains and losses live in <b>Realized by campaign</b> above.</p>
   <table class="asset-table">
   <thead>
     <tr>

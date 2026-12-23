@@ -246,7 +246,6 @@ async def test_campaign_window_closes_at_the_next_campaign(chain_db):  # noqa: F
     view = await market_presence_view(chain_db, first)
     assert view["sold"] == 20
     assert view["proceeds"] == 20 * 73_900_000.0
-    assert view["sold_out"] is True
 
 
 async def test_tagged_sales_belong_to_their_plan(chain_db):  # noqa: F811
@@ -587,9 +586,12 @@ async def test_sell_rate_never_sold(chain_db):  # noqa: F811
     assert await sell_rate(chain_db, None, TYPHOON) is None
 
 
-async def test_market_presence_composes_both_halves(chain_db):  # noqa: F811
-    """The block: sold + listed + the rate between them, with the
-    burn-down curve and the listings' derived expiry."""
+async def test_market_presence_reads_the_sold_half(chain_db):  # noqa: F811
+    """The block (the 2026-12-23 rework): the plan's own burn-down —
+    sold, proceeds, the realized rate, the curve. The listed half is
+    gone from the plan's tab (owner direction: the corp's live orders
+    are the market's state, not one plan's — Analytics owns them), so
+    another campaign's orders of the same type never render here."""
     plan = await _aged_plan(chain_db)
     now = utc_now()
     chain_db.add_all(
@@ -597,27 +599,9 @@ async def test_market_presence_composes_both_halves(chain_db):  # noqa: F811
             _sale(TYPHOON, 8, 73_900_000.0, now - timedelta(hours=24)),
             _sale(TYPHOON, 7, 73_900_000.0, now - timedelta(hours=22)),
             _sale(TYPHOON, 5, 73_100_000.0, now - timedelta(hours=19)),
-            _listing(
-                7001,
-                issued=now - timedelta(days=2, hours=3),
-                volume_remain=24,
-                volume_total=25,
-            ),
-            _listing(
-                7002,
-                price=74_100_000.0,
-                volume_remain=6,
-                volume_total=30,
-                duration=3,
-                issued=now - timedelta(days=2),
-            ),
-            # A buy order for the type is not sell-side presence.
-            _listing(7003, is_buy_order=True, volume_remain=100),
-            # Another type's listing stays out.
-            _listing(7004, type_id=CARBIDE),
-            UniverseLocation(
-                location_id=STATION, kind="station", name="Jita IV - Moon 4"
-            ),
+            # Another campaign's live order of the same type: never a
+            # plan-tab fact anymore.
+            _listing(7001, volume_remain=24, volume_total=25),
         ]
     )
     await chain_db.commit()
@@ -626,18 +610,10 @@ async def test_market_presence_composes_both_halves(chain_db):  # noqa: F811
 
     assert view is not None
     assert view["sold"] == 20
+    assert view["proceeds"] == 15 * 73_900_000.0 + 5 * 73_100_000.0
     assert view["per_hour"] == 4.0
-    assert view["listed_qty"] == 30  # 24 + 6 across the two sell orders
-    # At 96/day, 30 listed clears in 0.3125 days.
-    assert abs(view["days_to_clear"] - 30 / 96.0) < 1e-9
-    assert len(view["listings"]) == 2
-    labels = {row["location_label"] for row in view["listings"]}
-    assert labels == {"Jita IV - Moon 4"}
-    by_order = {row["order_id"]: row for row in view["listings"]}
-    # Expiry is the derived issued + duration, never stored.
-    assert by_order[7002]["expires_at"] == by_order[7002]["issued"] + timedelta(
-        days=3
-    )
+    assert "listings" not in view
+    assert "listed_qty" not in view
     # The burn-down curve renders as SVG with both series.
     assert "Sold (cumulative)" in str(view["chart_svg"])
     assert f"Plan output ({plan.units})" in str(view["chart_svg"])
@@ -645,7 +621,7 @@ async def test_market_presence_composes_both_halves(chain_db):  # noqa: F811
 
 async def test_market_presence_sold_only_and_empty(chain_db):  # noqa: F811
     """Sold-only works before the orders sync landed (the issue's
-    slicing); nothing sold and nothing listed renders no block."""
+    slicing); nothing sold on a pre-build plan renders no block."""
     plan = await _aged_plan(chain_db)
     now = utc_now()
     chain_db.add(_sale(TYPHOON, 20, 73_900_000.0, now - timedelta(hours=5)))
@@ -655,12 +631,8 @@ async def test_market_presence_sold_only_and_empty(chain_db):  # noqa: F811
 
     assert sold_only is not None
     assert sold_only["sold"] == 20
-    assert sold_only["listed_qty"] == 0
-    assert sold_only["sold_out"] is True
-    assert sold_only["days_to_clear"] is None
-    assert sold_only["listings"] == []
 
-    # A fresh plan with neither half renders nothing.
+    # A fresh plan with no sales renders nothing.
     fresh = await _export(chain_db)
     assert await market_presence_view(chain_db, fresh) is None
 
@@ -668,8 +640,9 @@ async def test_market_presence_sold_only_and_empty(chain_db):  # noqa: F811
 @respx.mock
 async def test_plan_market_tab_renders_the_block(client, chain_db):  # noqa: F811
     """The Market tab carries the block beside the realized ledger:
-    the tiles (sold, listed, rate, clears-in), the listings table, and
-    the burn-down curve. Sold-only renders before any listing exists."""
+    the sold and rate tiles and the burn-down curve — the listings
+    table never renders on the plan's tab (owner direction
+    2026-12-23)."""
     await _login_director(client)
     _mock_director()
     plan = await _aged_plan(chain_db)
@@ -690,16 +663,16 @@ async def test_plan_market_tab_renders_the_block(client, chain_db):  # noqa: F81
     page = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
 
     assert page.status_code == 200
-    assert "Listings &amp; burn-down" in page.text
+    assert "Burn-down" in page.text
+    assert "Listings &amp; burn-down" not in page.text
     assert "Realized sell rate" in page.text
-    # 20 of 20 sold, the rate tile, the listed count.
+    # 20 of 20 sold, the rate tile, the curve's series.
     assert '>20 <span class="muted">of 20</span>' in page.text
     assert "4.0/h" in page.text
-    assert ">24</p>" in page.text
-    # The curve's series and the listings table.
     assert "Sold (cumulative)" in page.text
-    assert "Jita IV - Moon 4" in page.text
-    assert "Expires" in page.text
+    # The listings table is Analytics' surface now — never here.
+    assert "Expires" not in page.text
+    assert "Listed now" not in page.text
 
 
 # --- #190: the target-count suggestion (sell_through_view) ---------------------
