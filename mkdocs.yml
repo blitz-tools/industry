@@ -47,6 +47,7 @@ nav:
       - Webhooks: admin/webhooks.md
   - Development:
       - Getting started: development/getting-started.md
+      - Restarting the dev container: development/restart.md
       - Testing and linting: development/testing.md
       - Workflow: development/workflow.md
       - Architecture: development/architecture.md

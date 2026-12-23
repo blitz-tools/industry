@@ -39,6 +39,9 @@ Building the app surfaces described by the milestones.
 - **Read first**: `MILESTONES.md` (roadmap and recorded decisions),
   `TODO.md` (shared groundwork + the GitHub issue index — small items
   and ideas live as issues, each carrying its own context).
+- **Standing the app up**: `docs/development/restart.md` is the dev
+  container's runbook (start, verify, failure modes) — follow it
+  whenever a session needs the app serving.
 - **Reference material**: `reference/README.md` (chain-resolution and
   timeline formula reference — the math the planner implements),
   `reference/chains/TYPHOON-CHAIN.md` (golden values to check
