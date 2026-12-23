@@ -79,6 +79,7 @@
       {{ sort_th("returns", "Returns", "Sort by tagged returns", num=True) }}
       {{ sort_th("install", "Install", "Sort by install actual (of est.)", num=True) }}
       {{ sort_th("expenses", "Expenses", "Sort by tagged expenses", num=True) }}
+      {{ sort_th("expected", "Expected", "Sort by expected net — the at-calculation estimate, refined by the observed market drag", num=True) }}
       {{ sort_th("net", "Net", "Sort by net realized", num=True) }}
       {{ sort_th("entries", "Entries", "Sort by tagged entries", num=True) }}
     </tr>
@@ -93,6 +94,20 @@
       <td class="num" title="{{ format_isk(row.tagged_revenue_total) }}">{{ format_isk_compact(row.tagged_revenue_total) }}</td>
       <td class="num" title="{{ format_isk(row.install_actual) }}">{{ format_isk_compact(row.install_actual) }} <span class="muted">({{ format_isk_compact(row.install_estimated) }})</span></td>
       <td class="num" title="{{ format_isk(row.tagged_expense_total) }}">{{ format_isk_compact(row.tagged_expense_total) }}</td>
+      {# The Expected column (owner direction 2026-12-23): the
+         campaign's original estimate — the at-calculation pin,
+         frozen at export — refined by the observed market drag the
+         estimate could not know. The title carries the breakdown and
+         the estimate-accuracy delta against the realized net; no pin
+         reads an honest dash, never a guessed number. #}
+      {% set exp = row.expected %}
+      {% if exp %}
+      {% set input_install = exp.sell_value - exp.profit %}
+      {% set drag_taken = exp.sell_value * exp.drag if exp.drag is not none else none %}
+      <td class="num" title="Pinned at calculation: sell {{ format_isk(exp.sell_value) }} at {{ format_isk(exp.sell_per) }} per unit · input + install {{ format_isk(input_install) }} · profit {{ format_isk(exp.profit) }}{% if exp.drag is not none %} · the observed {{ '{:.2f}'.format(exp.drag * 100).rstrip('0').rstrip('.') }}% market drag takes {{ format_isk(drag_taken) }} — expected net {{ format_isk(exp.expected_net) }}{% else %} · no observed drag at the pinned market — the estimate stands gross{% endif %} · vs realized: {{ format_isk(row.net_realized - exp.expected_net) }}">{{ format_isk_compact(exp.expected_net) }}{% if exp.drag is not none %} <span class="muted">−{{ '{:.1f}'.format(exp.drag * 100) }}%</span>{% endif %}</td>
+      {% else %}
+      <td class="num muted" title="No at-calculation pin — the reading never resolved at export.">—</td>
+      {% endif %}
       {# The final marker (#387 slice 5): an archived plan's P&L is the
          campaign's last word — tagging finished before the archive and
          the tag picker refuses retired plans, so no entry lands on the

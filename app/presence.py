@@ -56,6 +56,7 @@ from .markets import (
 )
 from .models import (
     BuildPlan,
+    BuildPlanMarketReading,
     BuildPlanNode,
     CorpMarketOrder,
     MarketHistory,
@@ -661,6 +662,68 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
         "cumulative_proceeds": cumulative_proceeds,
         "now": utc_now(),
     }
+
+
+async def expected_returns_view(
+    db: AsyncSession, plans: list[BuildPlan]
+) -> dict[int, dict | None]:
+    """The campaign table's Expected column (owner direction
+    2026-12-23): what the campaign was expected to return — the
+    at-calculation pin, frozen at export (the sell side, the total
+    input bill, install — the same walk the Market panel runs),
+    refined by the one piece the estimate could not know: the
+    market's OBSERVED drag (sales tax, SCC surcharge, broker fees)
+    at the plan's pinned market. expected_net = pin.profit −
+    pin.sell_value × drag; without an observed drag the frozen
+    estimate stands, labeled gross; without a pin (a reading that
+    never resolved) the column reads nothing — never a guessed
+    number. The pin IS the stored original estimate — no new record
+    — and realized − expected becomes the estimate-accuracy read the
+    refinement wanted."""
+    if not plans:
+        return {}
+    pins = {
+        row.plan_id: row
+        for row in (
+            await db.execute(
+                select(BuildPlanMarketReading).where(
+                    BuildPlanMarketReading.kind == "calculation",
+                    BuildPlanMarketReading.plan_id.in_([p.id for p in plans]),
+                )
+            )
+        ).scalars()
+    }
+    out: dict[int, dict | None] = {}
+    for plan in plans:
+        pin = pins.get(plan.id)
+        if pin is None or pin.profit is None:
+            out[plan.id] = None
+            continue
+        drag = None
+        hub = await resolve_pinned_market(db, plan.market_json)
+        if (
+            hub is not None
+            and hub.kind == "structure"
+            and plan.corporation_id is not None
+        ):
+            rates = await observed_market_rates(
+                db, plan.corporation_id, hub.location_id, plan.target_type_id
+            )
+            if rates.sale_rate is not None and rates.listing_rate is not None:
+                drag = rates.sale_rate + rates.listing_rate
+        out[plan.id] = {
+            "sell_per": pin.sell_per,
+            "sell_value": pin.sell_value,
+            # The frozen estimate, gross of drag.
+            "profit": pin.profit,
+            "drag": drag,
+            "expected_net": (
+                pin.profit - (pin.sell_value or 0.0) * drag
+                if drag is not None
+                else pin.profit
+            ),
+        }
+    return out
 
 
 def sales_projection(
