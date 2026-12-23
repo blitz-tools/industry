@@ -74,7 +74,7 @@ together, not what's next — the owner's queue order stays the priority
 signal, and the size labels say what fits the window. Labels carry the
 domain; each issue holds its full context.
 
-### The board (updated 2026-12-21)
+### The board (updated 2026-12-22)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #216, #299, #411
@@ -87,7 +87,7 @@ domain; each issue holds its full context.
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
   — #201, #202, #409
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
-  — #318
+  — #318, #480
 - [Scale sweep](https://github.com/blitz-tools/industry/milestone/2)
   — #406
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
@@ -235,6 +235,13 @@ domain; each issue holds its full context.
   matching basis landed via PR #320's `wallet_transactions` join,
   verified live against the run's purchases; remaining scope is
   the bulk-tagging surface and the suggestion UI)
+- [#480](https://github.com/blitz-tools/industry/issues/480) —
+  Contract↔plan association (open, size M, owner direction
+  2026-12-22 — an "associate contract" action on the plan detail:
+  the contract's revenue journal entries attribute ISK to the plan
+  and units derive from its `contract_items`, joining the plan-owned
+  sold count beside market sales. The tag-first half landed first as
+  PR #479; this is the contract half of the same association story)
 
 ### Scale sweep
 
