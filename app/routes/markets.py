@@ -34,7 +34,11 @@ from ..markets import (
 )
 from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
 from ..plans import status_badge
-from ..presence import current_orders_view, markets_to_target_types
+from ..presence import (
+    current_orders_view,
+    expected_returns_view,
+    markets_to_target_types,
+)
 from ..templates import templates
 from ..wallet import (
     per_item_view,
@@ -53,6 +57,7 @@ ANALYTICS_SORT_KEYS: tuple[tuple[str, str], ...] = (
     ("returns", "desc"),
     ("install", "desc"),
     ("expenses", "desc"),
+    ("expected", "desc"),
     ("net", "desc"),
     ("entries", "desc"),
 )
@@ -63,6 +68,10 @@ _ANALYTICS_SORT_VALUE = {
     "returns": lambda row: row["tagged_revenue_total"],
     "install": lambda row: row["install_actual"],
     "expenses": lambda row: row["tagged_expense_total"],
+    # Nones sort last in both directions (the -inf sentinel).
+    "expected": lambda row: (
+        row["expected"]["expected_net"] if row.get("expected") else float("-inf")
+    ),
     "net": lambda row: row["net_realized"],
     "entries": lambda row: row["entries"],
 }
@@ -166,6 +175,12 @@ async def markets_analytics_page(request: Request, db: DbDep):
     ).scalar_one_or_none()
     corporation_id = main.corporation_id if main is not None else None
     rows = await realized_plans_overview(db)
+    # The Expected column (owner direction 2026-12-23): the
+    # at-calculation pin refined by the observed market drag —
+    # attached before the filter/sort so the drill-down carries it.
+    expected = await expected_returns_view(db, [row["plan"] for row in rows])
+    for row in rows:
+        row["expected"] = expected.get(row["plan"].id)
     # The commodity drill-down (owner direction 2026-12-17): the
     # markets-to-target chips link here with ?target=<type_id>, and the
     # per-plan rows filter to the campaigns that delivered that

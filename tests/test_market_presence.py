@@ -8,6 +8,7 @@ The owner's worked example is the validation shape: 20 sold in 5 hours
 → 4/hour → a 3-day target is 24 × 3 × 4 = 288.
 """
 
+import json
 from datetime import timedelta
 
 import pytest
@@ -17,9 +18,11 @@ from app.db import utc_now
 from app.markets import HubRow
 from app.models import (
     BuildPlan,
+    BuildPlanMarketReading,
     CorpMarketOrder,
     MarketHistory,
     MarketOrder,
+    SyncHub,
     UniverseLocation,
     WalletEntryTag,
     WalletJournal,
@@ -28,6 +31,7 @@ from app.models import (
 from app.presence import (
     break_even_composition,
     campaign_window_ends,
+    expected_returns_view,
     market_presence_view,
     markets_to_target_types,
     plan_sold_counts,
@@ -436,6 +440,107 @@ def test_break_even_composition_degrades_without_observations():
     assert composition["feasible"] is None
     assert composition["target"] == 1_194_000.0  # the signal, unverified
     assert composition["net_at_target"] is None
+
+
+async def test_expected_returns_refines_the_pin_with_observed_drag(chain_db):  # noqa: F811
+    """The Expected column (owner direction 2026-12-23): the
+    at-calculation pin — frozen at export — refined by the one piece
+    the estimate could not know, the OBSERVED market drag at the
+    pinned market. expected_net = profit − sell_value × drag; without
+    drag observations the frozen estimate stands gross; without a pin
+    the column reads nothing — never a guessed number."""
+    structure_id = 1022167642188
+    hub = SyncHub(
+        kind="structure",
+        name="Test Structure Market",
+        region_id=None,
+        location_id=structure_id,
+        enabled=True,
+        is_seed=False,
+    )
+    chain_db.add(hub)
+    await chain_db.flush()
+
+    pinned = await _aged_plan(chain_db)
+    pinned.market_json = json.dumps({"id": hub.id, "kind": "structure"})
+    no_market = await _aged_plan(chain_db)
+    no_pin = await _aged_plan(chain_db)
+    chain_db.add_all(
+        [
+            BuildPlanMarketReading(
+                plan_id=pinned.id,
+                kind="calculation",
+                wave_index=None,
+                sell_per=1_000_000.0,
+                sell_value=20_000_000.0,
+                profit=5_000_000.0,
+            ),
+            BuildPlanMarketReading(
+                plan_id=no_market.id,
+                kind="calculation",
+                wave_index=None,
+                sell_per=900_000.0,
+                sell_value=9_000_000.0,
+                profit=1_000_000.0,
+            ),
+        ]
+    )
+    # The observed drag at the pinned market: a located sale (10M
+    # proceeds) with its 5% tax pair, and an order (11M value) with
+    # its 1% placement fee pair.
+    sale_date = utc_now() - timedelta(days=1)
+    sale = _sale(TYPHOON, 10, 1_000_000.0, sale_date)
+    sale.location_id = structure_id
+    issue_date = utc_now() - timedelta(days=2)
+
+    def _entry(ref_type: str, amount: float, date):
+        return WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=next(_entry_seq),
+            date=date,
+            ref_type=ref_type,
+            description="fee",
+            reason=None,
+            amount=amount,
+            balance=0.0,
+            context_id=None,
+            first_party_id=CORP,
+            second_party_id=None,
+        )
+
+    chain_db.add_all(
+        [
+            sale,
+            _entry("transaction_tax", -500_000.0, sale_date),
+            _listing(
+                7005,
+                price=1_100_000.0,
+                volume_remain=10,
+                volume_total=10,
+                location_id=structure_id,
+                issued=issue_date,
+            ),
+            _entry("brokers_fee", -77_000.0, issue_date),
+            _entry("market_provider_tax", -33_000.0, issue_date),
+        ]
+    )
+    await chain_db.commit()
+
+    expected = await expected_returns_view(chain_db, [pinned, no_market, no_pin])
+
+    # The pinned plan: 5M frozen profit − 20M × the observed 6% drag.
+    assert expected[pinned.id]["drag"] == pytest.approx(0.06)
+    assert expected[pinned.id]["profit"] == 5_000_000.0
+    assert expected[pinned.id]["expected_net"] == pytest.approx(
+        5_000_000.0 - 20_000_000.0 * 0.06
+    )
+    # No drag observed at the unpinned market: the estimate stands gross.
+    assert expected[no_market.id]["drag"] is None
+    assert expected[no_market.id]["expected_net"] == 1_000_000.0
+    # No pin: nothing, never a guess.
+    assert expected[no_pin.id] is None
 
 
 def test_projection_reads_the_working_case():
