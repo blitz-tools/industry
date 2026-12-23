@@ -118,7 +118,13 @@ from ..models import (
 )
 from ..schema_gate import schema_pending
 from .assets import SyncOutcome, _parse_esi_datetime
-from .client import ESIClient, ESIError, ESIStatusError, ReauthorizationRequired
+from .client import (
+    ESIClient,
+    ESIError,
+    ESIStatusError,
+    ESIUnparseableBodyError,
+    ReauthorizationRequired,
+)
 from .telemetry import (
     elapsed_ms,
     monotonic_start,
@@ -497,7 +503,10 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
         # immutable once issued, so this list only ever holds new
         # contracts and stragglers from a failed pass. A 404 means the
         # contract vanished mid-sweep — flag it fetched and let the next
-        # listing pass prune it, rather than failing the family.
+        # listing pass prune it, rather than failing the family. An
+        # unparseable items body (ESI cache poison on a live contract,
+        # 2026-12-22) defers without the flag — retried next pass, and
+        # the family keeps moving.
         candidates = (
             (
                 await db.execute(
@@ -521,6 +530,22 @@ async def sync_public_contracts(db: AsyncSession, esi: ESIClient) -> SyncOutcome
                     contract.items_fetched = True
                     continue
                 raise
+            except ESIUnparseableBodyError:
+                # ESI's cache served a zero-length 200 for this one
+                # contract (2026-12-22, 239441019: empty body, cache
+                # HIT, contract live for two more weeks). One poison
+                # candidate must not fail the family — defer it (stay
+                # a straggler, retried next pass; heals when ESI's
+                # cache window turns) and keep the sweep moving. Not
+                # items_fetched=True: the contract is live and its
+                # contents immutable-once-issued, so marking would
+                # silently lose them.
+                logger.warning(
+                    "contract %s items body unparseable — deferred to a"
+                    " later pass",
+                    contract.contract_id,
+                )
+                continue
             # Delete-then-insert keeps a refetch idempotent (a prior
             # pass may have landed rows without flipping the marker).
             await db.execute(

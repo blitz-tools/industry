@@ -92,6 +92,16 @@ class ESIStatusError(ESIError):
         self.status_code = status_code
 
 
+class ESIUnparseableBodyError(ESIError):
+    """ESI answered 200 with a body that does not parse as JSON — live:
+    zero-length 200s on contract-items requests (2026-12-01; the class
+    recurred 2026-12-22 on a live contract, a cache-HIT empty body).
+    Raised only after retries exhaust, and the body is never cached. An
+    ESIError subclass: family-level handlers are unchanged, while
+    per-contract callers (the contracts sync's items-once loop) can
+    defer on it specifically."""
+
+
 class ESIClient:
     def __init__(
         self,
@@ -438,9 +448,12 @@ class ESIClient:
             if response.status_code == 200:
                 # Parse BEFORE caching: an unparseable body (live: ESI
                 # sent zero-length 200s on two contract-items requests,
-                # 2026-12-01) must never poison the cache — a stored
+                # 2026-12-01; the same class hit a live contract's items
+                # 2026-12-22) must never poison the cache — a stored
                 # empty body re-raises on every fresh-window hit. Treat
-                # it as transient and retry with backoff. Raw (CSV)
+                # it as transient and retry with backoff, then raise
+                # ESIUnparseableBodyError so per-contract callers can
+                # defer without swallowing status errors. Raw (CSV)
                 # fetches skip the validation — their emptiness guard
                 # is the caller's (the LP sync refuses an empty dump).
                 if raw:
@@ -450,7 +463,7 @@ class ESIClient:
                         body = response.json()
                     except ValueError as exc:
                         if attempt == MAX_ATTEMPTS - 1:
-                            raise ESIError(
+                            raise ESIUnparseableBodyError(
                                 f"ESI returned an unparseable body for {path}"
                             ) from exc
                         await self._clock.sleep(self._backoff_delay(attempt))
