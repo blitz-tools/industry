@@ -1,16 +1,18 @@
 {# The Material sources multi-select (M6, reworked per issue #225),
    shared by the planner's Material sources section and the plan page's
    acquisition controls. Expects `material_sources` (list | none) and
-   `source_groups` in context. Selections apply THEMSELVES (owner
-   direction 2026-12-09 — no Apply button): each burst rebuilds the
-   URL and swaps the page behind the panel (a 300ms trailing
-   debounce). The panel rides its own swaps as a LIVE ISLAND (owner
-   direction 2026-12-23 — the rapid-click find): ticks land in the
-   DOM the instant they're clicked and the recompute fetch runs
-   behind the still-open, still-clickable list, so nothing jumps,
-   nothing closes, and ticks made while a fetch is in flight are
-   never lost to a rebuilt panel — the server stays authoritative
-   for every recomputation, arriving as the swap lands.
+   `source_groups` in context. Ticks are LOCAL and instant; CLOSING
+   the list is the apply (owner direction 2026-12-23, the second
+   pass — the centered 90vh panel covers the page, so swapping the
+   hidden page per burst was pure disruption: the scroll restore
+   fought the reader who moved on, and the rewrite landed under them
+   mid-read). While the panel is open nothing fetches — the URL (the
+   state, unchanged server-side) replaceStates per tick so history
+   and the unsaved-plan guard stay current, and the chip's count is
+   the live feedback. Close (the chip, an outside click, Escape)
+   applies once: the swap re-reads the ticked URL at the reader's
+   chosen moment, and the panel-preserve mode keeps a reopened
+   panel's in-flight ticks safe when that swap lands.
    The trigger uses the chip model (drop-chip): standard chip size, no
    hover fill.
 
