@@ -160,9 +160,14 @@
            2026-12-18): a hybrid node's jobs split between a copied
            BPC and the original — this field names WHICH one the job
            runs against, so the copy's delivery and the BPO's queue
-           never read as the same ask. #}
+           never read as the same ask. Rule 0's third shape (the
+           owner's plan-9 find, 2026-12-23): a pool-backed build
+           names its owned-stock provenance — no copy wave exists, so
+           the sourced BPC's storage path carries the identification. #}
         {% if tile.setup.bp_kind == 'bpc' %}
         <span class="setup-field"><span class="setup-label">builds from</span>a {{ tile.setup.bpc_runs }}-run BPC{% if tile.setup.copy_href %} — <a href="{{ tile.setup.copy_href }}">the wave-{{ tile.setup.copy_wave }} copy's delivery</a>{% else %} — the copy phase's delivery{% endif %}</span>
+        {% elif tile.setup.bp_kind == 'pool' %}
+        <span class="setup-field"><span class="setup-label">builds from</span>a {{ tile.setup.bpc_runs }}-run BPC — owned stock{% if tile.setup.bp_path %} · stored at {{ tile.setup.bp_path }}{% endif %}</span>
         {% elif tile.setup.bp_kind == 'bpo' %}
         <span class="setup-field"><span class="setup-label">builds direct on the BPO · stored at</span>{{ tile.setup.bp_path or '—' }}</span>
         {% else %}
@@ -195,12 +200,14 @@
 {% endif %}
 
 {% if waves.copy_rows %}
-{# The copy-vs-direct rule per node with a held original: BPCs copy in
-   the dead zone before their phase, the hybrid remainder builds direct
-   under the BPO lock; the invention sources' earmarked demand is the
-   attempt budget netted against the owned source-BPC pool (the Copy →
-   Invention destination, ungated on the copy track). #}
-<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — nodes provisioned for copying and the invention sources' earmarked demand:</p>
+{# The copy-vs-direct rule per node with a held original: the
+   owned-BPC pool backs what it covers (rule 0 — the sourced BPCs,
+   never copied), BPCs copy in the dead zone before their phase, the
+   hybrid remainder builds direct under the BPO lock; the invention
+   sources' earmarked demand is the attempt budget netted against the
+   owned source-BPC pool (the Copy → Invention destination, ungated
+   on the copy track). #}
+<p class="meta-line" style="margin: {{ '0' if not waves.pager else '0.75rem' }} 0 0.25rem;"><span class="badge bpc">{{ waves.copy_rows | length }} node{{ 's' if waves.copy_rows | length != 1 }} provisioned</span> — nodes provisioned for copying, the owned-BPC pool's backing, and the invention sources' earmarked demand:</p>
 <table class="asset-table copy-plan">
   <thead>
     <tr>
@@ -208,6 +215,7 @@
       <th>Destination</th>
       <th>Verdict</th>
       <th class="num">BPCs</th>
+      <th class="num">Pool runs</th>
       <th class="num">Copy runs</th>
       <th class="num">Direct runs</th>
       <th class="num">Copy time</th>
@@ -218,8 +226,9 @@
     <tr>
       <td>{{ row.name }}</td>
       <td class="muted">{{ row.destination or 'build' }}</td>
-      <td>{% if row.verdict == 'copy' %}<span class="badge bpc">copy</span>{% elif row.verdict == 'hybrid' %}<span class="badge">hybrid</span>{% elif row.verdict == 'invention' %}<span class="badge bpc">invention</span>{% else %}<span class="badge owned">direct</span>{% endif %}</td>
+      <td>{% if row.verdict == 'copy' %}<span class="badge bpc">copy</span>{% elif row.verdict == 'hybrid' %}<span class="badge">hybrid</span>{% elif row.verdict == 'invention' %}<span class="badge bpc">invention</span>{% elif row.verdict == 'pool' %}<span class="badge owned">pool</span>{% else %}<span class="badge owned">direct</span>{% endif %}</td>
       <td class="num">{{ row.bpc_count }} <span class="muted">({{ row.bpc_mix }})</span></td>
+      <td class="num" title="Runs the owned-BPC pool backs — the sourced BPCs, never a copy program's output">{{ '{:,}'.format(row.pool_runs) if row.pool_runs else '—' }}</td>
       <td class="num">{{ '{:,}'.format(row.copy_runs) }}</td>
       <td class="num">{{ '{:,}'.format(row.direct_runs) }}</td>
       <td class="num" title="The copy queue's wall time at BPO parallelism">{% if row.cap_note %}<span class="badge warn" title="{{ row.cap_note }}">{{ row.cap_note }}</span><br>{% endif %}{{ row.lead_label }}{% if row.queue_label %}<span class="muted"> ({{ row.queue_label }} queue)</span>{% endif %}</td>

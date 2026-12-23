@@ -751,6 +751,13 @@ class NodeCalculation:
     # runs-short check compares the pool against the aggregate, never
     # one phase's share alone). None: an original is owned.
     bp_demand_runs: int | None = None
+    # Rule 0's pool read for original-held nodes (the owner's plan-9
+    # find, 2026-12-23): the owned copies' total runs of the type —
+    # the stock the copy layer nets before provisioning, so the
+    # calculated page can identify it beside the BPO. None for
+    # BPC-only nodes (bpc_pool_runs already carries the same sum
+    # there, and the runs-short gate owns its semantics).
+    owned_copy_runs: int | None = None
     # One run at the facility, un-skilled — the wave scheduler's
     # per-character duration basis (each assignee's multiplier applies
     # at their own jobs). Default 0: the export's snapshot rebuild
@@ -2131,6 +2138,7 @@ async def chain_plan(
             selected=selected,
             has_original=has_original,
             bpc_pool_runs=None if has_original else bpc_pool_runs(owned),
+            owned_copy_runs=bpc_pool_runs(owned) if has_original else None,
             bp_demand_runs=(
                 None if has_original else runs_by_bp.get(header.blueprint_type_id)
             ),

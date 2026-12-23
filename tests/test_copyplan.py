@@ -1,13 +1,20 @@
 """M9 9d slice 1 tests: the copy-vs-direct engine — the pure
 provisioning (the rule of record's three verdicts, the BPC split
-riding the deal, the hybrid boundary cutting mid-job), the scheduler's
+riding the deal, the hybrid boundary cutting mid-job), rule 0's
+owned-BPC pool netting (the invention-overlay rule generalized to
+manufacturing, the owner's plan-9 find: a covering pool copies
+nothing, the partial case covers first, the shares partition the
+demand, the shared-source invention claims burn smallest-first), the
+scheduler's
 concurrent copy track (research slots from hour 0, one copy job per
 BPO, phases waiting out their copy queues, wave merging per the
 recorded vocabulary — wave 1 is fuel-block jobs AND the copy jobs),
 the lock scopes (copies and direct builds of one type never contend),
 the lifecycle guard (copy runs never count as delivered build runs),
 and the two-pass orchestration on the persisted side (the detail's
-schedule provisioning copies for nodes with a held original)."""
+schedule provisioning copies for nodes with a held original — or
+backing them from the pool, never copying what stock already
+covers)."""
 
 import json
 
@@ -20,6 +27,7 @@ from app.copyplan import (
     DIRECT,
     HYBRID,
     INVENTION_DEADLINE_PHASE,
+    POOL,
     CopyNodeInput,
     CopyProvision,
     InventionCopyDemand,
@@ -55,6 +63,7 @@ def _node(
     copy_mpl=None,
     blueprint_type_id=1010,
     dealt=((MAIN, (3, 3)),),
+    pool_capacities=(),
 ):
     """A copyable node's pure inputs with hand-derivable times: t_c
     and t_b in hours per run, uniform across characters."""
@@ -72,6 +81,7 @@ def _node(
         build_per_run={character: t_b for character in characters},
         blueprint_type_id=blueprint_type_id,
         copy_mpl=copy_mpl,
+        pool_capacities=pool_capacities,
     )
 
 
@@ -151,6 +161,109 @@ def test_more_bpos_widen_the_dead_zone_capacity():
     )
     assert provision.verdict == COPY
     assert provision.copy_hours == pytest.approx(3.0)
+
+
+# --- Rule 0: the owned-BPC pool nets the copy demand --------------------------------
+
+
+def test_pool_covers_the_demand_copies_nothing():
+    """Rule 0 (the owner's plan-9 find, 2026-12-23): an owned pool
+    that covers the demand backs the builds directly — no copy jobs,
+    no direct builds, the verdict reads POOL. Stock is the live
+    shortcut; copying stock that already exists is pure waste,
+    whatever the dead zone says (rule 1 would have copied all 6 into
+    a 12h dead zone; the pool answers first)."""
+    provision = provision_copy(
+        _node(runs=6, dead_zone=12.0, t_c=1.0, t_b=0.5, pool_capacities=(10, 4))
+    )
+    assert provision.verdict == POOL
+    assert provision.copy_runs == 0
+    assert provision.direct_runs == 0
+    assert provision.pool_runs == 6
+    assert provision.bpcs == ()
+    assert provision.direct == ()
+    assert provision.copy_hours == 0.0
+    # One 6-run job against the 10-run BPC (the fewest touched);
+    # the BPC banks its residual and the 4-run copy stays whole —
+    # the per-type allocation ledger's remainder.
+    assert provision.pool_bpcs == ((MAIN, 6),)
+    assert provision.pool_leftover == (4, 4)
+
+
+def test_pool_backed_sizes_clamp_at_the_build_limit():
+    """A pool-backed job's runs cap at the product's build
+    maxProductionLimit even when the BPC carries more (the game's own
+    install cap) — a 20-run BPC backs a 10-run job at mpl 10, the
+    residual banking for the next job of the type."""
+    provision = provision_copy(
+        _node(
+            runs=15,
+            dead_zone=0.0,
+            t_c=1.0,
+            t_b=0.5,
+            mpl=10,
+            pool_capacities=(20, 5),
+        )
+    )
+    assert provision.verdict == POOL
+    assert provision.pool_runs == 15
+    assert sorted(
+        (runs for _character, runs in provision.pool_bpcs), reverse=True
+    ) == [10, 5]
+    assert provision.pool_leftover == (10,)
+
+
+def test_partial_pool_covers_first_the_remainder_runs_the_rule():
+    """A partial pool covers first; only the REMAINDER runs the
+    copy-vs-direct arithmetic — the 4 covered runs never enter the
+    copy queue, and the three shares partition the demand."""
+    provision = provision_copy(
+        _node(runs=6, dead_zone=12.0, t_c=1.0, t_b=0.5, pool_capacities=(4,))
+    )
+    assert provision.verdict == COPY
+    assert provision.pool_runs == 4
+    assert provision.copy_runs == 2
+    assert provision.direct_runs == 0
+    assert provision.pool_runs + provision.copy_runs + provision.direct_runs == 6
+    assert provision.pool_bpcs == ((MAIN, 4),)
+    assert provision.bpcs == ((MAIN, 2),)
+
+
+def test_pool_hybrid_direct_shares_partition_the_demand():
+    """The three-way split: pool covers 3, the 7-run remainder
+    overflows the 3h dead zone with faster builds → copy 3, direct 4
+    — the boundary cuts mid-dealt-job exactly as the two-way rule
+    does, the pool's coverage riding the same walk."""
+    provision = provision_copy(
+        _node(
+            runs=10,
+            dead_zone=3.0,
+            t_c=1.0,
+            t_b=0.5,
+            dealt=((MAIN, (5, 5)),),
+            pool_capacities=(3,),
+        )
+    )
+    assert provision.verdict == HYBRID
+    assert provision.pool_runs == 3
+    assert provision.copy_runs == 3
+    assert provision.direct_runs == 4
+    assert provision.pool_runs + provision.copy_runs + provision.direct_runs == 10
+    assert provision.direct == ((MAIN, 4),)
+
+
+def test_pool_with_no_usable_runs_leaves_the_rule_untouched():
+    """Empty or zero-run capacities are no pool: rules 1–3 answer
+    exactly as before rule 0 existed (the regression guard for every
+    pre-existing shape)."""
+    for capacities in ((), (0, 0)):
+        provision = provision_copy(
+            _node(runs=6, dead_zone=12.0, t_c=1.0, t_b=0.5, pool_capacities=capacities)
+        )
+        assert provision.verdict == COPY
+        assert provision.copy_runs == 6
+        assert provision.pool_runs == 0
+        assert provision.pool_bpcs == ()
 
 
 # --- The scheduler's copy track -----------------------------------------------------
@@ -771,6 +884,254 @@ async def test_original_counts_are_per_type(db_session):
         db_session, [987001, 987002], 98000001, []
     )
     assert counts == {987001: 2, 987002: 1}
+
+
+# --- Rule 0 on the persisted side (the owner's plan-9 find) ------------------------
+
+
+def test_pool_netted_of_invention_burns_smallest_first():
+    """The shared-source guard: a blueprint type feeding BOTH a
+    manufacturing copyable node and an invention overlay draws the
+    invention program's claim out of the manufacturing pool first —
+    smallest first (one run per attempt, the 1-run BPCs are its
+    natural fodder), the large copies staying whole for build jobs
+    sized by capacity."""
+    from types import SimpleNamespace
+
+    from app.scheduler import _pool_netted_of_invention
+
+    demand = SimpleNamespace(source_type_id=500, pool_runs=30, attempts=12)
+    netted = _pool_netted_of_invention(
+        {500: (10, 10, 8, 1, 1), 600: (5, 5)}, [demand]
+    )
+    # Claim 12: both 1-run copies and the 8 burn, then 2 runs off a
+    # 10-run copy — the other stays whole, type 600 untouched.
+    assert netted == {500: (10, 8), 600: (5, 5)}
+    # No demands: the capacities pass through untouched.
+    assert _pool_netted_of_invention({500: (3, 2)}, []) == {500: (3, 2)}
+    # A claim beyond the pool burns it to nothing: every run feeds
+    # the attempts, nothing backs a build.
+    greedy = SimpleNamespace(source_type_id=500, pool_runs=3, attempts=9)
+    assert _pool_netted_of_invention({500: (2, 1)}, [greedy]) == {500: ()}
+
+
+@pytest.mark.usefixtures("planner_db", "chain_db")
+async def test_schedule_plan_pool_covers_the_copy_demand(db_session):
+    """Rule 0 on the rendered plan (the owner's plan-9 find,
+    2026-12-23): an original-held node whose owned-BPC pool covers
+    its demand provisions NOTHING — no copy job exists, the build
+    installs against the owned copy (pool_runs on the entry, never
+    bpc_runs' copied delivery), and the chain end is the build
+    alone."""
+
+    plan_id = await _manual_plan(db_session)
+    target = (
+        await db_session.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id,
+                BuildPlanNode.is_target.is_(True),
+            )
+        )
+    ).scalar_one()
+    # The original (the copy source) AND a covering copy in the
+    # plan's corporation — the plan-9 shape: BPOs in one division,
+    # the BPCs sitting beside them in the pool.
+    for item_id, runs in ((990031, -1), (990032, 1)):
+        db_session.add(
+            Blueprint(
+                owner_type="corporation",
+                owner_id=98000001,
+                item_id=item_id,
+                type_id=target.blueprint_type_id,
+                location_id=1,
+                location_flag="CorpSAG1",
+                quantity=1,
+                material_efficiency=0,
+                time_efficiency=0,
+                runs=runs,
+            )
+        )
+    target.max_production_limit = 10
+    db_session.add(
+        BuildPlanAssignment(
+            plan_id=plan_id,
+            node_id=target.id,
+            character_id=MAIN,
+            jobs=1,
+            runs=1,
+            run_sizes_json=json.dumps([1]),
+        )
+    )
+    await db_session.commit()
+
+    schedule = await schedule_plan(
+        db_session, plan=await db_session.get(BuildPlan, plan_id)
+    )
+    (provision,) = schedule.copies
+    assert provision.verdict == POOL
+    assert provision.pool_runs == 1
+    assert provision.copy_runs == 0
+    assert provision.direct_runs == 0
+    # No copy job anywhere; the build carries the owned-stock
+    # provenance.
+    entries = [entry for wave in schedule.waves for entry in wave.jobs]
+    assert all(entry.activity_id != 5 for entry in entries)
+    build = next(entry for entry in entries if entry.type_id == target.type_id)
+    assert build.pool_runs == 1
+    assert build.bpc_runs is None
+    # The build run still counts — the pool-backed job delivers.
+    last = cumulative_runs(schedule)[schedule.waves[-1].index]
+    assert last.get((target.type_id, target.phase)) == 1
+
+
+@pytest.mark.usefixtures("planner_db", "chain_db")
+async def test_schedule_plan_partial_pool_copies_the_shortfall(db_session):
+    """A partial pool covers first and the shortfall copies: the
+    covered run backs a pool build, the remainder provisions per the
+    rule — the same node can carry both provenances at once."""
+
+    plan_id = await _manual_plan(db_session)
+    target = (
+        await db_session.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id,
+                BuildPlanNode.is_target.is_(True),
+            )
+        )
+    ).scalar_one()
+    for item_id, runs in ((990033, -1), (990034, 1)):
+        db_session.add(
+            Blueprint(
+                owner_type="corporation",
+                owner_id=98000001,
+                item_id=item_id,
+                type_id=target.blueprint_type_id,
+                location_id=1,
+                location_flag="CorpSAG1",
+                quantity=1,
+                material_efficiency=0,
+                time_efficiency=0,
+                runs=runs,
+            )
+        )
+    target.max_production_limit = 10
+    target.runs = 2
+    target.qty = 2
+    db_session.add(
+        BuildPlanAssignment(
+            plan_id=plan_id,
+            node_id=target.id,
+            character_id=MAIN,
+            jobs=2,
+            runs=2,
+            run_sizes_json=json.dumps([1, 1]),
+        )
+    )
+    await db_session.commit()
+
+    schedule = await schedule_plan(
+        db_session, plan=await db_session.get(BuildPlan, plan_id)
+    )
+    (provision,) = schedule.copies
+    assert provision.verdict == COPY  # the 1-run remainder fits the dead zone
+    assert provision.pool_runs == 1
+    assert provision.copy_runs == 1
+    assert provision.pool_runs + provision.copy_runs == 2
+    entries = [entry for wave in schedule.waves for entry in wave.jobs]
+    copy_entry = next(entry for entry in entries if entry.activity_id == 5)
+    builds = [
+        entry
+        for entry in entries
+        if entry.type_id == target.type_id and entry.activity_id == 1
+    ]
+    assert copy_entry.runs == 1
+    # The node's two builds carry both provenances at once: one
+    # against the owned copy, one against the copied delivery.
+    assert sorted(
+        1 if entry.pool_runs else 0 for entry in builds
+    ) == [0, 1]
+    assert sorted(
+        1 if entry.bpc_runs else 0 for entry in builds
+    ) == [0, 1]
+
+
+@respx.mock
+@pytest.mark.usefixtures("planner_db", "chain_db")
+async def test_detail_renders_the_pool_backed_surfaces(client, db_session):
+    """The surfaces (the owner's plan-9 ask — the sourced BPC
+    identified): the copy-plan table's pool verdict and Pool runs
+    column, the tile's owned-stock provenance, the node badge's
+    pool-backed read with the sourced copy's live path, and the
+    roster's BPC-at line beside the BPO status."""
+
+    plan_id = await _manual_plan(db_session)
+    target = (
+        await db_session.execute(
+            select(BuildPlanNode).where(
+                BuildPlanNode.plan_id == plan_id,
+                BuildPlanNode.is_target.is_(True),
+            )
+        )
+    ).scalar_one()
+    for item_id, runs in ((990035, -1), (990036, 1)):
+        db_session.add(
+            Blueprint(
+                owner_type="corporation",
+                owner_id=98000001,
+                item_id=item_id,
+                type_id=target.blueprint_type_id,
+                location_id=1,
+                location_flag="CorpSAG1",
+                quantity=1,
+                material_efficiency=0,
+                time_efficiency=0,
+                runs=runs,
+            )
+        )
+    target.max_production_limit = 10
+    db_session.add(
+        BuildPlanAssignment(
+            plan_id=plan_id,
+            node_id=target.id,
+            character_id=MAIN,
+            jobs=1,
+            runs=1,
+            run_sizes_json=json.dumps([1]),
+        )
+    )
+    await db_session.commit()
+
+    await _login(client)
+    # The pool-backed build tile rides the target's wave — a later
+    # page than the pager's default. The schedule names it.
+    schedule = await schedule_plan(
+        db_session, plan=await db_session.get(BuildPlan, plan_id)
+    )
+    build_wave = next(
+        wave.index
+        for wave in schedule.waves
+        for entry in wave.jobs
+        if entry.pool_runs
+    )
+    response = await client.get(
+        f"/plans/{plan_id}?tab=installs&wave={build_wave}"
+    )
+    assert response.status_code == 200
+    body = response.text
+    # The tile's provenance: an owned BPC with its storage path,
+    # never a copy delivery — no copy wave exists.
+    assert "owned stock" in body
+    assert "Copy — Typhoon" not in body
+    # The node badge: the sourced-BPC read beside the BPO.
+    assert "pool-backed" in body
+    # The whole-page reads (every panel stays in the DOM): the
+    # copy-plan table's pool verdict and Pool runs column, the
+    # roster's copies-runs beside the BPO status and the sourced
+    # copy's path beneath the selected original's.
+    assert "pool</span>" in body
+    assert "Pool runs" in body
+    assert "BPC runs" in body
+    assert "BPC at" in body
 
 
 # --- The invention-source demand (9d slice 2: M8's copy earmarks) ------------------

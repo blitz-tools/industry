@@ -4020,12 +4020,30 @@ async def blueprint_roster_view(
     the status (original / copies / short / missing), the best-owned
     copy arithmetic, the selected blueprint's location path (the chain
     preference: original first, then best ME/TE — select_blueprint),
-    and the missing types' contract-backfill peek."""
+    and the missing types' contract-backfill peek. Rule 0 (the
+    owner's plan-9 find, 2026-12-23) adds the sourced copy: the
+    largest owned copy per type with its live path — the BPC the
+    pool-backed builds run against, `copy_runs` joining the
+    original-held branch's best-owned read so an original never
+    hides the copies behind it."""
     selected: dict[int, BlueprintRow] = {}
     for type_id, rows in owned.items():
         choice = select_blueprint(rows)
         if choice is not None:
             selected[type_id] = choice
+    # The sourced copy: largest runs first, item id the stable tiebreak
+    # — the same order the provision's sizing walk touches.
+    sourced_copy: dict[int, BlueprintRow] = {}
+    for type_id, rows in owned.items():
+        copies = [
+            row
+            for row in rows
+            if not row.is_original and (row.runs or 0) > 0
+        ]
+        if copies:
+            sourced_copy[type_id] = sorted(
+                copies, key=lambda row: (-(row.runs or 0), row.item_id)
+            )[0]
     paths = await location_paths(
         db,
         [
@@ -4036,7 +4054,7 @@ async def blueprint_roster_view(
                 owner_type=row.owner_type or "corporation",
                 owner_id=row.owner_id or 0,
             )
-            for row in selected.values()
+            for row in [*selected.values(), *sourced_copy.values()]
             if row.location_id is not None
         ],
     )
@@ -4056,7 +4074,10 @@ async def blueprint_roster_view(
         copy_runs = sum(row.runs or 0 for row in rows if not row.is_original)
         if any(row.is_original for row in rows):
             status = "original"
-            best_owned = "—"
+            # Rule 0: an original never hides the copies behind it —
+            # the pool's runs ride the best-owned read so the
+            # sourced-BPC story is visible beside the BPO status.
+            best_owned = f"{copy_runs:,} BPC runs" if copy_runs else "—"
         elif copy_runs and copy_runs >= need:
             status = "copies"
             best_owned = f"{copy_runs:,} BPC runs"
@@ -4070,6 +4091,7 @@ async def blueprint_roster_view(
             status = "missing"
             best_owned = "—"
         choice = selected.get(node.blueprint_type_id)
+        sourced = sourced_copy.get(node.blueprint_type_id)
         views.append(
             {
                 "blueprint_type_id": node.blueprint_type_id,
@@ -4081,6 +4103,10 @@ async def blueprint_roster_view(
                 "best_owned": best_owned,
                 "location_path": (
                     paths.get(str(choice.item_id)) if choice else None
+                ),
+                "copy_runs": copy_runs,
+                "copy_path": (
+                    paths.get(str(sourced.item_id)) if sourced else None
                 ),
                 "peek": backfill["peeks"].get(node.blueprint_type_id),
                 "node_id": node.id,
