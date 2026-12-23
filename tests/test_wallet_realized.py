@@ -1,16 +1,22 @@
 """The automatic job association (#394's durable capture): industry
-fee entries carry the Job ID in context_id, and the three-way join —
+fee entries carry the Job ID in context_id, and the join —
 journal ⋈ industry_jobs ⋈ the CURRENT build_plan_jobs claims —
 attributes actual install cost per plan. The capture pass (riding the
-claims pass) writes that association ONCE as the plan's expense
-record, so it outlives the claims' own departure at completion: the
-live join went dark exactly when the money-forward surfaces needed it
-(#394's diagnosis), and the captured row is the fix. Real exported
-plans over the golden chain (nodes carry install_json, claims come
-from the real matcher), so the claims-pass pairing is proven through
-the real refresh path: a fee associates while its claim exists and
-stays associated after the claim leaves — the record is the record."""
+claims pass) writes that association as the plan's expense record, so
+it outlives the claims' own departure at completion: the live join
+went dark exactly when the money-forward surfaces needed it (#394's
+diagnosis), and the captured row is the fix. The output-location
+signal (owner direction 2026-12-23, the live plan-7 case) rides the
+same pass: the job's own synced delivery into a plan's claimed home
+container outranks the claim walk — it may re-attribute a capture the
+walk mis-attributed, and it captures fee entries whose claims
+departed before the wallet sync landed them (the late-landing
+window). The walk itself never moves a capture. Real exported plans
+over the golden chain (nodes carry install_json, claims come from the
+real matcher), so the claims-pass pairing is proven through the real
+refresh path."""
 
+import json
 from datetime import timedelta
 
 import respx
@@ -250,6 +256,114 @@ async def test_capture_is_the_record_not_the_claim(chain_db):  # noqa: F811
     assert after["actual_total"] == 0.0
     entries = await job_fee_entries(chain_db, CORP)
     assert len(entries) == 1 and entries[0].plan_id == older.id
+
+
+async def test_output_location_outranks_the_walk(chain_db):  # noqa: F811
+    """The durable signal (owner direction 2026-12-23, the live
+    plan-7 case): two plans of the same target type share the
+    one-claim walk, so a job matching both lands on the OLDER plan —
+    but its output_location_id names the YOUNGER plan's claimed home
+    container, and the output location outranks the walk: the capture
+    attributes to the plan the job delivered into, re-attributing the
+    capture the walk had already written."""
+    older = await _export(chain_db)
+    newer = await _export(chain_db)
+    older.created_at = utc_now() - timedelta(days=2)
+    newer.created_at = utc_now() - timedelta(days=1)
+    older.owned_containers_json = json.dumps({"manufacturing": 111})
+    newer.owned_containers_json = json.dumps({"manufacturing": 222})
+    await chain_db.commit()
+    # Matches both plans (started after both exports): the walk gives
+    # it to the older plan. The job's own delivery fact says newer.
+    job = _job(
+        blueprint_type_id=FUEL_BP,
+        activity_id=1,
+        status="delivered",
+        start_date=utc_now() - timedelta(hours=12),
+        output_location_id=222,
+    )
+    chain_db.add(job)
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    chain_db.add(_fee(job.job_id, -100.0))
+    await chain_db.commit()
+
+    # The walk alone captures for the older plan — the record-not-
+    # the-claim shape.
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
+    assert (await plan_install_actuals(chain_db, older))["actual_total"] == 100.0
+    assert (await plan_install_actuals(chain_db, newer))["actual_total"] == 0.0
+
+    # The full pass carries the output-location attribution: the
+    # capture moves to the plan the job delivered into.
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    assert (await plan_install_actuals(chain_db, older))["actual_total"] == 0.0
+    assert (await plan_install_actuals(chain_db, newer))["actual_total"] == 100.0
+    entries = await job_fee_entries(chain_db, CORP)
+    assert len(entries) == 1 and entries[0].plan_id == newer.id
+
+
+async def test_output_location_captures_after_completion(chain_db):  # noqa: F811
+    """The late-landing window (live 2026-12-23: the wallet sync
+    backfilled ~23h of fee entries after a restart, by which time the
+    jobs had delivered and the plan had left draft/active): a
+    claimless fee entry still attributes through the output-location
+    signal — the plan's snapshot outlives its claim, so the fee lands
+    against the plan the job ran for, terminal state or not."""
+    plan = await _export(chain_db)
+    plan.created_at = utc_now() - timedelta(days=2)
+    plan.status = "sales"
+    plan.completed_at = utc_now()
+    plan.owned_containers_json = json.dumps({"manufacturing": 333})
+    await chain_db.commit()
+    job = _job(
+        blueprint_type_id=FUEL_BP,
+        activity_id=1,
+        status="delivered",
+        start_date=utc_now() - timedelta(days=1),
+        output_location_id=333,
+    )
+    chain_db.add(job)
+    await _seed_divisions(chain_db)
+    chain_db.add(_fee(job.job_id, -80.0))
+    await chain_db.commit()
+
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    actuals = await plan_install_actuals(chain_db, plan)
+    assert actuals["actual_total"] == 80.0
+    assert actuals["fee_jobs"] == 1
+
+
+async def test_pre_export_delivery_never_attributes(chain_db):  # noqa: F811
+    """The window filter: a job that started BEFORE the plan's export
+    belongs to a previous effort even when it delivered into the
+    container the plan later claimed — the walk's own rule, kept for
+    the signal."""
+    plan = await _export(chain_db)
+    plan.created_at = utc_now() - timedelta(days=1)
+    plan.owned_containers_json = json.dumps({"manufacturing": 444})
+    await chain_db.commit()
+    job = _job(
+        blueprint_type_id=FUEL_BP,
+        activity_id=1,
+        status="delivered",
+        start_date=utc_now() - timedelta(days=2),
+        output_location_id=444,
+    )
+    chain_db.add(job)
+    await _seed_divisions(chain_db)
+    chain_db.add(_fee(job.job_id, -60.0))
+    await chain_db.commit()
+
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    assert await job_fee_entries(chain_db, CORP) == []
 
 
 async def test_non_fee_and_unclaimed_contexts_stay_out(chain_db):  # noqa: F811

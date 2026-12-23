@@ -1152,7 +1152,13 @@ class BuildPlanFee(Base, TimestampMixin):
     keeps it. The unique constraint IS the entry: one wallet row
     captures once — a claim that later moves re-associates nothing,
     because the job executed against the plan that claimed it at
-    capture time (the owner's "capture when the job is executed")."""
+    capture time (the owner's "capture when the job is executed").
+    The one exception (owner direction 2026-12-23, the live plan-7
+    case): the output-location signal — the job's own synced delivery
+    into a plan's claimed home container — MAY re-attribute a capture
+    the heuristic walk mis-attributed (two overlapping plans of one
+    target type). The durable job fact outranks the heuristic; the
+    heuristic itself still never moves a capture."""
 
     __tablename__ = "build_plan_fees"
     __table_args__ = (
