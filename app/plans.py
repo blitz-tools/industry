@@ -3419,6 +3419,34 @@ class JobClaim:
     job_id: int
 
 
+@dataclass(frozen=True)
+class AttributionNode:
+    """One node as the durable attribution sees it: the identity keys
+    the signal matches (blueprint + activity), phase-ordered for the
+    first-match walk within the attributed plan."""
+
+    node_id: int
+    phase: int
+    activity_id: int
+    blueprint_type_id: int
+
+
+@dataclass(frozen=True)
+class AttributionPlan:
+    """One plan of ANY status as the durable attribution sees it: the
+    claimed home containers, the active window the job must fall in,
+    and the nodes the signal walks for the claiming line. The
+    owned_containers snapshot outlives the claim (claims hold while
+    draft/active only), so terminal plans still attribute."""
+
+    plan_id: int
+    corporation_id: int
+    created_at: datetime
+    completed_at: datetime | None
+    homes: frozenset[int]
+    nodes: tuple[AttributionNode, ...]
+
+
 def correlate_jobs(plans: list[PlanRef], jobs: list[IndustryJob]) -> list[JobClaim]:
     """The heuristic matcher (PURE): which synced industry jobs belong
     to which plan nodes. The jobs endpoint carries no plan reference,
@@ -3468,6 +3496,129 @@ def correlate_jobs(plans: list[PlanRef], jobs: list[IndustryJob]) -> list[JobCla
     return claims
 
 
+def attribute_delivered_jobs(
+    plans: list[AttributionPlan], jobs: list[IndustryJob]
+) -> dict[int, tuple[int, int, int]]:
+    """The durable output-location attribution (owner direction
+    2026-12-23, the live plan-7 case): job_id → (plan_id, node_id,
+    corporation_id) for every job whose output_location_id joins a
+    plan's claimed home container — the job's OWN synced fact, never a
+    container sighting. The heuristic walk gave two overlapping plans
+    of one target type to the oldest plan (one-claim, no saturation —
+    plan 7's four Hammerhead jobs landed on plan 3, ~1.02M of its
+    install fees captured into the wrong ledger); the output location
+    names the container each plan claimed, and the plan's snapshot
+    outlives the claim, so terminal plans attribute too.
+
+    The plan filter: the job must fall in the plan's active window —
+    started at or after export (pre-export installs belong to a
+    previous effort, the walk's own rule) and, when the plan
+    completed, before its completion (a job started after cannot be
+    its build). Several plans passing (a container re-claimed by a
+    later plan): the oldest wins — the walk's own precedence. Within
+    the plan, the node matches blueprint + activity, phase-ascending.
+    Jobs without an output location, delivering into an unclaimed
+    container, or starting before every claiming plan's export key
+    nothing — the heuristic walk owns them."""
+    by_container: dict[int, list[AttributionPlan]] = {}
+    for plan in plans:
+        for home in plan.homes:
+            by_container.setdefault(home, []).append(plan)
+    attribution: dict[int, tuple[int, int, int]] = {}
+    for job in jobs:
+        if job.output_location_id is None or job.start_date is None:
+            continue
+        passing = [
+            plan
+            for plan in by_container.get(job.output_location_id, ())
+            if plan.created_at <= job.start_date
+            and (plan.completed_at is None or job.start_date <= plan.completed_at)
+        ]
+        if not passing:
+            continue
+        plan = min(passing, key=lambda p: (p.created_at, p.plan_id))
+        node = next(
+            (
+                node
+                for node in plan.nodes
+                if node.blueprint_type_id == job.blueprint_type_id
+                and ACTIVITY_RECONCILE.get(job.activity_id) == node.activity_id
+            ),
+            None,
+        )
+        if node is not None:
+            attribution[job.job_id] = (plan.plan_id, node.node_id, plan.corporation_id)
+    return attribution
+
+
+async def delivered_job_attribution(
+    db: AsyncSession,
+) -> dict[int, tuple[int, int, int]]:
+    """The capture pass's durable signal, computed over every plan
+    (any status — the snapshot outlives the claim) and every synced
+    job carrying an output location."""
+    plan_rows = (
+        await db.execute(
+            select(
+                BuildPlan.id,
+                BuildPlan.corporation_id,
+                BuildPlan.created_at,
+                BuildPlan.completed_at,
+                BuildPlan.owned_containers_json,
+            )
+        )
+    ).all()
+    node_rows = (
+        await db.execute(
+            select(
+                BuildPlanNode.plan_id,
+                BuildPlanNode.id,
+                BuildPlanNode.phase,
+                BuildPlanNode.activity_id,
+                BuildPlanNode.blueprint_type_id,
+            ).order_by(BuildPlanNode.plan_id, BuildPlanNode.phase, BuildPlanNode.id)
+        )
+    ).all()
+    jobs = (
+        (
+            await db.execute(
+                select(IndustryJob).where(IndustryJob.output_location_id.is_not(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    nodes_by_plan: dict[int, list[AttributionNode]] = {}
+    for row in node_rows:
+        nodes_by_plan.setdefault(row.plan_id, []).append(
+            AttributionNode(
+                node_id=row.id,
+                phase=row.phase,
+                activity_id=row.activity_id,
+                blueprint_type_id=row.blueprint_type_id,
+            )
+        )
+    plans = [
+        AttributionPlan(
+            plan_id=row.id,
+            corporation_id=row.corporation_id,
+            created_at=row.created_at,
+            completed_at=row.completed_at,
+            homes=(
+                frozenset(
+                    int(value)
+                    for value in json.loads(row.owned_containers_json).values()
+                )
+                if row.owned_containers_json
+                else frozenset()
+            ),
+            nodes=tuple(nodes_by_plan.get(row.id, ())),
+        )
+        for row in plan_rows
+    ]
+    return attribute_delivered_jobs(plans, jobs)
+
+
 # The claims rewrite is serialized process-wide (the _sync_lock
 # pattern): the tick's pass and a request-path refresh must never
 # interleave their delete/insert cycles against the same unique key.
@@ -3488,10 +3639,15 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
     that joins a fresh claim lands as the plan's durable expense
     record WHILE the claim exists — the association then outlives the
     claims' own departure at completion, which this same pass
-    performs. Delta-only writes; a quiet tick costs one SELECT."""
+    performs. The durable output-location attribution
+    (delivered_job_attribution, owner direction 2026-12-23) rides
+    with it: the job's own delivery fact outranks the claim walk and
+    re-attributes what the walk mis-attributed. Delta-only writes; a
+    quiet tick costs one SELECT."""
     async with _claims_lock:
         claims = await _rewrite_job_claims(db)
-        await capture_plan_fees(db)
+        attribution = await delivered_job_attribution(db)
+        await capture_plan_fees(db, attribution)
         return claims
 
 

@@ -33,6 +33,7 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import asc, bindparam, delete, func, select, text
 from sqlalchemy import desc as sql_desc
@@ -786,17 +787,23 @@ class JobFeeRow:
     node_id: int
 
 
-def _fee_claims_query():
-    """The live three-way association the capture pass reads (#394):
-    fee entries from reconcile-enabled divisions — the BASELINE no
-    longer gates fee association (a claimed job's fee is a mechanical
-    expense, never curation noise; the cutoff keeps gating the
-    curated/review surfaces only) — joined through industry_jobs
-    (context_id = job id) to the current plan claims, attributing only
-    the claiming plan's own corporation wallet."""
+def _fee_candidates_query():
+    """The capture pass's read (owner direction 2026-12-23): every fee
+    entry of a reconcile-enabled division joined to its industry job
+    (context_id = job id), LEFT-JOINed to the live claim and its plan.
+    The BASELINE no longer gates fee association (a claimed job's fee
+    is a mechanical expense, never curation noise; the cutoff keeps
+    gating the curated/review surfaces only). Claimless rows flow too:
+    the durable output-location signal attributes fee entries whose
+    claims departed — a plan completed before its wallet sync landed
+    the fees (live 2026-12-23: a ~23h backfill after a restart) once
+    lost them forever. The context_id→industry_jobs join is the
+    authoritative association gate; JOB_FEE_REF_TYPES is the defensive
+    pre-filter — a non-fee entry whose context_id collides with a job
+    id (a withdrawal citing a character id in the job-id range, say)
+    never associates. A missing activity fee is a table edit."""
     return (
         select(
-            WalletJournal.owner_type.label("wallet_owner_type"),
             WalletJournal.owner_id.label("wallet_owner_id"),
             WalletJournal.division,
             WalletJournal.entry_id,
@@ -804,85 +811,132 @@ def _fee_claims_query():
             WalletJournal.ref_type,
             WalletJournal.amount,
             IndustryJob.job_id,
-            BuildPlanJob.plan_id,
-            BuildPlanJob.node_id,
+            BuildPlanJob.plan_id.label("claim_plan_id"),
+            BuildPlanJob.node_id.label("claim_node_id"),
+            BuildPlan.corporation_id.label("claim_corp_id"),
         )
+        .select_from(WalletJournal)
         .join(
             WalletDivision,
             (WalletDivision.owner_type == WalletJournal.owner_type)
             & (WalletDivision.owner_id == WalletJournal.owner_id)
             & (WalletDivision.division == WalletJournal.division),
         )
-        .join(
-            IndustryJob, IndustryJob.job_id == WalletJournal.context_id
-        )
-        .join(
+        .join(IndustryJob, IndustryJob.job_id == WalletJournal.context_id)
+        .outerjoin(
             BuildPlanJob,
             (BuildPlanJob.owner_type == IndustryJob.owner_type)
             & (BuildPlanJob.owner_id == IndustryJob.owner_id)
             & (BuildPlanJob.job_id == IndustryJob.job_id),
         )
-        .join(BuildPlan, BuildPlan.id == BuildPlanJob.plan_id)
+        .outerjoin(BuildPlan, BuildPlan.id == BuildPlanJob.plan_id)
         .where(
             WalletJournal.owner_type == OWNER_CORPORATION,
             WalletJournal.ref_type.in_(JOB_FEE_REF_TYPES),
             WalletDivision.reconcile.is_(True),
-            WalletJournal.owner_id == BuildPlan.corporation_id,
         )
     )
 
 
-async def capture_plan_fees(db: AsyncSession) -> int:
+async def capture_plan_fees(
+    db: AsyncSession,
+    output_attribution: dict[int, tuple[int, int, int]] | None = None,
+) -> int:
     """#394's durable capture: every fee entry that joins a claimed job
     lands as the plan's expense record, once — the delta write, so a
     quiet tick costs one SELECT and nothing else. The capture rides
     every claims pass (the tick's, the activation paths'), so a fee
     associates within minutes of the wallet sync landing it and stays
     associated after the claims themselves leave at completion. The
-    unique constraint is the wallet entry: re-running never duplicates,
-    and a claim that later moves re-associates nothing (the job
-    executed against the plan that claimed it at capture time)."""
-    rows = (await db.execute(_fee_claims_query())).all()
+    unique constraint is the wallet entry: re-running never duplicates.
+
+    The attribution rules (owner direction 2026-12-23, the live plan-7
+    case — the job's own synced facts are durable; sightings and claim
+    shifts are not):
+
+    - **The output location outranks everything**
+      (`output_attribution`, computed by plans.delivered_job_attribution
+      over plans of ANY status): a job delivering into a plan's
+      claimed home container attributes to that plan, and MAY
+      re-attribute an existing capture that disagrees — the signal is
+      the job telling us who it ran for, correcting what the
+      heuristic walk mis-attributed (two overlapping plans of one
+      type). It also captures claimless entries (the late-landing
+      window: a plan completed before its fees landed).
+    - **The live claim walk fills the gaps** (jobs without an output
+      location, the claiming plan's own corporation wallet) and never
+      moves an existing capture — a post-completion claim shift
+      cannot rewrite history.
+    - **Neither signal**: the existing capture stands — the
+      post-completion durability #394 was built for."""
+    rows = (await db.execute(_fee_candidates_query())).all()
     if not rows:
         return 0
-    existing = {
-        (
-            row.wallet_owner_type,
-            row.wallet_owner_id,
-            row.division,
-            row.entry_id,
-        )
-        for row in await db.execute(
-            select(
-                BuildPlanFee.wallet_owner_type,
-                BuildPlanFee.wallet_owner_id,
-                BuildPlanFee.division,
-                BuildPlanFee.entry_id,
-            )
-        )
-    }
-    added = 0
+    # One row per wallet entry: the industry_jobs join can duplicate
+    # (a member-installed corp job syncs under both the corporation
+    # and the installer's character key), and a claim rides any of
+    # them — keep the claimed copy.
+    by_entry: dict[tuple[int, int, int], Any] = {}
     for row in rows:
-        key = (row.wallet_owner_type, row.wallet_owner_id, row.division, row.entry_id)
-        if key in existing:
-            continue
-        db.add(
-            BuildPlanFee(
-                plan_id=row.plan_id,
-                node_id=row.node_id,
-                job_id=row.job_id,
-                wallet_owner_type=row.wallet_owner_type,
-                wallet_owner_id=row.wallet_owner_id,
-                division=row.division,
-                entry_id=row.entry_id,
-                date=row.date,
-                ref_type=row.ref_type,
-                amount=row.amount,
+        key = (row.wallet_owner_id, row.division, row.entry_id)
+        prior = by_entry.get(key)
+        if prior is None or (
+            prior.claim_plan_id is None and row.claim_plan_id is not None
+        ):
+            by_entry[key] = row
+    existing = {
+        (row.wallet_owner_id, row.division, row.entry_id): row
+        for row in (
+            await db.execute(
+                select(BuildPlanFee).where(
+                    BuildPlanFee.wallet_owner_type == OWNER_CORPORATION
+                )
             )
-        )
-        existing.add(key)
-        added += 1
-    return added
+        ).scalars()
+    }
+    signal_map = output_attribution or {}
+    changed = 0
+    for key, row in by_entry.items():
+        signal = signal_map.get(row.job_id)
+        if signal is not None and signal[2] == row.wallet_owner_id:
+            plan_id, node_id, _corporation_id = signal
+            fee = existing.get(key)
+            if fee is None:
+                db.add(_fee_capture(row, plan_id, node_id))
+                changed += 1
+            elif (
+                (fee.plan_id, fee.node_id) != (plan_id, node_id)
+                or fee.job_id != row.job_id
+            ):
+                fee.plan_id, fee.node_id, fee.job_id = plan_id, node_id, row.job_id
+                changed += 1
+            continue
+        # The claim walk: inserts only, never moves (the write-once
+        # rule for the heuristic class).
+        if (
+            row.claim_plan_id is not None
+            and row.claim_corp_id == row.wallet_owner_id
+            and key not in existing
+        ):
+            db.add(_fee_capture(row, row.claim_plan_id, row.claim_node_id))
+            changed += 1
+    return changed
+
+
+def _fee_capture(row, plan_id: int, node_id: int) -> BuildPlanFee:
+    """One capture row from a candidate row and its attribution."""
+    return BuildPlanFee(
+        plan_id=plan_id,
+        node_id=node_id,
+        job_id=row.job_id,
+        wallet_owner_type=OWNER_CORPORATION,
+        wallet_owner_id=row.wallet_owner_id,
+        division=row.division,
+        entry_id=row.entry_id,
+        date=row.date,
+        ref_type=row.ref_type,
+        amount=row.amount,
+    )
 
 
 async def job_fee_entries(
