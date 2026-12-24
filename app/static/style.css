@@ -4126,6 +4126,15 @@ dialog.app-dialog p {
 /* --- Capability page (M12): the pool picker and the ranked table's
        bits not already covered by the shared table/badge classes ------- */
 
+/* #495: the opportunities table's Plan chips never wrap — the auto
+   table layout squeezes the last column and split "Plan ×150" across
+   rows inside its pill. Scoped to the table cells (the scan's control
+   chips and the deal-chip rows elsewhere keep their own wrap
+   behavior). */
+#opportunities-scan td .chip-button {
+  white-space: nowrap;
+}
+
 /* Same-page swaps fetch in place under app.js's shared swap — the
    rendering standard's overlay and locked inputs (2026-12-24) carry
    the wait; the old dim-under-a-Loading-chip pattern retired with
