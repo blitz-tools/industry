@@ -997,6 +997,7 @@ async def wave_surface_view(
     source_labels: Sequence[str] | None = None,
     sources: Sequence[Mapping] | None = None,
     bp_paths: Mapping[int, str] | None = None,
+    pool_bp_paths: Mapping[int, str] | None = None,
     home_paths: Mapping[str, str | None] | None = None,
     observation: WaveObservation | None = None,
     realized: bool = False,
@@ -1042,9 +1043,14 @@ async def wave_surface_view(
     blueprint has work in flight renders the in-progress note instead
     of its install ask — the count never reads as a forgotten
     install while the job runs. None keeps the plain ask.
-    None when nothing
-    waves, nothing is unschedulable, and nothing is unassigned — the
-    honest empty state (a pre-9b plan with no assignment rows)."""
+    `pool_bp_paths` (rule 0, the owner's plan-9 find 2026-12-23) keys
+    the PRODUCT types whose builds back from owned BPC stock to the
+    sourced copy's live location path — a pool-backed build tile
+    names where its BPC sits, never the selected original's path.
+    None when
+    nothing waves, nothing is unschedulable, and nothing is
+    unassigned — the honest empty state (a pre-9b plan with no
+    assignment rows)."""
 
     unassigned = list(unassigned) if unassigned else []
     if not schedule.waves and not schedule.unscheduled and not unassigned:
@@ -1341,14 +1347,19 @@ async def wave_surface_view(
                 # A BPC-backed build runs against its copied BPC, never
                 # the original — the BPO's path is not its blueprint
                 # location (the tile names the BPC and the copy wave
-                # that produced it instead).
-                raw_bp = (
-                    None
-                    if entry.bpc_runs
-                    else bp_paths.get(entry.type_id)
-                    if bp_paths
-                    else None
-                )
+                # that produced it instead). Rule 0's pool-backed
+                # twin: the owned copy's own path — the sourced BPC
+                # the provision identified, never the selected
+                # original's (an original-held node's bp_paths entry
+                # reads the BPO).
+                if entry.bpc_runs:
+                    raw_bp = None
+                elif entry.pool_runs:
+                    raw_bp = (pool_bp_paths or {}).get(entry.type_id)
+                else:
+                    raw_bp = (
+                        bp_paths.get(entry.type_id) if bp_paths else None
+                    )
                 raw_in = None if entry.activity_id == 5 else _tile_home(pool)
                 raw_out = _tile_home(pool)
                 # #299's in-progress read (the plan-7 find): a copy
@@ -1447,20 +1458,26 @@ async def wave_surface_view(
                             # delivery, no BPO lock — names the BPC
                             # and the copy wave that produced it; a
                             # locked build names the original it runs
-                            # direct on. The unlocked third shape
-                            # (invention-supplied T2 builds) keeps
-                            # "stored at —": its state line owns the
-                            # BPC-supply story, and no copy wave ever
-                            # produced its blueprints.
+                            # direct on. Rule 0's third shape (the
+                            # owner's plan-9 find, 2026-12-23): a
+                            # pool-backed build names the BPC AND its
+                            # owned-stock provenance — never a copy
+                            # wave (none exists). The unlocked fourth
+                            # shape (invention-supplied T2 builds)
+                            # keeps "stored at —": its state line
+                            # owns the BPC-supply story, and no copy
+                            # wave ever produced its blueprints.
                             "bp_kind": (
                                 "bpc"
                                 if entry.bpc_runs
+                                else "pool"
+                                if entry.pool_runs
                                 else "bpo"
                                 if entry.activity_id == 1
                                 and entry.lock_type_id
                                 else None
                             ),
-                            "bpc_runs": entry.bpc_runs,
+                            "bpc_runs": entry.bpc_runs or entry.pool_runs,
                             "copy_wave": (
                                 copy_waves.get((entry.type_id, entry.phase))
                                 if entry.bpc_runs
@@ -1569,7 +1586,10 @@ async def wave_surface_view(
     # the owner's more-BPOs direction), plus the
     # invention-destination rows (9d slice 2: the earmarks — the
     # source-BPC pool netting against each overlay's attempt budget,
-    # the shared queue's per-destination split).
+    # the shared queue's per-destination split). Rule 0 adds the
+    # pool column (the owner's plan-9 find 2026-12-23): the runs the
+    # owned-BPC pool backs — the sourced-BPC identification, never a
+    # copy program's output.
     copy_rows = [
         {
             "name": provision.name or f"#{provision.type_id}",
@@ -1577,6 +1597,7 @@ async def wave_surface_view(
             "verdict": provision.verdict,
             "copy_runs": provision.copy_runs,
             "direct_runs": provision.direct_runs,
+            "pool_runs": provision.pool_runs,
             "bpc_count": len(provision.bpcs),
             "bpc_mix": size_mix([runs for _character, runs in provision.bpcs]),
             "lead_label": format_duration(provision.copy_seconds_total),
@@ -1597,6 +1618,7 @@ async def wave_surface_view(
             "verdict": "invention",
             "copy_runs": demand.copy_runs,
             "direct_runs": 0,
+            "pool_runs": 0,
             "bpc_count": len(demand.bpcs),
             "bpc_mix": size_mix(demand.bpcs),
             "lead_label": format_duration(demand.copy_seconds_total),

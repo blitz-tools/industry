@@ -172,6 +172,12 @@ class SchedJob:
     # which blueprint the job runs against. Set only by the BPC build
     # builder; None on direct builds, copies, and everything else.
     bpc_runs: int | None = None
+    # The pool-backed build's BPC size (rule 0, the owner's plan-9
+    # find 2026-12-23): the job runs against an OWNED copy from the
+    # BPC pool — never a copy wave's delivery. `bpc_runs` names the
+    # copied delivery; this names the owned stock; both are never set
+    # on one job.
+    pool_runs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -197,6 +203,7 @@ class InstallEntry:
     job_runs: int | None = None
     runs_per_copy: int | None = None
     bpc_runs: int | None = None
+    pool_runs: int | None = None
 
 
 @dataclass(frozen=True)
@@ -365,6 +372,7 @@ def _place_copy_track(
                     job_runs=job.job_runs,
                     runs_per_copy=job.runs_per_copy,
                     bpc_runs=job.bpc_runs,
+                    pool_runs=job.pool_runs,
                 )
                 installed.append(entry)
                 placed.append(entry)
@@ -503,6 +511,7 @@ def schedule_waves(
                         job_runs=job.job_runs,
                         runs_per_copy=job.runs_per_copy,
                         bpc_runs=job.bpc_runs,
+                        pool_runs=job.pool_runs,
                     )
                     installed.append(entry)
                     placed.append(entry)
@@ -752,8 +761,11 @@ def _copy_sched_jobs(node, provision) -> tuple[list[SchedJob], object]:
 def _bpc_sched_jobs(node, provision) -> list[SchedJob]:
     """The BPC-backed build jobs: the dealt jobs inside the copy
     budget, activity 1, unlocked (each BPC is its own blueprint — the
-    provision's BPC count IS the parallelism)."""
-    return [
+    provision's BPC count IS the parallelism). Rule 0 adds the
+    pool-backed twin: `pool_bpcs` run against OWNED copies — the
+    same unlocked shape, `pool_runs` naming the provenance the tiles
+    read (never a copy wave's delivery)."""
+    jobs = [
         SchedJob(
             character_id=character,
             type_id=node.type_id,
@@ -766,6 +778,20 @@ def _bpc_sched_jobs(node, provision) -> list[SchedJob]:
         )
         for character, runs in provision.bpcs
     ]
+    jobs.extend(
+        SchedJob(
+            character_id=character,
+            type_id=node.type_id,
+            phase=node.phase,
+            activity_id=1,
+            runs=runs,
+            hours=runs * node.build_per_run.get(character, 0.0),
+            name=node.name,
+            pool_runs=runs,
+        )
+        for character, runs in provision.pool_bpcs
+    )
+    return jobs
 
 
 def _direct_sched_jobs(node, provision) -> list[SchedJob]:
@@ -827,16 +853,30 @@ def _direct_sched_jobs(node, provision) -> list[SchedJob]:
 
 
 def _provisioned_jobs(
-    copyable: Sequence, phase_starts: Mapping[int, float]
+    copyable: Sequence,
+    phase_starts: Mapping[int, float],
+    pools: Mapping[int, tuple[int, ...]] | None = None,
 ) -> tuple[list, list]:
     """The two-pass helper's second half: provision every copyable
     node against the pass-one phase starts (the dead zones), and
     build its adjusted job list — copy jobs + BPC-backed builds +
-    locked direct builds. Returns (provisions, jobs)."""
+    locked direct builds. Returns (provisions, jobs).
 
+    `pools` is rule 0's input: the owned-BPC capacities per blueprint
+    type, already netted of the invention overlays' claims (the
+    shared-source case). The per-TYPE allocation walk lives here: a
+    recurring type's nodes draw the ledger in PHASE order (the
+    earliest phase builds first and consumes the copies first),
+    each node's provision reporting `pool_leftover` as the ledger's
+    remainder — whole BPCs are spent, partially consumed ones bank
+    their residual. Deterministic: phase order, then type id."""
+
+    ledger: dict[int, tuple[int, ...]] = dict(pools or {})
     provisions = []
     jobs: list[SchedJob] = []
-    for node in copyable:
+    for node in sorted(
+        copyable, key=lambda entry: (entry.phase, entry.blueprint_type_id)
+    ):
         input = CopyNodeInput(
             type_id=node.type_id,
             blueprint_type_id=node.blueprint_type_id,
@@ -850,8 +890,10 @@ def _provisioned_jobs(
             dealt=node.dealt,
             copy_per_run=node.copy_per_run,
             build_per_run=node.build_per_run,
+            pool_capacities=ledger.get(node.blueprint_type_id, ()),
         )
         provision = provision_copy(input)
+        ledger[node.blueprint_type_id] = provision.pool_leftover
         copy_jobs, provision = _copy_sched_jobs(node, provision)
         provisions.append(provision)
         jobs.extend(copy_jobs)
@@ -983,6 +1025,105 @@ async def _bpc_pool_runs(
         )
     ).all()
     return {type_id: total or 0 for type_id, total in rows}
+
+
+async def _bpc_pool_capacities(
+    db: AsyncSession,
+    blueprint_type_ids: Sequence[int],
+    corporation_id: int | None,
+    character_ids: Sequence[int],
+    *,
+    exclude_plan_id: int | None = None,
+) -> dict[int, tuple[int, ...]]:
+    """The owned-BPC pool's SHAPES (rule 0's input, the manufacturing
+    twin of `_bpc_pool_runs`): runs per owned copy per blueprint
+    type, largest first — the same owner scope and #212 claim
+    exclusivity the invention sources' run-sum read uses, kept as the
+    physical list so the pool-backed build jobs can size against the
+    copies that actually exist (a 10-run demand meets a 10-run BPC,
+    never a sum of 1-run fragments)."""
+
+    if not blueprint_type_ids:
+        return {}
+    owners: list[tuple[str, int]] = []
+    if corporation_id is not None:
+        owners.append(("corporation", corporation_id))
+    owners.extend(("character", cid) for cid in character_ids)
+    conditions = [
+        (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
+        for owner_type, owner_id in owners
+    ]
+    claimed = await _claimed_container_ids(db, exclude_plan_id)
+    rows = (
+        await db.execute(
+            select(Blueprint.type_id, Blueprint.runs)
+            .where(
+                Blueprint.type_id.in_(list(blueprint_type_ids)),
+                Blueprint.runs >= 1,
+                or_(*conditions),
+                *(
+                    [Blueprint.location_id.not_in(claimed)]
+                    if claimed
+                    else []
+                ),
+            )
+            .order_by(Blueprint.type_id, Blueprint.runs.desc())
+        )
+    ).all()
+    capacities: dict[int, list[int]] = {}
+    for type_id, runs in rows:
+        capacities.setdefault(type_id, []).append(runs or 0)
+    return {type_id: tuple(runs) for type_id, runs in capacities.items()}
+
+
+def _pool_netted_of_invention(
+    capacities: Mapping[int, tuple[int, ...]],
+    demands: Sequence,
+) -> dict[int, tuple[int, ...]]:
+    """Rule 0's shared-type guard: the invention overlays' claims
+    burn out of the manufacturing pool BEFORE the copy layer nets.
+    A blueprint type can serve both destinations (the live plan-3
+    shape: one BPO feeding a manufacturing node's copies AND an
+    overlay's source copies), and both read the same owned-BPC pool
+    — the invention program draws FIRST (its demands' own netting
+    already claims the pool up to their attempt ceiling), so the
+    manufacturing netting sees the remainder. The burn walks the
+    capacities SMALLEST FIRST — an invention attempt consumes one
+    run from any copy, so the 1-run BPCs are its natural fodder and
+    the large copies stay whole for build jobs sized by capacity.
+    Pure: the demands carry their own pool_runs and (ceiling) attempts."""
+
+    if not demands:
+        return dict(capacities)
+    claims: dict[int, int] = {}
+    for demand in demands:
+        source = getattr(demand, "source_type_id", None)
+        if source is None:
+            continue
+        draw = min(
+            getattr(demand, "pool_runs", 0) or 0,
+            getattr(demand, "attempts", 0) or 0,
+        )
+        if draw > 0:
+            claims[source] = claims.get(source, 0) + draw
+    netted: dict[int, tuple[int, ...]] = {}
+    for type_id, shapes in capacities.items():
+        claim = min(claims.get(type_id, 0), sum(shapes))
+        if claim <= 0:
+            netted[type_id] = tuple(shapes)
+            continue
+        remaining_claim = claim
+        kept: list[int] = []
+        for capacity in sorted(shapes):  # smallest first — invention fodder
+            if remaining_claim <= 0:
+                kept.append(capacity)
+                continue
+            burn = min(capacity, remaining_claim)
+            remaining_claim -= burn
+            if capacity - burn > 0:
+                kept.append(capacity - burn)
+        netted[type_id] = tuple(sorted(kept, reverse=True))
+    return netted
 
 
 def _invention_copy_jobs(
@@ -1295,7 +1436,11 @@ async def schedule_chain(
     # The copy layer: manufacturing nodes with a held original and a
     # copy duration, whose split carries a deal. Originals read from
     # the synced table over the main's corporation and the pool.
+    # Rule 0 rides the same read pass: the owned-BPC pool nets each
+    # candidate's copy demand (the invention-overlay rule generalized
+    # to manufacturing — the owner's plan-9 find 2026-12-23).
     copyable = []
+    pool_capacities: dict[int, tuple[int, ...]] = {}
     # #450: the copy facility's lab-family rig TE — the licensed-keyed
     # model's rig term, read once off the live registration and shared
     # by the copyable provisions and the invention-source copies.
@@ -1322,6 +1467,13 @@ async def schedule_chain(
         originals = await _original_counts(
             db,
             [node.blueprint_type_id for node in candidates],
+            main.corporation_id if main is not None else None,
+            ids,
+            exclude_plan_id=exclude_plan_id,
+        )
+        pool_capacities = await _bpc_pool_capacities(
+            db,
+            sorted({node.blueprint_type_id for node in candidates}),
             main.corporation_id if main is not None else None,
             ids,
             exclude_plan_id=exclude_plan_id,
@@ -1452,7 +1604,13 @@ async def schedule_chain(
         phase_starts = {
             span.phase: span.start_hours for span in pass_one.phases
         }
-        provisions, provisioned = _provisioned_jobs(copyable, phase_starts)
+        # Rule 0's netting order: the invention program draws the
+        # shared-source pool first, the manufacturing candidates see
+        # the remainder.
+        netted_pools = _pool_netted_of_invention(pool_capacities, inventions)
+        provisions, provisioned = _provisioned_jobs(
+            copyable, phase_starts, netted_pools
+        )
         copyable_keys = {(node.type_id, node.phase) for node in copyable}
         jobs = [
             job
@@ -1683,8 +1841,15 @@ async def _derive_plan_schedule(
     # original, with a copy duration and a deal, run the copy-vs-direct
     # rule two-pass against the pinned copy facility. Originals read
     # live from the synced table (a mid-flight sale degrades the node
-    # to its dealt jobs, never errors).
+    # to its dealt jobs, never errors). Rule 0 rides the same read
+    # pass: the owned-BPC pool nets each candidate's copy demand —
+    # stock is the live shortcut, the from-zero shape the projection
+    # (the invention-overlay rule generalized to manufacturing, the
+    # owner's plan-9 find 2026-12-23).
     copyable = []
+    # Rule 0's pool: the owned-copy capacities per blueprint type,
+    # netted of the invention claims once the demands are computed.
+    pool_capacities: dict[int, tuple[int, ...]] = {}
     # #450: the pinned copy facility's lab-family rig TE — the
     # frozen-at-export rig term, read once and shared by the copyable
     # provisions and the invention-source copies.
@@ -1705,6 +1870,13 @@ async def _derive_plan_schedule(
         originals = await _original_counts(
             db,
             [node.blueprint_type_id for node in copy_candidates],
+            plan.corporation_id,
+            participant_ids,
+            exclude_plan_id=plan.id,
+        )
+        pool_capacities = await _bpc_pool_capacities(
+            db,
+            sorted({node.blueprint_type_id for node in copy_candidates}),
             plan.corporation_id,
             participant_ids,
             exclude_plan_id=plan.id,
@@ -1810,7 +1982,14 @@ async def _derive_plan_schedule(
         phase_starts = {
             span.phase: span.start_hours for span in pass_one.phases
         }
-        provisions, provisioned = _provisioned_jobs(copyable, phase_starts)
+        # Rule 0's netting order: the invention program draws the
+        # shared-source pool first (its demands already claimed it up
+        # to their attempt ceiling), the manufacturing candidates see
+        # the remainder.
+        netted_pools = _pool_netted_of_invention(pool_capacities, inventions)
+        provisions, provisioned = _provisioned_jobs(
+            copyable, phase_starts, netted_pools
+        )
         copyable_keys = {(node.type_id, node.phase) for node in copyable}
         jobs = [
             job

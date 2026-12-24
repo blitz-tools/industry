@@ -410,6 +410,22 @@ and the delivery time instead of its ask, so a moving count can never
 read as a forgotten install; the ask returns when the work lands and
 the remaining need re-derives.
 
+A build tile can carry a third blueprint provenance beside the
+copied BPC and the direct BPO: **owned stock**. The copy layer nets
+each node's copy demand against the owned-BPC pool of its blueprint
+type before it provisions anything — a pool that covers the demand
+copies nothing (no copy wave exists, and the copy-plan table's
+verdict reads **pool** with the covered runs in the **Pool runs**
+column), a partial pool covers first and only the shortfall copies.
+The tile names the sourced BPC and where it sits; the chain row's
+blueprint cell and the Blueprints tab carry the same identification
+(pool-backed badge with the sourced copy's live path, the copies'
+runs beside the BPO status). The pool reads the owner scope — the
+corporation and participants, minus the containers other live plans
+exclusively claim — so a BPC anywhere in that scope backs the build
+and nothing needs marking at planning time; moving it into the
+install hangar is in-game logistics the schedule does not gate on.
+
 While the plan is active, a **Live · 30s** chip rides the bar's
 header: the bar re-reads the plan's observation on a timer and
 redraws itself in place — the page never reloads, so your scroll,

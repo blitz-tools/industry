@@ -388,6 +388,13 @@
       {% set bp_path = bp_paths.get(node.blueprint_type_id) or node.blueprint_location_name %}
       <span class="node-blueprint">
         {% if node.has_original %}<span class="badge owned">BPO{% if node.blueprint_owner_name %} · {{ node.blueprint_owner_name }}{% endif %}</span>{% if bp_path %}<span class="bp-path" title="Where the selected original is stored — live read">{{ bp_path }}</span>{% endif %}
+        {# Rule 0's sourced-BPC read (the owner's plan-9 find,
+           2026-12-23): the schedule's netted pool backs this node's
+           builds — the badge names the covered runs and the sourced
+           copy's live path, so the BPO beside it never reads as the
+           job's blueprint. #}
+        {% set sourced = pool_backed.get((node.type_id, node.phase)) %}
+        {% if sourced %}<span class="badge bpc">BPC ×{{ '{:,}'.format(sourced.pool_runs) }} runs — pool-backed</span>{% if copy_paths.get(node.blueprint_type_id) %}<span class="bp-path" title="Where the sourced copy is stored — the BPC this node's builds back from, live read">{{ copy_paths[node.blueprint_type_id] }}</span>{% endif %}{% endif %}
         {% elif node.bpc_pool_runs %}<span class="badge{{ ' warn' if node.bp_demand_runs and node.bpc_pool_runs < node.bp_demand_runs else ' owned' }}">BPC ×{{ '{:,}'.format(node.bpc_pool_runs) }} runs</span>{% if bp_path %}<span class="bp-path" title="Where the pool's selected copy is stored — live read">{{ bp_path }}</span>{% endif %}
         {% else %}<span class="badge missing">no blueprint</span>{% endif %}
       </span>
@@ -882,7 +889,7 @@
       <td class="num">{{ '{:,}'.format(row.need) }}</td>
       <td>{% if row.status == 'original' %}<span class="badge owned">BPO</span>{% elif row.status == 'copies' %}<span class="badge bpc">BPC only</span>{% elif row.status == 'short' %}<span class="badge warn">Runs short</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
       <td class="muted">{{ row.best_owned }}</td>
-      <td class="muted">{% if row.location_path %}<span class="bp-path" title="Where the selected blueprint is stored — live read">{{ row.location_path }}</span>{% else %}—{% endif %}</td>
+      <td class="muted">{% if row.location_path %}<span class="bp-path" title="Where the selected blueprint is stored — live read">{{ row.location_path }}</span>{% else %}—{% endif %}{% if row.status == 'original' and row.copy_path %}<br><span class="bp-path" title="Where the largest owned copy is stored — the sourced BPC the pool-backed builds run against, live read">BPC at {{ row.copy_path }}</span>{% endif %}</td>
       <td class="muted">{% if row.status in ('short', 'missing') %}{% set peek = row.peek %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}

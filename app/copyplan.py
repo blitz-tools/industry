@@ -13,6 +13,20 @@ jobs, per the decision rule of record
    the BPO never switches (the phase waits for its copies when they
    overflow; the honest cost).
 
+0. **The owned-BPC pool nets the demand FIRST** (the
+   invention-overlay rule generalized to manufacturing — the owner's
+   plan-9 find, 2026-12-23: "stock is the live shortcut, the
+   from-zero shape is the projection"). Every run the pool covers
+   backs a BPC-backed build against the pool's physical shapes and
+   never enters the copy queue; only the REMAINDER runs rules 1–3.
+   A pool that covers the whole demand copies nothing — the verdict
+   reads POOL and no copy wave exists. The orchestrator hands each
+   node its share of the type's pool ALREADY NETTED of every other
+   consumer's claim (the invention overlays' draw on a shared
+   source type, same-type nodes at earlier phases — the per-type
+   allocation walk in app/scheduler.py); this pure layer never
+   re-reads the world.
+
 `T_in` is the input-arrival dead zone: the node's phase start on the
 build-only schedule (serial phases deliver together, so a phase's
 inputs exist when the previous phase ends). The scheduler runs
@@ -58,6 +72,7 @@ from dataclasses import dataclass
 COPY = "copy"
 HYBRID = "hybrid"
 DIRECT = "direct"
+POOL = "pool"
 
 # The in-game copy-job ceiling: one industry job runs at most ~30
 # days, so a batched copy larger than this splits across jobs (the
@@ -91,6 +106,13 @@ class CopyNodeInput:
     # can put on a BPC, the BPC merge's cap (#418).
     blueprint_type_id: int = 0
     copy_mpl: int | None = None
+    # The owned-BPC pool behind this node's builds (rule 0): runs per
+    # owned copy of the source blueprint type, LARGEST FIRST, already
+    # netted of every other consumer's claim — the invention overlays'
+    # draw and same-type nodes' earlier phases (the orchestrator's
+    # allocation walk owns that arithmetic; this layer never re-reads
+    # the world). Empty tuple: no pool, the pre-rule-0 shape.
+    pool_capacities: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -98,7 +120,13 @@ class CopyProvision:
     """One node's verdict and its job split: which dealt jobs became
     BPCs (the copy job rides the consuming character), which build
     direct under the BPO job-lock, and the copy queue's wall time at
-    BPO parallelism (the lead time the consuming phase waits out)."""
+    BPO parallelism (the lead time the consuming phase waits out).
+    Rule 0 adds the pool-backed split: `pool_runs` of the demand
+    backed by OWNED copies (never copied — `pool_bpcs` are the build
+    jobs against the pool's physical shapes) and `pool_leftover` the
+    capacities the sizing walk did not consume (the per-type
+    allocation ledger's remainder — residuals bank, whole BPCs are
+    spent)."""
 
     type_id: int
     phase: int
@@ -111,6 +139,9 @@ class CopyProvision:
     copy_hours: float  # the copy queue's wall time at BPO parallelism
     copy_seconds_total: int
     dead_zone_hours: float
+    pool_runs: int = 0
+    pool_bpcs: tuple[tuple[int, int], ...] = ()  # (character, runs) per BPC
+    pool_leftover: tuple[int, ...] = ()
     # The 30-day job ceiling's account (the scheduler's builders fill
     # these): extra jobs the cap forced, and the minimum BPO count at
     # which every class fits under the cap (0 = nothing split — the
@@ -142,20 +173,60 @@ def provision_copy(node: CopyNodeInput) -> CopyProvision:
     CopyNodeInput only for copyable nodes (an original held, a copy
     duration, a deal); a zero dead zone with faster builds goes
     all-direct — the phase-1 shape: no dead zone to monetize, and
-    every copy hour would delay the build it feeds."""
+    every copy hour would delay the build it feeds. Rule 0 runs
+    first: the owned-BPC pool covers what it can (one build job per
+    touched BPC, largest first, clamped by the product's build
+    maxProductionLimit), and only the remainder runs the copy-vs-
+    direct arithmetic."""
     runs = node.runs
     bpos = max(1, node.bpos)
     t_c = _weighted_per_run(node.dealt, node.copy_per_run, runs)
     t_b = _weighted_per_run(node.dealt, node.build_per_run, runs)
 
-    # The verdict: fits → copy everything; overflow with faster builds
-    # → hybrid (copy until T_in, direct for the remainder); copying
-    # per-hour better → copy everything even past the dead zone.
-    queue_hours = runs * t_c / bpos
-    if queue_hours <= node.dead_zone_hours or t_c <= t_b:
-        copy_runs = runs
+    # Rule 0: the pool nets the copy demand. Covered runs back
+    # BPC-backed builds against the physical shapes — copying stock
+    # that already exists is pure waste, whatever the dead zone says.
+    capacities = tuple(
+        sorted((c for c in node.pool_capacities if c > 0), reverse=True)
+    )
+    pool_runs = min(runs, sum(capacities))
+    remainder = runs - pool_runs
+    # The pool-backed sizes and the ledger's leftover: the sizing walk
+    # touches capacities largest first (the fewest BPCs — the
+    # copy_bound_sizes rule, inlined to keep this module
+    # dependency-free), a job clamped by the product's build
+    # maxProductionLimit and its BPC's licensed runs; a partially
+    # consumed BPC banks its residual for the next node of the type.
+    pool_sizes: list[int] = []
+    leftover: list[int] = []
+    if pool_runs > 0:
+        limit = (
+            node.max_production_limit
+            if node.max_production_limit and node.max_production_limit > 0
+            else pool_runs
+        )
+        remaining_pool = pool_runs
+        for capacity in capacities:
+            if remaining_pool <= 0:
+                leftover.append(capacity)
+                continue
+            size = min(limit, capacity, remaining_pool)
+            pool_sizes.append(size)
+            remaining_pool -= size
+            if capacity - size > 0:
+                leftover.append(capacity - size)
     else:
-        copy_runs = min(runs, int(node.dead_zone_hours * bpos / t_c))
+        leftover = list(capacities)
+
+    # The verdict over the REMAINDER: fits → copy everything; overflow
+    # with faster builds → hybrid (copy until T_in, direct for the
+    # rest); copying per-hour better → copy everything even past the
+    # dead zone.
+    queue_hours = remainder * t_c / bpos
+    if queue_hours <= node.dead_zone_hours or t_c <= t_b:
+        copy_runs = remainder
+    else:
+        copy_runs = min(remainder, int(node.dead_zone_hours * bpos / t_c))
 
     # The BPC split (#418): the copy budget merges into as FEW BPCs as
     # the source's copy limit allows — each BPC at the largest
@@ -184,8 +255,11 @@ def provision_copy(node: CopyNodeInput) -> CopyProvision:
             for index, size in enumerate(sizes)
         ]
     # The remainder builds direct, walking the dealt jobs past the
-    # copy budget (the boundary job carries the remainder).
-    remaining = copy_runs
+    # copy budget (the boundary job carries the remainder). The pool's
+    # covered runs ride the same walk ahead of the copy budget — the
+    # three shares (pool + copy + direct) partition the dealt demand,
+    # so a boundary can fall inside either coverage.
+    remaining = pool_runs + copy_runs
     for character, sizes in node.dealt:
         for size in sizes:
             if remaining >= size:
@@ -196,25 +270,51 @@ def provision_copy(node: CopyNodeInput) -> CopyProvision:
             else:
                 direct.append((character, size))
 
+    # The pool-backed builds deal round-robin over the deal's
+    # characters by BUILD speed — the copied BPCs' dealing orders by
+    # copy speed (the copy job rides that character); pool-backed
+    # builds have no copy job, so the build's own time orders them.
+    pool_bpcs: list[tuple[int, int]] = []
+    if pool_sizes:
+        characters = sorted(
+            {character for character, _sizes in node.dealt},
+            key=lambda character: (
+                node.build_per_run.get(character, float("inf")),
+                character,
+            ),
+        )
+        pool_bpcs = [
+            (characters[index % len(characters)], size)
+            for index, size in enumerate(pool_sizes)
+        ]
+
     copy_hours_total = sum(
         size * node.copy_per_run.get(character, 0.0)
         for character, size in bpcs
     )
-    verdict = (
-        COPY if copy_runs >= runs else DIRECT if copy_runs <= 0 else HYBRID
-    )
+    if remainder <= 0:
+        verdict = POOL  # the pool covers everything — no copy, no direct
+    elif copy_runs >= remainder:
+        verdict = COPY
+    elif copy_runs <= 0:
+        verdict = DIRECT
+    else:
+        verdict = HYBRID
     return CopyProvision(
         type_id=node.type_id,
         phase=node.phase,
         name=node.name,
         verdict=verdict,
         copy_runs=copy_runs,
-        direct_runs=runs - copy_runs,
+        direct_runs=remainder - copy_runs,
         bpcs=tuple(bpcs),
         direct=tuple(direct),
         copy_hours=copy_hours_total / bpos,
         copy_seconds_total=int(copy_hours_total * 3600),
         dead_zone_hours=node.dead_zone_hours,
+        pool_runs=pool_runs,
+        pool_bpcs=tuple(pool_bpcs),
+        pool_leftover=tuple(sorted(leftover, reverse=True)),
     )
 
 

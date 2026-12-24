@@ -2852,6 +2852,71 @@ pool covers the 35-attempt budget, both tabs rendering the covered
 clause — the shortfall path is test-pinned (12 attempts against a
 10-run pool copying 2 in one BPC).
 
+**Rule 0 — the owned-BPC pool nets the copy demand (2026-12-23, the
+owner's plan-9 find; `app/copyplan.py`, the scheduler's copy layer,
+and the wave/roster surfaces)**: the manufacturing copy track never
+consulted the owned-BPC pool — the earmark rule above was the
+invention sources' alone, and `bpc_capacities_for` deliberately
+returned None for original-held nodes ("the copy track owns
+parallelism"), so a plan holding BOTH Algos BPOs and covering Algos
+BPCs still scheduled a copy wave to create a BPC that already sat in
+a counted division hangar (plan 9: a 5.5h copy wave against a
+10-run BPC in CorpSAG5, the chain end 11.4h for a 5.9h build). The
+fix generalizes the invention-overlay rule to manufacturing — **rule
+0, ahead of rules 1–3: every run the pool covers backs a BPC-backed
+build against the pool's physical shapes and never enters the copy
+queue; a covering pool copies nothing (the verdict reads POOL, no
+copy wave exists); a partial pool covers first and only the
+REMAINDER runs the copy-vs-direct arithmetic; pool + copy + direct
+always partition the demand**. The pool read is the family every
+blueprint pool already uses — owner scope (the corporation plus
+participants) minus other live plans' claimed containers, #212's
+"the claim IS the allocation" — kept as per-copy CAPACITIES (runs
+per owned copy, largest first), never a run sum, so pool-backed
+builds size against the copies that actually exist
+(`copy_bound_sizes`' walk inlined into the pure layer: one job per
+touched BPC, clamped by the product's build maxProductionLimit and
+the BPC's licensed runs, partially consumed BPCs banking their
+residual). Deliberately NOT source-scoped: the counted/buffer split
+governs the MATERIAL requirement surfaces, never the blueprint pool
+— the BPO read (`_original_counts`), the invention-source pool, and
+the fresh gate are all owner-scoped, and the manufacturing pool
+joins them (a BPC anywhere in the owner scope backs the build; the
+division hangar the plan counts is where the stock happens to sit,
+and the surfaces SAY so — see below). **The shared-source guard**:
+a blueprint type feeding both a manufacturing copyable node and an
+invention overlay draws the invention program's claim FIRST (its
+demands' own netting claims the pool up to their attempt ceiling),
+the manufacturing netting seeing the remainder — the burn walks the
+capacities SMALLEST FIRST (one run per attempt; the 1-run BPCs are
+invention fodder, the large copies stay whole for build jobs sized
+by capacity). **The per-type allocation**: a recurring type's nodes
+draw the pool in PHASE order (the earliest phase builds first and
+consumes the copies first), each provision reporting `pool_leftover`
+as the ledger's remainder. Surfaces — the identification the find
+asked for: the copy-plan table gains a **Pool runs** column and the
+**pool** verdict badge; the install tile reads "builds from a N-run
+BPC — owned stock · stored at {path}" (the sourced copy's live
+location — a new `pool_bp_paths` map over the roster's
+largest-owned-copy read, never the selected original's path); the
+plan detail's node badge adds **"BPC ×N runs — pool-backed"** with
+the same sourced-copy path beside the BPO; the Blueprints roster's
+original-held rows carry the copies' runs in Best-owned and the
+sourced copy's path beneath the selected original's; and the
+calculated page's blueprint line reads "pool N BPC runs in stock —
+the plan backs from these before copying" (`NodeCalculation.
+owned_copy_runs`, None for BPC-only nodes where `bpc_pool_runs`
+already carries the sum and the runs-short gate owns its None
+semantics). The pinned math never moves — the ME/TE and material
+bills stay export-pinned by design; the pool changes only WHICH
+blueprint the jobs run against. Nothing for the owner to mark at
+campaign creation: the netting is automatic at render, the same
+fresh-read philosophy as the fresh gate. Verified live on plan 9
+(the copy wave gone, one wave, chain end 5.9h) and test-pinned
+(`tests/test_copyplan.py`: the pure rule's five shapes, the
+shared-source burn, the persisted-side full/partial provisions, the
+four-surface render).
+
 **9e — the profit-vs-throughput slider (M9's closing slice,
 2026-12-05, landed as PR #157)**: four settle decisions at pickup, all
 as recommended:

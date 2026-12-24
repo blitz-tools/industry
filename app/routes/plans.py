@@ -1072,6 +1072,17 @@ async def _plan_detail_response(
         for row in bp_roster
         if row["location_path"]
     }
+    # Rule 0's sourced-copy paths (the owner's plan-9 find, 2026-12-23):
+    # the largest owned copy per type — where the pool-backed builds'
+    # BPCs sit, keyed both by blueprint type (the node badge) and by
+    # product type (the wave tiles key by product, the roster by
+    # blueprint — the same mapping wave_bp_paths applies to the
+    # selected originals).
+    copy_paths = {
+        row["blueprint_type_id"]: row["copy_path"]
+        for row in bp_roster
+        if row["copy_path"]
+    }
     # The wave tiles key by PRODUCT type (and copy tiles by the copied
     # blueprint's type) — the nodes map product → blueprint type, so
     # both key shapes resolve.
@@ -1081,6 +1092,14 @@ async def _plan_detail_response(
             node.type_id: bp_paths[node.blueprint_type_id]
             for node in nodes
             if node.blueprint_type_id in bp_paths
+        },
+    }
+    wave_pool_bp_paths = {
+        **copy_paths,
+        **{
+            node.type_id: copy_paths[node.blueprint_type_id]
+            for node in nodes
+            if node.blueprint_type_id in copy_paths
         },
     }
     # The wave surfaces (M9 9c slice 2), derived once per tick
@@ -1093,6 +1112,16 @@ async def _plan_detail_response(
     # times, so the early-start states derive from what actually
     # happened.
     schedule = await schedule_plan(db, plan=plan)
+    # Rule 0's node-badge facts (the owner's plan-9 find, 2026-12-23):
+    # the pool-backed provisions keyed by node unit — the schedule's
+    # own netted read (invention claims and per-type allocation
+    # applied), so the badge never claims a backing the waves don't
+    # install.
+    pool_backed = {
+        (provision.type_id, provision.phase): provision
+        for provision in schedule.copies
+        if provision.pool_runs > 0
+    }
     # The wave line's observation read (#325, owner direction
     # 2026-12-14): the line never advances on wall clock — it crosses
     # waves only on the sync-confirmed delivered facts and rides the
@@ -1388,6 +1417,7 @@ async def _plan_detail_response(
         assignment_mode=mode_label(plan.assignment_mode),
         unassigned=unassigned_nodes,
         bp_paths=wave_bp_paths,
+        pool_bp_paths=wave_pool_bp_paths,
         # The setup sheets read each tile's pool's home (issue #244) —
         # keyed by slot pool, the reaction pool from the reactions-kind
         # claim.
@@ -1518,6 +1548,13 @@ async def _plan_detail_response(
             # The chain badges' blueprint location paths (the roster's
             # live read, keyed by blueprint type).
             "bp_paths": bp_paths,
+            # Rule 0's sourced-copy facts (the owner's plan-9 find,
+            # 2026-12-23): the pool-backed provisions keyed by node
+            # unit, and the sourced copies' live paths keyed by
+            # blueprint type — the badge names the BPC the builds
+            # back from and where it sits.
+            "pool_backed": pool_backed,
+            "copy_paths": copy_paths,
             "status_badge": status_badge(plan),
             "gating_text": lambda node: gating_text(
                 node, lp_types, invention_types, reactor_classes
