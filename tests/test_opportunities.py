@@ -285,6 +285,12 @@ async def test_opportunities_page_renders_the_scan_and_controls(client, chain_db
     assert "sort=profit" in page  # the headers carry their sort links
     # The Plan chip deep-links at the market's 3-day pace (150).
     assert 'href="/planner?target=644&amp;qty=150"' in page
+    # The rendering standard (#495): the scan region opts into the
+    # in-place swap (the overlay + locked inputs ride every control
+    # click), and the Plan chip navigates for real — the planner
+    # binds its own scripts.
+    assert 'data-swap-nav id="opportunities-scan"' in page
+    assert 'data-no-swap href="/planner?target=644' in page
     # The row's columns: the ask basis and the saturation read.
     assert "250,000,000.00" in page
     assert "0.2" in page  # 10 units of depth at 50/day

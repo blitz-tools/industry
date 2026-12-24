@@ -20,6 +20,15 @@
 <p class="meta-line" style="margin: 0;">Nothing traded at {{ target.label }} in the last 30 days that the pool can build — a real state, not an error. The liquidity filter is the screen's point: items that do not sell are not opportunities.</p>
 {% else %}
 
+{# The rendering standard (#495, owner direction 2026-12-24): the
+   scan region opts into the in-place swap — the target chips, the
+   markup floors, the near toggle, and the sort headers fetch under
+   the "Rendering…" overlay with the inputs locked for the duration
+   (a racing second scan is impossible), the sequence guard dropping
+   stale responses. The Plan chips carry data-no-swap: they navigate
+   to the planner for real — that page binds its own scripts. #}
+<div data-swap-nav id="opportunities-scan">
+
 {# The controls row: the target market (every enabled hub), the
    near-miss toggle, and the markup-floor chips — each link carries
    the other controls' state. #}
@@ -96,7 +105,7 @@
         {# The Plan chip (#187's pattern): loads the planner at the
            market's own 3-day pace — the entry page's sell-through
            suggestion confirms beside the stepper. #}
-        <a class="chip-button" href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ entry.row.plan_qty or 1 }} — the market's {{ horizon_days }}-day pace. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 %} ×{{ '{:,}'.format(row.plan_qty) }}{% endif %}</a>
+        <a class="chip-button" data-no-swap href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ entry.row.plan_qty or 1 }} — the market's {{ horizon_days }}-day pace. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 %} ×{{ '{:,}'.format(row.plan_qty) }}{% endif %}</a>
       </td>
     </tr>
     {% endfor %}
@@ -106,5 +115,6 @@
   </tbody>
 </table>
 {% endif %}
+</div>
 {% endif %}
 {% endblock %}

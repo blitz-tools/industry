@@ -61,6 +61,13 @@ reference. The **markup floor** chips (`≥ 10/25/50/100%`) focus the
 table on the candidates that clear a bar; every column header sorts,
 and the screen opens at markup descending.
 
+Every control re-runs the scan as an in-place swap: a **Rendering…**
+chip names the wait (with a live counter) and the controls lock for
+the duration — a second click can never fire a racing scan, and the
+newest request always owns the page. The **Plan** chip is the one
+control that navigates away — it loads the planner, a page of its
+own.
+
 Unpriced facts render as badges, never guessed numbers: an input no
 enabled market lists, or a missing install basis, shows as
 *unpriced*; a blueprint whose material bill is the mirror's

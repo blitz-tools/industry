@@ -636,45 +636,17 @@ const ensurePageScripts = (doc) => {
   return Promise.all(loads);
 };
 
-// --- The rendering overlay (owner direction 2026-12-14) ------------------
+// --- The rendering standard (owner direction 2026-12-24, extending
+// 2026-12-14) -----------------------------------------------------------
 // A swap fetch can land in a slow window (tick contention, cold
-// caches) with no signal the click landed. The overlay names the wait
-// — "Rendering…" plus the live elapsed count — from the moment a
-// fetch is in flight until the swap lands; a failed fetch falls back
-// to full navigation and the overlay rides through it (the arriving
-// page carries no overlay element, so no manual teardown is needed).
-// One overlay per page: a second wait (a burst selection's swap
-// overlapping a tab change) reuses the visible element's start.
-let renderOverlayEl = null;
-let renderOverlayTimer = null;
-function showRenderOverlay() {
-  if (renderOverlayEl) return;
-  renderOverlayEl = document.createElement("div");
-  renderOverlayEl.className = "render-overlay";
-  // role=status announces the wait once; the ticking counter is
-  // aria-hidden so screen readers don't re-announce every 100ms.
-  renderOverlayEl.setAttribute("role", "status");
-  const spinner = document.createElement("span");
-  spinner.className = "render-spinner";
-  const label = document.createElement("span");
-  label.textContent = "Rendering…";
-  const counter = document.createElement("span");
-  counter.className = "render-counter muted";
-  counter.setAttribute("aria-hidden", "true");
-  renderOverlayEl.append(spinner, label, counter);
-  const start = performance.now();
-  renderOverlayTimer = window.setInterval(() => {
-    counter.textContent = `${((performance.now() - start) / 1000).toFixed(1)}s`;
-  }, 100);
-  document.body.appendChild(renderOverlayEl);
-}
-function hideRenderOverlay() {
-  if (!renderOverlayEl) return;
-  renderOverlayEl.remove();
-  renderOverlayEl = null;
-  window.clearInterval(renderOverlayTimer);
-  renderOverlayTimer = null;
-}
+// caches) with no signal the click landed. The shared helpers in
+// app.js (loaded on every page) name the wait — "Rendering…" plus the
+// live elapsed count — and LOCK the inputs for the duration (<main>
+// goes inert: a second click can never fire a racing fetch), with the
+// sequence guard below superseding stale responses so only the newest
+// swap owns the page and the teardown. A failed fetch falls back to
+// full navigation and the overlay rides through it. One overlay per
+// page: a second wait reuses the visible element's start.
 
 // Any in-flight swap is superseded by a newer one (the sequence
 // guard): the ms panel's live applies can overlap — a burst paused
@@ -701,7 +673,14 @@ function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
   // runs behind it, and the drop-chip's busy state is the wait's
   // signal instead. The live panel node grafts into the incoming
   // content below, so every tick made in flight survives the swap.
-  if (!panelKeepAlive) showRenderOverlay();
+  // The live panel exception (owner direction 2026-12-23) keeps BOTH
+  // the overlay and the lock off: the panel must stay clickable while
+  // the recompute runs behind it, and the drop-chip's busy state is
+  // the wait's signal instead.
+  if (!panelKeepAlive) {
+    showRenderOverlay();
+    lockMainForRender();
+  }
   const mySeq = ++swapSeq;
   return fetch(url, { headers: { "X-Requested-With": "fetch" } })
     .then((response) => {
@@ -710,8 +689,8 @@ function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
     })
     .then(async (html) => {
       if (mySeq !== swapSeq) {
-        // A newer swap owns the page — this response is stale.
-        if (!panelKeepAlive) hideRenderOverlay();
+        // A newer swap owns the page — this response is stale, and
+        // with it the overlay and the lock: never torn down here.
         return;
       }
       const doc = new DOMParser().parseFromString(html, "text/html");
@@ -752,7 +731,10 @@ function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
       // fetch — the swap lands wherever they are now.
       if (!keepScroll) window.scrollTo({ top: 0 });
       else if (!panelKeepAlive) window.scrollTo({ top: scrollY });
-      hideRenderOverlay();
+      if (!panelKeepAlive) {
+        hideRenderOverlay();
+        unlockMainForRender();
+      }
     })
     .catch(() => {
       if (mySeq === swapSeq) window.location.assign(url);
@@ -948,6 +930,7 @@ if (!window.initPlannerPageWired) {
       document.querySelectorAll("details.phase-row")
     ).filter((row) => row.open).map((row) => row.id);
     showRenderOverlay();
+    lockMainForRender();
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -987,6 +970,7 @@ if (!window.initPlannerPageWired) {
         window.applyPlanSectionStates?.();
         window.scrollTo({ top: scrollY });
         hideRenderOverlay();
+        unlockMainForRender();
       })
       .catch(() => {
         form.submit();  // native fallback: the full-navigation POST
