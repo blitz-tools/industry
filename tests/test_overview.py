@@ -13,14 +13,19 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import respx
+from sqlalchemy import update
 
 from app.db import utc_now
-from app.markets import BuyQuote, HubRow
-from app.models import BuildPlan, BuildPlanMaterial, MarketOrder
+from app.markets import BuyQuote, HubRow, hub_rows
+from app.models import BuildPlan, BuildPlanMaterial, MarketOrder, SyncHub
 from app.overview import (
+    SESSION_MARKETS_KEY,
     PlanDemand,
     PlanShare,
+    market_chip_links,
     material_buy_gaps,
+    parse_market_selection,
+    remember_markets,
     shape_bill,
     stack_demands,
 )
@@ -32,8 +37,10 @@ from tests.test_planner_plan import MAIN, planner_db  # noqa: F401 (fixture)
 SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 
 FORGE = 10000002
+HEIMATAR = 10000030
 STATION = 60003760
 FORGE_LABEL = "The Forge — Jita"
+HEIMATAR_LABEL = "Heimatar — Rens"
 TRITANIUM = 34
 CPG = 20410
 PYERITE = 35
@@ -339,3 +346,134 @@ async def test_overview_renders_unlisted_and_short_lines(client, db_session):
     assert "No market lists these" in page
     assert "Capital Power Generator" in page
     assert "short 200" in page
+
+
+# --- The travel-distance control (owner direction 2026-12-24) ---------------------
+
+
+class _FakeSession(dict):
+    pass
+
+
+class _FakeRequest:
+    def __init__(self):
+        self.session = _FakeSession()
+
+
+def test_market_selection_parse_and_remember():
+    """The remember_homes twin's contract: explicit `mkt` params
+    validate against the enabled set and write the session; absent
+    params read the memory back (unknown ids drop, never 500s); the
+    full-enabled selection collapses to the all-default and CLEARS the
+    session; the empty sentinel is a real, remembered state."""
+
+    request = _FakeRequest()
+    enabled = frozenset({1, 2})
+    # Absent with no memory: all (None).
+    assert remember_markets(request, None, enabled) is None
+    # An explicit subset writes the session; unknown ids drop.
+    assert remember_markets(request, [1, 7], enabled) == [1]
+    assert request.session[SESSION_MARKETS_KEY] == [1]
+    # Absent reads the memory back.
+    assert remember_markets(request, None, enabled) == [1]
+    # The full set collapses to the all-default and clears the session.
+    assert remember_markets(request, [2, 1], enabled) is None
+    assert SESSION_MARKETS_KEY not in request.session
+    # The empty sentinel persists as the empty state, never all.
+    assert remember_markets(request, [], enabled) == []
+    assert request.session[SESSION_MARKETS_KEY] == []
+    assert remember_markets(request, None, enabled) == []
+
+
+def test_parse_market_selection():
+    """Absent = None (the remembered-or-all default); repeatable ids;
+    a bare `mkt=` is the present-even-empty sentinel; non-numeric
+    values drop."""
+    from starlette.datastructures import QueryParams
+
+    assert parse_market_selection(QueryParams()) is None
+    assert parse_market_selection(QueryParams("mkt=1&mkt=2")) == [1, 2]
+    assert parse_market_selection(QueryParams("mkt=")) == []
+    assert parse_market_selection(QueryParams("mkt=abc&mkt=3")) == [3]
+
+
+def test_market_chip_links_serialize_the_resulting_selection():
+    """Every chip's href is the resulting selection, explicit: the All
+    chip carries every enabled id (which the remember step collapses
+    to the default), a selected hub's toggle drops it, an unselected
+    hub's toggle adds it, and the empty remainder is the bare
+    sentinel — the empty state, never a silent walk of everything."""
+    enabled = [_hub(1, "Jita"), _hub(2, "Rens")]
+    # All-selected (None): All reads selected; each hub drops itself.
+    chips = market_chip_links(enabled, None)
+    assert chips[0]["selected"] is True
+    assert chips[1]["href"] == "/plans/overview?mkt=2"
+    assert chips[2]["href"] == "/plans/overview?mkt=1"
+    # A strict subset: the All chip unselected; Rens stays selected
+    # (dropping itself empties the walk — the sentinel), Jita adds.
+    chips = market_chip_links(enabled, [2])
+    assert chips[0]["selected"] is False
+    assert chips[1]["selected"] is False
+    assert chips[1]["href"] == "/plans/overview?mkt=1&mkt=2"
+    assert chips[2]["selected"] is True
+    assert chips[2]["href"] == "/plans/overview?mkt="
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_market_selection_narrows_the_walk_and_sticks(client, db_session):
+    """The walk considers only the selected markets — a dearer local
+    hub beats the cheap far one when the far one is toggled off — and
+    the selection survives a param-less visit (the session memory)
+    until the All link restores the default. The empty sentinel
+    renders its own state."""
+    await _login(client)
+    # Two enabled hubs: The Forge (the seed, the cheap book) and
+    # Heimatar (the seed flipped on, the dearer book).
+    await hub_rows(db_session)  # ensure the seed rows exist
+    await db_session.execute(
+        update(SyncHub).where(SyncHub.region_id == HEIMATAR).values(enabled=True)
+    )
+    await db_session.commit()
+    heimatar_id = next(
+        row.id for row in await hub_rows(db_session) if row.region_id == HEIMATAR
+    )
+    plan_a = _plan("Plan A", "active")
+    db_session.add(plan_a)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan_a.id, TRITANIUM, "Tritanium", 300, 0),
+            _order(1, TRITANIUM, 4.0, 500),  # The Forge, cheap
+            _order(2, TRITANIUM, 10.0, 500, region_id=HEIMATAR),  # dear
+        ]
+    )
+    await db_session.commit()
+
+    # The default walks every enabled hub: the cheap Forge book wins.
+    page = (await client.get("/plans/overview")).text
+    assert "1,200.00 Ƶ" in page  # 300 @ 4.0
+    assert HEIMATAR_LABEL in page  # the chip row lists every enabled hub
+
+    # Select Heimatar alone: the dearer local hub wins the trip.
+    page = (
+        await client.get("/plans/overview", params={"mkt": str(heimatar_id)})
+    ).text
+    assert "3,000.00 Ƶ" in page  # 300 @ 10.0
+    assert "1,200.00 Ƶ" not in page
+
+    # The param-less visit reads the remembered selection.
+    page = (await client.get("/plans/overview")).text
+    assert "3,000.00 Ƶ" in page
+    assert "1,200.00 Ƶ" not in page
+
+    # The All link (every enabled id) restores the default.
+    all_ids = [
+        ("mkt", str(row.id)) for row in await hub_rows(db_session) if row.enabled
+    ]
+    page = (await client.get("/plans/overview", params=all_ids)).text
+    assert "1,200.00 Ƶ" in page
+
+    # The empty sentinel is its own state — the chips stay renderable.
+    page = (await client.get("/plans/overview", params={"mkt": ""})).text
+    assert "No markets selected" in page

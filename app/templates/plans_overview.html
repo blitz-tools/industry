@@ -7,7 +7,7 @@
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
   The plan-of-plans view — every active campaign's buy demand on one
   bill. Each line stacks what the plans need (the per-plan split rides
-  beside the total) and resolves to the cheapest enabled market whose
+  beside the total) and resolves to the cheapest selected market whose
   book covers the stacked need; the haul trips below group the lines
   by source market. Drafts stay out — a plan joins the bill on
   activation.
@@ -15,10 +15,25 @@
 
 {% if plan_count == 0 %}
 <p class="meta-line" style="margin: 0;">No active campaigns — activate a plan and its buy demand joins the bill. A real state, not an error.</p>
+{% elif enabled_count == 0 %}
+<p class="meta-line" style="margin: 0;">No markets enabled — enable one on the <a href="/markets">Markets</a> page. Without a market there is nothing to walk the stacked demand against.</p>
+{% else %}
+
+{# The travel-distance control (owner direction 2026-12-24): the walk
+   considers only the markets worth the trip. Session-remembered —
+   the selection survives your own navigation; a link with explicit
+   params overrides. #}
+<div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem;">
+  <span class="muted" style="font-size: 0.85rem;">Buy from:</span>
+  {% for chip in market_chips %}
+  <a class="chip-button{{ ' selected' if chip.selected }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a>
+  {% endfor %}
+</div>
+
+{% if selected_ids is not none and not selected_ids %}
+<p class="meta-line" style="margin: 0;">No markets selected — every hub is toggled off, so there is nothing to walk against. Pick at least one market above.</p>
 {% elif bill is none %}
 <p class="meta-line" style="margin: 0;">{{ plan_count }} active campaign{{ 's' if plan_count != 1 }}, none short against their measured stock — there is nothing to buy. Acquisition gaps appear here as the syncs refresh the plans.</p>
-{% elif bill.hub_count == 0 %}
-<p class="meta-line" style="margin: 0;">No markets enabled — enable one on the <a href="/markets">Markets</a> page. Without a market there is nothing to walk the stacked demand against.</p>
 {% else %}
 
 <!-- Summary tiles -->
@@ -120,5 +135,6 @@
 </div>
 {% endif %}
 
+{% endif %}
 {% endif %}
 {% endblock %}

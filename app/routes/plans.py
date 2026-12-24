@@ -52,6 +52,7 @@ from ..markets import (
     buy_market_state,
     cost_basis_label,
     cost_basis_pairs,
+    hub_rows,
     market_state,
     parse_cost_basis,
 )
@@ -65,7 +66,14 @@ from ..models import (
     BuildPlanNotification,
     Character,
 )
-from ..overview import PlanDemand, combined_bill_view, material_buy_gaps
+from ..overview import (
+    PlanDemand,
+    combined_bill_view,
+    market_chip_links,
+    material_buy_gaps,
+    parse_market_selection,
+    remember_markets,
+)
 from ..planner import (
     SDE_ACTIVITY_KEYS,
     chain_plan,
@@ -492,7 +500,22 @@ async def plan_overview_page(request: Request, db: DbDep):
             demands.append(
                 PlanDemand(plan_id=plan.id, label=plan.name, gaps=gaps)
             )
-    bill = await combined_bill_view(db, demands)
+    # The travel-distance control (owner direction 2026-12-24): the
+    # walk considers only the markets worth the trip — the session
+    # remembers the selection (the remember_homes pattern), explicit
+    # `mkt` params override, and the full set is the all-default.
+    enabled = [row for row in await hub_rows(db) if row.enabled]
+    chosen_ids = remember_markets(
+        request,
+        parse_market_selection(request.query_params),
+        {hub.id for hub in enabled},
+    )
+    hubs = (
+        enabled
+        if chosen_ids is None
+        else [hub for hub in enabled if hub.id in set(chosen_ids)]
+    )
+    bill = await combined_bill_view(db, demands, hubs)
     return templates.TemplateResponse(
         request,
         "plans_overview.html",
@@ -501,6 +524,9 @@ async def plan_overview_page(request: Request, db: DbDep):
             "active": "plans-overview",
             "bill": bill,
             "plan_count": len(active_plans),
+            "enabled_count": len(enabled),
+            "selected_ids": chosen_ids,
+            "market_chips": market_chip_links(enabled, chosen_ids),
         },
     )
 

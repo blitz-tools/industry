@@ -31,10 +31,100 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .industry import type_names
-from .markets import HubRow, hub_label, hub_rows
+from .markets import HubRow, hub_label
 from .models import BuildPlanMaterial
 from .plans import MOVE_ACQUIRE, unit_volumes
 from .sourcing import SourcedQuote, multi_hub_buy_quotes
+
+# The session key under which the Overview remembers the market
+# selection (the remember_homes pattern): explicit `mkt` params write
+# it, absent params read it back — the owner's standing travel
+# preference survives their own navigation, and a link carrying
+# explicit params overrides (owner direction 2026-12-24).
+SESSION_MARKETS_KEY = "overview_markets"
+
+
+def parse_market_selection(params) -> list[int] | None:
+    """`mkt` semantics (the Overview's market subset): repeatable hub
+    ids narrowing the walk to the markets worth the travel; absent =
+    the remembered-or-all default; a bare `mkt=` is the
+    present-even-empty sentinel (the `src` rule) — every hub
+    deselected is a real state, rendered as such. Unknown ids drop at
+    the remember step (the server stays authoritative over link
+    construction)."""
+    if "mkt" not in params:
+        return None
+    return [
+        int(value) for value in params.getlist("mkt") if value.strip().isdigit()
+    ]
+
+
+def remember_markets(
+    request, selected: list[int] | None, enabled_ids: frozenset[int] | set[int]
+) -> list[int] | None:
+    """The `mkt` selection across visits: explicit params validate
+    against the enabled set and WRITE the session; absent params read
+    it back (re-validated — a hub disabled since still drops, never
+    500s). The full-enabled selection serializes to nothing and CLEARS
+    the session (the absence-means-default rule: the all-markets state
+    is the default, and a link to it stays honest). None means all —
+    the caller walks every enabled hub; the empty list is the
+    explicit none-selected state."""
+    if selected is None:
+        remembered = request.session.get(SESSION_MARKETS_KEY)
+        if remembered is None:
+            return None
+        return [hub_id for hub_id in remembered if hub_id in enabled_ids]
+    chosen = [hub_id for hub_id in selected if hub_id in enabled_ids]
+    if set(chosen) == set(enabled_ids):
+        request.session.pop(SESSION_MARKETS_KEY, None)
+        return None
+    request.session[SESSION_MARKETS_KEY] = chosen
+    return chosen
+
+
+def market_chip_links(
+    enabled: list[HubRow], chosen_ids: list[int] | None
+) -> list[dict]:
+    """The Buy-from chip row's links, each serializing the RESULTING
+    selection explicitly (the toggle is its own link): All carries
+    every enabled id (which the remember step collapses to the
+    all-default and clears the session), a hub's toggle drops or adds
+    its id, and the empty remainder is the bare `mkt=` sentinel — the
+    empty state, never a silent walk of everything."""
+    current = [hub.id for hub in enabled] if chosen_ids is None else chosen_ids
+    chips: list[dict] = [
+        {
+            "label": "All markets",
+            "href": "/plans/overview?"
+            + "&".join(f"mkt={hub.id}" for hub in enabled),
+            "selected": chosen_ids is None,
+            "title": "Walk every enabled market — the default, the "
+            "cheapest covering source regardless of distance.",
+        }
+    ]
+    selected_set = set(current)
+    for hub in enabled:
+        if chosen_ids is None:
+            ids = [other.id for other in enabled if other.id != hub.id]
+        elif hub.id in selected_set:
+            ids = [hub_id for hub_id in current if hub_id != hub.id]
+        else:
+            ids = [*current, hub.id]
+        pairs = "&".join(f"mkt={hub_id}" for hub_id in sorted(ids))
+        chips.append(
+            {
+                "label": hub_label(hub),
+                "href": f"/plans/overview?{pairs}" if pairs else "/plans/overview?mkt=",
+                "selected": hub.id in selected_set,
+                "title": (
+                    f"{'Drop' if hub.id in selected_set else 'Add'}"
+                    f" {hub_label(hub)} from the walk — the trips re-group"
+                    " over the markets left."
+                ),
+            }
+        )
+    return chips
 
 
 @dataclass(frozen=True)
@@ -259,18 +349,20 @@ def shape_bill(
 async def combined_bill_view(
     db: AsyncSession,
     demands: list[PlanDemand],
+    hubs: list[HubRow],
 ) -> CombinedBill | None:
     """The whole bill over the active plans' demands: one multi-hub
     walk over the stacked map (the engine's own reads — three
-    filtered queries per enabled hub), names and unit volumes beside,
-    then the pure shaping. None when nothing carries a gap — the
-    page's empty state is a real state, never invented work."""
+    filtered queries per hub in the caller's chosen subset — the
+    travel-distance control narrows it, never anything else), names
+    and unit volumes beside, then the pure shaping. None when nothing
+    carries a gap — the page's empty state is a real state, never
+    invented work."""
     if not demands:
         return None
     stack, shares = stack_demands(demands)
     if not stack:
         return None
-    hubs = [row for row in await hub_rows(db) if row.enabled]
     sourced = await multi_hub_buy_quotes(db, hubs, stack)
     names = await type_names(db, sorted(stack))
     volumes = await unit_volumes(db, set(stack))
