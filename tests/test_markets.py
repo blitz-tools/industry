@@ -653,15 +653,23 @@ async def test_post_public_records_telemetry(app, db_session):
 
 async def test_market_state_defaults_to_the_forge(db_session):
     """The default is **Auto** (#490): the multi-hub walk sentinel,
-    labeled for the selector; the seeded trade hubs keep their
+    labeled per side — cheapest on the buy walk, best return on the
+    sell recommendation; the seeded trade hubs keep their
     "Region — hub system" labels."""
-    from app.markets import auto_hub, hub_label, market_state
+    from app.markets import (
+        AUTO_BUY_LABEL,
+        AUTO_SELL_LABEL,
+        auto_hub,
+        hub_label,
+        market_state,
+    )
 
     rows, chosen, default = await market_state(db_session, {})
     forge = next(row for row in rows if row.region_id == 10000002)
     assert chosen is not None and chosen.id == default.id == 0
     assert chosen == auto_hub()
-    assert hub_label(chosen) == "Auto — cheapest across enabled markets"
+    assert hub_label(chosen) == AUTO_BUY_LABEL
+    assert hub_label(chosen, sell=True) == AUTO_SELL_LABEL
     assert hub_label(forge) == "The Forge — Jita"
     # Disabled seed hubs never list.
     assert not any(row.region_id == 10000043 for row in rows)

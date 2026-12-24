@@ -95,11 +95,12 @@ from ..invention import (
 )
 from ..locations import LocationSpec, hangar_division_names, location_paths
 from ..markets import (
+    AUTO_BUY_LABEL,
     AUTO_KIND,
+    AUTO_SELL_LABEL,
     BASIS_ASK,
     BASIS_ORE,
     CostBasis,
-    auto_hub,
     buy_market_state,
     cost_basis_label,
     hub_label,
@@ -1125,11 +1126,15 @@ async def planner_page(
             "chosen": chosen,
             "defaults": defaults,
             "market_hubs": [
-                {"id": auto_hub().id, "label": hub_label(auto_hub())},
-                *({"id": hub.id, "label": hub_label(hub)} for hub in market_hubs),
-            ] if market_hubs else [],
+                {"id": hub.id, "label": hub_label(hub)} for hub in market_hubs
+            ],
+            "auto_buy_label": AUTO_BUY_LABEL,
+            "auto_sell_label": AUTO_SELL_LABEL,
             "market_chosen": (
-                {"id": market_chosen.id, "label": hub_label(market_chosen)}
+                {
+                    "id": market_chosen.id,
+                    "label": hub_label(market_chosen, sell=True),
+                }
                 if market_chosen
                 else None
             ),
@@ -2124,10 +2129,13 @@ async def planner_plan_page(
             "market_panel": market_panel,
             "avg_prices": avg_prices,
             "market_hubs": [
-                {"id": auto_hub().id, "label": hub_label(auto_hub())},
-                *({"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs),
-            ] if _market_hubs else [],
-            "market_chosen_label": (hub_label(market_chosen) if market_chosen else None),
+                {"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs
+            ],
+            "auto_buy_label": AUTO_BUY_LABEL,
+            "auto_sell_label": AUTO_SELL_LABEL,
+            "market_chosen_label": (
+                hub_label(market_chosen, sell=True) if market_chosen else None
+            ),
             "market_chosen_id": (market_chosen.id if market_chosen else None),
             "buy_market_label": (
                 hub_label(buy_market_chosen) if buy_market_chosen else None
@@ -2142,7 +2150,9 @@ async def planner_plan_page(
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,
             "qty": qty,
-            "market_label": hub_label(market_chosen) if market_chosen else None,
+            "market_label": (
+                hub_label(market_chosen, sell=True) if market_chosen else None
+            ),
             "material_sources": material_sources,
             "buffer_sources": buffer_sources,
             # The plan-setup summary line (the owner's workflow-review

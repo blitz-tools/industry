@@ -335,12 +335,14 @@
 
     <!-- Markets: buy side (input, left) and sell side (output, right) -->
     <h2>Markets</h2>
-    <p class="card-sub">Where materials are bought (buy, left) and where the product sells (sell, right). <b>Auto</b> — the default on both sides — walks every enabled market: each input line at its cheapest covering ask, the product at the best ask, the where shown on the calculated page. Pin a hub on either side to price there instead; both choices are pinned at export.</p>
+    <p class="card-sub">Where materials are bought (buy, left) and where the product sells (sell, right). <b>Auto</b> — the default on both sides — walks every enabled market: each input line at its cheapest covering ask, the sale at its best return, the where shown on the calculated page. Pin a hub on either side to price there instead; both choices are pinned at export.</p>
 
     {% if market_hubs %}
     {# #456: the buy/sell twins as a 1×2 selector table — each chip
        and panel filling its cell's width, so the longest hub label
-       never clips against a content-sized panel. #}
+       never clips against a content-sized panel. #490: Auto leads
+       each panel — the cheapest walk on the buy side, the best
+       return on the sell side, one wording per side. #}
     <table class="selector-table">
       <tr>
         <td>
@@ -348,6 +350,7 @@
                data-default-id="0">
             <button type="button" class="chip-button drop-chip">Buy at: {{ buy_market_chosen.label if buy_market_chosen else '—' }} ▾</button>
             <div class="drop-panel" hidden>
+              <button type="button" class="drop-option" data-id="0">{{ auto_buy_label }}</button>
               {% for hub in market_hubs %}
               <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
               {% endfor %}
@@ -359,6 +362,7 @@
                data-default-id="{{ market_default_id }}">
             <button type="button" class="chip-button drop-chip">Sell at: {{ market_chosen.label if market_chosen else '—' }} ▾</button>
             <div class="drop-panel" hidden>
+              <button type="button" class="drop-option" data-id="0">{{ auto_sell_label }}</button>
               {% for hub in market_hubs %}
               <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
               {% endfor %}

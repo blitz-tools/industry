@@ -81,6 +81,12 @@ HUB_SYSTEMS: dict[int, str] = {
 # differs; id 0 never collides with a registry row.
 AUTO_KIND = "auto"
 AUTO_HUB_ID = 0
+# The auto sentinel's selector wording, one per side (#490): the buy
+# side walks the cheapest covering ask per line; the sell side prices
+# at the best return — the highest floor ask. "Cheapest" never names
+# the sell side (the owner's 2026-12-24 wording call).
+AUTO_BUY_LABEL = "Auto — cheapest across enabled markets"
+AUTO_SELL_LABEL = "Auto — best return across enabled markets"
 
 
 # --- Hub reads -----------------------------------------------------------------
@@ -270,12 +276,14 @@ async def structure_scope_held(db: AsyncSession) -> bool:
 FORGE_REGION_ID = 10000002
 
 
-def hub_label(row: HubRow) -> str:
+def hub_label(row: HubRow, *, sell: bool = False) -> str:
     """One hub's selector label: "The Forge — Jita" for seeded trade
     hubs (region name + hub system), the bare name for custom regions
-    (no hub system), name + system for player markets."""
+    (no hub system), name + system for player markets. The AUTO
+    sentinel carries one wording per side — the buy-side cheapest
+    walk by default, `sell=True` for the sell-side best return."""
     if row.kind == AUTO_KIND:
-        return "Auto — cheapest across enabled markets"
+        return AUTO_SELL_LABEL if sell else AUTO_BUY_LABEL
     if row.kind == KIND_REGION:
         if row.hub_system:
             return f"{row.name} — {row.hub_system}"

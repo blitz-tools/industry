@@ -423,17 +423,18 @@
 </div>
 
 {% if market_hubs %}
-{% set markets_linked = not (buy_market_label and buy_market_label != market_chosen_label) %}
 {# #456: the buy/sell twins as a 1×2 selector table — each chip and
    panel filling its cell's width, so the longest hub label never
-   clips against a content-sized panel. #}
+   clips against a content-sized panel. #490: Auto leads each panel —
+   the cheapest walk on the buy side, the best return on the sell
+   side, one wording per side. #}
 <table class="selector-table" style="margin-bottom: 0.75rem;">
   <tr>
     <td>
-      <div class="drop-select facility-drop" data-activity="bmkt" data-default-id="{{ market_chosen_id or '' }}">
-        <button type="button" class="chip-button drop-chip">Buy at: {{ 'Same as sell-side' if markets_linked else buy_market_label }} ▾</button>
+      <div class="drop-select facility-drop" data-activity="bmkt" data-default-id="0">
+        <button type="button" class="chip-button drop-chip">Buy at: {{ buy_market_label or '—' }} ▾</button>
         <div class="drop-panel" hidden>
-          <button type="button" class="drop-option" data-id="{{ market_chosen_id or '' }}">Same as sell-side</button>
+          <button type="button" class="drop-option" data-id="0">{{ auto_buy_label }}</button>
           {% for hub in market_hubs %}
           <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
           {% endfor %}
@@ -444,6 +445,7 @@
       <div class="drop-select facility-drop" data-activity="mkt" data-default-id="{{ market_default_id }}">
         <button type="button" class="chip-button drop-chip">Sell at: {{ market_chosen_label or '—' }} ▾</button>
         <div class="drop-panel" hidden>
+          <button type="button" class="drop-option" data-id="0">{{ auto_sell_label }}</button>
           {% for hub in market_hubs %}
           <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
           {% endfor %}
@@ -486,7 +488,7 @@
 <div class="stats">
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
-    <p class="stat-label">{% if market_panel.sale_recommended %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% endif %} at <b>{{ market_panel.sale_recommended }}</b> — the best ask across the enabled markets{% else %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% else %} — no ask for {{ target.name }} at this market{% endif %}{% endif %}</p>
+    <p class="stat-label">{% if market_panel.sale_recommended %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% endif %} at <b>{{ market_panel.sale_recommended }}</b> — the best return across the enabled markets{% else %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% else %} — no ask for {{ target.name }} at this market{% endif %}{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>

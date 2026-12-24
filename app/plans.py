@@ -2369,7 +2369,7 @@ async def plan_market_view(
     raw_names = {row.type_id: row.name for row in materials if not row.is_purchase_line}
     for row in view["raw_rows"]:
         row["name"] = raw_names.get(row["type_id"], row["name"])
-    view["hub_label"] = hub_label(hub)
+    view["hub_label"] = hub_label(hub, sell=True)
     # The split readout (issue #189): the buy label rides the panel
     # only when the sides differ — equal markets render one line, the
     # pre-split shape.

@@ -904,9 +904,12 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
     response = await client.get("/planner", params={"target": 644, "qty": 10})
     assert response.status_code == 200
     assert "Markets" in response.text
-    assert "Sell at: Auto — cheapest across enabled markets ▾" in response.text
+    assert "Sell at: Auto — best return across enabled markets ▾" in response.text
     assert "Buy at: Auto — cheapest across enabled markets ▾" in response.text
     assert 'data-id="0">Auto — cheapest across enabled markets</button>' in (
+        response.text
+    )
+    assert 'data-id="0">Auto — best return across enabled markets</button>' in (
         response.text
     )
     assert "mkt=" not in response.text  # the auto default serializes nothing
@@ -940,7 +943,7 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
         "/planner/plan", params={"target": 644, "qty": 10, "mkt": 999999}
     )
     assert fallback.status_code == 200
-    assert "verdicts at <b>Auto — cheapest across enabled markets</b>" in (
+    assert "verdicts at <b>Auto — best return across enabled markets</b>" in (
         fallback.text
     )
     assert "mkt=" not in fallback.text
@@ -1454,7 +1457,7 @@ async def test_plan_page_auto_walk_prices_each_line_at_its_cheapest(client, chai
     # The sell side: Delve's higher ask is the recommendation, the
     # tile names it, and the comparison table renders both hubs with
     # their depth and velocity context.
-    assert "at <b>Delve</b> — the best ask across the enabled markets" in page
+    assert "at <b>Delve</b> — the best return across the enabled markets" in page
     assert "(260,000,000.00 Ƶ per Typhoon)" in page
     assert "recommended</span> Delve" in page
     assert "50/day" in page  # the Forge's velocity context
@@ -1556,9 +1559,9 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     # chips read Auto (the multi-hub walk; only The Forge is enabled
     # here, so the walk IS The Forge's book, and the sell tile names
     # the recommended hub).
-    assert "Sell at: Auto — cheapest across enabled markets ▾" in response.text
+    assert "Sell at: Auto — best return across enabled markets ▾" in response.text
     assert "Totals: input" in response.text
-    assert "the best ask across the enabled markets" in response.text
+    assert "the best return across the enabled markets" in response.text
     assert "recommended</span> The Forge — Jita" in response.text
     # The where-to-shop summary (#490): every priced line's chosen hub.
     assert "Cheapest walk across the enabled markets" in response.text
@@ -1797,7 +1800,7 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     # recommended hub.
     assert f'href="/plans/{plan_id}?tab=market"' in detail.text
     assert (
-        "Build-vs-buy verdicts at <b>Auto — cheapest across enabled markets</b>"
+        "Build-vs-buy verdicts at <b>Auto — best return across enabled markets</b>"
         in detail.text
     )
     assert "Estimated sell price" in detail.text
@@ -2785,7 +2788,7 @@ async def test_plan_page_split_market_selections(client, chain_db):  # noqa: F81
     # The sell tile still reads the Forge's ask (Delve has none) — the
     # recommended hub, named in the tile (#490).
     assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
-    assert "at <b>The Forge — Jita</b> — the best ask across the enabled markets" in (
+    assert "at <b>The Forge — Jita</b> — the best return across the enabled markets" in (
         split.text
     )
     # The raw walk prices Tritanium at Delve's flat 4.0 — the unit
@@ -2856,7 +2859,7 @@ async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
     # (#490: the export carried no mkt), the buy pin Delve; the sell
     # side still reads the recommended hub's ask (Delve has none).
     assert (
-        "Build-vs-buy verdicts at <b>Auto — cheapest across enabled markets</b>,"
+        "Build-vs-buy verdicts at <b>Auto — best return across enabled markets</b>,"
         " buying at <b>Delve</b>" in detail.text
     )
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
@@ -2958,7 +2961,7 @@ async def test_plan_detail_renders_the_sale_location_block(client, chain_db):  #
     assert "50/day" in detail.text  # the Forge's velocity context
     # The sell tile names the recommended hub.
     assert (
-        "at <b>Delve</b> — the best ask across the enabled markets" in detail.text
+        "at <b>Delve</b> — the best return across the enabled markets" in detail.text
     )
 
     # From sales onward the block moves to the money-forward zone —

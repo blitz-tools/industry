@@ -1049,7 +1049,7 @@
 <div class="stats">
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
-    <p class="stat-label">{% if market_panel.sale_recommended %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% endif %} at <b>{{ market_panel.sale_recommended }}</b> — the best ask across the enabled markets{% else %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}{% endif %}{% if market_panel.drift and market_panel.drift.sell_drift is not none %} · since calculation: {{ '%+.1f'|format(market_panel.drift.sell_drift) }}%{% endif %}</p>
+    <p class="stat-label">{% if market_panel.sale_recommended %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% endif %} at <b>{{ market_panel.sale_recommended }}</b> — the best return across the enabled markets{% else %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}{% endif %}{% if market_panel.drift and market_panel.drift.sell_drift is not none %} · since calculation: {{ '%+.1f'|format(market_panel.drift.sell_drift) }}%{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>
