@@ -241,10 +241,10 @@ async def capability_page(
     sort = sort or SORT_GAPS
     participants = await _participants(db, pool, chars)
     market_hubs, market_chosen, market_default = await market_state(
-        db, request.query_params
+        db, request.query_params, auto_default=False
     )
     buy_market_chosen = await buy_market_state(
-        db, request.query_params, market_chosen
+        db, request.query_params, market_chosen, auto_default=False
     )
     cost_basis = parse_cost_basis(request.query_params)
 
@@ -491,9 +491,11 @@ async def capability_refresh(
     )
     sort = sort or SORT_GAPS
     participants = await _participants(db, pool, chars)
-    _hubs, market_chosen, _default = await market_state(db, request.query_params)
+    _hubs, market_chosen, _default = await market_state(
+        db, request.query_params, auto_default=False
+    )
     buy_market_chosen = await buy_market_state(
-        db, request.query_params, market_chosen
+        db, request.query_params, market_chosen, auto_default=False
     )
     basis = parse_cost_basis(request.query_params)
     await refresh_capability_snapshot(

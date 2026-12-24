@@ -252,3 +252,40 @@
 {% endif %}
 {% endif %}
 {% endmacro %}
+
+{% macro sale_block(panel) %}
+{% if panel.sale_rows %}
+{# #490: the where-to-sell comparison — every enabled hub's floor
+   ask, book depth against the plan's quantity, and 30-day velocity
+   (regions only — history is region-keyed), the recommended row
+   starred. Best ask, context shown: the depth and velocity render
+   beside the pick, the judgment stays the owner's. Rendered in the
+   money-forward zone from sales onward and in the estimate story
+   while tracking — one macro, two orders (the ledger blocks'
+   pattern). #}
+<div class="sale-recommendation" id="sale-recommendation">
+  <h3>Sale location</h3>
+  <table class="asset-table" style="max-width: 46rem;">
+    <thead>
+      <tr>
+        <th>Sell at</th>
+        <th class="num">Floor ask</th>
+        <th class="num">Book depth</th>
+        <th class="num">30-day volume</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in panel.sale_rows %}
+      <tr{% if row.recommended %} style="outline: 1px solid var(--green);"{% endif %}>
+        <td>{% if row.recommended %}<span class="badge owned">recommended</span> {% endif %}{{ row.label }}</td>
+        <td class="num">{% if row.ask is not none %}{{ format_isk(row.ask) }}{% else %}<span class="muted">no ask</span>{% endif %}</td>
+        <td class="num">{% if row.ask_volume is not none %}{{ '{:,}'.format(row.ask_volume) }}{% if row.covers is false %} <span class="badge missing" title="The book cannot absorb this plan's {{ '{:,}'.format(panel.sale_quantity or 0) }} units at the ask side — the sell horizon lengthens or the price slips.">thin</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="num">{% if row.per_day is not none %}{{ '{:,.0f}'.format(row.per_day) }}/day{% else %}<span class="muted" title="History is region-keyed — a player market's book reads, its candles can't.">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="meta-line" style="margin: 0.5rem 0 0;">The recommendation is the highest floor ask; the depth and velocity ride every row so the haul-and-hold judgment stays yours. Prices are live reads — the comparison re-checks with every sync.</p>
+</div>
+{% endif %}
+{% endmacro %}

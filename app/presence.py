@@ -47,6 +47,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .charts import DE_EMPHASIS, SERIES_HUES, line_chart
 from .db import utc_now
 from .markets import (
+    AUTO_KIND,
     HubRow,
     history_percentile_range,
     hub_ask_prices,
@@ -54,6 +55,7 @@ from .markets import (
     hub_label,
     hub_rows,
     hub_velocity,
+    market_state,
 )
 from .models import (
     BuildPlan,
@@ -64,6 +66,7 @@ from .models import (
     WalletTransaction,
 )
 from .plans import resolve_pinned_market
+from .sourcing import sale_recommendation
 from .wallet import observed_market_rates, realized_ledger, tagged_transaction_plans
 
 OWNER_CORPORATION = "corporation"
@@ -550,6 +553,26 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     relist = None
     if plan.status in POST_BUILD_STATUSES:
         hub = await resolve_pinned_market(db, plan.market_json)
+        if hub is not None and hub.kind == AUTO_KIND:
+            # #490: an auto pin (or the auto default for an unpinned
+            # plan) has no single book — the pricing facts read at the
+            # RECOMMENDED sale location, the same walk the Market
+            # tab's sale block renders.
+            hubs = [row for row in await hub_rows(db) if row.enabled]
+            rec = await sale_recommendation(
+                db, hubs, plan.target_type_id, plan.units or 1
+            )
+            if rec.recommended is not None:
+                hub = rec.recommended.hub
+            else:
+                # No enabled hub lists the target — the pricing facts
+                # read at the default region hub (the liquidity
+                # reference), rendering their absence as the pinned
+                # path always did.
+                _rows, chosen, _default = await market_state(
+                    db, {}, auto_default=False
+                )
+                hub = chosen
         if hub is not None:
             if hub.kind == "structure":
                 floor_ask = (

@@ -75,7 +75,7 @@
         no sales history for {{ target.name }} in the last {{ sell_through.window_days }} days
         {% endif %}
         {% if sell_through.market_per_day is not none %}
-        · market trades {{ '{:,.0f}'.format(sell_through.market_per_day) }}/day at {{ market_chosen.label }} ({{ sell_through.market_days }}-day avg)
+        · market trades {{ '{:,.0f}'.format(sell_through.market_per_day) }}/day at {{ suggestion_hub_label or market_chosen.label }} ({{ sell_through.market_days }}-day avg)
         {% elif market_chosen %}
         · no candle history for {{ target.name }} at {{ market_chosen.label }}
         {% else %}
@@ -335,10 +335,9 @@
 
     <!-- Markets: buy side (input, left) and sell side (output, right) -->
     <h2>Markets</h2>
-    <p class="card-sub">Where materials are bought (buy, left) and where the product sells (sell, right). The sell side drives the profit readout; the buy side prices the build-vs-buy verdicts, raw-material floors, and invention inputs. One market serves both sides until they are split (buy minerals in Jita, build and sell elsewhere). Both choices are pinned at export.</p>
+    <p class="card-sub">Where materials are bought (buy, left) and where the product sells (sell, right). <b>Auto</b> — the default on both sides — walks every enabled market: each input line at its cheapest covering ask, the product at the best ask, the where shown on the calculated page. Pin a hub on either side to price there instead; both choices are pinned at export.</p>
 
     {% if market_hubs %}
-    {% set markets_linked = not (buy_market_chosen and market_chosen and buy_market_chosen.id != market_chosen.id) %}
     {# #456: the buy/sell twins as a 1×2 selector table — each chip
        and panel filling its cell's width, so the longest hub label
        never clips against a content-sized panel. #}
@@ -346,10 +345,9 @@
       <tr>
         <td>
           <div class="drop-select facility-drop" data-activity="bmkt"
-               data-default-id="{{ market_chosen.id if market_chosen else '' }}">
-            <button type="button" class="chip-button drop-chip">Buy at: {{ 'Same as sell-side' if markets_linked else buy_market_chosen.label }} ▾</button>
+               data-default-id="0">
+            <button type="button" class="chip-button drop-chip">Buy at: {{ buy_market_chosen.label if buy_market_chosen else '—' }} ▾</button>
             <div class="drop-panel" hidden>
-              <button type="button" class="drop-option" data-id="{{ market_chosen.id if market_chosen else '' }}">Same as sell-side</button>
               {% for hub in market_hubs %}
               <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
               {% endfor %}
