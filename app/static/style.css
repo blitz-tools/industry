@@ -872,21 +872,27 @@ a:hover {
 
 .chart-tick {
   fill: var(--muted);
-  font-size: 0.72rem;
+  /* Small by design (the owner's 2026-12-23 direction, "far too
+     large"): the SVG stretches to the panel against a 720-unit
+     viewBox (~1.7x on the 84rem content column), so the CSS size is
+     the PRE-scale value — 0.45rem renders ~0.76rem at the panel, the
+     furniture step below body text it always intended to be. */
+  font-size: 0.45rem;
   font-variant-numeric: tabular-nums;
 }
 
 /* The axis names above the tick values (owner direction 2026-12-06):
    one step more present than a tick — the muted tone, a hair larger,
-   never tabular (they name, they don't measure). */
+   never tabular (they name, they don't measure). Same pre-scale
+   sizing as the ticks: ~0.79rem effective at the panel. */
 .chart-axis {
   fill: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.47rem;
 }
 
 .chart-end {
   fill: var(--text);
-  font-size: 0.78rem;
+  font-size: 0.47rem;
   font-variant-numeric: tabular-nums;
 }
 
