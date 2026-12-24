@@ -37,6 +37,7 @@ from app.models import (
     StructureRegistration,
     StructureRig,
     StructureService,
+    SyncHub,
     UniverseGroup,
     UniverseLocation,
     UniverseType,
@@ -70,17 +71,31 @@ async def _login(client):
     await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
 
 
-async def _export(client) -> int:
+async def _export(client, **extra) -> int:
     """POST the export form with the fixture's office pinned — issue
     #225's default measures nothing, and these surfaces assert
-    measured stock."""
+    measured stock. `extra` joins the form data (the ore-basis tests
+    pin a buy market: #490 keeps the ore basis pinned-market-only)."""
     response = await client.post(
         "/plans",
-        data={"target": 644, "qty": 10, "src": "office:8000"},
+        data={"target": 644, "qty": 10, "src": "office:8000", **extra},
         follow_redirects=False,
     )
     assert response.status_code == 303
     return int(response.headers["location"].rsplit("/", 1)[1].split("?")[0])
+
+
+async def _forge_hub_id(db) -> int:
+    """The Forge seed's hub id — the ore-basis tests pin the buy side
+    there (#490: the ore basis needs a pinned buy market). The seed
+    ensure is the reader-side one (market_state's), run here so the
+    lookup works before any route read."""
+    from app.markets import ensure_seed_hubs
+
+    await ensure_seed_hubs(db)
+    return (
+        await db.execute(select(SyncHub.id).where(SyncHub.region_id == 10000002))
+    ).scalar_one()
 
 
 async def test_plans_requires_auth(client):
@@ -4309,7 +4324,7 @@ async def test_market_panel_prices_minerals_at_the_ore_basis(client, chain_db): 
         )
     )
     await chain_db.commit()
-    plan_id = await _export(client)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
 
     html = (
         await client.get(
@@ -4388,7 +4403,7 @@ async def test_market_panel_ore_basis_composes_at_the_plan_ore_context(client, c
         )
     )
     await chain_db.flush()
-    plan_id = await _export(client)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
 
     contexted = (
         await client.get(
@@ -4475,7 +4490,7 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     need honestly unbought, never silently dropped)."""
     await _login(client)
     await _seed_ore_world(chain_db)
-    plan_id = await _export(client)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
     trit = await _reload_material(chain_db, plan_id, TRITANIUM)
     gap = trit.required_qty - trit.available_qty
     # The fixture's tied default-refiner sheet (Reprocessing 5 / Simple
@@ -4638,7 +4653,7 @@ async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
         )
     )
     await chain_db.flush()
-    plan_id = await _export(client)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
     trit = await _reload_material(chain_db, plan_id, TRITANIUM)
     gap = trit.required_qty - trit.available_qty
     contexted = {"oref": athanor.id, "orei": "rx804"}
@@ -4786,7 +4801,7 @@ async def test_ore_panel_defaults_to_the_registry_refinery(client, chain_db):  #
         )
     )
     await chain_db.flush()
-    plan_id = await _export(client)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
 
     # The default render resolves to the flagged refinery: no oref
     # anywhere, the Athanor's context on every family row.

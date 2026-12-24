@@ -52,7 +52,7 @@ measured. The route layer owns the reads and the rendering.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .industry import active_skill_levels, compressed_ore_catalog
 from .invention import InventionPlan
 from .markets import (
+    AUTO_KIND,
     BASIS_ORE,
     BuyQuote,
     CostBasis,
@@ -80,6 +81,14 @@ from .refinery import (
     default_refiner,
     mineral_unit_costs,
     rare_excluded,
+)
+from .sourcing import (
+    SaleRecommendation,
+    SourcedQuote,
+    chosen_quotes,
+    chosen_sides,
+    multi_hub_buy_quotes,
+    sale_recommendation,
 )
 
 
@@ -149,6 +158,15 @@ class ChainEconomics:
     # rounding deltas price consistently with the profit they divide.
     # Empty when nothing priced.
     unit_prices: dict[int, float] = field(default_factory=dict)
+    # The auto-sourcing display halves (#490), None on the pinned path:
+    # `sourced` keys each demand line's multi-hub resolution (the
+    # chosen hub, its walked quote, the alternatives), `sale` carries
+    # the sell-side recommendation (every enabled hub's ask, depth,
+    # velocity). The economics numbers above already price at these —
+    # the fields exist so the where-to-buy and where-to-sell surfaces
+    # read from the same walk.
+    sourced: dict[int, SourcedQuote] | None = None
+    sale: SaleRecommendation | None = None
 
 
 def chain_economics(
@@ -511,6 +529,7 @@ async def economics_at_hub(
     basis: CostBasis | None = None,
     buy_hub: HubRow | None = None,
     ore_candidates: Sequence[OreCandidate] | None = None,
+    hubs: list[HubRow] | None = None,
 ) -> ChainEconomics | None:
     """A chain's economics at one market hub: reads the hub's book (a
     region hub's rows, or a player market's location-scoped book with
@@ -524,30 +543,69 @@ async def economics_at_hub(
     the buy hub while the sell side (the target's ask, the history
     bracket) stays at `hub`; None (or equal to `hub`) keeps the
     single-market behavior. None when no hub is given: the panel
-    renders its no-market state."""
+    renders its no-market state.
+
+    Either side may instead be the AUTO sentinel (#490's decision of
+    record): the buy side walks every enabled hub (`hubs`, the
+    registry's enabled rows) and quotes at each line's cheapest
+    covering source; the sell side reads the sale recommendation —
+    the best ask's hub prices the readout and its region keys the
+    bracket. The where-to-buy and where-to-sell halves ride the
+    result (`sourced`, `sale`) so the surfaces read from the same
+    walk; they stay None on the pinned path. The split/bid bases
+    compose per line at each line's chosen hub; the ore basis stays a
+    pinned-market read — under an auto buy side the walk stands (the
+    selector disables the mode with the why)."""
     if hub is None:
         return None
     buy = buy_hub if buy_hub is not None else hub
-
-    async def _buy_book(demands: dict[int, int]) -> dict[int, BuyQuote]:
-        if buy.kind == "structure":
-            return await hub_buy_quotes(
-                db, None, demands, location_id=buy.location_id
-            )
-        return await hub_buy_quotes(db, buy.region_id, demands)
+    auto_buy = buy.kind == AUTO_KIND
+    auto_sell = hub.kind == AUTO_KIND
+    enabled = hubs or []
 
     target_type_id = chain.target_type_id
     demands = _quote_demands(chain, overlays)
     for type_id, quantity in (raw_demand_qty or {}).items():
         demands[type_id] = max(demands.get(type_id, 0), quantity)
-    quotes = await _buy_book(demands)
-    if hub.kind == "structure":
+
+    # The buy side: one hub's walk, or the multi-hub cheapest (#490).
+    sourced: dict[int, SourcedQuote] | None = None
+    if auto_buy:
+        sourced = await multi_hub_buy_quotes(db, enabled, demands)
+        quotes = chosen_quotes(sourced)
+    else:
+        if buy.kind == "structure":
+            quotes = await hub_buy_quotes(
+                db, None, demands, location_id=buy.location_id
+            )
+        else:
+            quotes = await hub_buy_quotes(db, buy.region_id, demands)
+
+    # The sell side: the pinned hub's ask, or the recommendation's.
+    sale: SaleRecommendation | None = None
+    sell_range: tuple[float, float] | None = None
+    if auto_sell:
+        sale = await sale_recommendation(
+            db, enabled, target_type_id, chain.units
+        )
+        recommended = sale.recommended
+        asks = (
+            {target_type_id: recommended.ask} if recommended is not None else {}
+        )
+        if (
+            recommended is not None
+            and recommended.hub.kind == "region"
+            and recommended.hub.region_id is not None
+        ):
+            sell_range = await history_percentile_range(
+                db, recommended.hub.region_id, target_type_id
+            )
+    elif hub.kind == "structure":
         asks = await hub_ask_prices(
             db, None, [target_type_id], location_id=hub.location_id
         )
         # History is region-keyed — a player market's book has no
         # bracket.
-        sell_range = None
     else:
         asks = await hub_ask_prices(db, hub.region_id, [target_type_id])
         sell_range = await history_percentile_range(
@@ -558,7 +616,11 @@ async def economics_at_hub(
         # bid and floor-ask sides over every priced type, not just the
         # target; the custom percentage is a pure rescale of the walk.
         if basis.mode in ("split", "bid"):
-            if buy.kind == "structure":
+            if auto_buy:
+                # #490: the sides read at each line's CHOSEN hub — the
+                # per-line composition, never one pinned book.
+                floor_asks, bids = chosen_sides(sourced)
+            elif buy.kind == "structure":
                 bids = await hub_bid_prices(
                     db, None, list(demands), location_id=buy.location_id
                 )
@@ -574,14 +636,17 @@ async def economics_at_hub(
         elif basis.mode == BASIS_ORE:
             # #188's fifth basis: the catalog-driven ore side over the
             # plain walk — mineral terminators at the cheaper of the
-            # two, everything else untouched.
-            ore_costs = await ore_path_unit_costs(
-                db, buy, prepared=ore_candidates
-            )
-            quotes = apply_cost_basis(quotes, basis, ore_minerals=ore_costs)
+            # two, everything else untouched. Pinned-market only: an
+            # auto buy side keeps the walk (the route disables the
+            # mode with the why).
+            if not auto_buy:
+                ore_costs = await ore_path_unit_costs(
+                    db, buy, prepared=ore_candidates
+                )
+                quotes = apply_cost_basis(quotes, basis, ore_minerals=ore_costs)
         else:
             quotes = apply_cost_basis(quotes, basis)
-    return chain_economics(
+    economics = chain_economics(
         chain,
         quotes=quotes,
         on_hand=on_hand,
@@ -590,6 +655,9 @@ async def economics_at_hub(
         sell_range=sell_range,
         sourcing=sourcing,
     )
+    if sourced is None and sale is None:
+        return economics
+    return replace(economics, sourced=sourced, sale=sale)
 
 
 async def chain_plan_economics(
@@ -599,6 +667,7 @@ async def chain_plan_economics(
     basis: CostBasis | None = None,
     buy_hub: HubRow | None = None,
     sourcing: dict[tuple[int, int], str] | None = None,
+    hubs: list[HubRow] | None = None,
 ) -> ChainEconomics | None:
     """A calculated plan's economics at one market hub — FROM ZERO (the
     owner's 2026-12-02 direction): the draft stage answers "at what
@@ -608,7 +677,9 @@ async def chain_plan_economics(
     the stock; the rendered plan's running estimate is the surface
     that counts materialized stock, until M16's ledger can reconcile
     materials against the books). `buy_hub` is the split buy side
-    (issue #189); None keeps the single-market behavior. `sourcing`
+    (issue #189); None keeps the single-market behavior. `hubs` is the
+    enabled-registry set the AUTO sentinel (#490) walks — pass it
+    whenever either side may resolve to auto. `sourcing`
     is the calculated page's pre-render purchase markings (#211):
     keyed (type, phase) like the detail's chip states, OVERRIDING the
     price verdicts in the walk — a marked node spends its buy cost
@@ -634,4 +705,5 @@ async def chain_plan_economics(
         sourcing=sourcing,
         basis=basis,
         buy_hub=buy_hub,
+        hubs=hubs,
     )

@@ -79,6 +79,8 @@ from .invention import (
 )
 from .locations import LocationSpec, hangar_division_names, location_paths
 from .markets import (
+    AUTO_KIND,
+    BASIS_ASK,
     BASIS_ORE,
     CostBasis,
     HubRow,
@@ -737,7 +739,14 @@ def state_pairs(
             params.append((activity, str(row.registration_id)))
     if market is not None and (market_default is None or market.id != market_default.id):
         params.append(("mkt", str(market.id)))
-    if buy_market is not None and market is not None and buy_market.id != market.id:
+    # #490: the buy override serializes only as a PINNED hub — Auto is
+    # the absence-means-default state, never an explicit bmkt=0.
+    if (
+        buy_market is not None
+        and market is not None
+        and buy_market.kind != AUTO_KIND
+        and buy_market.id != market.id
+    ):
         params.append(("bmkt", str(buy_market.id)))
     if me is not None:
         params.append(("me", str(me)))
@@ -1342,7 +1351,12 @@ async def resolve_pinned_market(db: AsyncSession, pin_json: str | None):
     """The plan's market: the pinned hub when it still resolves in the
     registry (the _facility_pin rule), else the registry default —
     plans exported before the pin, or with nothing enabled, carry no
-    market context at all."""
+    market context at all. #490: the AUTO pin (and the auto default
+    for an unpinned plan) resolves to the auto sentinel — the detail
+    re-walks the enabled set live, the same engine the calculated
+    page runs; the pinned-path consumers that need one real hub
+    branch on the sentinel themselves (presence reads the
+    recommended hub, the ore context the default region)."""
     rows = await hub_rows(db)
     if pin_json:
         pin = json.loads(pin_json)
@@ -1400,6 +1414,7 @@ def market_panel_view(
     node_by_key = {(n.type_id, n.phase): n for n in chain.buildable_nodes}
     by_phase: dict[int, list[dict]] = {}
     target_flag: dict | None = None
+    sourced = economics.sourced
     for verdict in economics.verdicts:
         node = node_by_key[(verdict.type_id, verdict.phase)]
         if node.is_target:
@@ -1425,6 +1440,13 @@ def market_panel_view(
                 "verdict": verdict.verdict,
                 "savings": verdict.savings_percent,
                 "is_target": node.is_target,
+                # #490: the buy side's where — the hub the multi-hub
+                # walk chose for this line (None on the pinned path).
+                "source": (
+                    hub_label(sourced[verdict.type_id].best.hub)
+                    if sourced is not None and verdict.type_id in sourced
+                    else None
+                ),
             }
         )
     groups = [
@@ -1444,10 +1466,62 @@ def market_panel_view(
             "gap": gap.gap,
             "unit": gap.unit_price,
             "cost": gap.cost,
+            # #490: the acquisition line's where — the hub the
+            # multi-hub walk chose, and whether any enabled hub's
+            # book covers the full need (None on the pinned path).
+            "source": (
+                hub_label(sourced[gap.type_id].best.hub)
+                if sourced is not None and gap.type_id in sourced
+                else None
+            ),
+            "short": (
+                sourced[gap.type_id].short
+                if sourced is not None and gap.type_id in sourced
+                else False
+            ),
         }
         for gap in economics.raw_gaps
         if gap.gap > 0
     ]
+    # #490: the where-to-shop summary — every priced line grouped by
+    # its chosen hub, line counts with the short-everywhere flags.
+    # None on the pinned path.
+    sourcing_hubs = None
+    if sourced is not None:
+        grouped: dict[str, dict] = {}
+        for line in sourced.values():
+            label = hub_label(line.best.hub)
+            bucket = grouped.setdefault(
+                label, {"label": label, "lines": 0, "short": 0}
+            )
+            bucket["lines"] += 1
+            if line.short:
+                bucket["short"] += 1
+        sourcing_hubs = sorted(
+            grouped.values(), key=lambda bucket: -bucket["lines"]
+        )
+    # #490: the where-to-sell comparison — every enabled hub's ask,
+    # depth against the plan's quantity, and 30-day velocity, the
+    # recommended row marked. None on the pinned path.
+    sale_rows = None
+    sale_recommended = None
+    if economics.sale is not None:
+        sale_recommended = (
+            hub_label(economics.sale.recommended.hub)
+            if economics.sale.recommended is not None
+            else None
+        )
+        sale_rows = [
+            {
+                "label": hub_label(row.hub),
+                "ask": row.ask,
+                "ask_volume": row.ask_volume,
+                "covers": row.covers,
+                "per_day": row.per_day,
+                "recommended": row is economics.sale.recommended,
+            }
+            for row in economics.sale.rows
+        ]
     units = chain.units
     return {
         "groups": groups,
@@ -1472,6 +1546,12 @@ def market_panel_view(
         "profit_high": economics.profit_high,
         "target_flag": target_flag,
         "from_zero": from_zero,
+        "sourcing_hubs": sourcing_hubs,
+        "sale_rows": sale_rows,
+        "sale_recommended": sale_recommended,
+        "sale_quantity": (
+            economics.sale.quantity if economics.sale is not None else None
+        ),
     }
 
 
@@ -1743,6 +1823,21 @@ async def _ore_refine_context(
     }
 
 
+async def _ore_context_hub(db: AsyncSession, buy_hub: HubRow | None) -> HubRow | None:
+    """#490: the ore surfaces — the Ore tab's bill and the fifth
+    basis's candidates — read ONE market's ore books. Under an auto
+    buy pin (or the auto default on an unpinned plan) the context
+    resolves to the registry default region hub, the liquidity
+    reference, so #188's calculator keeps working for auto plans; the
+    panel's own hub line names the market it priced at, and pinning a
+    buy market composes elsewhere as before. None when nothing
+    enabled."""
+    if buy_hub is None or buy_hub.kind != AUTO_KIND:
+        return buy_hub
+    _rows, chosen, default = await market_state(db, {}, auto_default=False)
+    return chosen or default
+
+
 async def ore_basis_candidates(
     db: AsyncSession,
     plan: BuildPlan,
@@ -1902,6 +1997,7 @@ async def ore_panel_view(
 
     hub = await resolve_pinned_market(db, plan.market_json)
     buy_hub = await _resolve_buy_market(db, plan, hub)
+    buy_hub = await _ore_context_hub(db, buy_hub)
     if buy_hub is None:
         return degrade(
             "No market resolves for this plan — an enabled hub prices the bill."
@@ -2172,10 +2268,25 @@ async def _plan_economics(
     if hub is None:
         return None
     buy_hub = await _resolve_buy_market(db, plan, hub)
+    # #490: the ore BASIS under an auto buy pin degrades to the ask
+    # walk — the calculated page's rule, so the two surfaces' basis
+    # chips never disagree. (The Ore TAB stays: its own context
+    # resolves the default region hub, _ore_context_hub.)
+    if (
+        basis is not None
+        and basis.mode == BASIS_ORE
+        and buy_hub is not None
+        and buy_hub.kind == AUTO_KIND
+    ):
+        basis = CostBasis(mode=BASIS_ASK)
     acquisition = [row for row in materials if not row.is_purchase_line]
     chain = _snapshot_chain(plan, nodes)
     ore_candidates = (
-        await ore_basis_candidates(db, plan, ore_view, buy_hub)
+        # #490: the ore candidates read one market's books — the
+        # registry default region under an auto buy pin.
+        await ore_basis_candidates(
+            db, plan, ore_view, await _ore_context_hub(db, buy_hub)
+        )
         if basis is not None and basis.mode == BASIS_ORE and ore_view is not None
         else None
     )
@@ -2194,6 +2305,10 @@ async def _plan_economics(
         basis=basis,
         buy_hub=buy_hub,
         ore_candidates=ore_candidates,
+        # #490: the enabled set the AUTO pin walks — an auto (or
+        # unpinned, auto-default) plan re-walks every hub live, the
+        # same engine the calculated page runs.
+        hubs=[row for row in await hub_rows(db) if row.enabled],
     )
     if economics is None:
         return None
@@ -2254,7 +2369,7 @@ async def plan_market_view(
     raw_names = {row.type_id: row.name for row in materials if not row.is_purchase_line}
     for row in view["raw_rows"]:
         row["name"] = raw_names.get(row["type_id"], row["name"])
-    view["hub_label"] = hub_label(hub)
+    view["hub_label"] = hub_label(hub, sell=True)
     # The split readout (issue #189): the buy label rides the panel
     # only when the sides differ — equal markets render one line, the
     # pre-split shape.

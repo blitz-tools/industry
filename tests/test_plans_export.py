@@ -651,23 +651,26 @@ async def test_export_pins_and_serializes_the_buy_market(client, chain_db):  # n
     chain_db.add(hub)
     await chain_db.commit()
 
-    # The split: sell stays The Forge (the default, unserialized), buy
+    # The split (#490: the sell side defaults to Auto — the export
+    # carried no mkt, so the sell pin is the auto sentinel): buy
     # overrides to Delve.
     plan_id = await _export(client, target=TYPHOON, qty=10, bmkt=hub.id)
     plan = await _plan_row(chain_db, plan_id)
     assert plan.source_query == f"?target=644&qty=10&bmkt={hub.id}"
     sell = json.loads(plan.market_json)
     buy = json.loads(plan.buy_market_json)
-    assert sell["region_id"] == 10000002  # The Forge — the default
+    # The auto pin: kind marks it; the walk reads the enabled set live.
+    assert sell["kind"] == "auto" and sell["id"] == 0
     assert buy["id"] == hub.id and buy["kind"] == "region"
 
-    # Unsplit: buy follows sell, no bmkt in the query, the buy pin is
-    # the same hub.
+    # Unsplit: both sides Auto, nothing serialized — the pre-split
+    # shape under the auto default.
     plan_id = await _export(client, target=TYPHOON, qty=10)
     plan = await _plan_row(chain_db, plan_id)
     assert plan.source_query == "?target=644&qty=10"
     assert "bmkt" not in plan.source_query
-    assert json.loads(plan.buy_market_json)["region_id"] == 10000002
+    assert json.loads(plan.buy_market_json)["kind"] == "auto"
+    assert json.loads(plan.market_json)["kind"] == "auto"
 
 
 @respx.mock

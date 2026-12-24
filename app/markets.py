@@ -73,6 +73,21 @@ HUB_SYSTEMS: dict[int, str] = {
     region_id: hub_system for region_id, _, hub_system, _ in SEED_HUBS
 }
 
+# The auto-sourcing sentinel (#490's decision of record): the selector
+# default that walks every enabled hub — the cheapest ask walk per
+# demand line on the buy side, the best-ask recommendation on the sell
+# side. A HubRow so the pins, the labels, and the serialization flow
+# through the existing plumbing with kind branches where behavior
+# differs; id 0 never collides with a registry row.
+AUTO_KIND = "auto"
+AUTO_HUB_ID = 0
+# The auto sentinel's selector wording, one per side (#490): the buy
+# side walks the cheapest covering ask per line; the sell side prices
+# at the best return — the highest floor ask. "Cheapest" never names
+# the sell side (the owner's 2026-12-24 wording call).
+AUTO_BUY_LABEL = "Auto — cheapest across enabled markets"
+AUTO_SELL_LABEL = "Auto — best return across enabled markets"
+
 
 # --- Hub reads -----------------------------------------------------------------
 
@@ -93,6 +108,25 @@ class HubRow:
     hub_system: str | None
     # Structure rows: the sighting's system name, for the location cell.
     system_name: str | None
+
+
+def auto_hub() -> HubRow:
+    """The auto-sourcing sentinel (#490's default), freshly built — the
+    frozen dataclass compares by value, so call sites pass or compare
+    without sharing a mutable. A hub-shaped row so the pins, the
+    labels, and the serialization flow through the existing plumbing;
+    `kind` is where behavior branches."""
+    return HubRow(
+        id=AUTO_HUB_ID,
+        kind=AUTO_KIND,
+        name="Auto",
+        region_id=None,
+        location_id=None,
+        enabled=True,
+        is_seed=False,
+        hub_system=None,
+        system_name=None,
+    )
 
 
 async def ensure_seed_hubs(db: AsyncSession) -> None:
@@ -242,10 +276,14 @@ async def structure_scope_held(db: AsyncSession) -> bool:
 FORGE_REGION_ID = 10000002
 
 
-def hub_label(row: HubRow) -> str:
+def hub_label(row: HubRow, *, sell: bool = False) -> str:
     """One hub's selector label: "The Forge — Jita" for seeded trade
     hubs (region name + hub system), the bare name for custom regions
-    (no hub system), name + system for player markets."""
+    (no hub system), name + system for player markets. The AUTO
+    sentinel carries one wording per side — the buy-side cheapest
+    walk by default, `sell=True` for the sell-side best return."""
+    if row.kind == AUTO_KIND:
+        return AUTO_SELL_LABEL if sell else AUTO_BUY_LABEL
     if row.kind == KIND_REGION:
         if row.hub_system:
             return f"{row.name} — {row.hub_system}"
@@ -256,24 +294,32 @@ def hub_label(row: HubRow) -> str:
 
 
 async def market_state(
-    db: AsyncSession, params
+    db: AsyncSession, params, *, auto_default: bool = True
 ) -> tuple[list[HubRow], HubRow | None, HubRow | None]:
     """The planner's sell-side market selector state: every ENABLED hub
     (the manager's enabled set — the registry→selector pattern,
     facilities' twin), the chosen hub, and the default for serializing
     only real overrides. `mkt` semantics match the facility selectors:
     absent = the default, and an id that isn't an enabled hub falls
-    back to the default rather than erroring. The default is The Forge
-    when enabled (the liquidity reference), else the first enabled hub
-    in registry order; nothing enabled means no selector and no
-    market context (a disabled-everything registry is a real state —
-    the staged rollout's owner toggle). The estimated sell price and
-    profit readout that consume the choice are M10's panel."""
+    back to the default rather than erroring. The default is **Auto**
+    (#490's decision of record) — the multi-hub walk — when any hub is
+    enabled; nothing enabled means no selector and no market context
+    (a disabled-everything registry is a real state — the staged
+    rollout's owner toggle). `auto_default=False` keeps the
+    pinned-market default (The Forge, the liquidity reference) for the
+    capability surfaces, whose catalog-scale margins batch stays
+    pinned-market in v1 — its whole-book reads multiply by the hub
+    count under Auto, its own performance slice."""
     rows = [row for row in await hub_rows(db) if row.enabled]
-    default = next(
-        (row for row in rows if row.region_id == FORGE_REGION_ID),
-        rows[0] if rows else None,
-    )
+    if not rows:
+        return [], None, None
+    if auto_default:
+        default = auto_hub()
+    else:
+        default = next(
+            (row for row in rows if row.region_id == FORGE_REGION_ID),
+            rows[0],
+        )
     chosen = default
     raw = str(params.get("mkt", "") or "").strip()
     if raw.isdigit():
@@ -283,24 +329,29 @@ async def market_state(
 
 
 async def buy_market_state(
-    db: AsyncSession, params, sell_chosen: HubRow | None
+    db: AsyncSession, params, sell_chosen: HubRow | None, *, auto_default: bool = True
 ) -> HubRow | None:
-    """The buy-side market beside the sell-side selection (issue #189):
-    where materials are sourced — the verdict walks, the raw-gap floors,
-    the invention inputs. `bmkt` follows `mkt`'s absence-means-default
-    rule with the SELL selection as its default: absent (or an id that
-    isn't an enabled hub) means the buy side reads the same market as
-    the sell side, so pre-split URLs and plans behave identically; an
-    override serializes only when it differs from the sell choice."""
+    """The buy-side market beside the sell-side selection (issue
+    #189): where materials are sourced — the verdict walks, the raw-gap
+    floors, the invention inputs. `bmkt` follows `mkt`'s
+    absence-means-default rule; the default is **Auto** (#490) — each
+    side defaults to the multi-hub walk independently, so the old
+    follow-the-sell-side rule applies only under `auto_default=False`
+    (the capability surfaces). An explicit `bmkt=0` pins Auto back
+    after a sell-side pin, and a hub id that isn't an enabled hub
+    falls back to the default rather than erroring."""
     if sell_chosen is None:
         return None
+    default = auto_hub() if auto_default else sell_chosen
     raw = str(params.get("bmkt", "") or "").strip()
     if raw.isdigit():
         wanted = int(raw)
+        if wanted == AUTO_HUB_ID and auto_default:
+            return auto_hub()
         for row in await hub_rows(db):
             if row.enabled and row.id == wanted:
                 return row
-    return sell_chosen
+    return default
 
 
 # --- Suggestions (the add form's type-aheads) -----------------------------------

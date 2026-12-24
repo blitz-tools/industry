@@ -95,6 +95,12 @@ from ..invention import (
 )
 from ..locations import LocationSpec, hangar_division_names, location_paths
 from ..markets import (
+    AUTO_BUY_LABEL,
+    AUTO_KIND,
+    AUTO_SELL_LABEL,
+    BASIS_ASK,
+    BASIS_ORE,
+    CostBasis,
     buy_market_state,
     cost_basis_label,
     hub_label,
@@ -145,6 +151,7 @@ from ..plans import (
 from ..presence import sell_through_view
 from ..scheduler import schedule_chain
 from ..shapes import build_shape_inputs
+from ..sourcing import sale_recommendation
 from ..templates import templates
 from ..wave_views import (
     WINDOW_CHOICES,
@@ -1007,9 +1014,21 @@ async def planner_page(
     # The target-count suggestion (#190): the realized sell rate
     # composed with the market's velocity — advisory beside the
     # stepper, never auto-applied (the count stays the owner's input).
+    # #490: under the auto sell side the suggestion reads at the
+    # RECOMMENDED hub — the same walk the calculated page's sale
+    # block renders, so the two surfaces never disagree.
+    suggestion_hub = market_chosen
+    if (
+        plan is not None
+        and target is not None
+        and market_chosen is not None
+        and market_chosen.kind == AUTO_KIND
+    ):
+        rec = await sale_recommendation(db, market_hubs, target, qty or 1)
+        suggestion_hub = rec.recommended.hub if rec.recommended else None
     sell_through = (
-        await sell_through_view(db, corp_id, market_chosen, target)
-        if plan is not None and target is not None
+        await sell_through_view(db, corp_id, suggestion_hub, target)
+        if plan is not None and target is not None and suggestion_hub is not None
         else None
     )
 
@@ -1109,8 +1128,13 @@ async def planner_page(
             "market_hubs": [
                 {"id": hub.id, "label": hub_label(hub)} for hub in market_hubs
             ],
+            "auto_buy_label": AUTO_BUY_LABEL,
+            "auto_sell_label": AUTO_SELL_LABEL,
             "market_chosen": (
-                {"id": market_chosen.id, "label": hub_label(market_chosen)}
+                {
+                    "id": market_chosen.id,
+                    "label": hub_label(market_chosen, sell=True),
+                }
                 if market_chosen
                 else None
             ),
@@ -1121,6 +1145,11 @@ async def planner_page(
             ),
             "market_default_id": market_default.id if market_default else "",
             "sell_through": sell_through,
+            # #490: the hub the suggestion's velocity read at — the
+            # recommended hub under auto, the pinned sell hub otherwise.
+            "suggestion_hub_label": (
+                hub_label(suggestion_hub) if suggestion_hub is not None else None
+            ),
             "activities": ACTIVITIES,
             "activity_labels": ACTIVITY_LABELS,
             "structure_types": STRUCTURE_TYPES,
@@ -1533,6 +1562,25 @@ async def planner_plan_page(
     buy_market_chosen = await buy_market_state(
         db, request.query_params, market_chosen
     )
+    # #490: the ore basis is a pinned-market read (the buy hub's ore
+    # books and the refiner's context); under an auto buy side it
+    # disables with the why — the walk stands, never a guessed ore
+    # path. A URL carrying basis=ore into auto degrades to ask, the
+    # stale-link rule.
+    ore_basis_available = not (
+        buy_market_chosen is not None and buy_market_chosen.kind == AUTO_KIND
+    )
+    ore_basis_note = None
+    if (
+        not ore_basis_available
+        and cost_basis is not None
+        and cost_basis.mode == BASIS_ORE
+    ):
+        cost_basis = CostBasis(mode=BASIS_ASK)
+        ore_basis_note = (
+            "The ore basis needs a pinned buy market — the auto walk priced "
+            "the minerals at their cheapest ask instead."
+        )
     decryptor_name = decryptor if decryptor in DECRYPTORS else None
     confidence = conf if conf is not None and 0.0 < conf < 1.0 else None
 
@@ -1631,6 +1679,7 @@ async def planner_plan_page(
         basis=cost_basis,
         buy_hub=buy_market_chosen,
         sourcing=sourcing,
+        hubs=_market_hubs,
     )
     main_corporation_id = (
         await db.execute(
@@ -2082,7 +2131,11 @@ async def planner_plan_page(
             "market_hubs": [
                 {"id": hub.id, "label": hub_label(hub)} for hub in _market_hubs
             ],
-            "market_chosen_label": (hub_label(market_chosen) if market_chosen else None),
+            "auto_buy_label": AUTO_BUY_LABEL,
+            "auto_sell_label": AUTO_SELL_LABEL,
+            "market_chosen_label": (
+                hub_label(market_chosen, sell=True) if market_chosen else None
+            ),
             "market_chosen_id": (market_chosen.id if market_chosen else None),
             "buy_market_label": (
                 hub_label(buy_market_chosen) if buy_market_chosen else None
@@ -2090,12 +2143,16 @@ async def planner_plan_page(
             "market_default_id": market_default.id if market_default else "",
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
+            "ore_basis_available": ore_basis_available,
+            "ore_basis_note": ore_basis_note,
             "show_all": show_all,
             "visible_m3": visible_m3,
             "toggle_href": toggle_href,
             "planner_href": "/planner" + state_query + fork_qs,
             "qty": qty,
-            "market_label": hub_label(market_chosen) if market_chosen else None,
+            "market_label": (
+                hub_label(market_chosen, sell=True) if market_chosen else None
+            ),
             "material_sources": material_sources,
             "buffer_sources": buffer_sources,
             # The plan-setup summary line (the owner's workflow-review

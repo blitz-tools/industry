@@ -652,28 +652,56 @@ async def test_post_public_records_telemetry(app, db_session):
 
 
 async def test_market_state_defaults_to_the_forge(db_session):
-    """The default is The Forge when enabled (the liquidity reference),
-    and the seeded trade hubs carry "Region — hub system" labels."""
-    from app.markets import hub_label, market_state
+    """The default is **Auto** (#490): the multi-hub walk sentinel,
+    labeled per side — cheapest on the buy walk, best return on the
+    sell recommendation; the seeded trade hubs keep their
+    "Region — hub system" labels."""
+    from app.markets import (
+        AUTO_BUY_LABEL,
+        AUTO_SELL_LABEL,
+        auto_hub,
+        hub_label,
+        market_state,
+    )
 
     rows, chosen, default = await market_state(db_session, {})
     forge = next(row for row in rows if row.region_id == 10000002)
-    assert chosen is not None and chosen.id == default.id == forge.id
+    assert chosen is not None and chosen.id == default.id == 0
+    assert chosen == auto_hub()
+    assert hub_label(chosen) == AUTO_BUY_LABEL
+    assert hub_label(chosen, sell=True) == AUTO_SELL_LABEL
     assert hub_label(forge) == "The Forge — Jita"
     # Disabled seed hubs never list.
     assert not any(row.region_id == 10000043 for row in rows)
 
 
+async def test_market_state_pinned_default_keeps_the_forge(db_session):
+    """`auto_default=False` keeps the pinned-market default — the
+    capability surfaces' contract (the catalog-scale margins batch
+    stays pinned-market in #490's v1)."""
+    from app.markets import market_state
+
+    _rows, chosen, default = await market_state(
+        db_session, {}, auto_default=False
+    )
+    assert chosen is not None and chosen.id == default.id
+    assert default.region_id == 10000002
+
+
 async def test_market_state_override_and_fallback(db_session):
     """An explicit mkt picks another enabled hub; an id that isn't an
     enabled hub (unknown, or disabled) falls back to the default —
-    the facility selectors' semantics."""
-    from app.markets import market_state
+    the facility selectors' semantics. mkt=0 pins Auto back
+    explicitly."""
+    from app.markets import auto_hub, market_state
 
     hub = await seed_custom_hub(db_session)  # Delve, enabled, non-seed
     _, chosen, default = await market_state(db_session, {"mkt": str(hub.id)})
     assert chosen is not None and chosen.id == hub.id
-    assert default.region_id == 10000002
+    assert default.id == 0
+
+    _, auto_choice, _ = await market_state(db_session, {"mkt": "0"})
+    assert auto_choice == auto_hub()
 
     _, fallback, _ = await market_state(db_session, {"mkt": "999999"})
     assert fallback is not None and fallback.id == default.id
@@ -721,23 +749,44 @@ async def test_market_state_nothing_enabled(db_session):
 
 
 async def test_buy_market_state_follows_the_sell_choice(db_session):
-    """Absent bmkt (the default) and an unknown id both mean the buy
-    side reads the sell side's hub — pre-split URLs and plans behave
-    identically; an override picks another enabled hub."""
-    from app.markets import buy_market_state, market_state
+    """#490: absent bmkt means **Auto** — each side defaults to the
+    multi-hub walk independently; bmkt=0 pins Auto explicitly; an
+    explicit bmkt picks an enabled hub; unknown ids fall back to the
+    default."""
+    from app.markets import auto_hub, buy_market_state, market_state
 
     hub = await seed_custom_hub(db_session)  # Delve, enabled, non-seed
     _rows, forge, _default = await market_state(db_session, {})
 
-    # Absent: the buy side follows the sell choice, whatever it is.
-    assert await buy_market_state(db_session, {}, forge) is forge
-    assert await buy_market_state(db_session, {}, hub) is hub
+    # Absent: the buy side defaults to Auto, whatever the sell side.
+    assert await buy_market_state(db_session, {}, forge) == auto_hub()
+    assert await buy_market_state(db_session, {}, hub) == auto_hub()
     # An explicit bmkt picks another enabled hub.
     buy = await buy_market_state(db_session, {"bmkt": str(hub.id)}, forge)
     assert buy is not None and buy.id == hub.id
-    # Unknown or disabled ids fall back to the sell choice.
+    # bmkt=0 pins Auto back after a sell-side pin.
+    assert await buy_market_state(db_session, {"bmkt": "0"}, forge) == auto_hub()
+    # Unknown or disabled ids fall back to the default (Auto).
     fallback = await buy_market_state(db_session, {"bmkt": "999999"}, forge)
-    assert fallback is not None and fallback.id == forge.id
+    assert fallback is not None and fallback.id == 0
+
+
+async def test_buy_market_state_pinned_default_follows_the_sell_choice(db_session):
+    """`auto_default=False` keeps #189's rule: absent bmkt means the
+    sell side's hub — the capability surfaces' contract."""
+    from app.markets import buy_market_state, market_state
+
+    hub = await seed_custom_hub(db_session)  # Delve, enabled, non-seed
+    _rows, _chosen, forge_default = await market_state(
+        db_session, {}, auto_default=False
+    )
+    assert await buy_market_state(
+        db_session, {}, forge_default, auto_default=False
+    ) is forge_default
+    buy = await buy_market_state(
+        db_session, {}, hub, auto_default=False
+    )
+    assert buy is hub
 
 
 async def test_buy_market_state_no_sell_market(db_session):

@@ -952,6 +952,9 @@
    localStorage rule rides data-section). #}
 {{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build, likely=likely_offers) }}
 {{ market_blocks.presence_block(presence, projection) }}
+{% if market_panel %}
+{{ market_blocks.sale_block(market_panel) }}
+{% endif %}
 <details class="plan-section estimate-story" data-section="estimate-story">
 <summary>Estimated economics — the build-vs-buy verdicts, input totals, and sell-side drift at calculation ›</summary>
 {% endif %}
@@ -970,6 +973,12 @@
    at-calculation pin. The target never appears as a verdict row; a
    cheaper-to-buy target renders as the flag line below the tiles. #}
 <p class="meta-line">Build-vs-buy verdicts at <b>{{ market_panel.hub_label }}</b>{% if market_panel.buy_hub_label %}, buying at <b>{{ market_panel.buy_hub_label }}</b>{% endif %} — priced at the {{ cost_basis_label }} basis. The Purchase ⇄ Build chips are authoritative: a verdict never flips one by itself.{% if plan.status in ("draft", "active") %} The bulk action flips every still-Build commodity whose verdict says Buy — never the target.{% endif %}</p>
+
+{% if market_panel.sourcing_hubs %}
+{# #490: the where-to-shop summary — the auto walk's chosen hubs, the
+   lines each carries, and the short-everywhere flags. #}
+<p class="meta-line" style="margin: 0.5rem 0 0;">Cheapest walk across the enabled markets —{% for bucket in market_panel.sourcing_hubs %} <b>{{ bucket.label }}</b> {{ bucket.lines }} line{{ 's' if bucket.lines != 1 }}{% if bucket.short %} ({{ bucket.short }} short — no hub covers the full need){% endif %}{{ ' ·' if not loop.last }}{% endfor %}. Each line's hub shows in the tables below; the buy bill is the sum of the chosen walks.</p>
+{% endif %}
 
 {# #458: the cost-basis selector as a 1×1 selector table — the chip
    and panel fill the row's real width, superseding #252's magic 34rem
@@ -1040,7 +1049,7 @@
 <div class="stats">
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
-    <p class="stat-label">Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}{% if market_panel.drift and market_panel.drift.sell_drift is not none %} · since calculation: {{ '%+.1f'|format(market_panel.drift.sell_drift) }}%{% endif %}</p>
+    <p class="stat-label">{% if market_panel.sale_recommended %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% endif %} at <b>{{ market_panel.sale_recommended }}</b> — the best return across the enabled markets{% else %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target_node.name }}){% else %} — no ask for {{ target_node.name }} at this market{% endif %}{% endif %}{% if market_panel.drift and market_panel.drift.sell_drift is not none %} · since calculation: {{ '%+.1f'|format(market_panel.drift.sell_drift) }}%{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>
@@ -1064,6 +1073,10 @@
 
 {% if market_panel.target_flag %}
 <p class="meta-line">Cheaper to buy than build — the finished {{ target_node.name }} costs {{ format_isk(market_panel.target_flag.buy_cost) }} for this plan's count (a full-market build runs {{ '%+.0f'|format(market_panel.target_flag.savings) }}% over buying it). Informational — the profit readout still builds from zero.</p>
+{% endif %}
+
+{% if not post_build %}
+{{ market_blocks.sale_block(market_panel) }}
 {% endif %}
 
 <table class="asset-table">
@@ -1099,7 +1112,7 @@
       <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
-      <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
+      <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each{% if row.source %} at {{ row.source }}{% endif %})</span>{% if row.short %} <span class="badge missing" title="No enabled hub's book covers this line's full need — the walked price is the cheapest book's whole-board average; the shortfall shows at purchase time.">short</span>{% endif %}{% else %}—{% endif %}</td>
       <td>{% if row.moved %}<span class="verdict-chip move" title="A move-marked line — the gap is satisfied by moving the staged buffer stock into the input home, never bought. The price stays the as-if-purchased fact the ledger bills.">Move from buffer</span>{% else %}<span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span>{% endif %}</td>
     </tr>
     {% endfor %}

@@ -6,12 +6,13 @@ render against; SSO login drives the same callback the other route
 suites use."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import respx
 from sqlalchemy import select, text
 
+from app.db import utc_now
 from app.esi.assets import OWNER_CORPORATION
 from app.models import (
     Asset,
@@ -19,6 +20,7 @@ from app.models import (
     Blueprint,
     BuildPlan,
     BuildPlanNode,
+    MarketHistory,
     MarketOrder,
     SyncHub,
     UniverseGroup,
@@ -893,17 +895,25 @@ async def test_exclusive_radio_and_chip_surfaces(client, chain_db):  # noqa: F81
 
 @respx.mock
 async def test_planner_market_selector(client, planner_db):  # noqa: F811
-    """The sell-side market selector (M10's input half, pulled forward):
-    it reads the market manager's enabled set — The Forge seeds enabled,
-    so it is the default — and the absence-means-default rule holds (no
-    mkt serializes for the default; an override rides every link and
-    the calculated page's market line; an unknown id falls back)."""
+    """The market selectors under #490's auto-first default: both sides
+    read Auto — the multi-hub walk — with absence-means-default (no
+    mkt/bmkt serializes); an override rides every link and the
+    calculated page's market line; an unknown id falls back to the
+    default."""
     await _login(client)
     response = await client.get("/planner", params={"target": 644, "qty": 10})
     assert response.status_code == 200
     assert "Markets" in response.text
-    assert "Sell at: The Forge — Jita ▾" in response.text
-    assert "mkt=" not in response.text  # the default serializes nothing
+    assert "Sell at: Auto — best return across enabled markets ▾" in response.text
+    assert "Buy at: Auto — cheapest across enabled markets ▾" in response.text
+    assert 'data-id="0">Auto — cheapest across enabled markets</button>' in (
+        response.text
+    )
+    assert 'data-id="0">Auto — best return across enabled markets</button>' in (
+        response.text
+    )
+    assert "mkt=" not in response.text  # the auto default serializes nothing
+    assert "bmkt=" not in response.text
 
     # A second enabled hub to override with (committed — the request
     # session's exit rolls back the shared connection's transaction, so
@@ -928,26 +938,26 @@ async def test_planner_market_selector(client, planner_db):  # noqa: F811
     assert "verdicts at <b>Delve</b>" in response.text  # the panel's market
     assert f"mkt={hub.id}" in response.text  # round-trips through the links
 
-    # An id that isn't an enabled hub falls back to the default.
+    # An id that isn't an enabled hub falls back to the default (Auto).
     fallback = await client.get(
         "/planner/plan", params={"target": 644, "qty": 10, "mkt": 999999}
     )
     assert fallback.status_code == 200
-    assert "verdicts at <b>The Forge — Jita</b>" in fallback.text
+    assert "verdicts at <b>Auto — best return across enabled markets</b>" in (
+        fallback.text
+    )
     assert "mkt=" not in fallback.text
 
-    # The markets panel (issue #189): buy left, sell right, the buy
-    # drop's first option "Same as sell-side" (the default — its chip
-    # says so, and no bmkt serializes); an override picks a hub and
-    # rides Calculate's href.
-    response = await client.get("/planner", params={"target": 644, "qty": 10})
+    # The buy side (issue #189 under #490): pinned sell + absent buy
+    # means Auto — the chip says so and nothing serializes (Auto is
+    # the absence-means-default state, never an explicit bmkt=0); an
+    # explicit bmkt pins a hub.
+    response = await client.get(
+        "/planner", params={"target": 644, "qty": 10, "mkt": hub.id}
+    )
     assert response.status_code == 200
-    assert "Buy at: Same as sell-side ▾" in response.text
-    assert ">Same as sell-side</button>" in response.text
-    assert 'data-activity="bmkt"' in response.text
-    # buy left of sell
-    assert 'data-activity="bmkt"' in response.text.split('data-activity="mkt"')[0]
-    assert "bmkt=" not in response.text  # the follow-sell default serializes nothing
+    assert "Buy at: Auto — cheapest across enabled markets ▾" in response.text
+    assert "bmkt=" not in response.text  # the auto default serializes nothing
 
     response = await client.get(
         "/planner", params={"target": 644, "qty": 10, "bmkt": hub.id}
@@ -1351,6 +1361,121 @@ async def test_plan_export_on_a_t2_target(client, invention_chain_db):  # noqa: 
 
 
 @respx.mock
+async def test_plan_page_auto_walk_prices_each_line_at_its_cheapest(client, chain_db):  # noqa: F811
+    """#490's core route proof: under the auto default the buy side
+    walks every enabled hub — a line cheaper at Delve than The Forge
+    sources at Delve, a line cheaper at The Forge stays there, the
+    where named per line — and the sell side recommends the best-ask
+    hub with its depth and velocity context beside it."""
+    await _login(client)
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    await chain_db.flush()
+    today = utc_now().date()
+    chain_db.add_all(
+        [
+            # The Forge: Tritanium deep at 2.5, CPG at 100, the rest of
+            # the chain's book, and the Typhoon at 240M.
+            MarketOrder(
+                order_id=801, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=802, region_id=10000002, type_id=20410, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=100.0,
+                volume_remain=10_000, volume_total=10_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=803, region_id=10000002, type_id=16672, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=20.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=804, region_id=10000002, type_id=4100, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=805, region_id=10000002, type_id=4102, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=0.5,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=806, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # Delve: Tritanium dearer (loses), CPG cheaper at 1.0
+            # (wins), and the Typhoon listed dearer — the sale
+            # recommendation's pick.
+            MarketOrder(
+                order_id=807, region_id=10000016, type_id=34, system_id=30000030,
+                location_id=60012595, is_buy_order=False, price=4.0,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=808, region_id=10000016, type_id=20410, system_id=30000030,
+                location_id=60012595, is_buy_order=False, price=1.0,
+                volume_remain=10_000, volume_total=10_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=809, region_id=10000016, type_id=644, system_id=30000030,
+                location_id=60012595, is_buy_order=False, price=260_000_000,
+                volume_remain=5, volume_total=5, min_volume=1, range="region",
+                issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # The Forge's Typhoon velocity: three candles of 50 — the
+            # sale block's context column.
+            *[
+                MarketHistory(
+                    region_id=10000002, type_id=644, date=today - timedelta(days=i),
+                    average=1.0, highest=1.0, lowest=1.0, order_count=10, volume=50,
+                )
+                for i in range(3)
+            ],
+        ]
+    )
+    await chain_db.commit()
+
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    page = response.text
+    # The sell side: Delve's higher ask is the recommendation, the
+    # tile names it, and the comparison table renders both hubs with
+    # their depth and velocity context.
+    assert "at <b>Delve</b> — the best return across the enabled markets" in page
+    assert "(260,000,000.00 Ƶ per Typhoon)" in page
+    assert "recommended</span> Delve" in page
+    assert "50/day" in page  # the Forge's velocity context
+    # The buy side: Tritanium sources at the Forge (cheaper), never
+    # Delve's 4.0; the where rides the raw row.
+    market = page.split("market is the floor", 1)[1]
+    assert "(2.50 Ƶ each at The Forge — Jita)" in market
+    assert "(4.00 Ƶ each" not in market
+    # CPG's line sources at Delve — the verdict row's buy carries the
+    # where beside it.
+    assert "@ Delve" in page
+    # The sourcing summary names both chosen hubs.
+    assert "Cheapest walk across the enabled markets" in page
+    assert "The Forge — Jita" in page.split("Cheapest walk", 1)[1][:400]
+    assert "Delve" in page.split("Cheapest walk", 1)[1][:400]
+
+
+@respx.mock
 async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     """The Market panel over the seeded Forge book: the four tiles,
     the verdict rows with their chips and savings notes, the raw-gap
@@ -1430,9 +1555,16 @@ async def test_plan_page_market_panel(client, chain_db):  # noqa: F811
     market = response.text.split("Market — build vs buy", 1)[1]
     assert "Tritanium" in market
     assert ">#34<" not in market
-    # The picker and the totals line.
-    assert "Sell at: The Forge — Jita ▾" in response.text
+    # The picker and the totals line — under the auto default both
+    # chips read Auto (the multi-hub walk; only The Forge is enabled
+    # here, so the walk IS The Forge's book, and the sell tile names
+    # the recommended hub).
+    assert "Sell at: Auto — best return across enabled markets ▾" in response.text
     assert "Totals: input" in response.text
+    assert "the best return across the enabled markets" in response.text
+    assert "recommended</span> The Forge — Jita" in response.text
+    # The where-to-shop summary (#490): every priced line's chosen hub.
+    assert "Cheapest walk across the enabled markets" in response.text
     # The acquisition table's average figure (global adjusted price).
     assert "avg 2.70 Ƶ" in response.text
 
@@ -1552,8 +1684,9 @@ async def test_plan_page_cost_basis_control(client, chain_db):  # noqa: F811
     )
     assert split.status_code == 200
     assert "Cost basis: Bid/ask split ▾" in split.text
-    # The Tritanium raw gap prices at the bid/ask midpoint.
-    assert "(2.25 Ƶ each)" in split.text
+    # The Tritanium raw gap prices at the bid/ask midpoint — composed
+    # at the line's chosen hub (#490), the where named in the row.
+    assert "(2.25 Ƶ each at The Forge — Jita)" in split.text
     # The sell side stays the ask pin.
     assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
 
@@ -1573,7 +1706,18 @@ async def test_plan_page_cost_basis_control(client, chain_db):  # noqa: F811
     )
     assert filed.status_code == 200
     assert "Cost basis: Buy order (+5% over the top bid) ▾" in filed.text
-    assert "(2.10 Ƶ each)" in filed.text
+    assert "(2.10 Ƶ each at The Forge — Jita)" in filed.text
+
+    # #490: the ore basis needs a pinned buy market — under the auto
+    # walk the option disables and a basis=ore URL degrades to ask
+    # with the note, never a guessed ore path.
+    ore = await client.get(
+        "/planner/plan", params={"target": 644, "qty": 10, "basis": "ore"}
+    )
+    assert ore.status_code == 200
+    assert "Cost basis: Ask walk ▾" in ore.text
+    assert "ore basis off" in ore.text
+    assert "needs a pinned buy market" in ore.text
 
 
 @respx.mock
@@ -1650,9 +1794,15 @@ async def test_plan_detail_market_panel_and_bulk_flip(client, chain_db):  # noqa
     detail = await client.get(f"/plans/{plan_id}")
     assert detail.status_code == 200
     # The market panel renders as its own tab (the 2026-12-05 tab
-    # layout); the panel content is unchanged.
+    # layout); the panel content is unchanged. The export carried no
+    # mkt, so the pin is Auto (#490) — only The Forge is enabled, so
+    # the walk IS The Forge's book and the sell side reads at the
+    # recommended hub.
     assert f'href="/plans/{plan_id}?tab=market"' in detail.text
-    assert "Build-vs-buy verdicts at <b>The Forge — Jita</b>" in detail.text
+    assert (
+        "Build-vs-buy verdicts at <b>Auto — best return across enabled markets</b>"
+        in detail.text
+    )
     assert "Estimated sell price" in detail.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
     assert "Apply buy verdicts" in detail.text
@@ -2033,9 +2183,10 @@ async def test_plan_detail_cost_basis_control(client, chain_db):  # noqa: F811
     split = await client.get(f"/plans/{plan_id}", params={"basis": "split"})
     assert split.status_code == 200
     assert "Cost basis: Bid/ask split ▾" in split.text
-    # The Tritanium raw gap prices at the bid/ask midpoint; the sell
-    # side stays the ask pin.
-    assert "(2.25 Ƶ each)" in split.text
+    # The Tritanium raw gap prices at the bid/ask midpoint — composed
+    # at the line's chosen hub (#490), the where named in the row; the
+    # sell side stays the ask pin.
+    assert "(2.25 Ƶ each at The Forge — Jita)" in split.text
     assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
     # The bulk-apply form carries the viewed basis.
     assert 'name="basis" value="split"' in split.text
@@ -2627,32 +2778,36 @@ async def test_plan_page_split_market_selections(client, chain_db):  # noqa: F81
     )
     assert split.status_code == 200
     # The split surfaces: the Buy at picker left of the sell picker
-    # (its first option still "Same as sell-side"), the panel's
-    # buy-side wording, and the setup summary line.
+    # (Auto the sell-side default — the buy pin overrides it), the
+    # panel's buy-side wording, and the setup summary line.
     assert 'data-activity="bmkt"' in split.text
     assert "Buy at: Delve ▾" in split.text
-    assert ">Same as sell-side</button>" in split.text
     assert 'data-activity="bmkt"' in split.text.split('data-activity="mkt"')[0]
     assert "buying at <b>Delve</b>" in split.text
     assert "· buys at Delve" in split.text
-    # The sell tile still reads the Forge's ask (Delve has none).
+    # The sell tile still reads the Forge's ask (Delve has none) — the
+    # recommended hub, named in the tile (#490).
     assert "(240,000,000.00 Ƶ per Typhoon)" in split.text
+    assert "at <b>The Forge — Jita</b> — the best return across the enabled markets" in (
+        split.text
+    )
     # The raw walk prices Tritanium at Delve's flat 4.0 — the unit
     # price is the split's sharp signal (the total rides the walked
-    # need).
+    # need). A pinned buy keeps the plain each-form (no where suffix).
     market = split.text.split("market is the floor", 1)[1]
     assert "Tritanium" in market
     assert "(4.00 Ƶ each)" in market
 
-    # An unknown bmkt falls back to the sell choice: the Forge walk
-    # (the ≈2.67 volume-weighted Tritanium), never Delve's 4.0.
+    # An unknown bmkt falls back to Auto: the multi-hub walk prices
+    # Tritanium at the Forge's volume-weighted ≈2.67 (Delve's 4.0
+    # loses), the chosen hub named in the row (#490).
     fallback = await client.get(
         "/planner/plan", params={"target": 644, "qty": 10, "bmkt": 999999}
     )
     assert fallback.status_code == 200
     assert "(240,000,000.00 Ƶ per Typhoon)" in fallback.text
     fallback_market = fallback.text.split("market is the floor", 1)[1]
-    assert "(2.67 Ƶ each)" in fallback_market
+    assert "(2.67 Ƶ each at The Forge — Jita)" in fallback_market
     assert "(4.00 Ƶ each)" not in fallback_market
 
 
@@ -2700,10 +2855,11 @@ async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
 
     detail = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
     assert detail.status_code == 200
-    # The pinned-market line names both hubs; the sell side stays at
-    # the pinned sell hub.
+    # The pinned-market line names both sides — the sell pin is Auto
+    # (#490: the export carried no mkt), the buy pin Delve; the sell
+    # side still reads the recommended hub's ask (Delve has none).
     assert (
-        "Build-vs-buy verdicts at <b>The Forge — Jita</b>,"
+        "Build-vs-buy verdicts at <b>Auto — best return across enabled markets</b>,"
         " buying at <b>Delve</b>" in detail.text
     )
     assert "(240,000,000.00 Ƶ per Typhoon)" in detail.text
@@ -2712,6 +2868,113 @@ async def test_plan_detail_split_market_pins(client, chain_db):  # noqa: F811
     gaps = detail.text.split("Raw gaps — the market is the floor", 1)[1]
     assert "(4.00 Ƶ each)" in gaps
     assert "(2.50 Ƶ each)" not in gaps
+
+
+@respx.mock
+async def test_plan_detail_renders_the_sale_location_block(client, chain_db):  # noqa: F811
+    """#490 on the campaign plan (the owner's named surface): the
+    Market tab carries the where-to-sell comparison — every enabled
+    hub's floor ask, book depth against the plan's quantity, and
+    30-day velocity, the best ask recommended. From sales onward the
+    block renders in the money-forward zone before the estimate
+    story; while tracking it rides the estimate."""
+    await _login(client)
+    hub = SyncHub(
+        kind="region", name="Delve", region_id=10000016,
+        enabled=True, is_seed=False,
+    )
+    chain_db.add(hub)
+    await chain_db.flush()
+    today = utc_now().date()
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=821, region_id=10000002, type_id=34, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.5,
+                volume_remain=1_000_000_000, volume_total=1_000_000_000,
+                min_volume=1, range="region", issued=datetime(2026, 12, 1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=822, region_id=10000002, type_id=20410, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=100.0,
+                volume_remain=10_000, volume_total=10_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=823, region_id=10000002, type_id=16672, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=20.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=824, region_id=10000002, type_id=4100, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=2.0,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=825, region_id=10000002, type_id=4102, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=0.5,
+                volume_remain=1_000_000, volume_total=1_000_000, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            # Both hubs list the Typhoon: Delve dearer (the pick), its
+            # five units of depth thin against the ×10 plan.
+            MarketOrder(
+                order_id=826, region_id=10000002, type_id=644, system_id=30000142,
+                location_id=60003760, is_buy_order=False, price=240_000_000,
+                volume_remain=100, volume_total=100, min_volume=1,
+                range="region", issued=datetime(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=827, region_id=10000016, type_id=644, system_id=30000030,
+                location_id=60012595, is_buy_order=False, price=260_000_000,
+                volume_remain=5, volume_total=5, min_volume=1, range="region",
+                issued=datetime(2026, 12, 1), duration=90,
+            ),
+            *[
+                MarketHistory(
+                    region_id=10000002, type_id=644, date=today - timedelta(days=i),
+                    average=1.0, highest=1.0, lowest=1.0, order_count=10, volume=50,
+                )
+                for i in range(3)
+            ],
+        ]
+    )
+    await chain_db.commit()
+    export = await client.post(
+        "/plans",
+        data={"target": 644, "qty": 10, "name": "Sale Location Test"},
+        follow_redirects=False,
+    )
+    assert export.status_code == 303
+    plan_id = int(export.headers["location"].rstrip("/").split("/")[-1].split("?")[0])
+
+    detail = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert detail.status_code == 200
+    # The block rides the estimate zone while tracking.
+    assert 'id="sale-recommendation"' in detail.text
+    assert "recommended</span> Delve" in detail.text
+    assert "(260,000,000.00 Ƶ per Typhoon)" in detail.text
+    assert ">thin</span>" in detail.text  # 5 units of depth against 10
+    assert "50/day" in detail.text  # the Forge's velocity context
+    # The sell tile names the recommended hub.
+    assert (
+        "at <b>Delve</b> — the best return across the enabled markets" in detail.text
+    )
+
+    # From sales onward the block moves to the money-forward zone —
+    # ahead of the estimate story's details element.
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    sales = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert sales.status_code == 200
+    assert 'id="sale-recommendation"' in sales.text
+    assert (
+        sales.text.index('id="sale-recommendation"')
+        < sales.text.index('class="plan-section estimate-story"')
+    )
 
 
 @respx.mock

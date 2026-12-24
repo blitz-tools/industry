@@ -399,6 +399,15 @@
    the books only as the ledger milestone's job). #}
 <p class="meta-line">Build-vs-buy verdicts at <b>{{ market_chosen_label }}</b>{% if buy_market_label and buy_market_label != market_chosen_label %}, buying at <b>{{ buy_market_label }}</b>{% endif %} — priced at the {{ cost_basis_label }} basis, plus the estimated sell price and the plan's profit readout. The target never appears as a verdict row; a cheaper-to-buy target renders as the flag line below the tiles. Verdicts are recommendations — the Purchase ⇄ Build chips stay authoritative, and a verdict never flips a chip; the chips act pre-render (each click re-renders the whole page), and the plan of record owns them once saved.{% if market_hubs %} The market picker re-resolves everything below.{% endif %}</p>
 
+{% if market_panel.sourcing_hubs %}
+{# #490: the where-to-shop summary — the auto walk's chosen hubs, the
+   lines each carries, and the short-everywhere flags. #}
+<p class="meta-line" style="margin: 0.5rem 0 0;">Cheapest walk across the enabled markets —{% for bucket in market_panel.sourcing_hubs %} <b>{{ bucket.label }}</b> {{ bucket.lines }} line{{ 's' if bucket.lines != 1 }}{% if bucket.short %} ({{ bucket.short }} short — no hub covers the full need){% endif %}{{ ' ·' if not loop.last }}{% endfor %}. Each line's hub shows in the tables below; the buy bill is the sum of the chosen walks.</p>
+{% endif %}
+{% if ore_basis_note %}
+<p class="meta-line" style="margin: 0.5rem 0 0;"><span class="badge missing">ore basis off</span> {{ ore_basis_note }}</p>
+{% endif %}
+
 {# One chip carrying the state-appropriate action (#211, the detail's
    pattern as native links): purchase markings present → the reset;
    none → the apply. The chips stay individually flippable either
@@ -414,17 +423,18 @@
 </div>
 
 {% if market_hubs %}
-{% set markets_linked = not (buy_market_label and buy_market_label != market_chosen_label) %}
 {# #456: the buy/sell twins as a 1×2 selector table — each chip and
    panel filling its cell's width, so the longest hub label never
-   clips against a content-sized panel. #}
+   clips against a content-sized panel. #490: Auto leads each panel —
+   the cheapest walk on the buy side, the best return on the sell
+   side, one wording per side. #}
 <table class="selector-table" style="margin-bottom: 0.75rem;">
   <tr>
     <td>
-      <div class="drop-select facility-drop" data-activity="bmkt" data-default-id="{{ market_chosen_id or '' }}">
-        <button type="button" class="chip-button drop-chip">Buy at: {{ 'Same as sell-side' if markets_linked else buy_market_label }} ▾</button>
+      <div class="drop-select facility-drop" data-activity="bmkt" data-default-id="0">
+        <button type="button" class="chip-button drop-chip">Buy at: {{ buy_market_label or '—' }} ▾</button>
         <div class="drop-panel" hidden>
-          <button type="button" class="drop-option" data-id="{{ market_chosen_id or '' }}">Same as sell-side</button>
+          <button type="button" class="drop-option" data-id="0">{{ auto_buy_label }}</button>
           {% for hub in market_hubs %}
           <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
           {% endfor %}
@@ -435,6 +445,7 @@
       <div class="drop-select facility-drop" data-activity="mkt" data-default-id="{{ market_default_id }}">
         <button type="button" class="chip-button drop-chip">Sell at: {{ market_chosen_label or '—' }} ▾</button>
         <div class="drop-panel" hidden>
+          <button type="button" class="drop-option" data-id="0">{{ auto_sell_label }}</button>
           {% for hub in market_hubs %}
           <button type="button" class="drop-option" data-id="{{ hub.id }}">{{ hub.label }}</button>
           {% endfor %}
@@ -459,7 +470,7 @@
           <button type="button" class="drop-option" data-id="split" title="The midpoint of the hub's top buy order and floor sell order — what a placed buy order realistically fills at.">Bid/ask split — top bid and floor ask, midpoint</button>
           <button type="button" class="drop-option" data-id="custom" title="A percentage of the ask walk — corporation purchase programs buy below sell.">Custom — a percentage of the ask walk</button>
           <button type="button" class="drop-option" data-id="bid" title="A filed buy order: the top bid plus a margin — the rate that heads the queue, never above the floor ask (instant fill).">Buy order — outbid the top bid by a margin</button>
-          <button type="button" class="drop-option" data-id="ore" title="Mineral inputs price at the cheaper of the market walk and buying compressed ore and refining it — read at the buy hub's ore books and the main's live reprocessing skills. Everything else keeps its walk.">Ore — cheaper of market and refining</button>
+          <button type="button" class="drop-option" data-id="ore"{% if not ore_basis_available %} disabled title="The ore basis needs a pinned buy market — under Auto it disables (the auto walk prices minerals at their cheapest ask). Pin a buy market to use it."{% else %} title="Mineral inputs price at the cheaper of the market walk and buying compressed ore and refining it — read at the buy hub's ore books and the main's live reprocessing skills. Everything else keeps its walk."{% endif %}>Ore — cheaper of market and refining</button>
           <div style="display: flex; gap: 0.5rem; align-items: center; padding: 0.4rem 0.5rem;">
             <input class="form-input basis-pct" type="number" min="1" max="100" step="0.5" value="90" aria-label="Custom percentage of the ask walk" style="width: 5rem;">
             <button type="button" class="chip-button basis-apply" data-basis="custom" data-input=".basis-pct" title="Price the buy side at this percentage of the ask walk.">% of ask — Apply</button>
@@ -477,7 +488,7 @@
 <div class="stats">
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.sell_value) }}">{{ format_isk_compact(market_panel.sell_value) }}</p>
-    <p class="stat-label">Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% else %} — no ask for {{ target.name }} at this market{% endif %}</p>
+    <p class="stat-label">{% if market_panel.sale_recommended %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% endif %} at <b>{{ market_panel.sale_recommended }}</b> — the best return across the enabled markets{% else %}Estimated sell price{% if market_panel.sell_per %} ({{ format_isk(market_panel.sell_per) }} per {{ target.name }}){% else %} — no ask for {{ target.name }} at this market{% endif %}{% endif %}</p>
   </div>
   <div class="stat">
     <p class="stat-value" title="{{ format_isk(market_panel.input_cost) }}">{{ format_isk_compact(market_panel.input_cost) }}</p>
@@ -495,6 +506,33 @@
 
 {% if market_panel.target_flag %}
 <p class="meta-line">Cheaper to buy than build — the finished {{ target.name }} costs {{ format_isk(market_panel.target_flag.buy_cost) }} for this plan's count (a full-market build runs {{ '%+.0f'|format(market_panel.target_flag.savings) }}% over buying it). Informational — the profit readout still builds from zero.</p>
+{% endif %}
+
+{% if market_panel.sale_rows %}
+{# #490: the where-to-sell comparison — every enabled hub's ask, depth
+   against the plan's quantity, and 30-day velocity (regions only), the
+   recommended row starred. Best ask, context shown: the depth and
+   velocity render beside the pick, the judgment stays the owner's. #}
+<table class="asset-table" style="max-width: 46rem;">
+  <thead>
+    <tr>
+      <th>Sell at</th>
+      <th class="num">Floor ask</th>
+      <th class="num">Book depth</th>
+      <th class="num">30-day volume</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in market_panel.sale_rows %}
+    <tr{% if row.recommended %} style="outline: 1px solid var(--green);"{% endif %}>
+      <td>{% if row.recommended %}<span class="badge owned">recommended</span> {% endif %}{{ row.label }}</td>
+      <td class="num">{% if row.ask is not none %}{{ format_isk(row.ask) }}{% else %}<span class="muted">no ask</span>{% endif %}</td>
+      <td class="num">{% if row.ask_volume is not none %}{{ '{:,}'.format(row.ask_volume) }}{% if row.covers is false %} <span class="badge missing" title="The book cannot absorb this plan's {{ '{:,}'.format(market_panel.sale_quantity or 0) }} units at the ask side — the sell horizon lengthens or the price slips.">thin</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{% if row.per_day is not none %}{{ '{:,.0f}'.format(row.per_day) }}/day{% else %}<span class="muted" title="History is region-keyed — a player market's book reads, its candles can't.">—</span>{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
 {% endif %}
 
 <table class="asset-table">
@@ -515,7 +553,7 @@
       <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.qty) }}</td>
       <td class="num">{% if row.build is not none %}{{ format_isk(row.build) }}{% else %}—{% endif %}</td>
-      <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% else %}—{% endif %}</td>
+      <td class="num">{% if row.buy is not none %}{{ format_isk(row.buy) }}{% if row.source %} <span class="muted" title="The multi-hub walk's chosen source for this line.">@ {{ row.source }}</span>{% endif %}{% else %}—{% endif %}</td>
       <td class="market-verdict">{% if row.verdict == 'build' %}<span class="verdict-chip build">Build</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
         {% elif row.verdict == 'buy' %}<span class="verdict-chip purchase" title="building costs more at this market">Buy</span> <span class="muted">{{ '%+.0f'|format(row.savings) }}%</span>
         {% else %}<span class="muted" title="no book at this market">—</span>{% endif %}
@@ -535,7 +573,7 @@
       <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.gap) }} <span class="muted">of {{ '{:,}'.format(row.need) }}</span></td>
       <td class="num">—</td>
-      <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each)</span>{% else %}—{% endif %}</td>
+      <td class="num">{% if row.cost is not none %}{{ format_isk(row.cost) }} <span class="muted">({{ format_isk(row.unit) }} each{% if row.source %} at {{ row.source }}{% endif %})</span>{% if row.short %} <span class="badge missing" title="No enabled hub's book covers this line's full need — the walked price is the cheapest book's whole-board average; the shortfall shows at purchase time.">short</span>{% endif %}{% else %}—{% endif %}</td>
       <td>{% if row.moved %}<span class="verdict-chip move" title="A move-marked line — the gap is satisfied by moving the staged buffer stock into the input home, never bought. The price stays the as-if-purchased fact the ledger bills.">Move from buffer</span>{% else %}<span class="verdict-chip purchase" title="The gap is bought at market — a fact about the shortfall, not a build-vs-buy verdict.">Market</span>{% endif %}</td>
     </tr>
     {% endfor %}
