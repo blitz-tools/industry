@@ -79,7 +79,7 @@ domain; each issue holds its full context.
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #216, #299, #411
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
-  — #413, #303, #307, #310
+  — #498, #413, #303, #307, #310
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
@@ -122,6 +122,13 @@ domain; each issue holds its full context.
 
 ### Buy-side & haul logistics
 
+- [#498](https://github.com/blitz.tools/industry/issues/498) —
+  The combined bill (open, size L — the plan-of-plans buy side:
+  stacked demand across every ACTIVE plan, one sourced walk over
+  the stacked totals, haul trips grouped by hub with the per-plan
+  split riding each line. Stands up the plan-of-plans overview
+  page #198's Gantt joins; the scope calls — active-only, one
+  page, stack-and-flag — recorded on the issue, 2026-12-24)
 - [#413](https://github.com/blitz.tools/industry/issues/413) —
   Hint hangars / the buffer (open, size L — the buffer core and the
   node-level Move verdict landed 2026-12-20, PRs #455/#462/#464/#465,
@@ -199,7 +206,10 @@ domain; each issue holds its full context.
   the companion price/skill-plan chips wait on M15's market data
   and M13's calculator per the issue)
 - [#198](https://github.com/blitz-tools/industry/issues/198) —
-  Plan-of-Plans overview — Gantt across every plan
+  Plan-of-Plans overview — Gantt across every plan (open, size L
+  at the 2026-12-24 rescope — waves and phases per active campaign
+  on one shared now-axis, landing into the overview page #498
+  stands up)
 - [#277](https://github.com/blitz-tools/industry/issues/277) —
   EFT fit import → the multi-plan campaign builder (open,
   design-first; pairs with #198's plan-of-plans page carrying the
