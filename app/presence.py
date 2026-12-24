@@ -53,13 +53,13 @@ from .markets import (
     hub_ask_volumes,
     hub_label,
     hub_rows,
+    hub_velocity,
 )
 from .models import (
     BuildPlan,
     BuildPlanMarketReading,
     BuildPlanNode,
     CorpMarketOrder,
-    MarketHistory,
     UniverseLocation,
     WalletTransaction,
 )
@@ -900,23 +900,11 @@ async def _candle_velocity(
     window's candles (candle count, not window width — a no-trade day
     has no row). (None, 0) when the window holds nothing. The shared
     velocity read behind #190's sell-through suggestion and #362's
-    markets-to-target comparison."""
-    candle_days, candle_volume = (
-        await db.execute(
-            select(
-                func.count(MarketHistory.date),
-                func.sum(MarketHistory.volume),
-            ).where(
-                MarketHistory.region_id == region_id,
-                MarketHistory.type_id == type_id,
-                MarketHistory.date >= (utc_now() - timedelta(days=window_days)).date(),
-            )
-        )
-    ).one()
-    days = int(candle_days or 0)
-    if not days:
-        return None, 0
-    return float(candle_volume or 0) / days, days
+    markets-to-target comparison — hub_velocity's single-type shape."""
+    velocity = await hub_velocity(
+        db, region_id, [type_id], window_days=window_days
+    )
+    return velocity.get(type_id, (None, 0))
 
 
 async def sell_through_view(
