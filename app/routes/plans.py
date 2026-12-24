@@ -86,6 +86,7 @@ from ..plans import (
     container_claims,
     container_label,
     contract_backfill,
+    gate_chip,
     gating_text,
     invention_facility_pin,
     invention_input_routes,
@@ -972,6 +973,17 @@ async def _plan_detail_response(
         1 for node in build_nodes if node.qty and node.delivered_qty >= node.qty
     )
     participants = json.loads(plan.participants_json)
+    # The Target gate chips (the calculated page's same bound, over
+    # the snapshot's participant rows): the missing-skill list bounded
+    # to the inline budget, the rest behind the "…X more" training
+    # link. The .get() guards keep hand-written or older snapshots
+    # rendering instead of 500ing — the template's lenient reads were
+    # the prior behavior.
+    gate_chips = {
+        row["character_id"]: gate_chip(row.get("missing_target_skills") or [])
+        for row in participants
+        if isinstance(row, dict) and isinstance(row.get("character_id"), int)
+    }
     # The Ore panel (issue #188's M3): the mineral gaps re-solved as a
     # compressed-ore bill — family-grouped at the refining
     # participant's live family-skill levels, priced at the plan's buy
@@ -1583,6 +1595,7 @@ async def _plan_detail_response(
                 "phases": len({node.phase for node in nodes}),
             },
             "participants": participants,
+            "gate_chips": gate_chips,
             "lp_view": lp_view,
             "backfill": backfill,
             "bp_roster": bp_roster,
