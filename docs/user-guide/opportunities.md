@@ -1,0 +1,76 @@
+# Opportunities
+
+The Market group's scan surface: the buildable items that will sell
+at a markup, ranked against one target market. Where the analytics
+page looks back at what a campaign actually earned, Opportunities
+looks forward — what is worth building next, and where to sell it.
+
+## What the scan does
+
+Each visit runs a fresh scan against the selected **target market**:
+
+- **Buildability** — only items the pool can produce today render by
+  default. Behind the **near-miss** toggle sit the items missing only
+  skills and/or blueprints — flagged with their gap counts, priced
+  like everything else, because a partial with a great markup is a
+  training decision, not a tonight-opportunity.
+- **Input pricing** — the build side prices at the cheapest ask walk
+  across every enabled market: each input line at its cheapest
+  covering source, install included. Pinning nothing and buying where
+  the scan says is the whole point.
+- **The sell side** — the target's floor ask. When its book is empty
+  but the region still trades the item, the **30-day average** prices
+  the row instead, marked `(avg)`: an empty book with flowing demand
+  is a listing gap, not a missing market.
+- **Liquidity** — the 30-day candles from the target's region (region
+  history covers a player structure's flow — history is region-keyed)
+  give the turnover, the daily pace, and the **days of supply**: how
+  long the current book takes to clear at that pace. A thin, fast book
+  absorbs a new listing; a deep, slow one does not.
+
+## The columns
+
+**Build cost** — the per-unit input bill: the cheapest walk across
+the enabled markets plus install.
+
+**Sell at** — the target's floor ask, else the 30-day average
+(marked `(avg)`).
+
+**Profit** — sell − build, per unit.
+
+**Markup** — **cost-up**: profit over the input bill, never the
+sell-down margin. The trap-check is the 30-day volume beside it: a
+huge markup on a thin market is a scalp order, not an opportunity.
+
+**30-day volume** — the traded value in ISK: the market's actual
+turnover. **Units** and **Units/day** carry the counts and the pace.
+
+**Days of supply** — the book's depth over the market's pace: the
+saturation read. A thin, fast book absorbs a new listing; a deep,
+slow one does not. Nothing listed reads as zero — a listing gap.
+
+**Plan** — loads the planner at the market's 3-day pace; the
+planner's Market panel then prices the full chain with the per-line
+where.
+
+## The controls
+
+The **target market** chips scan against any enabled hub — the
+default is the first enabled player structure, else the trade-hub
+reference. The **markup floor** chips (`≥ 10/25/50/100%`) focus the
+table on the candidates that clear a bar; every column header sorts,
+and the screen opens at markup descending.
+
+Every control re-runs the scan as an in-place swap: a **Rendering…**
+chip names the wait (with a live counter) and the controls lock for
+the duration — a second click can never fire a racing scan, and the
+newest request always owns the page. The scan itself runs **once per
+target per 5 minutes** — the sort, floor, and toggle clicks re-render
+over the cached rows instantly; a target change re-scans. The **Plan**
+chip is the one control that navigates away — it loads the planner, a
+page of its own.
+
+Unpriced facts render as badges, never guessed numbers: an input no
+enabled market lists, or a missing install basis, shows as
+*unpriced*; a blueprint whose material bill is the mirror's
+placeholder shows as *stub* and never reads as a buildable return.

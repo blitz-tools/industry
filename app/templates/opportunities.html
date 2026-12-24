@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}soliton — opportunities{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Opportunities</h1>
+</div>
+<p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
+  The buildable items that will sell at a markup — scanned against one
+  target market. The build side prices at the cheapest ask walk across
+  every enabled market (#490's engine); the sell side at the target's
+  floor ask, or the 30-day average when its book is empty (the basis
+  marked per row). The markup is cost-up — profit over the input bill,
+  never the sell-down margin. The scan runs once per target per 5
+  minutes (a seconds-scale, market-walking compute); the sort and
+  filter controls re-render over the cached rows instantly, and a
+  target change re-scans.
+</p>
+
+{% if not hubs %}
+<p class="meta-line" style="margin: 0;">No markets enabled — enable one on the <a href="/markets">Markets</a> page. Without a market there is nothing to scan against.</p>
+{% elif scan is none or not scan.rows and not near_count %}
+<p class="meta-line" style="margin: 0;">Nothing traded at {{ target.label }} in the last 30 days that the pool can build — a real state, not an error. The liquidity filter is the screen's point: items that do not sell are not opportunities.</p>
+{% else %}
+
+{# The rendering standard (#495, owner direction 2026-12-24): the
+   scan region opts into the in-place swap — the target chips, the
+   markup floors, the near toggle, and the sort headers fetch under
+   the "Rendering…" overlay with the inputs locked for the duration
+   (a racing second scan is impossible), the sequence guard dropping
+   stale responses. The Plan chips carry data-no-swap: they navigate
+   to the planner for real — that page binds its own scripts. #}
+<div data-swap-nav id="opportunities-scan">
+
+{# The controls row: the target market (every enabled hub), the
+   near-miss toggle, and the markup-floor chips — each link carries
+   the other controls' state. #}
+<div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.5rem;">
+  <span class="muted" style="font-size: 0.85rem;">Sell at:</span>
+  {% for hub in hubs %}
+  <a class="chip-button{{ ' selected' if hub.id == target.id }}" href="{{ target_links[hub.id] }}" title="Scan against {{ hub.label }} — its floor ask and depth price the sell side; the 30-day candles read its region's flow (history is region-keyed).">{{ hub.label }}</a>
+  {% endfor %}
+</div>
+<div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem;">
+  <span class="muted" style="font-size: 0.85rem;">Markup ≥</span>
+  {% if floor %}
+  <a class="chip-button" href="{{ floor_links.clear }}" title="Clear the markup floor — show every candidate.">✕ {{ '%g'|format(floor) }}%</a>
+  {% else %}
+  <span class="chip-button selected" title="No floor — every candidate renders; the sort does the ranking.">any</span>
+  {% endif %}
+  {% for value, href in floor_links.items() %}
+  {% if value != 'clear' %}
+  <a class="chip-button{{ ' selected' if floor == value|int }}" href="{{ href }}" title="Keep only the candidates whose markup clears {{ value }}%.">≥ {{ value }}%</a>
+  {% endif %}
+  {% endfor %}
+  <span class="muted" style="font-size: 0.85rem; margin-left: 0.75rem;">Near-misses</span>
+  <a class="chip-button{{ ' selected' if near }}" href="{{ near_links.on if not near else near_links.off }}" title="{{ 'Hide the near-miss rows — items the pool cannot build yet, missing only skills and/or blueprints.' if near else 'Show the near-miss rows — items missing only skills and/or blueprints, flagged beside the producible set (a partial with a great markup is a training decision, not a tonight-opportunity).' }}">{{ 'Shown' if near else 'Hidden' }}{% if near_count %} ({{ near_count }}){% endif %}</a>
+</div>
+
+{% if scan %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">
+  {{ scan.rows | length }} candidate{{ 's' if scan.rows | length != 1 }} at <b>{{ target.label }}</b>{% if scan.target_region_id %} — the candles read region {{ scan.target_region_id }}'s flow (history is region-keyed){% endif %} · inputs priced at the cheapest walk across {{ scan.buy_hubs | length }} enabled market{{ 's' if scan.buy_hubs | length != 1 }} · the Plan chip loads the planner at the {{ horizon_days }}-day pace{% if scan_age is not none %} · scanned {{ scan_age }}s ago (cached per target for 5 minutes — the sort and filter clicks re-render instantly, a target change re-scans){% endif %}.
+</p>
+
+{% macro sort_th(key, label, title, num=False) %}
+<th{% if num %} class="num"{% endif %}{% if sort == key %} aria-sort="{{ 'descending' if sort_desc else 'ascending' }}"{% endif %}><a class="sort-link{% if sort == key %} active{% endif %}" href="{{ sort_links[key] }}" title="{{ title }}">{{ label }}{% if sort == key %} <span class="sort-arrow">{{ '▼' if sort_desc else '▲' }}</span>{% endif %}</a></th>
+{% endmacro %}
+<table class="asset-table">
+  <thead>
+    <tr>
+      {{ sort_th("name", "Product", "Sort by product name") }}
+      {{ sort_th("build", "Build cost", "Sort by the per-unit input bill — the cheapest ask walk across the enabled markets, install included", num=True) }}
+      {{ sort_th("sell", "Sell at", "Sort by the sell-side price — the target's floor ask, else the 30-day average", num=True) }}
+      {{ sort_th("profit", "Profit", "Sort by profit per unit", num=True) }}
+      {{ sort_th("markup", "Markup", "Sort by markup — profit over the input bill (cost-up), the trap-check is the 30-day volume beside it", num=True) }}
+      {{ sort_th("volume_isk", "30-day volume", "Sort by the 30-day traded value (ISK) — the market's actual turnover", num=True) }}
+      {{ sort_th("volume_units", "Units", "Sort by the 30-day traded units", num=True) }}
+      {{ sort_th("per_day", "Units/day", "Sort by the daily traded pace (the window's candles)", num=True) }}
+      {{ sort_th("supply", "Days of supply", "Sort by the book's saturation — the target's ask-side depth over the daily pace; the least-saturated books first", num=True) }}
+      <th>Plan</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for entry in table_rows %}
+    {% set row = entry.row %}
+    <tr{% if row.near_miss %} class="muted"{% endif %}>
+      <td>
+        <img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}
+        {% if row.near_miss %}
+        <span class="badge missing" title="A near-miss — the pool cannot build this yet: {{ row.skill_gaps }} skill gap{{ 's' if row.skill_gaps != 1 }} and {{ row.blueprint_gaps }} blueprint gap{{ 's' if row.blueprint_gaps != 1 }}. Everything else prices as the producible rows do.">near-miss</span>
+        {% endif %}
+        {% if row.stub %}
+        <span class="badge missing" title="The mirror's material bill for this blueprint is a placeholder (empty or ≤2 units) — the markup prices the sell side alone, never a buildable return.">stub</span>
+        {% endif %}
+        {% if row.unpriced %}
+        <span class="badge missing" title="{{ row.unpriced }} unpriced fact{{ 's' if row.unpriced != 1 }} — an input no enabled market lists, or a missing install basis. The columns read absence, never guesses.">{{ row.unpriced }} unpriced</span>
+        {% endif %}
+      </td>
+      <td class="num" title="The per-unit input bill: the cheapest ask walk across the enabled markets plus install, over {{ row.products_per_run }} per run.">{{ format_isk(row.build_cost_per) if row.build_cost_per is not none else '—' }}</td>
+      <td class="num" title="{% if entry.sell_basis_label %}Priced at {{ entry.sell_basis_label }}{% else %}No ask and no 30-day average — the sell side reads absence{% endif %}.">{{ format_isk(row.sell_price) if row.sell_price is not none else '—' }}{% if row.sell_basis == 'avg' %} <span class="muted" title="The target's book holds no ask — priced at the 30-day average: an empty book with flowing demand is a listing gap.">(avg)</span>{% endif %}</td>
+      <td class="num"{% if row.profit_per is not none and row.profit_per < 0 %} style="color: var(--pink);"{% elif row.profit_per is not none %} style="color: var(--green);"{% endif %}>{{ format_isk(row.profit_per) if row.profit_per is not none else '—' }}</td>
+      <td class="num"{% if row.markup is not none and row.markup < 0 %} style="color: var(--pink);"{% elif row.markup is not none %} style="color: var(--green);"{% endif %}>{{ '%+.1f'|format(row.markup) ~ '%' if row.markup is not none else '—' }}</td>
+      <td class="num" title="{{ '{:,.0f}'.format(row.volume_units) }} units traded over the window.">{{ format_isk_compact(row.volume_isk) }}</td>
+      <td class="num">{{ '{:,}'.format(row.volume_units) }}</td>
+      <td class="num">{{ '{:,.1f}'.format(row.per_day) if row.per_day is not none else '—' }}</td>
+      <td class="num" title="{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }} units on the target's ask side{% if row.days_of_supply is not none %} — about {{ '%.1f'|format(row.days_of_supply) }} days at the market's pace{% endif %}{% else %}Nothing listed at the target — an empty book{% if row.per_day is not none %} with the market still trading {{ '{:,.1f}'.format(row.per_day) }}/day: a listing gap{% endif %}{% endif %}.">{{ '%.1f'|format(row.days_of_supply) if row.days_of_supply is not none else '—' }}</td>
+      <td>
+        {# The Plan chip (#187's pattern): loads the planner at the
+           market's own 3-day pace — the entry page's sell-through
+           suggestion confirms beside the stepper. #}
+        <a class="chip-button" data-no-swap href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ entry.row.plan_qty or 1 }} — the market's {{ horizon_days }}-day pace. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 %} ×{{ '{:,}'.format(row.plan_qty) }}{% endif %}</a>
+      </td>
+    </tr>
+    {% endfor %}
+    {% if not table_rows %}
+    <tr><td colspan="10" class="muted">No candidates clear the current filters — loosen the markup floor or the target.</td></tr>
+    {% endif %}
+  </tbody>
+</table>
+{% endif %}
+</div>
+{% endif %}
+{% endblock %}

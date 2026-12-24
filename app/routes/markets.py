@@ -23,16 +23,20 @@ from ..deps import DbDep, EsiDep, is_authenticated
 from ..esi.client import ESIError
 from ..industry import header_sort_links, parse_sort_params
 from ..markets import (
+    FORGE_REGION_ID,
     KIND_LABELS,
     KIND_REGION,
     KIND_STRUCTURE,
     MARKETS_SCOPE,
+    HubRow,
+    hub_label,
     hub_rows,
     region_suggestions,
     structure_scope_held,
     structure_suggestions,
 )
 from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
+from ..opportunities import opportunity_scan_cached, scan_cache_age_seconds
 from ..plans import status_badge
 from ..presence import (
     current_orders_view,
@@ -61,6 +65,26 @@ ANALYTICS_SORT_KEYS: tuple[tuple[str, str], ...] = (
     ("net", "desc"),
     ("entries", "desc"),
 )
+
+# The opportunities table's sortable columns in header order, with
+# each column's natural first direction (#495). The screen opens at
+# markup desc — the biggest markups lead, the 30-day ISK volume beside
+# them the trap-check.
+OPPORTUNITY_SORT_KEYS: tuple[tuple[str, str], ...] = (
+    ("name", "asc"),
+    ("build", "asc"),
+    ("sell", "desc"),
+    ("profit", "desc"),
+    ("markup", "desc"),
+    ("volume_isk", "desc"),
+    ("volume_units", "desc"),
+    ("per_day", "desc"),
+    ("supply", "asc"),
+)
+
+# The markup column's filter chips (the "appropriate markup" gate): the
+# rendered presets plus the unfiltered default.
+OPPORTUNITY_MARKUP_FLOORS: tuple[int, ...] = (10, 25, 50, 100)
 _ANALYTICS_SORT_VALUE = {
     "plan": lambda row: row["plan"].name.lower(),
     "status": lambda row: (row["plan"].status, row["plan"].name.lower()),
@@ -259,6 +283,227 @@ async def markets_analytics_page(request: Request, db: DbDep):
                 [("target", str(target))] if target is not None else [],
             ),
             "status_badge": status_badge,
+        },
+    )
+
+
+@router.get("/markets/opportunities")
+async def markets_opportunities_page(
+    request: Request,
+    db: DbDep,
+    mkt: str = "",
+    near: str = "",
+    floor: str = "",
+    sort: str = "",
+    dir: str = "",
+):
+    """The opportunities screen (#495): the buildable items that will
+    sell at a markup, scanned against one target market — the build
+    side prices at the auto walk across every enabled hub (#490's
+    engine), the sell side at the target's floor ask (else the 30-day
+    average, the basis marked), and the liquidity columns (turnover,
+    velocity, days of supply) from the target region's candles. The
+    target defaults to the first enabled player structure (the owner's
+    Amamake), else the liquidity-reference region; every enabled hub
+    is selectable. Producible-only by default, the skill/blueprint
+    near-misses behind the toggle; server-side sort with markup desc
+    the opening read. DB-pure and computed on demand — the liquidity
+    pre-filter keeps the scan seconds-scale."""
+    if not is_authenticated(request):
+        return _login()
+    rows = [row for row in await hub_rows(db) if row.enabled]
+    if not rows:
+        return templates.TemplateResponse(
+            request,
+            "opportunities.html",
+            {
+                "authenticated": True,
+                "active": "market-opportunities",
+                "hubs": [],
+                "target": None,
+                "scan": None,
+                "table_rows": [],
+                "sort": None,
+                "sort_desc": False,
+                "sort_links": {},
+                "near": False,
+                "near_count": 0,
+                "floor": None,
+                "floor_links": {},
+                "target_links": {},
+            },
+        )
+    # The default target: the first enabled player structure (the
+    # owner's Amamake registry), else the liquidity-reference region,
+    # else the first enabled row. `mkt` follows the planner's
+    # absence-means-default rule; an unknown id falls back.
+    default = next(
+        (row for row in rows if row.kind == KIND_STRUCTURE),
+        next(
+            (row for row in rows if row.region_id == FORGE_REGION_ID),
+            rows[0],
+        ),
+    )
+    target: HubRow = default
+    if mkt.strip().isdigit():
+        wanted = int(mkt)
+        target = next(
+            (row for row in rows if row.id == wanted),
+            default,
+        )
+    include_near = near.strip() == "1"
+    markup_floor = (
+        float(floor)
+        if floor.strip().replace(".", "", 1).isdigit()
+        and float(floor) > 0
+        else None
+    )
+    # The cached scan (owner direction 2026-12-24): one scan per
+    # (target, near toggle) per window — the sort, floor, and toggle
+    # clicks re-render over the cached rows instead of re-walking the
+    # books, and a seconds-scale event-loop-blocking compute can't
+    # stack behind a burst of view changes.
+    scan = await opportunity_scan_cached(
+        db,
+        target=target,
+        buy_hubs=rows,
+        include_near_misses=include_near,
+    )
+    scan_age = (
+        round(scan_cache_age_seconds(scan)) if scan is not None else None
+    )
+    # The rows' view shape: the scan is the one truth, the route adds
+    # the display state (the plan chip's href, the near-miss flags'
+    # links) and sorts. A markup floor drops the rows below it — the
+    # "appropriate markup" gate; unpriced rows drop with it (a floor
+    # is a focus ask, and an unpriced row cannot clear it).
+    table_rows = []
+    if scan is not None:
+        for row in scan.rows:
+            if markup_floor is not None:
+                if row.markup is None or row.markup < markup_floor:
+                    continue
+            plan_href = (
+                "/planner?target="
+                + str(row.type_id)
+                + (f"&qty={row.plan_qty}" if row.plan_qty and row.plan_qty != 1 else "")
+            )
+            table_rows.append(
+                {
+                    "row": row,
+                    "plan_href": plan_href,
+                    "sell_basis_label": {
+                        "ask": "the floor ask",
+                        "avg": "the 30-day average",
+                        "none": None,
+                    }[row.sell_basis],
+                }
+            )
+    sort_key, sort_desc = parse_sort_params(
+        request.query_params, OPPORTUNITY_SORT_KEYS
+    )
+    if sort_key is None:
+        sort_key, sort_desc = "markup", True
+
+    def _sort_value(entry):
+        row = entry["row"]
+        if sort_key == "name":
+            return row.name.lower()
+        if sort_key == "build":
+            return (row.build_cost_per is not None, row.build_cost_per or 0.0)
+        if sort_key == "sell":
+            return (row.sell_price is not None, row.sell_price or 0.0)
+        if sort_key == "profit":
+            return (row.profit_per is not None, row.profit_per or 0.0)
+        if sort_key == "markup":
+            return (row.markup is not None, row.markup or 0.0)
+        if sort_key == "volume_isk":
+            return row.volume_isk
+        if sort_key == "volume_units":
+            return row.volume_units
+        if sort_key == "per_day":
+            return (row.per_day is not None, row.per_day or 0.0)
+        if sort_key == "supply":
+            # Ascending: the least-saturated books first; an unknown
+            # supply (no book or no candles) sorts last.
+            return (
+                row.days_of_supply is not None,
+                -(row.days_of_supply or 0.0),
+            )
+        return 0.0
+
+    table_rows.sort(key=_sort_value, reverse=sort_desc)
+    # The carried state: every control's link preserves the others.
+    state: list[tuple[str, str]] = [("mkt", str(target.id))]
+    if include_near:
+        state.append(("near", "1"))
+    if markup_floor is not None:
+        state.append(("floor", str(markup_floor)))
+    sort_links = header_sort_links(
+        "/markets/opportunities",
+        OPPORTUNITY_SORT_KEYS,
+        sort_key,
+        sort_desc,
+        state,
+    )
+    near_state = [("mkt", str(target.id))]
+    if markup_floor is not None:
+        near_state.append(("floor", str(markup_floor)))
+    near_links = {
+        "on": "/markets/opportunities?"
+        + urlencode([*near_state, ("near", "1")]),
+        "off": "/markets/opportunities?" + urlencode(near_state),
+    }
+    floor_links = {
+        str(value): "/markets/opportunities?"
+        + urlencode(
+            [
+                *(
+                    [("mkt", str(target.id))]
+                    + ([("near", "1")] if include_near else [])
+                ),
+                ("floor", str(value)),
+            ]
+        )
+        for value in OPPORTUNITY_MARKUP_FLOORS
+    }
+    floor_links["clear"] = "/markets/opportunities?" + urlencode(
+        [("mkt", str(target.id))] + ([("near", "1")] if include_near else [])
+    )
+    target_links = {
+        row.id: "/markets/opportunities?"
+        + urlencode(
+            [
+                *([("floor", str(markup_floor))] if markup_floor else []),
+                *([("near", "1")] if include_near else []),
+                ("mkt", str(row.id)),
+            ]
+        )
+        for row in rows
+    }
+    return templates.TemplateResponse(
+        request,
+        "opportunities.html",
+        {
+            "authenticated": True,
+            "active": "market-opportunities",
+            "hubs": [
+                {"id": row.id, "label": hub_label(row)} for row in rows
+            ],
+            "target": {"id": target.id, "label": hub_label(target)},
+            "scan": scan,
+            "table_rows": table_rows,
+            "sort": sort_key,
+            "sort_desc": sort_desc,
+            "sort_links": sort_links,
+            "near": include_near,
+            "near_count": (scan.near_misses_hidden if scan else 0),
+            "near_links": near_links,
+            "floor": markup_floor,
+            "floor_links": floor_links,
+            "target_links": target_links,
+            "horizon_days": 3,
+            "scan_age": scan_age,
         },
     )
 

@@ -82,11 +82,107 @@
 // browser keeps its #asset-filter sentinel, and the URL-state data
 // pages (skills, jobs, blueprints, wallets) mark their <main> with
 // data-swap-nav.
-const swapMainContent = async (url, { push = true } = {}) => {
+//
+// The rendering standard (owner direction 2026-12-24, extending the
+// 2026-12-14 overlay): every swap shows the render overlay —
+// "Rendering…" plus the live elapsed count — from the moment the
+// fetch is in flight, and LOCKS the inputs for the duration: <main>
+// goes inert (pointer and keyboard both), so a second click can
+// never fire a racing fetch. A sequence guard supersedes stale
+// responses — the newest swap owns the page, the overlay, and the
+// teardown. A failed fetch falls back to full navigation and the
+// overlay rides through it (the arriving page carries no overlay
+// element, so no manual teardown is needed; the lock dies with the
+// navigating document).
+const showRenderOverlay = () => {
+  // One overlay per page: a second wait reuses the visible element
+  // (its counter keeps its own start).
+  if (document.querySelector(".render-overlay")) return;
+  const overlay = document.createElement("div");
+  overlay.className = "render-overlay";
+  // role=status announces the wait once; the ticking counter is
+  // aria-hidden so screen readers don't re-announce every 100ms.
+  overlay.setAttribute("role", "status");
+  const spinner = document.createElement("span");
+  spinner.className = "render-spinner";
+  const label = document.createElement("span");
+  label.textContent = "Rendering…";
+  const counter = document.createElement("span");
+  counter.className = "render-counter muted";
+  counter.setAttribute("aria-hidden", "true");
+  overlay.append(spinner, label, counter);
+  const start = performance.now();
+  const timer = window.setInterval(() => {
+    counter.textContent = `${((performance.now() - start) / 1000).toFixed(1)}s`;
+  }, 100);
+  overlay.dataset.renderStart = String(start);
+  overlay.dataset.renderTimer = String(timer);
+  document.body.appendChild(overlay);
+};
+const hideRenderOverlay = () => {
+  const overlay = document.querySelector(".render-overlay");
+  if (!overlay) return;
+  window.clearInterval(Number(overlay.dataset.renderTimer));
+  overlay.remove();
+};
+const lockMainForRender = () => {
+  const main = document.querySelector("main");
+  if (!main) return;
+  main.setAttribute("aria-busy", "true");
+  main.inert = true;
+};
+const unlockMainForRender = () => {
+  const main = document.querySelector("main");
+  if (!main) return;
+  main.removeAttribute("aria-busy");
+  main.inert = false;
+};
+
+// The rendering standard's paired halves: begin shows the overlay AND
+// locks the inputs (never one without the other — a wait you can click
+// through is a race window), end releases both. Exposed for every
+// swap path — the shared GET swap below, the planner's specialized
+// swaps, and the page scripts' POST-save swaps — so a new surface
+// adopts the standard by calling two functions, not by copying a
+// third implementation.
+window.beginRender = () => {
+  showRenderOverlay();
+  lockMainForRender();
+};
+window.endRender = () => {
+  hideRenderOverlay();
+  unlockMainForRender();
+};
+
+// The content swaps' sequence guard: any in-flight swap is superseded
+// by a newer one, and only the newest owns the teardown (the overlay
+// and the lock outlive their starter's staleness — a lock window can
+// overlap a newer fetch only when the inputs were NOT locked, never
+// under the standard).
+let contentSwapSeq = 0;
+
+// The one shared main-content swap (#495's sweep, owner direction
+// 2026-12-24): GET a page, swap <main>'s children, push the URL, and
+// re-bind every window.initXxx behavior — under the rendering
+// standard (overlay + locked inputs + sequence guard). `top` lands
+// the arriving page at the top (a new surface's natural arrival);
+// the default keeps the viewport where it was (the standing rule).
+// `after(main)` runs post-swap for a page's own nuance (an opened
+// panel to reveal) — the page scripts' swapMains delegate here
+// instead of reimplementing the fetch/parse/swap/rebind pipeline.
+window.swapMainContent = async (
+  url,
+  { push = true, top = false, after } = {}
+) => {
+  const scrollY = window.scrollY;
+  window.beginRender();
+  const mySeq = ++contentSwapSeq;
   try {
     const response = await fetch(url, { headers: { "X-Requested-With": "fetch" } });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+    const html = await response.text();
+    if (mySeq !== contentSwapSeq) return; // a newer swap owns the page
+    const doc = new DOMParser().parseFromString(html, "text/html");
     const current = document.querySelector("main");
     const next = doc.querySelector("main");
     if (!current || !next) throw new Error("unexpected page shape");
@@ -102,10 +198,16 @@ const swapMainContent = async (url, { push = true } = {}) => {
         window[key]();
       }
     });
+    window.scrollTo({ top: top ? 0 : scrollY });
+    if (after) after(current);
   } catch (error) {
-    // Anything unexpected: fall back to a full navigation.
-    window.location.assign(url);
+    // Anything unexpected: fall back to a full navigation (the lock
+    // and the overlay ride through it).
+    if (mySeq === contentSwapSeq) window.location.assign(url);
+    return;
   }
+  if (mySeq !== contentSwapSeq) return; // a newer swap owns the page
+  window.endRender();
 };
 
 const swapPageEligible = () =>
@@ -156,6 +258,27 @@ document.addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const link = event.target.closest("thead a.sort-link, .pagination a");
   if (!link || !link.closest("[data-swap-nav]")) return;
+  event.preventDefault();
+  swapMainContent(link.href);
+});
+
+// --- The opportunities controls (the scan's chip links) ------------------------
+// The scan is seconds-scale: the target chips, the markup floors, and
+// the near-miss toggle re-run it, so their clicks swap in place under
+// the rendering standard — the overlay names the wait and the locked
+// inputs make a racing second scan impossible. Scoped to the scan
+// region's id (never the generic data-swap-nav: other pages' chip
+// buttons keep their own semantics); links marked data-no-swap (the
+// Plan chip navigates to the planner for real — that page carries its
+// own scripts) sit inside the region but navigate.
+document.addEventListener("click", (event) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const region = document.getElementById("opportunities-scan");
+  if (!region) return;
+  const link = event.target.closest("a.chip-button");
+  if (!link || !region.contains(link) || link.hasAttribute("data-no-swap")) {
+    return;
+  }
   event.preventDefault();
   swapMainContent(link.href);
 });

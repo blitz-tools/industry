@@ -321,30 +321,20 @@ window.initStructuresPage = () => {
 // page's behaviors. Falls back to a full navigation on any surprise.
 
 function swapMain(url, push = true) {
-  fetch(url, { headers: { "X-Requested-With": "fetch" } })
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.text();
-    })
-    .then((html) => {
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      const current = document.querySelector("main");
-      const next = doc.querySelector("main");
-      if (!current || !next) throw new Error("unexpected page shape");
-      current.replaceChildren(...next.childNodes);
-      if (push) history.pushState({}, "", url);
-      window.initStructuresPage();
-      // An opened dialog should land in view, like the old fragment
-      // navigation did.
+  // The shared swap carries the rendering standard (overlay, locked
+  // inputs, the sequence guard) and re-binds every initXxx; an opened
+  // dialog re-opens and lands in view, like the old fragment
+  // navigation did.
+  window.swapMainContent(url, {
+    push,
+    after: () => {
       const dialog = document.getElementById("structure-dialog");
       if (dialog && dialog.dataset.open === "1") {
         dialog.showModal();
         dialog.scrollIntoView({ behavior: "smooth", block: "center" });
       }
-    })
-    .catch(() => {
-      window.location.assign(url);
-    });
+    },
+  });
 }
 
 if (!window.initStructuresPageWired) {
@@ -354,14 +344,17 @@ if (!window.initStructuresPageWired) {
   // submission OWNS the form: a second submit event (the impatient
   // double-click while a slow save resolves its system at ESI) is
   // dropped — the duplicate the 2026-12-10 owner report found. The
-  // re-render swaps in a fresh form, so the lock clears with the
-  // response; the fetch-failure fallback releases it before the
-  // native submit.
+  // rendering standard rides the save too (owner direction
+  // 2026-12-24): the overlay names the wait and the whole page locks,
+  // so nothing else fires while the save resolves. The re-render
+  // swaps in a fresh form, so the locks clear with the response; the
+  // fetch-failure fallback releases them before the native submit.
   function submitViaFetch(form) {
     if (form.dataset.submitting === "1") return;
     form.dataset.submitting = "1";
     const submitter = form.querySelector('button[type="submit"]');
     if (submitter) submitter.disabled = true;
+    window.beginRender();
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -381,10 +374,12 @@ if (!window.initStructuresPageWired) {
           dialog.showModal();
           dialog.scrollIntoView({ behavior: "smooth", block: "center" });
         }
+        window.endRender();
       })
       .catch(() => {
         delete form.dataset.submitting;
         if (submitter) submitter.disabled = false;
+        window.endRender();
         form.submit();
       });
   }

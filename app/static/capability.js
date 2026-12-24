@@ -1,13 +1,13 @@
 /* Capability pages (/capability and the gap report): same-page
    navigation — paging, the group filter, the pool picker, the
    character chips, the count form, the Acquire panels — swaps <main>
-   in place so the viewport never bounces (the owner's standing rule;
-   the planner's swapMain pattern). While a swap is pending the main
-   dims under a Loading chip (a pool change's first-visit match takes
-   seconds — the wait must read as loading, not a dead page), and an
-   opened Acquire panel scrolls into view (the 2026-12-03 review
-   directions). Cross-page links (Plan →, Open in planner, the
-   sidebar) navigate natively. */
+   in place so the viewport never bounces (the owner's standing rule).
+   The swaps ride app.js's shared swapMainContent — the rendering
+   standard (the "Rendering…" overlay with the inputs locked for the
+   duration; a pool change's first-visit match takes seconds, and a
+   second click can never race it) — and an opened Acquire panel
+   scrolls into view (the 2026-12-03 review directions). Cross-page
+   links (Plan →, Open in planner, the sidebar) navigate natively. */
 (function () {
   "use strict";
 
@@ -38,38 +38,20 @@
   };
 
   const swapMain = (url, push = true) => {
-    const current = document.querySelector("main");
-    if (!current) return;
-    const scrollY = window.scrollY;
-    current.classList.add("is-loading");
-    fetch(url, { headers: { "X-Requested-With": "fetch" } })
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.text();
-      })
-      .then((html) => {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const next = doc.querySelector("main");
-        if (!next) throw new Error("unexpected page shape");
-        current.replaceChildren(...next.childNodes);
-        if (push) history.pushState({}, "", url);
-        window.initCapabilityPage();
-        // An opened acquisition panel centers in the viewport (the
-        // clicked row may sit anywhere on the page); every other swap
-        // keeps the viewport exactly where it was.
+    // The shared swap carries the rendering standard (overlay, locked
+    // inputs, the sequence guard) and re-binds every initXxx; the
+    // acquire-panel centering is this page's own nuance.
+    window.swapMainContent(url, {
+      push,
+      after: () => {
         if (
           new URL(url, window.location.origin).searchParams.has("acquire")
         ) {
-          const panel = current.querySelector(".residue-card");
+          const panel = document.querySelector("main .residue-card");
           if (panel) panel.scrollIntoView({ block: "center" });
-        } else {
-          window.scrollTo({ top: scrollY });
         }
-      })
-      .catch(() => {
-        window.location.assign(url);
-      })
-      .finally(() => current.classList.remove("is-loading"));
+      },
+    });
   };
 
   document.addEventListener("click", (event) => {

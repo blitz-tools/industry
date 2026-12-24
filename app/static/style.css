@@ -4126,30 +4126,10 @@ dialog.app-dialog p {
 /* --- Capability page (M12): the pool picker and the ranked table's
        bits not already covered by the shared table/badge classes ------- */
 
-/* Same-page swaps fetch in place (capability.js): while one is
-   pending the main dims under a centered Loading chip — a pool
-   change's first-visit catalog match takes seconds, and the wait must
-   read as loading, not a dead page (2026-12-03 review direction). */
-main.is-loading {
-  position: relative;
-  opacity: 0.55;
-  pointer-events: none;
-}
-
-main.is-loading::after {
-  content: "Loading…";
-  position: absolute;
-  top: 3rem;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0.4rem 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 0.9rem;
-  pointer-events: none;
-}
+/* Same-page swaps fetch in place under app.js's shared swap — the
+   rendering standard's overlay and locked inputs (2026-12-24) carry
+   the wait; the old dim-under-a-Loading-chip pattern retired with
+   capability.js's and training.js's delegations to it. */
 
 .pool-form {
   display: inline-flex;
