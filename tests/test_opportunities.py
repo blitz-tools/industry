@@ -1,0 +1,329 @@
+"""The opportunities scan (#495): the liquidity pre-filter, the
+buildability classes (producible plus the skill/blueprint near-misses
+behind the toggle), the multi-hub markup (cost-up over the auto walk's
+input bill), the ask-else-average sell basis, the days-of-supply
+saturation, and the route's controls — the structure-first default
+target, the near-miss toggle, the markup floor, the sort, and the Plan
+chip's deep link."""
+
+from datetime import timedelta
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+import respx
+from sqlalchemy import delete
+
+from app.db import utc_now
+from app.esi.assets import OWNER_CHARACTER
+from app.markets import hub_rows
+from app.models import (
+    MarketHistory,
+    MarketOrder,
+    Skill,
+    SyncHub,
+    UniverseLocation,
+)
+from app.opportunities import opportunity_scan
+from tests.conftest import token_response
+from tests.test_planner_chain import chain_db  # noqa: F401 (fixture)
+from tests.test_planner_plan import (  # noqa: F401 (fixture)
+    CORP_MEMBER,
+    MAIN,
+    planner_db,
+)
+
+SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
+
+TYPHOON = 644
+CPG = 20410
+CARBIDE = 16672
+CHARON = 20185
+TRITANIUM = 34
+FUEL = 4100
+ICE = 4102
+# The fixture's map: system 30002510 sits in region 10000030 — the
+# structure target's history region.
+REGION = 10000030
+FORGE = 10000002
+STATION = 60003760
+STRUCTURE = 1_022_167_642_188
+
+
+async def _login(client):
+    respx.post(SSO_TOKEN_URL).respond(json=token_response())
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+def order(order_id, *, type_id, price, volume, region_id=FORGE, location_id=STATION):
+    return MarketOrder(
+        order_id=order_id,
+        region_id=region_id,
+        type_id=type_id,
+        location_id=location_id,
+        is_buy_order=False,
+        price=price,
+        volume_remain=volume,
+        volume_total=volume,
+        min_volume=1,
+        range="region",
+        issued=utc_now() - timedelta(days=1),
+        duration=90,
+    )
+
+
+def candle(type_id, day, volume, *, average, region_id=REGION):
+    return MarketHistory(
+        region_id=region_id,
+        type_id=type_id,
+        date=day,
+        average=average,
+        highest=average,
+        lowest=average,
+        order_count=10,
+        volume=volume,
+    )
+
+
+async def seed_world(db, *, typhoon_ask=True):
+    """The opportunities fixture: the Amamake structure target (in the
+    fixture's region 10000030), The Forge's cheap deep book as the buy
+    side, three candles of Typhoon flow, and the reaction gate granted
+    so the Typhoon reads producible (the Charon keeps its blueprint
+    gap — the near-miss)."""
+    today = utc_now().date()
+    db.add_all(
+        [
+            SyncHub(
+                kind="structure",
+                name="Amamake - Test Market",
+                location_id=STRUCTURE,
+                enabled=True,
+                is_seed=False,
+            ),
+            UniverseLocation(
+                location_id=STRUCTURE,
+                kind="structure",
+                name="Amamake - Test Market",
+                system_id=30002510,
+            ),
+            # The Forge's deep cheap inputs: Tritanium and the fuel
+            # leg the chain walks.
+            order(901, type_id=TRITANIUM, price=2.5, volume=1_000_000_000),
+            order(902, type_id=FUEL, price=2.0, volume=1_000_000),
+            order(903, type_id=ICE, price=0.5, volume=1_000_000),
+            # The Typhoon's flow at the target's region: three candles
+            # of 50 at 240M — the liquidity, the average, and the
+            # pace the Plan chip sizes from.
+            *[
+                candle(TYPHOON, today - timedelta(days=i), 50, average=240_000_000)
+                for i in range(3)
+            ],
+            # The Forge region trades the Typhoon too (its own candle)
+            # — a region target scans its own flow, never the
+            # structure's.
+            candle(
+                TYPHOON,
+                today,
+                100,
+                average=230_000_000,
+                region_id=FORGE,
+            ),
+            # The Charon trades too — but its blueprint gap keeps it a
+            # near-miss, never a producible row.
+            candle(CHARON, today, 2, average=2_000_000_000),
+            # The reaction gate (the fixture deliberately fails it —
+            # grant it to the corp mate, who holds no 22242 row, so
+            # the Typhoon reads producible).
+            Skill(
+                owner_type=OWNER_CHARACTER,
+                owner_id=CORP_MEMBER,
+                skill_id=22242,
+                trained_skill_level=5,
+                active_skill_level=5,
+                skillpoints_in_skill=500_000,
+            ),
+        ]
+    )
+    if typhoon_ask:
+        db.add(
+            order(
+                904,
+                type_id=TYPHOON,
+                price=250_000_000,
+                volume=10,
+                region_id=None,
+                location_id=STRUCTURE,
+            )
+        )
+    await db.commit()
+    return [
+        row
+        for row in await hub_rows(db)
+        if row.enabled  # The Forge seed + the structure above
+    ]
+
+
+async def test_scan_prices_the_markup_and_liquidity(chain_db):  # noqa: F811
+    """The core composition: the producible Typhoon prices its inputs
+    at the cheapest walk (The Forge's 2.5 Tritanium), sells at the
+    structure's floor ask, and carries the turnover, the pace, the
+    saturation, and the 3-day Plan sizing — markup cost-up over the
+    input bill."""
+    hubs = await seed_world(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    scan = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    assert scan is not None
+    typhoon = next(row for row in scan.rows if row.type_id == TYPHOON)
+    assert typhoon.near_miss is False
+    assert typhoon.stub is False
+    assert typhoon.unpriced == 0
+    # The sell side: the structure's floor ask.
+    assert typhoon.sell_basis == "ask"
+    assert typhoon.sell_price == 250_000_000
+    assert typhoon.ask == 250_000_000
+    # The build side: the cheapest walk's input bill plus install
+    # (Tritanium at The Forge's 2.5 — ME 10 on the owned BPO), well
+    # under the ask, so the cost-up markup is real and positive.
+    assert typhoon.build_cost_per is not None
+    assert typhoon.build_cost_per < 100_000_000
+    assert typhoon.profit_per == typhoon.sell_price - typhoon.build_cost_per
+    assert typhoon.markup == pytest.approx(
+        typhoon.profit_per / typhoon.build_cost_per * 100
+    )
+    assert typhoon.markup > 100
+    # The liquidity columns: 3 candles × 50 units at 240M average.
+    assert typhoon.volume_units == 150
+    assert typhoon.volume_isk == pytest.approx(150 * 240_000_000)
+    assert typhoon.avg_price == pytest.approx(240_000_000)
+    assert typhoon.per_day == pytest.approx(50.0)
+    # The saturation: 10 units of book depth over the 50/day pace.
+    assert typhoon.book_qty == 10
+    assert typhoon.days_of_supply == pytest.approx(0.2, rel=1e-6)
+    # The Plan chip's sizing: the 3-day pace (50/day × 3).
+    assert typhoon.plan_qty == 150
+    # The Charon never renders: its blueprint gap keeps it behind the
+    # toggle (a near-miss, counted).
+    assert not any(row.type_id == CHARON for row in scan.rows)
+    assert scan.near_misses_hidden >= 1
+
+
+async def test_scan_avg_basis_when_the_book_is_empty(chain_db):  # noqa: F811
+    """No ask at the target: the 30-day average prices the sell side
+    (an empty book with flowing demand is a listing gap, the basis
+    marked), and the saturation reads zero — nothing listed."""
+    hubs = await seed_world(chain_db, typhoon_ask=False)
+    target = next(row for row in hubs if row.kind == "structure")
+    scan = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    typhoon = next(row for row in scan.rows if row.type_id == TYPHOON)
+    assert typhoon.sell_basis == "avg"
+    assert typhoon.sell_price == pytest.approx(240_000_000)
+    assert typhoon.ask is None
+    assert typhoon.book_qty == 0
+    assert typhoon.days_of_supply == 0.0
+    assert typhoon.markup > 100  # the average still clears the inputs
+
+
+async def test_scan_near_misses_behind_the_toggle(chain_db):  # noqa: F811
+    """The toggle's rows: the Charon (a blueprint-only gap) renders
+    flagged with its gap counts, priced exactly like the producible
+    set — a training decision made visible, never silently mixed."""
+    hubs = await seed_world(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    scan = await opportunity_scan(
+        db=chain_db, target=target, buy_hubs=hubs, include_near_misses=True
+    )
+    assert scan.near_misses_hidden == 0
+    charon = next(row for row in scan.rows if row.type_id == CHARON)
+    assert charon.near_miss is True
+    assert charon.blueprint_gaps >= 1
+    assert charon.skill_gaps == 0
+    # The Charon's bill is the fixture's placeholder (no materials
+    # rows) — the stub flag, never a buildable return.
+    assert charon.stub is True
+    # The producible set still leads without the flag.
+    typhoon = next(row for row in scan.rows if row.type_id == TYPHOON)
+    assert typhoon.near_miss is False
+
+
+async def test_scan_skips_the_untraded(chain_db):  # noqa: F811
+    """The liquidity pre-filter is the screen's point: nothing traded
+    at the target region in the window, nothing scanned — an empty
+    result is a real state, never an error."""
+    hubs = await seed_world(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    # Burn the candles: nothing traded at the region in the window.
+    await chain_db.execute(
+        delete(MarketHistory).where(MarketHistory.region_id == REGION)
+    )
+    await chain_db.commit()
+    scan = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    assert scan is not None
+    assert scan.rows == []
+    assert scan.near_misses_hidden == 0
+
+
+@respx.mock
+async def test_opportunities_page_renders_the_scan_and_controls(client, chain_db):  # noqa: F811
+    """The route: the structure-first default target, the table with
+    its sortable headers (markup desc the opening read), the Plan
+    chip's deep link at the 3-day pace, and the controls — the near
+    toggle, the markup floor, the target chips — each carrying the
+    others' state."""
+    await _login(client)
+    await seed_world(chain_db)
+    response = await client.get("/markets/opportunities")
+    assert response.status_code == 200
+    page = response.text
+    # The nav owns the page; the structure target is the default.
+    assert 'href="/markets/opportunities"' in page
+    assert "Amamake - Test Market" in page
+    assert "Typhoon" in page
+    # The default sort: markup desc, the arrow on the header.
+    assert 'aria-sort="descending"' in page
+    assert "sort=profit" in page  # the headers carry their sort links
+    # The Plan chip deep-links at the market's 3-day pace (150).
+    assert 'href="/planner?target=644&amp;qty=150"' in page
+    # The row's columns: the ask basis and the saturation read.
+    assert "250,000,000.00" in page
+    assert "0.2" in page  # 10 units of depth at 50/day
+    # The near-miss toggle counts the Charon behind its link.
+    assert "Hidden" in page
+    assert "near=1" in page
+    # The markup floor chips.
+    assert "≥ 25%" in page
+    assert "floor=25" in page
+
+    # The near toggle's page: the Charon renders flagged.
+    near_page = (
+        await client.get("/markets/opportunities", params={"near": "1"})
+    ).text
+    assert "Charon" in near_page
+    assert "near-miss" in near_page
+    # The floor filters: at ≥1000% nothing clears but the top rows...
+    # at an absurd floor, the Typhoon drops and the empty state reads.
+    floored = (
+        await client.get(
+            "/markets/opportunities", params={"floor": "100000"}
+        )
+    ).text
+    assert "No candidates clear the current filters" in floored
+
+    # A region target re-scans: the Forge prices the sell side at its
+    # own book (no Typhoon ask seeded there — the average basis).
+    forge = next(
+        row for row in await hub_rows(chain_db) if row.region_id == FORGE
+    )
+    region_page = (
+        await client.get(
+            "/markets/opportunities", params={"mkt": str(forge.id)}
+        )
+    ).text
+    assert "(avg)" in region_page
+
+
+@respx.mock
+async def test_opportunities_page_requires_auth(client):  # noqa: F811
+    response = await client.get("/markets/opportunities", follow_redirects=False)
+    assert response.status_code == 302

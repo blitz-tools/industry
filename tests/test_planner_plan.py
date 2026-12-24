@@ -68,7 +68,7 @@ async def planner_db(db_session):
     # fixtures' single facility system seeds the systems table.
     for ddl in (
         "CREATE TABLE sde_mapSolarSystems (solarSystemID INTEGER PRIMARY KEY,"
-        " solarSystemName TEXT)",
+        " regionID INTEGER, solarSystemName TEXT)",
         "CREATE TABLE sde_mapSolarSystemJumps (fromRegionID INTEGER,"
         " fromConstellationID INTEGER, fromSolarSystemID INTEGER,"
         " toSolarSystemID INTEGER, toConstellationID INTEGER,"
@@ -76,7 +76,7 @@ async def planner_db(db_session):
     ):
         await db_session.execute(text(ddl))
     await db_session.execute(
-        text("INSERT INTO sde_mapSolarSystems VALUES (30002510, 'Amamake')")
+        text("INSERT INTO sde_mapSolarSystems VALUES (30002510, 10000030, 'Amamake')")
     )
 
     tokens = dict(

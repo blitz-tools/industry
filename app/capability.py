@@ -660,15 +660,25 @@ class CapabilityBatch:
 
 
 async def match_catalog(
-    db: AsyncSession, *, participants: list[int] | None = None
+    db: AsyncSession,
+    *,
+    participants: list[int] | None = None,
+    product_ids: list[int] | None = None,
 ) -> CapabilityBatch | None:
-    """Match the whole buildable catalog against the pool: one shared
+    """Match the buildable catalog against the pool: one shared
     bulk-read catalog, one cyclic precompute, one pool-facts read, then
-    the pure match per product. None when the catalog is empty."""
-    product_ids = await catalog_product_ids(db)
-    if not product_ids:
+    the pure match per product. None when the catalog is empty.
+    `product_ids` narrows the seed set (#495's liquidity pre-filter:
+    the opportunities scan matches only the traded candidates at
+    seconds scale; None is the full census)."""
+    seed_ids = (
+        product_ids
+        if product_ids is not None
+        else await catalog_product_ids(db)
+    )
+    if not seed_ids:
         return None
-    catalog = await build_chain_catalog(db, product_ids)
+    catalog = await build_chain_catalog(db, seed_ids)
     if catalog is None:
         return None
     # The shared on-cycle set — planner's SCC pass, imported from its
@@ -681,7 +691,7 @@ async def match_catalog(
         {header.blueprint_type_id for header in catalog.headers.values()}
     )
     facts = await build_pool_facts(db, pool, bp_type_ids, list(catalog.headers))
-    targets = [type_id for type_id in product_ids if type_id in catalog.headers]
+    targets = [type_id for type_id in seed_ids if type_id in catalog.headers]
     matches = [
         classify_target(
             resolve_chain(type_id, 1, catalog, cyclic=cyclic), catalog, facts
