@@ -3903,7 +3903,7 @@ async def test_ore_panel_solves_and_exports(client, chain_db):  # noqa: F811
     assert 'id="export-ore"' not in html
     assert 'id="ore-multibuy-dialog"' not in html
     assert "compressed-ore bill replacing its minerals" in html
-    assert 'data-activity="orem" data-default-id="ore"' in html
+    assert f'data-post-url="/plans/{plan_id}/ore"' in html
     assert f'href="/plans/{plan_id}/multibuy"' in html
     assert "Minerals in the buy export" in html  # the field label
     assert ">As compressed ore ▾</button>" in html
@@ -4503,7 +4503,7 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
     assert f"Compressed Veldspar\t{units}\n" in html
     assert f"Tritanium\t{gap}\n" not in html
     assert "compressed-ore bill replacing its minerals" in html
-    assert 'data-activity="orem" data-default-id="ore"' in html
+    assert f'data-post-url="/plans/{plan_id}/ore"' in html
     assert "Minerals in the buy export" in html  # the field label
     assert ">As compressed ore ▾</button>" in html
     assert f'href="/plans/{plan_id}/multibuy"' in html

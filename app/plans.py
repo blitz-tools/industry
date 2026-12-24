@@ -22,7 +22,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from datetime import datetime
 from types import UnionType
 from typing import get_args, get_origin, get_type_hints
@@ -1716,6 +1716,67 @@ def ore_view_pairs(
     if view.ore_minerals != ORE_MINERALS_ORE:
         pairs.append(("orem", view.ore_minerals))
     return pairs
+
+
+def ore_context_blob(view: OreView) -> str:
+    """The pinned refining context as the plan's JSON blob (#503's
+    write-through pinning): the OreView fields, only the non-defaults
+    keyed (the absence-means-default rule — a plan refined at the
+    default context stores `{}`, and a registry default changing
+    later moves the plan honestly)."""
+    blob: dict = {}
+    if view.participant_id is not None:
+        blob["participant_id"] = view.participant_id
+    if view.refinery_id is not None:
+        blob["refinery_id"] = view.refinery_id
+    if view.implant != "none":
+        blob["implant"] = view.implant
+    if view.strategy != STRATEGY_MIN_COST:
+        blob["strategy"] = view.strategy
+    if view.excluded_families:
+        blob["excluded_families"] = sorted(view.excluded_families)
+    if view.include_rare:
+        blob["include_rare"] = True
+    return json.dumps(blob)
+
+
+def pinned_ore_view(plan: BuildPlan) -> OreView:
+    """The plan's pinned refining context (#503) as an OreView: the
+    blob's fields validated under parse_ore_view's own rules (absence
+    means default, stale values fall back, never a 500); a NULL blob
+    reads the defaults — most-trained refiner, the registry's default
+    refinery, min-cost, no exclusions. The composition COLUMN carries
+    the mode; this carries the context the bill solves at."""
+    view = OreView()
+    if not plan.ore_context_json:
+        return view
+    try:
+        blob = json.loads(plan.ore_context_json)
+    except ValueError:
+        return view
+    if not isinstance(blob, dict):
+        return view
+
+    def pick(key: str, valid) -> str | None:
+        raw = blob.get(key)
+        return raw if raw in valid else None
+
+    participant = blob.get("participant_id")
+    refinery = blob.get("refinery_id")
+    excluded = blob.get("excluded_families")
+    return replace(
+        view,
+        participant_id=participant if isinstance(participant, int) else None,
+        refinery_id=refinery if isinstance(refinery, int) else None,
+        implant=pick("implant", ORE_IMPLANT_LABELS) or "none",
+        strategy=pick("strategy", ORE_STRATEGY_LABELS) or STRATEGY_MIN_COST,
+        excluded_families=frozenset(
+            skill_id
+            for skill_id in (excluded or ())
+            if isinstance(skill_id, int)
+        ),
+        include_rare=blob.get("include_rare") is True,
+    )
 
 
 def _ore_href(plan_id: int, base_pairs, pairs) -> str:
