@@ -258,6 +258,33 @@ def raw_label(category: str | None, group: str | None, name: str) -> str:
     return group or category or "Other"
 
 
+# The Target gate chip's inline budget: this many characters of a
+# participant's missing-skill names render inside the badge before
+# the rest collapse behind the "…X more" link to their training
+# card. The badge is nowrap, so an unbounded list (a fresh alt
+# missing every gate skill) stretches the whole participants table
+# past its card. Sized in characters because skill names run long;
+# names stay whole — a mid-word cut would read as another skill.
+GATE_CHIP_BUDGET = 40
+
+
+def gate_chip(missing: list[str]) -> tuple[list[str], int]:
+    """(inline names, hidden count) for a participant's Target gate
+    chip: whole skill names up to GATE_CHIP_BUDGET characters —
+    always the first, so the chip never renders empty — with the rest
+    left to the "…X more" training link. The budget counts the ", "
+    joins, so the chip renders exactly what the template joins."""
+    inline: list[str] = []
+    used = 0
+    for name in missing:
+        cost = len(name) + (2 if inline else 0)  # the ", " join
+        if inline and used + cost > GATE_CHIP_BUDGET:
+            break
+        inline.append(name)
+        used += cost
+    return inline, len(missing) - len(inline)
+
+
 # --- Planner state (shared by the planner pages and the export POST) -------------
 
 

@@ -255,7 +255,7 @@
     {% set rxn = loads.get('reaction') %}
     <tr>
       <td><img class="type-icon" src="{{ portrait_url(row.character_id, 32) }}" alt="">{{ row.name }}</td>
-      <td>{% if row.holds_target_gate %}<span class="badge owned">holds</span>{% else %}<span class="badge missing">missing {{ row.missing_target_skills | join(', ') }}</span>{% endif %}</td>
+      <td>{% if row.holds_target_gate %}<span class="badge owned">holds</span>{% else %}{% set inline, hidden = gate_chips[row.character_id] %}<span class="badge missing" title="Missing for the target gate: {{ row.missing_target_skills | join(', ') }}.">missing {{ inline | join(', ') }}{% if hidden %} <a class="gate-more" href="/training?target={{ target.type_id }}&amp;char={{ row.character_id }}" title="{{ row.name }}'s training card for this build — the full missing list, each row a Train chip.">…{{ hidden }} more</a>{% endif %}</span>{% endif %}</td>
       <td class="num">{{ '{:.3f}'.format(row.multipliers['manufacturing']) }}</td>
       <td class="num">{{ '{:.3f}'.format(row.multipliers['reactions']) }}</td>
       <td class="num">{{ row.nodes_gated }} / {{ chain.buildable_nodes | length }}</td>

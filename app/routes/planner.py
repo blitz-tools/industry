@@ -122,6 +122,7 @@ from ..plans import (
     REASON_TEXT,
     container_claims,
     contract_backfill,
+    gate_chip,
     home_params,
     lp_acquisition,
     lp_gate_text,
@@ -2037,6 +2038,14 @@ async def planner_plan_page(
         }
     else:
         move_bulk = None
+    # The Target gate chips: each participant's missing-skill list
+    # bounded to the inline budget, the rest behind the "…X more"
+    # training link — the nowrap badge with an unbounded list is what
+    # stretched the participants table past its card.
+    gate_chips = {
+        row.character_id: gate_chip(row.missing_target_skills)
+        for row in plan.participants
+    }
     return templates.TemplateResponse(
         request,
         "plan.html",
@@ -2137,6 +2146,7 @@ async def planner_plan_page(
             "default_plan_name": f"{target_node.name} ×{qty:,}",
             "from_plan": fork_id,
             "allocation": allocation_view,
+            "gate_chips": gate_chips,
             "waves": waves_view,
             "isk_per_hour": isk_per_hour,
             "lp_view": lp_view,

@@ -2692,6 +2692,15 @@ button.primary:hover,
 .badge.nullsec { border-color: var(--pink); color: var(--pink); }
 .badge.capability { border-color: var(--purple); color: var(--purple); }
 .badge.missing { border-color: var(--muted); color: var(--muted); }
+/* The Target gate chip's "…X more" tail (the participants table):
+   cyan comes from the base link rule — the count is the read, the
+   training card behind it the action — and the dotted underline
+   keeps the affordance visible without hover. */
+.badge.missing a.gate-more {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 2px;
+}
 /* The Faction Warfare system chip (the 2026-12-10 owner follow-up): a
    SYSTEM fact, read beside the security class with a short "fw" label
    — brown, the chart palette's validated rust (charts.SERIES_HUES'

@@ -24,6 +24,7 @@ from app.models import (
     UniverseGroup,
     UniverseType,
 )
+from app.plans import GATE_CHIP_BUDGET, gate_chip
 from tests.conftest import token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
     chain_db,
@@ -240,6 +241,87 @@ async def test_plan_page_without_target_redirects(client, planner_db):  # noqa: 
     response = await client.get("/planner/plan", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == "/planner"
+
+
+def test_gate_chip_bounds_the_missing_list():
+    """The Target gate chip's bound: whole skill names up to the
+    character budget — always the first, so the chip never renders
+    empty — with the rest counted behind the "…X more" link. The
+    badge is nowrap, so this bound is what keeps a long missing list
+    from stretching the participants table past its card."""
+    # Short lists render whole — no collapse, no link.
+    assert gate_chip([]) == ([], 0)
+    assert gate_chip(["Advanced Industry 3"]) == (["Advanced Industry 3"], 0)
+    inline, hidden = gate_chip(["Industry 1", "Jury Rigging 5"])
+    assert len(", ".join(inline)) <= GATE_CHIP_BUDGET
+    assert hidden == 0
+    # A fresh alt's five-skill gate collapses: whole names up to the
+    # budget, the rest counted — never a mid-word cut.
+    missing = [
+        "Amarr Encryption Methods 5",
+        "High Energy Physics 4",
+        "Minmatar Starship Engineering 4",
+        "Advanced Industry 3",
+        "Industry 1",
+    ]
+    assert gate_chip(missing) == (["Amarr Encryption Methods 5"], 4)
+    # The first name always renders, even past the budget alone.
+    long_name = "Advanced Medium Ship Construction 4"
+    assert gate_chip([long_name, "Industry 1"]) == ([long_name], 1)
+
+
+@respx.mock
+async def test_plan_page_participants_gate_chip_collapses(client, chain_db):  # noqa: F811
+    """The participants table's Target gate chip bounds its missing
+    list: whole names up to the budget inline, the rest behind the
+    "…X more" link to that character's training card — and the
+    exported plan of record renders the same chip (the two surfaces
+    agree). Without the bound the nowrap badge stretches the whole
+    table past its card."""
+    await _login(client)
+    # A fresh alt's gate: the Typhoon's blueprint also demands three
+    # long-named skills nobody in the pool holds — the pool's members
+    # now miss several skills, far past the chip budget.
+    await chain_db.execute(
+        text(
+            "INSERT INTO sde_industryActivitySkills VALUES"
+            " (998, 1, 23087, 5), (998, 1, 11433, 4), (998, 1, 11445, 4)"
+        )
+    )
+    await chain_db.commit()
+
+    response = await client.get("/planner/plan", params={"target": 644, "qty": 10})
+    assert response.status_code == 200
+    page = response.text
+    # The bounded chip: the first name inline, then immediately the
+    # "…X more" link — a second name never renders inline, which is
+    # what keeps the nowrap badge from stretching the table.
+    assert re.search(
+        r"missing Amarr Encryption Methods 5 <a class=\"gate-more\"", page
+    )
+    assert "…3 more</a>" in page
+    assert 'href="/training?target=644&amp;char=5678"' in page
+    # The badge's tooltip carries the full list (the hover read), the
+    # training link the actionable one.
+    assert (
+        "Missing for the target gate: Amarr Encryption Methods 5,"
+        " High Energy Physics 4" in page
+    )
+
+    # The exported plan of record renders the same bounded chip.
+    export = await client.post(
+        "/plans", data={"target": 644, "qty": 10}, follow_redirects=False
+    )
+    assert export.status_code == 303
+    plan_id = export.headers["location"].rsplit("/", 1)[1]
+    detail = await client.get(f"/plans/{plan_id}")
+    assert detail.status_code == 200
+    assert re.search(
+        r"missing Amarr Encryption Methods 5 <a class=\"gate-more\"",
+        detail.text,
+    )
+    assert "…3 more</a>" in detail.text
+    assert 'href="/training?target=644&amp;char=5678"' in detail.text
 
 
 @respx.mock
