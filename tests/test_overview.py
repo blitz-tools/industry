@@ -1,0 +1,341 @@
+"""The plan-of-plans overview (#498): the combined bill — the stacking
+scenario of record (100 + 200 + 300 of one input across three plans =
+one demand line at 600, the split riding beside the total), the
+multibuy gap composition (move lines and covered lines excluded), the
+haul-trip grouping by chosen hub with the served-plan chips, the
+unlisted bucket (a need no enabled market lists is never dropped),
+and the route's scope calls: active plans only, drafts joining on
+activation, the auth gate."""
+
+import json
+from datetime import timedelta
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+import respx
+
+from app.db import utc_now
+from app.markets import BuyQuote, HubRow
+from app.models import BuildPlan, BuildPlanMaterial, MarketOrder
+from app.overview import (
+    PlanDemand,
+    PlanShare,
+    material_buy_gaps,
+    shape_bill,
+    stack_demands,
+)
+from app.plans import MOVE_ACQUIRE
+from app.sourcing import HubQuote, SourcedQuote
+from tests.conftest import token_response
+from tests.test_planner_plan import MAIN, planner_db  # noqa: F401 (fixture)
+
+SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
+
+FORGE = 10000002
+STATION = 60003760
+FORGE_LABEL = "The Forge — Jita"
+TRITANIUM = 34
+CPG = 20410
+PYERITE = 35
+MEXALLON = 36
+
+
+def _hub(hub_id, name):
+    """A fixture HubRow — the registry row's denormalized facts, the
+    region shape the seeds carry."""
+    return HubRow(
+        id=hub_id,
+        kind="region",
+        name=name,
+        region_id=10000002 + hub_id,
+        location_id=None,
+        enabled=True,
+        is_seed=True,
+        hub_system=None,
+        system_name=None,
+    )
+
+
+def _sourced(hub, unit, covered, need, *, short=False):
+    """A fixture SourcedQuote: the hub's walked quote at ``need``,
+    no alternatives (the grouping under test is the chosen hub)."""
+    return SourcedQuote(
+        best=HubQuote(
+            hub=hub,
+            quote=BuyQuote(
+                unit_price=unit,
+                total=unit * covered,
+                covered_volume=covered,
+                short=short,
+            ),
+            floor_ask=unit,
+            top_bid=None,
+        ),
+        alternatives=(),
+        short=short,
+        need=need,
+    )
+
+
+# --- The pure core -----------------------------------------------------------------
+
+
+def test_stacking_sums_per_type_and_orders_the_split():
+    """The scenario of record: 100 + 200 + 300 of one input across three
+    plans is ONE demand line at 600, the split quantity-desc so the
+    render is deterministic across syncs."""
+    stack, shares = stack_demands(
+        [
+            PlanDemand(1, "Plan 1", {TRITANIUM: 100}),
+            PlanDemand(2, "Plan 2", {TRITANIUM: 200, CPG: 4}),
+            PlanDemand(3, "Plan 3", {TRITANIUM: 300}),
+        ]
+    )
+    assert stack == {TRITANIUM: 600, CPG: 4}
+    assert [(share.plan_id, share.quantity) for share in shares[TRITANIUM]] == [
+        (3, 300),
+        (2, 200),
+        (1, 100),
+    ]
+    assert [(share.plan_id, share.quantity) for share in shares[CPG]] == [(2, 4)]
+
+
+def test_material_buy_gaps_exclude_moves_and_covered_lines():
+    """The multibuy composition, type-keyed: required − available per
+    line, move lines excluded (#413: nothing buys a move), covered
+    lines dropped, same-type lines summed."""
+    rows = [
+        BuildPlanMaterial(
+            plan_id=1, type_id=TRITANIUM, name="Tritanium",
+            required_qty=150, available_qty=50,
+        ),
+        BuildPlanMaterial(
+            plan_id=1, type_id=PYERITE, name="Pyerite",
+            required_qty=10, available_qty=0, acquire_via=MOVE_ACQUIRE,
+        ),
+        BuildPlanMaterial(
+            plan_id=1, type_id=MEXALLON, name="Mexallon",
+            required_qty=10, available_qty=10,
+        ),
+        BuildPlanMaterial(
+            plan_id=1, type_id=TRITANIUM, name="Tritanium",
+            required_qty=90, available_qty=0,
+        ),
+    ]
+    assert material_buy_gaps(rows) == {TRITANIUM: 190}
+
+
+def test_shape_bill_groups_trips_and_keeps_unlisted():
+    """The priced lines group by their chosen hub — one trip per source
+    market with the walked ISK, the freight m³, the short count, and
+    the plans served (deduped) — while a type no enabled market lists
+    lands in its own bucket, never dropped. Short lines carry the
+    shortfall at their chosen hub."""
+    stack = {TRITANIUM: 600, CPG: 10, PYERITE: 50, MEXALLON: 7}
+    shares = {
+        TRITANIUM: (
+            PlanShare(2, "Plan 2", 200),
+            PlanShare(1, "Plan 1", 100),
+        ),
+        CPG: (PlanShare(1, "Plan 1", 4), PlanShare(2, "Plan 2", 6)),
+        PYERITE: (PlanShare(3, "Plan 3", 50),),
+        MEXALLON: (PlanShare(3, "Plan 3", 7),),
+    }
+    sourced = {
+        TRITANIUM: _sourced(_hub(1, "Jita"), 4.0, 600, 600),
+        CPG: _sourced(_hub(1, "Jita"), 900.0, 10, 10),
+        PYERITE: _sourced(_hub(2, "Rens"), 2.0, 20, 50, short=True),
+    }
+    names = {
+        TRITANIUM: "Tritanium",
+        CPG: "Capital Power Generator",
+        PYERITE: "Pyerite",
+        MEXALLON: "Mexallon",
+    }
+    volumes = {TRITANIUM: 0.01, CPG: 100.0, PYERITE: 0.01, MEXALLON: None}
+    bill = shape_bill(
+        stack, shares, sourced, names, volumes, ["Plan 1", "Plan 2", "Plan 3"], 2
+    )
+    # Lines order need-desc, name for ties.
+    assert [line.type_id for line in bill.lines] == [TRITANIUM, PYERITE, CPG]
+    # Trips group by chosen hub, lines-desc first.
+    assert [trip.hub for trip in bill.trips] == ["Jita", "Rens"]
+    jita = bill.trips[0]
+    assert [line.type_id for line in jita.lines] == [TRITANIUM, CPG]
+    assert jita.isk == 600 * 4.0 + 10 * 900.0
+    assert jita.m3 == 600 * 0.01 + 10 * 100.0
+    assert jita.short_lines == 0
+    # The served plans dedupe across the trip's lines.
+    assert [share.label for share in jita.plans] == ["Plan 2", "Plan 1"]
+    rens = bill.trips[1]
+    assert rens.lines[0].short is True
+    assert rens.lines[0].short_qty == 30
+    assert rens.short_lines == 1
+    # The unlisted type renders its own bucket — never dropped.
+    assert [line.type_id for line in bill.unlisted] == [MEXALLON]
+    assert bill.unlisted[0].hub is None
+    assert bill.unlisted[0].unit_price is None
+    assert bill.unlisted[0].m3 is None
+    # Totals: the walked costs and known volumes only.
+    assert bill.isk_total == 600 * 4.0 + 10 * 900.0 + 20 * 2.0
+    assert bill.m3_total == 600 * 0.01 + 10 * 100.0 + 50 * 0.01
+    assert bill.short_lines == 1
+
+
+# --- The route ---------------------------------------------------------------------
+
+
+async def _login(client):
+    respx.post(SSO_TOKEN_URL).respond(json=token_response())
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+def _plan(name, status, *, target_name="Typhoon"):
+    return BuildPlan(
+        name=name,
+        target_type_id=644,
+        target_name=target_name,
+        units=1,
+        status=status,
+        corporation_id=98000001,
+        participants_json=json.dumps([{"character_id": MAIN, "name": "Test Pilot"}]),
+        facilities_json="{}",
+        source_query="",
+        cycles_json="[]",
+        activated_at=utc_now() if status == "active" else None,
+    )
+
+
+def _material(plan_id, type_id, name, required, available):
+    return BuildPlanMaterial(
+        plan_id=plan_id,
+        type_id=type_id,
+        name=name,
+        required_qty=required,
+        available_qty=available,
+    )
+
+
+def _order(order_id, type_id, price, volume, *, region_id=FORGE):
+    return MarketOrder(
+        order_id=order_id,
+        region_id=region_id,
+        type_id=type_id,
+        location_id=STATION,
+        is_buy_order=False,
+        price=price,
+        volume_remain=volume,
+        volume_total=volume,
+        min_volume=1,
+        range="region",
+        issued=utc_now() - timedelta(days=1),
+        duration=90,
+    )
+
+
+@pytest.mark.usefixtures("planner_db")
+async def test_overview_requires_auth(client):
+    response = await client.get("/plans/overview", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == "/"
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_overview_empty_states_render_real_states(client, db_session):
+    """No active campaigns is a real state, not an error — and active
+    campaigns with no gaps say so too."""
+    await _login(client)
+    response = await client.get("/plans/overview")
+    assert response.status_code == 200
+    assert "No active campaigns" in response.text
+    db_session.add(_plan("Plan A", "active"))
+    await db_session.commit()
+    response = await client.get("/plans/overview")
+    assert response.status_code == 200
+    assert "none short against their measured stock" in response.text
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_overview_stacks_active_plans_into_haul_trips(client, db_session):
+    """Two active plans sharing an input stack (100 + 200 = 300 walked
+    as one line), each line's split carries its plan chips, the trip
+    names the chosen hub with the walked totals — and a draft plan's
+    demand stays out (it joins on activation)."""
+    await _login(client)
+    plan_a = _plan("Plan A", "active")
+    plan_b = _plan("Plan B", "active")
+    plan_d = _plan("Plan D", "draft")
+    db_session.add_all([plan_a, plan_b, plan_d])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan_a.id, TRITANIUM, "Tritanium", 150, 50),  # gap 100
+            _material(plan_a.id, CPG, "Capital Power Generator", 5, 0),
+            _material(plan_b.id, TRITANIUM, "Tritanium", 200, 0),  # gap 200
+            _material(plan_d.id, TRITANIUM, "Tritanium", 999, 0),  # draft: stays out
+            # The Forge's book: tritanium walked ascending (100 @ 3,
+            # then 200 @ 4.5 → 4.00 weighted), CPG flat 900.
+            _order(1, TRITANIUM, 3.0, 100),
+            _order(2, TRITANIUM, 4.5, 500),
+            _order(3, CPG, 900.0, 5),
+        ]
+    )
+    await db_session.commit()
+
+    response = await client.get("/plans/overview")
+    assert response.status_code == 200
+    page = response.text
+    # The nav carries the page.
+    assert 'href="/plans/overview"' in page
+    # The stacked need, the per-plan split chips, the chosen hub.
+    assert FORGE_LABEL in page
+    assert "Plan A · 100" in page
+    assert "Plan B · 200" in page
+    assert "Plan A · 5" in page
+    # The walked numbers: tritanium 300 @ 4.00 = 1,200; CPG 5 @ 900 =
+    # 4,500; the trip and the tile carry the 5,700 total (exact below
+    # 10k per the tile form).
+    assert "1,200.00 Ƶ" in page
+    assert "4,500.00 Ƶ" in page
+    assert "5,700.00 Ƶ" in page
+    # The freight: 300 × 0.01 + 5 × 100 = 503 m³ — the trip header's
+    # haul-sizing read, the lines carrying 3 and 500 beside it.
+    assert "503 m³" in page
+    assert ">3</td>" in page
+    assert ">500</td>" in page
+    # The draft plan never joins the bill.
+    assert "999" not in page
+    assert "Plan D" not in page
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_overview_renders_unlisted_and_short_lines(client, db_session):
+    """A type no enabled market lists renders in its own bucket with
+    no guessed price, and a book that cannot cover the stack carries
+    the shortfall badge — the honest floor on both sides."""
+    await _login(client)
+    plan_a = _plan("Plan A", "active")
+    db_session.add(plan_a)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan_a.id, TRITANIUM, "Tritanium", 300, 0),
+            _material(plan_a.id, CPG, "Capital Power Generator", 40, 0),
+            # The Forge's tritanium book covers only 100 of 300; CPG
+            # has no book at all.
+            _order(1, TRITANIUM, 3.0, 100),
+        ]
+    )
+    await db_session.commit()
+
+    response = await client.get("/plans/overview")
+    assert response.status_code == 200
+    page = response.text
+    assert "No market lists these" in page
+    assert "Capital Power Generator" in page
+    assert "short 200" in page
