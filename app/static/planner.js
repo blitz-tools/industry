@@ -673,14 +673,11 @@ function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
   // runs behind it, and the drop-chip's busy state is the wait's
   // signal instead. The live panel node grafts into the incoming
   // content below, so every tick made in flight survives the swap.
-  // The live panel exception (owner direction 2026-12-23) keeps BOTH
-  // the overlay and the lock off: the panel must stay clickable while
-  // the recompute runs behind it, and the drop-chip's busy state is
-  // the wait's signal instead.
-  if (!panelKeepAlive) {
-    showRenderOverlay();
-    lockMainForRender();
-  }
+  // The live panel exception (owner direction 2026-12-23) keeps the
+  // standard OFF this path: the panel must stay clickable while the
+  // recompute runs behind it, and the drop-chip's busy state is the
+  // wait's signal instead.
+  if (!panelKeepAlive) window.beginRender();
   const mySeq = ++swapSeq;
   return fetch(url, { headers: { "X-Requested-With": "fetch" } })
     .then((response) => {
@@ -731,10 +728,7 @@ function swapMain(url, push = true, keepScroll = true, panelKeepAlive = false) {
       // fetch — the swap lands wherever they are now.
       if (!keepScroll) window.scrollTo({ top: 0 });
       else if (!panelKeepAlive) window.scrollTo({ top: scrollY });
-      if (!panelKeepAlive) {
-        hideRenderOverlay();
-        unlockMainForRender();
-      }
+      if (!panelKeepAlive) window.endRender();
     })
     .catch(() => {
       if (mySeq === swapSeq) window.location.assign(url);
@@ -929,8 +923,7 @@ if (!window.initPlannerPageWired) {
     const openRows = Array.from(
       document.querySelectorAll("details.phase-row")
     ).filter((row) => row.open).map((row) => row.id);
-    showRenderOverlay();
-    lockMainForRender();
+    window.beginRender();
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -969,8 +962,7 @@ if (!window.initPlannerPageWired) {
         // after the phase rows land at their restored state.
         window.applyPlanSectionStates?.();
         window.scrollTo({ top: scrollY });
-        hideRenderOverlay();
-        unlockMainForRender();
+        window.endRender();
       })
       .catch(() => {
         form.submit();  // native fallback: the full-navigation POST

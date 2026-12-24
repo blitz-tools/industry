@@ -64,9 +64,11 @@ and the screen opens at markup descending.
 Every control re-runs the scan as an in-place swap: a **Rendering…**
 chip names the wait (with a live counter) and the controls lock for
 the duration — a second click can never fire a racing scan, and the
-newest request always owns the page. The **Plan** chip is the one
-control that navigates away — it loads the planner, a page of its
-own.
+newest request always owns the page. The scan itself runs **once per
+target per 5 minutes** — the sort, floor, and toggle clicks re-render
+over the cached rows instantly; a target change re-scans. The **Plan**
+chip is the one control that navigates away — it loads the planner, a
+page of its own.
 
 Unpriced facts render as badges, never guessed numbers: an input no
 enabled market lists, or a missing install basis, shows as

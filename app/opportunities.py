@@ -27,8 +27,9 @@ absent candle reads as absence, and the row keeps its honest partial
 columns.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
+from time import monotonic
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -146,13 +147,64 @@ class OpportunityScan:
     """The scan's whole read: the rows (the route sorts), the target it
     priced at, the region its candles read (a structure target names
     its region — history is region-keyed), the enabled hubs the buy
-    walk covered, and the near-miss count hidden behind the toggle."""
+    walk covered, and the near-miss count hidden behind the toggle.
+    `computed_at` is the monotonic clock the cache ages against."""
 
     rows: list[OpportunityRow]
     target: HubRow
     target_region_id: int | None
     buy_hubs: list[HubRow]
     near_misses_hidden: int
+    computed_at: float = field(default_factory=monotonic)
+
+
+# The scan cache (owner direction 2026-12-24, the dev-deployment
+# stability call): the scan is a seconds-scale, event-loop-blocking
+# compute — re-running it for a sort click or a markup floor wedges a
+# busy app (stacked scans pool up behind the block). One scan per
+# (target, near-miss toggle) per window, in-process: the view-side
+# controls (sort, floor, near) re-render over the cached rows in
+# milliseconds, and a target change — or a stale window — re-scans.
+# Two concurrent first-misses both scan (last wins, benign); prices
+# stay live reads in the sense that every window re-walks the books.
+_SCAN_CACHE: dict[tuple[int, bool], OpportunityScan] = {}
+_SCAN_CACHE_TTL_SECONDS = 300.0
+
+
+async def opportunity_scan_cached(
+    db: AsyncSession,
+    *,
+    target: HubRow,
+    buy_hubs: list[HubRow],
+    include_near_misses: bool = False,
+    window_days: int = 30,
+    horizon_days: int = 3,
+) -> OpportunityScan | None:
+    """opportunity_scan behind the per-target cache — the route's read.
+    The age in seconds rides the result's `computed_at` for the
+    freshness story."""
+    key = (target.id, include_near_misses)
+    cached = _SCAN_CACHE.get(key)
+    now = monotonic()
+    if cached is not None and now - cached.computed_at < _SCAN_CACHE_TTL_SECONDS:
+        return cached
+    scan = await opportunity_scan(
+        db,
+        target=target,
+        buy_hubs=buy_hubs,
+        include_near_misses=include_near_misses,
+        window_days=window_days,
+        horizon_days=horizon_days,
+    )
+    if scan is not None:
+        _SCAN_CACHE[key] = scan
+    return scan
+
+
+def scan_cache_age_seconds(scan: OpportunityScan) -> float:
+    """How old a (possibly cached) scan reads — the summary's
+    freshness story."""
+    return max(0.0, monotonic() - scan.computed_at)
 
 
 async def _hub_region_id(db: AsyncSession, hub: HubRow) -> int | None:

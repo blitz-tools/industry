@@ -36,7 +36,7 @@ from ..markets import (
     structure_suggestions,
 )
 from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
-from ..opportunities import opportunity_scan
+from ..opportunities import opportunity_scan_cached, scan_cache_age_seconds
 from ..plans import status_badge
 from ..presence import (
     current_orders_view,
@@ -358,11 +358,19 @@ async def markets_opportunities_page(
         and float(floor) > 0
         else None
     )
-    scan = await opportunity_scan(
+    # The cached scan (owner direction 2026-12-24): one scan per
+    # (target, near toggle) per window — the sort, floor, and toggle
+    # clicks re-render over the cached rows instead of re-walking the
+    # books, and a seconds-scale event-loop-blocking compute can't
+    # stack behind a burst of view changes.
+    scan = await opportunity_scan_cached(
         db,
         target=target,
         buy_hubs=rows,
         include_near_misses=include_near,
+    )
+    scan_age = (
+        round(scan_cache_age_seconds(scan)) if scan is not None else None
     )
     # The rows' view shape: the scan is the one truth, the route adds
     # the display state (the plan chip's href, the near-miss flags'
@@ -495,6 +503,7 @@ async def markets_opportunities_page(
             "floor_links": floor_links,
             "target_links": target_links,
             "horizon_days": 3,
+            "scan_age": scan_age,
         },
     )
 

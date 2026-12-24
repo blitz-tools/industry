@@ -144,30 +144,11 @@
   };
 
   const swapMain = (url, push = true, top = false) => {
-    const current = document.querySelector("main");
-    if (!current) return;
-    const scrollY = window.scrollY;
-    current.classList.add("is-loading");
-    fetch(url, { headers: { "X-Requested-With": "fetch" } })
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.text();
-      })
-      .then((html) => {
-        const doc = new DOMParser().parseFromString(html, "text/html");
-        const next = doc.querySelector("main");
-        if (!next) throw new Error("unexpected page shape");
-        current.replaceChildren(...next.childNodes);
-        if (push) history.pushState({}, "", url);
-        window.initTrainingPage();
-        // A picked target lands at the top (the plans start there);
-        // every other swap keeps the viewport exactly where it was.
-        window.scrollTo({ top: top ? 0 : scrollY });
-      })
-      .catch(() => {
-        window.location.assign(url);
-      })
-      .finally(() => current.classList.remove("is-loading"));
+    // The shared swap carries the rendering standard (overlay, locked
+    // inputs, the sequence guard) and re-binds every initXxx; a picked
+    // target lands at the top (the plans start there), every other
+    // swap keeps the viewport exactly where it was.
+    window.swapMainContent(url, { push, top });
   };
 
   // Only same-page links swap in place (the pool chips); the gap

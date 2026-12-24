@@ -180,34 +180,31 @@ window.initMarketsPage = () => {
 // page's behaviors. Falls back to a full navigation on any surprise.
 
 function swapMain(url, push = true) {
-  fetch(url, { headers: { "X-Requested-With": "fetch" } })
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.text();
-    })
-    .then((html) => {
-      const doc = new DOMParser().parseFromString(html, "text/html");
-      const current = document.querySelector("main");
-      const next = doc.querySelector("main");
-      if (!current || !next) throw new Error("unexpected page shape");
-      current.replaceChildren(...next.childNodes);
-      if (push) history.pushState({}, "", url);
-      window.initMarketsPage();
-      // An opened panel (add/edit) should land in view, like the old
-      // fragment navigation did.
+  // The shared swap carries the rendering standard (overlay, locked
+  // inputs, the sequence guard) and re-binds every initXxx; an opened
+  // panel (add/edit) lands in view, like the old fragment navigation
+  // did.
+  window.swapMainContent(url, {
+    push,
+    after: () => {
       const panel = document.getElementById("market-form");
-      if (panel && !panel.hidden) panel.scrollIntoView({ behavior: "smooth" });
-    })
-    .catch(() => {
-      window.location.assign(url);
-    });
+      if (panel && !panel.hidden) {
+        panel.scrollIntoView({ behavior: "smooth" });
+      }
+    },
+  });
 }
 
 if (!window.initMarketsPageWired) {
   window.initMarketsPageWired = true;
 
-  // Submit a form through the in-place swap machinery.
+  // Submit a form through the in-place swap machinery. The rendering
+  // standard rides the save (owner direction 2026-12-24): the overlay
+  // names the wait and the inputs lock for its duration — the form's
+  // own double-click lock was only the form; the page can no longer
+  // fire a racing second action either.
   function submitViaFetch(form) {
+    window.beginRender();
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -222,6 +219,7 @@ if (!window.initMarketsPageWired) {
         // /markets.
         history.pushState({}, "", "/markets");
         window.initMarketsPage();
+        window.endRender();
       })
       .catch(() => form.submit());
   }

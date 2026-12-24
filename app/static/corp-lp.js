@@ -15,6 +15,10 @@ window.initCorpLpPage = () => {
       event.preventDefault();
       if (form.dataset.submitting === "1") return;  // double-click lock
       form.dataset.submitting = "1";
+      // The rendering standard (owner direction 2026-12-24): the
+      // overlay names the save's wait and the page locks for its
+      // duration — the form's double-click lock was only the form.
+      window.beginRender();
       try {
         const response = await fetch(form.action, {
           method: "POST",
@@ -31,8 +35,10 @@ window.initCorpLpPage = () => {
         current.replaceChildren(...next.childNodes);
         history.pushState({}, "", response.url);
         window.initCorpLpPage();
+        window.endRender();
       } catch (error) {
         delete form.dataset.submitting;
+        window.endRender();
         form.submit();  // the full navigation is the fallback
       }
     });

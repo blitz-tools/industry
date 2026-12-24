@@ -91,7 +91,11 @@ async def seed_world(db, *, typhoon_ask=True):
     fixture's region 10000030), The Forge's cheap deep book as the buy
     side, three candles of Typhoon flow, and the reaction gate granted
     so the Typhoon reads producible (the Charon keeps its blueprint
-    gap — the near-miss)."""
+    gap — the near-miss). Clears the scan cache — it is module-global
+    and must not leak between tests."""
+    from app.opportunities import _SCAN_CACHE
+
+    _SCAN_CACHE.clear()
     today = utc_now().date()
     db.add_all(
         [
@@ -264,6 +268,37 @@ async def test_scan_skips_the_untraded(chain_db):  # noqa: F811
     assert scan.near_misses_hidden == 0
 
 
+async def test_scan_cache_reuses_within_the_window(chain_db):  # noqa: F811
+    """The cached scan (owner direction 2026-12-24): one scan per
+    (target, near toggle) per window — the view-side clicks reuse the
+    result object instead of re-walking the books, and a different
+    target key scans fresh."""
+    from app import opportunities
+
+    hubs = await seed_world(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    first = await opportunities.opportunity_scan_cached(
+        db=chain_db, target=target, buy_hubs=hubs
+    )
+    second = await opportunities.opportunity_scan_cached(
+        db=chain_db, target=target, buy_hubs=hubs
+    )
+    assert second is first  # the cached read, not a re-scan
+    # The near-miss toggle is its own cache key.
+    near = await opportunities.opportunity_scan_cached(
+        db=chain_db, target=target, buy_hubs=hubs, include_near_misses=True
+    )
+    assert near is not first
+    # A different target scans fresh.
+    forge = next(row for row in hubs if row.region_id == FORGE)
+    third = await opportunities.opportunity_scan_cached(
+        db=chain_db, target=forge, buy_hubs=hubs
+    )
+    assert third is not first
+    # The age reads against the compute clock.
+    assert opportunities.scan_cache_age_seconds(first) >= 0
+
+
 @respx.mock
 async def test_opportunities_page_renders_the_scan_and_controls(client, chain_db):  # noqa: F811
     """The route: the structure-first default target, the table with
@@ -291,6 +326,9 @@ async def test_opportunities_page_renders_the_scan_and_controls(client, chain_db
     # binds its own scripts.
     assert 'data-swap-nav id="opportunities-scan"' in page
     assert 'data-no-swap href="/planner?target=644' in page
+    # The cache's freshness story rides the summary.
+    assert "scanned" in page
+    assert "cached per target" in page
     # The row's columns: the ask basis and the saturation read.
     assert "250,000,000.00" in page
     assert "0.2" in page  # 10 units of depth at 50/day

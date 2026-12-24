@@ -138,6 +138,22 @@ const unlockMainForRender = () => {
   main.inert = false;
 };
 
+// The rendering standard's paired halves: begin shows the overlay AND
+// locks the inputs (never one without the other — a wait you can click
+// through is a race window), end releases both. Exposed for every
+// swap path — the shared GET swap below, the planner's specialized
+// swaps, and the page scripts' POST-save swaps — so a new surface
+// adopts the standard by calling two functions, not by copying a
+// third implementation.
+window.beginRender = () => {
+  showRenderOverlay();
+  lockMainForRender();
+};
+window.endRender = () => {
+  hideRenderOverlay();
+  unlockMainForRender();
+};
+
 // The content swaps' sequence guard: any in-flight swap is superseded
 // by a newer one, and only the newest owns the teardown (the overlay
 // and the lock outlive their starter's staleness — a lock window can
@@ -145,9 +161,21 @@ const unlockMainForRender = () => {
 // under the standard).
 let contentSwapSeq = 0;
 
-const swapMainContent = async (url, { push = true } = {}) => {
-  showRenderOverlay();
-  lockMainForRender();
+// The one shared main-content swap (#495's sweep, owner direction
+// 2026-12-24): GET a page, swap <main>'s children, push the URL, and
+// re-bind every window.initXxx behavior — under the rendering
+// standard (overlay + locked inputs + sequence guard). `top` lands
+// the arriving page at the top (a new surface's natural arrival);
+// the default keeps the viewport where it was (the standing rule).
+// `after(main)` runs post-swap for a page's own nuance (an opened
+// panel to reveal) — the page scripts' swapMains delegate here
+// instead of reimplementing the fetch/parse/swap/rebind pipeline.
+window.swapMainContent = async (
+  url,
+  { push = true, top = false, after } = {}
+) => {
+  const scrollY = window.scrollY;
+  window.beginRender();
   const mySeq = ++contentSwapSeq;
   try {
     const response = await fetch(url, { headers: { "X-Requested-With": "fetch" } });
@@ -170,6 +198,8 @@ const swapMainContent = async (url, { push = true } = {}) => {
         window[key]();
       }
     });
+    window.scrollTo({ top: top ? 0 : scrollY });
+    if (after) after(current);
   } catch (error) {
     // Anything unexpected: fall back to a full navigation (the lock
     // and the overlay ride through it).
@@ -177,8 +207,7 @@ const swapMainContent = async (url, { push = true } = {}) => {
     return;
   }
   if (mySeq !== contentSwapSeq) return; // a newer swap owns the page
-  hideRenderOverlay();
-  unlockMainForRender();
+  window.endRender();
 };
 
 const swapPageEligible = () =>

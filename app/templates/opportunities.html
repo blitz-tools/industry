@@ -10,8 +10,10 @@
   every enabled market (#490's engine); the sell side at the target's
   floor ask, or the 30-day average when its book is empty (the basis
   marked per row). The markup is cost-up — profit over the input bill,
-  never the sell-down margin. Prices are live reads; the scan recomputes
-  per visit.
+  never the sell-down margin. The scan runs once per target per 5
+  minutes (a seconds-scale, market-walking compute); the sort and
+  filter controls re-render over the cached rows instantly, and a
+  target change re-scans.
 </p>
 
 {% if not hubs %}
@@ -56,7 +58,7 @@
 
 {% if scan %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">
-  {{ scan.rows | length }} candidate{{ 's' if scan.rows | length != 1 }} at <b>{{ target.label }}</b>{% if scan.target_region_id %} — the candles read region {{ scan.target_region_id }}'s flow (history is region-keyed){% endif %} · inputs priced at the cheapest walk across {{ scan.buy_hubs | length }} enabled market{{ 's' if scan.buy_hubs | length != 1 }} · the Plan chip loads the planner at the {{ horizon_days }}-day pace.
+  {{ scan.rows | length }} candidate{{ 's' if scan.rows | length != 1 }} at <b>{{ target.label }}</b>{% if scan.target_region_id %} — the candles read region {{ scan.target_region_id }}'s flow (history is region-keyed){% endif %} · inputs priced at the cheapest walk across {{ scan.buy_hubs | length }} enabled market{{ 's' if scan.buy_hubs | length != 1 }} · the Plan chip loads the planner at the {{ horizon_days }}-day pace{% if scan_age is not none %} · scanned {{ scan_age }}s ago (cached per target for 5 minutes — the sort and filter clicks re-render instantly, a target change re-scans){% endif %}.
 </p>
 
 {% macro sort_th(key, label, title, num=False) %}

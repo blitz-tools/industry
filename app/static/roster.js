@@ -80,6 +80,9 @@ window.initRosterCardActions = () => {
   const swapRosterForm = (form) => {
     if (form.dataset.submitting === "1") return;  // double-click lock
     form.dataset.submitting = "1";
+    // The rendering standard (owner direction 2026-12-24): the overlay
+    // names the save's wait and the page locks for its duration.
+    window.beginRender();
     fetch(form.action, {
       method: "POST",
       body: new FormData(form),
@@ -94,9 +97,11 @@ window.initRosterCardActions = () => {
         window.initRosterCorps();
         window.initRosterAssignment();
         window.initRosterCardActions();
+        window.endRender();
       })
       .catch(() => {
         delete form.dataset.submitting;
+        window.endRender();
         form.submit();  // the full navigation is the fallback
       });
   };
