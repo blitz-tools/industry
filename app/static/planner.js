@@ -349,38 +349,89 @@ window.initPlanPage = () => {
         (bufCount ? ` · ${bufCount} buffered` : "") + " ▾";
     };
 
-    // The URL the selections describe (issue #225's none-default,
-    // #413's buf params, #212/#244's home params) — one builder for
-    // both the instant history touch and the deferred apply.
-    const buildSourceUrl = () => {
-      const next = new URLSearchParams(window.location.search);
-      next.delete("src");
-      const refs = [...select.querySelectorAll(".src-option")]
-        .filter((box) => box.checked)
-        .map((box) => box.value);
+    // The ticked selection as param entries — issue #225's counted
+    // refs (`src`), #413's staged refs (`buf`), #212/#244's home
+    // claims (`home`) — one builder for every consumer of the live
+    // state: the page URL (buildSourceUrl) and the page's
+    // state-carrying references (syncStateTargets).
+    const tickedEntries = () => {
+      const entries = [];
       // No checked refs = no src param: absent and empty both measure
       // nothing under issue #225's default.
-      if (refs.length) refs.forEach((ref) => next.append("src", ref));
+      [...select.querySelectorAll(".src-option")]
+        .filter((box) => box.checked)
+        .forEach((box) => entries.push(["src", box.value]));
       // #413's buffers ride the same state: the staged refs serialize
       // as `buf` params — hints, never counts. Absent = no buffer.
-      next.delete("buf");
-      const bufs = [...select.querySelectorAll(".buf-option")]
+      [...select.querySelectorAll(".buf-option")]
         .filter((box) => box.checked)
-        .map((box) => box.value);
-      if (bufs.length) bufs.forEach((ref) => next.append("buf", ref));
+        .forEach((box) => entries.push(["buf", box.value]));
       // The per-kind home radios ride the same state (issues
       // #212/#244): each facility kind's group (home-<kind>) claims
       // one container (the radio's container ref) or none (the empty
-      // clearer). The params rebuild from the groups present — a kind
+      // clearer). The entries rebuild from the groups present — a kind
       // with no pinned facility renders no group, so its stale claim
       // drops — and the server stays authoritative over whatever
       // lands.
-      next.delete("home");
       [...select.querySelectorAll(".home-radio")]
         .filter((radio) => radio.checked && radio.value)
-        .forEach((radio) => next.append("home", `${radio.name.slice(5)}:${radio.value}`));
+        .forEach((radio) => {
+          entries.push(["home", `${radio.name.slice(5)}:${radio.value}`]);
+        });
+      return entries;
+    };
+
+    // The URL the selections describe — the instant history touch and
+    // the deferred apply's fetch target.
+    const buildSourceUrl = () => {
+      const next = new URLSearchParams(window.location.search);
+      ["src", "buf", "home"].forEach((key) => next.delete(key));
+      tickedEntries().forEach(([key, value]) => next.append(key, value));
       const query = next.toString();
       return window.location.pathname + (query ? "?" + query : "");
+    };
+
+    // The page's state-carrying references must never go stale while
+    // ticks stay local (the owner's find, 2026-12-24): the entry
+    // page's Calculate link and the calculated page's export form
+    // both embed the source selection — the href's query, the form's
+    // hidden fields — and a click racing the close-apply swap uses
+    // them AS-IS. The sequence guard makes the racing click's fetch
+    // the newer swap, so the STALE reference won: ticks + Calculate
+    // landed on a calculated page that measured nothing (and the
+    // stale calculate URL clobbered the ticked one the address bar
+    // held). Patch both per tick — the typed-count precedent (qty
+    // patches the Calculate href in place for exactly this race
+    // class); the param shape is tickedEntries', byte-identical to
+    // what the close-apply swap will fetch.
+    const syncStateTargets = () => {
+      const entries = tickedEntries();
+      const calculate = document.getElementById("calculate-link");
+      if (calculate) {
+        const url = new URL(calculate.href);
+        ["src", "buf", "home"].forEach((key) => url.searchParams.delete(key));
+        entries.forEach(([key, value]) => url.searchParams.append(key, value));
+        calculate.href = url.toString();
+      }
+      const form = document.querySelector("main .export-form");
+      if (form) {
+        form.querySelectorAll('input[type="hidden"]').forEach((input) => {
+          if (
+            input.name === "src" ||
+            input.name === "buf" ||
+            input.name === "home"
+          ) {
+            input.remove();
+          }
+        });
+        entries.forEach(([key, value]) => {
+          const input = document.createElement("input");
+          input.type = "hidden";
+          input.name = key;
+          input.value = value;
+          form.appendChild(input);
+        });
+      }
     };
 
     // Ticks are LOCAL and instant (owner direction 2026-12-23, the
@@ -390,11 +441,13 @@ window.initPlanPage = () => {
     // landed under them mid-read. NOTHING fetches while the panel is
     // open. The URL (the state, unchanged server-side) replaceStates
     // per tick so history and the unsaved-plan guard stay current,
-    // and the chip's count is the live feedback.
+    // the state-carrying references patch with it, and the chip's
+    // count is the live feedback.
     let dirty = false;
     const markDirty = () => {
       dirty = true;
       history.replaceState({}, "", buildSourceUrl());
+      syncStateTargets();
       refreshUnsavedPlan();
       syncChipLabel();
     };
