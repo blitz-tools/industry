@@ -3699,6 +3699,104 @@ def correlate_jobs(plans: list[PlanRef], jobs: list[IndustryJob]) -> list[JobCla
     return claims
 
 
+@dataclass(frozen=True)
+class JobCandidate:
+    """One plan whose node matches a job's blueprint and reconciled
+    activity — the what-could-this-belong-to read across simultaneous
+    plans — with the GATE that kept the claim from landing there:
+    "claim" (this is where it landed), "claimed" (the one-claim rule
+    gave it to another plan — the walk's oldest-first order), "date"
+    (the job predates the plan's export — pre-export installs belong
+    to a previous effort), or "location" (the job runs elsewhere than
+    the node's pinned facility). Empty gate: every check passes yet no
+    claim exists — the invariant flag, rendered as a loud note."""
+
+    plan_id: int
+    node_id: int
+    exported_at: datetime
+    gate: str
+
+
+@dataclass(frozen=True)
+class JobSyncRow:
+    """One synced job's correlation read (the jobs-across-plans view,
+    owner direction 2026-12-25 — the plan-9 R.A.M. investigation's
+    follow-on): the claim when one exists, and every matching
+    candidate plan with its gate. The claim is read from the stored
+    claims, never re-walked — the view reports the walk's state."""
+
+    owner_type: str
+    owner_id: int
+    job_id: int
+    claim: JobClaim | None
+    candidates: tuple[JobCandidate, ...]
+
+
+def job_sync_rows(
+    plans: list[PlanRef],
+    jobs: list[IndustryJob],
+    claims: dict[tuple[str, int, int], JobClaim],
+) -> list[JobSyncRow]:
+    """The pure correlation read (the correlate_jobs twin that reports
+    instead of deciding): per claimable job, its stored claim and the
+    candidate plans whose nodes match its blueprint and reconciled
+    activity, each carrying the gate that kept the claim from landing
+    there. Candidates sort oldest-plan-first (the walk's own order, so
+    the claiming plan reads first). PURE — the caller joins names."""
+    # Nodes indexed by (blueprint, activity) over every plan, kept in
+    # the walk's order (plan created_at, phase).
+    index: dict[tuple[int, int], list[tuple[PlanRef, PlanNodeRef]]] = {}
+    for plan in sorted(plans, key=lambda p: (p.created_at, p.plan_id)):
+        for node in sorted(plan.nodes, key=lambda n: (n.phase, n.node_id)):
+            index.setdefault(
+                (node.blueprint_type_id, node.activity_id), []
+            ).append((plan, node))
+    rows: list[JobSyncRow] = []
+    for job in jobs:
+        if job.status not in CLAIMABLE_STATUSES:
+            continue
+        claim = claims.get((job.owner_type, job.owner_id, job.job_id))
+        candidates: list[JobCandidate] = []
+        for plan, node in index.get(
+            (job.blueprint_type_id, ACTIVITY_RECONCILE.get(job.activity_id, -1)), ()
+        ):
+            if claim is not None and (
+                claim.plan_id == plan.plan_id and claim.node_id == node.node_id
+            ):
+                gate = "claim"
+            elif (
+                job.start_date is not None and job.start_date < plan.created_at
+            ):
+                gate = "date"
+            elif (
+                node.facility_location_id is not None
+                and job.station_id != node.facility_location_id
+            ):
+                gate = "location"
+            elif claim is not None:
+                gate = "claimed"
+            else:
+                gate = ""
+            candidates.append(
+                JobCandidate(
+                    plan_id=plan.plan_id,
+                    node_id=node.node_id,
+                    exported_at=plan.created_at,
+                    gate=gate,
+                )
+            )
+        rows.append(
+            JobSyncRow(
+                owner_type=job.owner_type,
+                owner_id=job.owner_id,
+                job_id=job.job_id,
+                claim=claim,
+                candidates=tuple(candidates),
+            )
+        )
+    return rows
+
+
 def attribute_delivered_jobs(
     plans: list[AttributionPlan], jobs: list[IndustryJob]
 ) -> dict[int, tuple[int, int, int]]:
@@ -3854,7 +3952,11 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
         return claims
 
 
-async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
+async def _plan_refs(db: AsyncSession) -> list[PlanRef]:
+    """The non-terminal plans as the matcher sees them: the nodes with
+    their pinned facilities resolved to sighting locations. Shared by
+    the claim rewrite and the jobs-across-plans view — one build, two
+    readers, never a divergent matcher shape."""
     plans = (
         (
             await db.execute(
@@ -3929,6 +4031,11 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
                 nodes=tuple(plan_nodes),
             )
         )
+    return refs
+
+
+async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
+    refs = await _plan_refs(db)
 
     jobs = (await db.execute(select(IndustryJob))).scalars().all()
     claims = correlate_jobs(refs, jobs)

@@ -41,6 +41,8 @@ from ..hauling import (
     route_view,
 )
 from ..industry import (
+    ACTIVITY_LABELS,
+    JOB_STATUS_CLASSES,
     material_source_stock,
     product_families,
     reactor_families,
@@ -81,7 +83,9 @@ from ..models import (
     BuildPlanNode,
     BuildPlanNotification,
     Character,
+    IndustryJob,
     Structure,
+    UniverseLocation,
 )
 from ..planner import (
     SDE_ACTIVITY_KEYS,
@@ -99,6 +103,8 @@ from ..plans import (
     ORE_MINERALS_ORE,
     ORE_STATION,
     RAW_ACQUIRE,
+    JobClaim,
+    _plan_refs,
     apply_sourcing_math,
     assets_synced_at,
     blueprint_roster_view,
@@ -109,9 +115,9 @@ from ..plans import (
     gating_text,
     invention_facility_pin,
     invention_input_routes,
-    pinned_ore_view,
     invention_inputs_body,
     invention_structure_name,
+    job_sync_rows,
     lp_acquisition,
     lp_offer_types,
     material_categories,
@@ -131,6 +137,7 @@ from ..plans import (
     parse_type_moves,
     parse_window_hours,
     phase_views,
+    pinned_ore_view,
     plan_buffer_view,
     plan_homes,
     plan_job_views,
@@ -454,6 +461,137 @@ async def plans_page(request: Request, db: DbDep):
             "material_total": sum(row["materials"] for row in rows),
             "pool_badge": pool_badge,
             "status_badge": status_badge,
+        },
+    )
+
+
+@router.get("/plans/jobs")
+async def plan_jobs_page(request: Request, db: DbDep):
+    """The jobs-across-plans view (owner direction 2026-12-25, the
+    plan-9 R.A.M. investigation's follow-on): every synced job with
+    WHERE it syncs — its stored claim (plan → node) or its unclaimed
+    state — and the candidate plans that could have matched, each
+    carrying the gate that kept the claim (the export-date alignment,
+    the pinned facility, or the one-claim rule's oldest-first order).
+    The what-goes-with-what read across simultaneous plans; claims
+    are read from the stored rows, never re-walked."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    refs = await _plan_refs(db)
+    jobs = (
+        (
+            await db.execute(
+                select(IndustryJob).order_by(IndustryJob.start_date.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    stored_claims = {
+        (row.owner_type, row.owner_id, row.job_id): JobClaim(
+            plan_id=row.plan_id,
+            node_id=row.node_id,
+            owner_type=row.owner_type,
+            owner_id=row.owner_id,
+            job_id=row.job_id,
+        )
+        for row in (
+            await db.execute(select(BuildPlanJob))
+        ).scalars()
+    }
+    sync_rows = {
+        (row.owner_type, row.owner_id, row.job_id): row
+        for row in job_sync_rows(refs, jobs, stored_claims)
+    }
+    # The name joins: blueprints, installers, plan and node labels,
+    # and the stations the jobs run at.
+    blueprint_names = await type_names(
+        db, sorted({job.blueprint_type_id for job in jobs})
+    )
+    characters = (
+        (await db.execute(select(Character))).scalars().all()
+    )
+    installer_names = {c.character_id: c.name for c in characters}
+    plan_ids = {
+        candidate.plan_id for row in sync_rows.values() for candidate in row.candidates
+    } | {row.claim.plan_id for row in sync_rows.values() if row.claim is not None}
+    plan_names = {
+        plan_id: name
+        for plan_id, name in (
+            await db.execute(
+                select(BuildPlan.id, BuildPlan.name).where(BuildPlan.id.in_(plan_ids))
+            )
+        ).all()
+    }
+    node_ids = {
+        candidate.node_id for row in sync_rows.values() for candidate in row.candidates
+    } | {row.claim.node_id for row in sync_rows.values() if row.claim is not None}
+    node_rows = (
+        (
+            await db.execute(
+                select(BuildPlanNode.id, BuildPlanNode.name, BuildPlanNode.phase).where(
+                    BuildPlanNode.id.in_(node_ids)
+                )
+            )
+        )
+        .all()
+    )
+    node_names = {row.id: (row.name, row.phase) for row in node_rows}
+    station_names = {
+        location_id: name
+        for location_id, name in (
+            await db.execute(
+                select(UniverseLocation.location_id, UniverseLocation.name).where(
+                    UniverseLocation.location_id.in_(
+                        {job.station_id for job in jobs if job.station_id}
+                    )
+                )
+            )
+        ).all()
+    }
+    rows = []
+    for job in jobs:
+        sync = sync_rows.get((job.owner_type, job.owner_id, job.job_id))
+        if sync is None:
+            continue  # not claimable — the history statuses stay out of v1
+        rows.append(
+            {
+                "job": job,
+                "blueprint_name": blueprint_names.get(
+                    job.blueprint_type_id, f"#{job.blueprint_type_id}"
+                ),
+                "installer_name": installer_names.get(job.installer_id),
+                "station_name": station_names.get(job.station_id),
+                "activity": ACTIVITY_LABELS.get(job.activity_id, f"#{job.activity_id}"),
+                "status_class": JOB_STATUS_CLASSES.get(job.status, "warn"),
+                "claim": sync.claim,
+                "claim_plan": (
+                    plan_names.get(sync.claim.plan_id) if sync.claim else None
+                ),
+                "claim_node": (
+                    node_names.get(sync.claim.node_id) if sync.claim else None
+                ),
+                "candidates": [
+                    {
+                        "plan_name": plan_names.get(
+                            candidate.plan_id, f"#{candidate.plan_id}"
+                        ),
+                        "node": node_names.get(candidate.node_id),
+                        "gate": candidate.gate,
+                        "exported_at": candidate.exported_at,
+                    }
+                    for candidate in sync.candidates
+                    if candidate.gate != "claim"
+                ],
+            }
+        )
+    return templates.TemplateResponse(
+        request,
+        "plan_jobs.html",
+        {
+            "authenticated": True,
+            "active": "plan-jobs",
+            "rows": rows,
         },
     )
 
