@@ -47,8 +47,21 @@ The required checks:
 2. Implement, verifying in the dev container (see
    [testing](testing.md)).
 3. Open a pull request. CI classifies it and runs the applicable checks.
-4. Product-owner review — approval is per-change, never standing.
-5. Merge once green. Direct pushes to `main` are not possible; force
+4. Stage the open work onto the running deployment (owner direction
+   2026-12-24): **review happens against the running app, not the
+   diff.** Merge the open PR branches onto a local staging branch
+   off `main` (the working convention: `blitz-tools/active-review`)
+   — the dev container bind-mounts the checkout and auto-reloads, so
+   the combined active work serves immediately, no restart needed.
+   The staging branch is disposable: the PRs stay the merge
+   vehicles, and the branch rebuilds (or dies) at the PRs' merge.
+   The boundary: only committed, pushed, PR-open work stages —
+   never mid-edit code — so the mid-edit 500 class (issue #311's
+   seed) stays off the rendered app; #311 remains the long-term
+   parallel-environment ask.
+5. Product-owner review — approval is per-change, never standing,
+   read against the running deployment.
+6. Merge once green. Direct pushes to `main` are not possible; force
    pushes and deletions are blocked.
 
 Commit messages and PR descriptions should explain *why* — the planning
