@@ -26,6 +26,7 @@ lines excluded the same way).
 """
 
 import json
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
@@ -657,6 +658,10 @@ class DeliveryLeg:
     # None when the book holds no ask: a listing there sets the
     # price, never a guessed number.
     floor_ask: float | None = None
+    # The leg's freight volume (unit m³ × units, #310's sizing
+    # number): None when the SDE mirror lacks the type — the peak
+    # reads as a floor, never a guessed volume.
+    m3: float | None = None
 
 
 @dataclass(frozen=True)
@@ -664,7 +669,11 @@ class RouteStop:
     """One ordered stop: the market (label and system), what happens
     there — the pickup trip's lines, the delivery legs, or both when
     a hub serves the two halves — and the gate jumps from the
-    PREVIOUS stop (None reads unreachable, never a guessed count)."""
+    PREVIOUS stop (None reads unreachable, never a guessed count).
+    The cargo profile (#510's sizing ask, 2026-12-25) rides the
+    ordering: ``delta_m3`` the stop's cargo change (pickups add,
+    drop-offs shed), ``load_after_m3`` the running load once it's
+    done."""
 
     kind: str
     label: str
@@ -672,6 +681,8 @@ class RouteStop:
     jumps_from_prev: int | None
     pickup: HaulTrip | None = None
     deliveries: tuple[DeliveryLeg, ...] = ()
+    delta_m3: float | None = None
+    load_after_m3: float | None = None
 
 
 @dataclass(frozen=True)
@@ -680,12 +691,84 @@ class HaulRoute:
     manufacturing facility across the route's plans — where pickups
     land and the product originates, the owner's call), the
     nearest-first stop ordering over the pickup trips and the
-    sales-position delivery legs, and the leg totals."""
+    sales-position delivery legs, and the leg totals. The cargo
+    profile rides the ordering: ``peak_m3`` the largest load
+    anywhere on the route — the ship-size floor, the drops loading
+    at home and the pickups accumulating along the way — with
+    ``unknown_volume_lines`` flagging lines the mirror lacks a volume
+    for (the peak then reads as a floor, never an exact number), and
+    the ship counts (#310's recorded guidance: Prowlers ≈ 13,000 m³
+    each, the 3-ship lowsec tier; a DST ≈ 60,000 m³, the highsec
+    tier)."""
 
     home_label: str
     stops: tuple[RouteStop, ...]
     total_jumps: int | None
     return_jumps: int | None
+    peak_m3: float | None = None
+    # WHERE the peak rides: the stop after which the load is at its
+    # largest ("home" when the initial drop load is the peak) — the
+    # leg the ship sizing answers for.
+    peak_after_label: str = ""
+    unknown_volume_lines: int = 0
+    prowlers: int = 0
+    dsts: int = 0
+
+
+# #310's sizing guidance of record (owner direction 2026-12-14): a
+# group running 3× Prowlers ≈ 39k m³ through the short lowsec route
+# beats a DST when the bill fits; a DST ≈ 60k m³ runs highsec;
+# multiple DSTs when it doesn't fit one.
+PROWLER_M3 = 13_000.0
+DST_M3 = 60_000.0
+
+
+def profile_route(
+    ordered: tuple[RouteStop, ...],
+) -> tuple[tuple[RouteStop, ...], float, int, str]:
+    """The cargo timeline over the ordered stops: the drops LOAD at
+    home (the finished goods originate at the build site), pickups
+    accumulate, drop-offs shed — the load carried on each leg BETWEEN
+    stops growing and shrinking with the manifest. Returns the
+    profiled stops (each carrying its delta and the load carried
+    onward), the PEAK load — the ship-size floor — , the count of
+    lines/legs the mirror lacks a volume for (they read as zero for
+    the arithmetic but flag the peak as a floor), and WHERE the peak
+    rides (the stop after which the load is largest, "home" when the
+    initial drop load is the peak). Pure."""
+    unknown = sum(
+        1 for stop in ordered for leg in stop.deliveries if leg.m3 is None
+    )
+    load = sum(
+        (leg.m3 or 0.0) for stop in ordered for leg in stop.deliveries
+    )
+    peak = load
+    peak_label = "home" if load > 0 else ""
+    profiled: list[RouteStop] = []
+    for stop in ordered:
+        delta = 0.0
+        if stop.pickup is not None:
+            delta += stop.pickup.m3
+            unknown += sum(1 for line in stop.pickup.lines if line.m3 is None)
+        delta -= sum((leg.m3 or 0.0) for leg in stop.deliveries)
+        load += delta
+        if load > peak:
+            peak = load
+            peak_label = stop.label
+        profiled.append(replace(stop, delta_m3=delta, load_after_m3=load))
+    return tuple(profiled), peak, unknown, peak_label
+
+
+def ship_counts(peak_m3: float) -> tuple[int, int]:
+    """The ship sizing at the peak load (#310's tiers): the Prowler
+    count (13,000 m³ each — the lowsec-short tier) and the DST count
+    (60,000 m³ each — the highsec tier), both ceilings of the
+    smallest fleet that clears the load. Zero peak carries nothing."""
+    if peak_m3 <= 0:
+        return 0, 0
+    prowlers = max(1, math.ceil(peak_m3 / PROWLER_M3))
+    dsts = max(1, math.ceil(peak_m3 / DST_M3))
+    return prowlers, dsts
 
 
 def manufacturing_home(plans) -> tuple[str, int] | None:
@@ -822,11 +905,18 @@ async def route_view(
     return_jumps = None
     if ordered and ordered[-1].system_id is not None:
         return_jumps = (pairwise.get(ordered[-1].system_id) or {}).get(home_system_id)
+    profiled, peak, unknown, peak_label = profile_route(ordered)
+    prowlers, dsts = ship_counts(peak)
     return HaulRoute(
         home_label=home_label,
-        stops=ordered,
+        stops=profiled,
         total_jumps=total,
         return_jumps=return_jumps,
+        peak_m3=peak,
+        peak_after_label=peak_label,
+        unknown_volume_lines=unknown,
+        prowlers=prowlers,
+        dsts=dsts,
     )
 
 
@@ -882,8 +972,11 @@ async def sales_delivery_legs(
         )
     # The listing prices (the owner's "and listed" manifest ask): one
     # floor-ask read per DISTINCT destination hub over its leg types —
-    # the manifest's drop rows carry what the units list against.
+    # the manifest's drop rows carry what the units list against —
+    # and one volume read for the freight sizing (#310's number on
+    # the route).
     asks_by_hub: dict[int, dict[int, float]] = {}
+    volumes_by_type: dict[int, float | None] = {}
     by_hub: dict[int, list[DeliveryLeg]] = {}
     for leg in legs:
         by_hub.setdefault(leg.hub.id, []).append(leg)
@@ -894,7 +987,19 @@ async def sales_delivery_legs(
             location_id=hub.location_id,
         )
         asks_by_hub[hub_id] = asks
+    if legs:
+        volumes_by_type = await unit_volumes(
+            db, {leg.type_id for leg in legs}
+        )
     return [
-        replace(leg, floor_ask=asks_by_hub[leg.hub.id].get(leg.type_id))
+        replace(
+            leg,
+            floor_ask=asks_by_hub[leg.hub.id].get(leg.type_id),
+            m3=(
+                volumes_by_type[leg.type_id] * leg.units
+                if volumes_by_type.get(leg.type_id) is not None
+                else None
+            ),
+        )
         for leg in legs
     ]

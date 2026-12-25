@@ -91,6 +91,7 @@
 <p class="meta-line" style="margin: 0;">No route — either no plan pins a manufacturing facility (the home base) or there is nothing to pick up or deliver. A real state, not an error.</p>
 {% else %}
 <p class="meta-line" style="margin: 0 0 0.75rem;">From <b>{{ route.home_label }}</b> — {{ route.stops | length }} stop{{ 's' if route.stops | length != 1 }} nearest-first{% if route.total_jumps is not none %} · {{ route.total_jumps }} jump{{ 's' if route.total_jumps != 1 }} out{% endif %}{% if route.return_jumps is not none %} · {{ route.return_jumps }} jump{{ 's' if route.return_jumps != 1 }} home{% endif %}. Pickups follow your Pickups-tab market selection; deliveries ride only for plans in the sales position.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Peak cargo <b>{{ format_m3(route.peak_m3) }} m³</b>{% if route.peak_after_label %} leaving <b>{{ route.peak_after_label }}</b>{% endif %}{% if route.unknown_volume_lines %} <span class="badge missing" title="{{ route.unknown_volume_lines }} manifest line{{ 's' if route.unknown_volume_lines != 1 }} the SDE mirror lacks a volume for — the peak reads as a floor, never an exact number.">at least — {{ route.unknown_volume_lines }} unmeasured</span>{% endif %} — ship to it: <b>{{ route.prowlers }}× Prowler{{ 's' if route.prowlers != 1 }}</b> (13,000 m³ each, the lowsec-short tier) or <b>{{ route.dsts }}× DST{{ 's' if route.dsts != 1 }}</b> (60,000 m³ each, the highsec tier). The cargo between stops shrinks and grows with the manifest below — the alignment breakdown is the follow-on.</p>
 {% for stop in route.stops %}
 <div style="margin-bottom: 0.75rem;">
   <h3 style="margin-bottom: 0.35rem;">
@@ -102,6 +103,7 @@
   {% else %}
   <span class="badge plan-state active">deliver</span>
   {% endif %}
+  <span class="muted" style="font-size: 0.85rem;" title="The cargo this stop changes, and what you carry leaving it.">· {% if stop.delta_m3 > 0 %}+{% endif %}{{ format_m3(stop.delta_m3) }} m³ · carrying {{ format_m3(stop.load_after_m3) }} m³ onward</span>
   </h3>
   {% if stop.pickup %}
   <p class="meta-line" style="margin: 0 0 0.25rem;">Pick up {{ stop.pickup.lines | length }} line{{ 's' if stop.pickup.lines | length != 1 }} — {{ format_isk(stop.pickup.isk) }} · {{ format_m3(stop.pickup.m3) }} m³ · serves {% for share in stop.pickup.plans %}<a class="chip-button" href="/plans/{{ share.plan_id }}">{{ share.label }}</a> {% endfor %}</p>

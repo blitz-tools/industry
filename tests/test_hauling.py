@@ -1097,5 +1097,64 @@ async def test_the_route_orders_pickups_and_sales_deliveries(client, db_session)
     assert "100,000,000.00 Ƶ" in page
     assert "300,000,000.00 Ƶ" in page
     assert "Plan S" in page
+    # The cargo profile: the 3 Typhoons (245,000 m³ each) load at
+    # home, the tritanium (0.01 m³ × 300) joins at the pickup stop —
+    # the peak rides the leg leaving it — and the drop sheds the
+    # hulls at the delivery market.
+    assert "Peak cargo <b>735,003 m³</b> leaving <b>Pickup Market</b>" in page
+    assert "57× Prowlers" in page
+    assert "13× DSTs" in page
+    assert "carrying 735,003 m³ onward" in page
+    assert "-735,000 m³" in page
+    assert "carrying 3 m³ onward" in page
     # The sales-only rule: the ACTIVE plan's target never delivers.
     assert "Plan A — 1 × Typhoon" not in page
+
+
+# --- The cargo profile and ship sizing (#510, owner direction 2026-12-25) ----------
+
+
+def test_profile_route_tracks_the_between_stops_cargo():
+    """The cargo timeline: the drops LOAD at home, pickups accumulate,
+    drop-offs shed — the load carried on each leg between stops
+    growing and shrinking with the manifest, the PEAK identified
+    where it rides, and unmeasured volumes flagging the peak as a
+    floor."""
+    from app.hauling import DeliveryLeg, HaulTrip, RouteStop, profile_route, ship_counts
+
+    def _trip(m3):
+        return HaulTrip(hub="X", lines=(), isk=0.0, m3=m3, short_lines=0, plans=())
+
+    def _leg(m3):
+        return DeliveryLeg(
+            plan_id=1, plan_label="P", type_id=644, type_name="T", units=1,
+            hub=_hub(1, "H"), m3=m3,
+        )
+
+    stops = (
+        RouteStop(kind="pickup", label="Near", system_id=2, jumps_from_prev=1,
+                  pickup=_trip(10_000.0)),
+        RouteStop(kind="pickup", label="Far", system_id=3, jumps_from_prev=1,
+                  pickup=_trip(50_000.0)),
+        RouteStop(kind="deliver", label="Deliver", system_id=4, jumps_from_prev=1,
+                  deliveries=(_leg(8_000.0),)),
+    )
+    profiled, peak, unknown, peak_label = profile_route(stops)
+    # The drop loads at home: 8,000 carried from the start.
+    # Near: +10,000 → 18,000. Far: +50,000 → 68,000 (the peak, riding
+    # the leg leaving Far). Deliver: −8,000 → 60,000 onward.
+    assert [stop.load_after_m3 for stop in profiled] == [18_000.0, 68_000.0, 60_000.0]
+    assert [stop.delta_m3 for stop in profiled] == [10_000.0, 50_000.0, -8_000.0]
+    assert peak == 68_000.0
+    assert peak_label == "Far"
+    assert unknown == 0
+    # The counts: 68,000 m³ → 6 Prowlers or 2 DSTs.
+    assert ship_counts(peak) == (6, 2)
+    assert ship_counts(0) == (0, 0)
+    # An unmeasured drop volume flags the floor.
+    unmeasured = (RouteStop(kind="deliver", label="D", system_id=4,
+                            jumps_from_prev=1, deliveries=(_leg(None),)),)
+    _p, peak2, unknown2, label2 = profile_route(unmeasured)
+    assert unknown2 == 1
+    assert peak2 == 0.0
+    assert label2 == ""
