@@ -33,7 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .industry import jump_distances, jump_distances_multi, type_names
-from .markets import AUTO_KIND, HubRow, hub_label
+from .markets import AUTO_KIND, HubRow, hub_ask_prices, hub_label
 from .models import BuildPlanMaterial, UniverseLocation
 from .plans import (
     MINERAL_IDS,
@@ -652,6 +652,11 @@ class DeliveryLeg:
     type_name: str
     units: int
     hub: HubRow
+    # What the dropped units LIST against at the destination (the
+    # hub's floor ask, the owner's "and listed" ask 2026-12-25) —
+    # None when the book holds no ask: a listing there sets the
+    # price, never a guessed number.
+    floor_ask: float | None = None
 
 
 @dataclass(frozen=True)
@@ -875,4 +880,21 @@ async def sales_delivery_legs(
                 hub=hub,
             )
         )
-    return legs
+    # The listing prices (the owner's "and listed" manifest ask): one
+    # floor-ask read per DISTINCT destination hub over its leg types —
+    # the manifest's drop rows carry what the units list against.
+    asks_by_hub: dict[int, dict[int, float]] = {}
+    by_hub: dict[int, list[DeliveryLeg]] = {}
+    for leg in legs:
+        by_hub.setdefault(leg.hub.id, []).append(leg)
+    for hub_id, hub_legs in by_hub.items():
+        hub = hub_legs[0].hub
+        asks = await hub_ask_prices(
+            db, hub.region_id, [leg.type_id for leg in hub_legs],
+            location_id=hub.location_id,
+        )
+        asks_by_hub[hub_id] = asks
+    return [
+        replace(leg, floor_ask=asks_by_hub[leg.hub.id].get(leg.type_id))
+        for leg in legs
+    ]

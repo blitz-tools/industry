@@ -1060,6 +1060,22 @@ async def test_the_route_orders_pickups_and_sales_deliveries(client, db_session)
                 issued=utc_now() - timedelta(days=1),
                 duration=90,
             ),
+            # The delivery market's Typhoon ask — the manifest's
+            # "lists at" column prices the drop.
+            MarketOrder(
+                order_id=21,
+                region_id=None,
+                type_id=644,
+                location_id=920002,
+                is_buy_order=False,
+                price=100_000_000.0,
+                volume_remain=10,
+                volume_total=10,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
         ]
     )
     await db_session.commit()
@@ -1070,11 +1086,16 @@ async def test_the_route_orders_pickups_and_sales_deliveries(client, db_session)
     assert "From <b>Home Base</b>" in page
     assert "1 jump — Pickup Market" in page
     assert "2 jumps — Deliver Market" in page
-    # The pickup stop carries the walked bill; the delivery stop the
-    # sales plan's remainder.
+    # The pickup manifest: the itemized walked bill.
     assert "1,200.00 Ƶ" in page  # 300 tritanium @ 4.0
-    assert "Deliver" in page
-    assert "3 × Typhoon" in page
+    assert ">Tritanium</td>" in page
+    assert ">300</td>" in page
+    # The drop manifest: the itemized delivery with its listing
+    # price and value.
+    assert ">Typhoon</td>" in page
+    assert ">3</td>" in page
+    assert "100,000,000.00 Ƶ" in page
+    assert "300,000,000.00 Ƶ" in page
     assert "Plan S" in page
     # The sales-only rule: the ACTIVE plan's target never delivers.
     assert "Plan A — 1 × Typhoon" not in page

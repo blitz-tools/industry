@@ -82,7 +82,11 @@
    market selection governs the stops) and the SALES-POSITION
    delivery legs — active plans never deliver; only the sales
    position joins the route. The nearest-first ordering is greedy and
-   honest about being so: the jump counts let you judge. #}
+   honest about being so: the jump counts let you judge. #510's
+   manifest scope (owner direction 2026-12-25): every stop carries
+   the ENTIRE manifest — the itemized pickup lines and the itemized
+   drop-offs with what they list against; job-level association is
+   the recorded follow-on. #}
 {% if route is none %}
 <p class="meta-line" style="margin: 0;">No route — either no plan pins a manufacturing facility (the home base) or there is nothing to pick up or deliver. A real state, not an error.</p>
 {% else %}
@@ -101,10 +105,51 @@
   </h3>
   {% if stop.pickup %}
   <p class="meta-line" style="margin: 0 0 0.25rem;">Pick up {{ stop.pickup.lines | length }} line{{ 's' if stop.pickup.lines | length != 1 }} — {{ format_isk(stop.pickup.isk) }} · {{ format_m3(stop.pickup.m3) }} m³ · serves {% for share in stop.pickup.plans %}<a class="chip-button" href="/plans/{{ share.plan_id }}">{{ share.label }}</a> {% endfor %}</p>
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Pick up</th>
+        <th class="num">Qty</th>
+        <th class="num">Unit</th>
+        <th class="num">Cost</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for line in stop.pickup.lines %}
+      <tr>
+        <td><img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}{% if line.short %} <span class="badge missing" title="No enabled market's book covers the stacked need — the shortfall rides a split fill or a filed order.">short {{ '{:,}'.format(line.short_qty) }}</span>{% endif %}</td>
+        <td class="num">{{ '{:,}'.format(line.need) }}</td>
+        <td class="num">{{ format_isk(line.unit_price) }}</td>
+        <td class="num">{{ format_isk(line.cost) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
   {% endif %}
-  {% for leg in stop.deliveries %}
-  <p class="meta-line" style="margin: 0 0 0.25rem;">Deliver <img class="type-icon" src="{{ type_icon_url(leg.type_id, 32) }}" alt=""><a href="/plans/{{ leg.plan_id }}" class="chip-button">{{ leg.plan_label }}</a> — {{ '{:,}'.format(leg.units) }} × {{ leg.type_name }}</p>
-  {% endfor %}
+  {% if stop.deliveries %}
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Drop off</th>
+        <th class="num">Qty</th>
+        <th class="num">Lists at</th>
+        <th class="num">Listed value</th>
+        <th>Campaign</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for leg in stop.deliveries %}
+      <tr>
+        <td><img class="type-icon" src="{{ type_icon_url(leg.type_id, 32) }}" alt="">{{ leg.type_name }}</td>
+        <td class="num">{{ '{:,}'.format(leg.units) }}</td>
+        <td class="num" title="The destination's floor ask — what a listing prices against. No ask on the book means a listing there sets the price.">{% if leg.floor_ask is not none %}{{ format_isk(leg.floor_ask) }}{% else %}<span class="muted">no ask</span>{% endif %}</td>
+        <td class="num">{% if leg.floor_ask is not none %}{{ format_isk(leg.floor_ask * leg.units) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td><a class="chip-button" href="/plans/{{ leg.plan_id }}" title="The sales-position campaign these units deliver for.">{{ leg.plan_label }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </div>
 {% endfor %}
 {% endif %}
