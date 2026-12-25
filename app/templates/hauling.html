@@ -1,25 +1,80 @@
 {% extends "base.html" %}
-{% block title %}soliton — overview{% endblock %}
+{% block title %}soliton — hauling{% endblock %}
 {% block content %}
 <div class="page-header">
   <h1>Overview</h1>
 </div>
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
-  The plan-of-plans view — every active campaign's buy demand on one
-  bill. Each line stacks what the plans need (the per-plan split rides
-  beside the total) and resolves to the cheapest selected market whose
-  book covers the stacked need; the haul trips below group the lines
-  by source market. Drafts stay out — a plan joins the bill on
-  activation.
+  The operation's freight in two halves: what to PICK UP (the buy
+  demand every active campaign needs, stacked per type and resolved to
+  haul trips) and what to DELIVER (the finished-product legs to market
+  — what's listed, what recently sold through, and what the active
+  campaigns are still building).
 </p>
+
+{# #498's screen, reshaped per owner direction 2026-12-24: the tabs
+   are plain links carrying their own state (absence = Pickups, the
+   default) — the in-main swap fetches the tab, the session holds the
+   chip selections. #}
+<nav class="plan-tabs" aria-label="Hauling panels">
+  <a class="plan-tab{{ ' selected' if tab != 'deliveries' }}" href="/plans/hauling" title="Every active campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
+  <a class="plan-tab{{ ' selected' if tab == 'deliveries' }}" href="/plans/hauling?tab=deliveries" title="The finished-product legs: where each commodity pays best and moves fastest, the live listings, and the campaigns still building.">Deliveries</a>
+</nav>
 
 {# #498: the page region the chip-nowrap rule scopes to (the #497
    lesson — a plan chip splitting "Typhoon ×7 · 100" across rows
    inside its pill reads broken, and the auto table layout squeezes
    the split column exactly that way). #}
-<div id="plan-overview">
+<div id="plan-hauling">
 
-{% if plan_count == 0 %}
+{% if tab == 'deliveries' %}
+
+{% if not deliveries %}
+<p class="meta-line" style="margin: 0;">No deliveries in scope — nothing listed, nothing delivered in the last 30 days, nothing building. A real state, not an error.</p>
+{% else %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">{{ deliveries | length }} commodit{{ 'y' if deliveries | length == 1 else 'ies' }} positioned to sell — live listings, recent deliveries, and the campaigns still building, each compared across every enabled market. Floor ask is what a listing prices against · traded/day is the 30-day candle average · book clears in divides the outstanding sell volume by that pace. Hubs with no ask on the book read last — a listing there sets the price.</p>
+{% for entry in deliveries %}
+<div style="margin-bottom: 1.25rem;">
+  <h3 style="margin-bottom: 0.35rem;"><img class="type-icon" src="{{ type_icon_url(entry.type_id, 32) }}" alt="">{{ entry.name }}
+  {% if entry.listed_qty is not none %}
+  <span class="badge bpc" title="Our live sell orders for this type — the relistable stock on the books.">{{ '{:,}'.format(entry.listed_qty) }} listed across {{ entry.listed_orders }} order{{ 's' if entry.listed_orders != 1 }}</span>
+  {% endif %}
+  {% if entry.active_count %}
+  <span class="badge plan-state active" title="The active campaigns still building this commodity — the deliveries that don't exist yet.">{{ entry.active_count }} plan{{ 's' if entry.active_count != 1 }} · {{ '{:,}'.format(entry.active_units) }} unit{{ 's' if entry.active_units != 1 }} building</span>
+  {% endif %}
+  {% if entry.plan_count %}
+  <a class="badge owned" href="/markets/analytics?target={{ entry.type_id }}" title="The campaigns that delivered this commodity in the last 30 days — the analytics page's filtered per-plan rows carry them.">{{ entry.plan_count }} plan{{ 's' if entry.plan_count != 1 }} · {{ '{:,}'.format(entry.plan_units) }} unit{{ 's' if entry.plan_units != 1 }} delivered · last 30 days</a>
+  {% endif %}
+</h3>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Hub</th>
+      <th class="num">Floor ask</th>
+      <th class="num">Book</th>
+      <th class="num">Traded/day</th>
+      <th class="num">Book clears in</th>
+      <th class="num">30-day range</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in entry.rows %}
+    <tr{% if loop.first and row.floor_ask is not none %} style="background: var(--panel-hover, var(--panel));"{% endif %}>
+      <td>{{ row.hub_label }}</td>
+      <td class="num" title="{{ format_isk(row.floor_ask) }}">{% if row.floor_ask is not none %}{{ format_isk(row.floor_ask) }}{% else %}<span class="muted" title="No sell order on the book — a listing here sets the price.">no ask</span>{% endif %}</td>
+      <td class="num">{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num">{% if row.market_per_day is not none %}{{ '{:,.0f}'.format(row.market_per_day) }}{% elif row.is_structure %}<span class="muted" title="Player markets' books read; their candle history can't — history is region-keyed.">—</span>{% else %}<span class="muted" title="No trades in the window's candles.">—</span>{% endif %}</td>
+      <td class="num">{% if row.book_days is not none %}{{ '%.1f'|format(row.book_days) }} d{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="num muted">{% if row.range_low is not none %}{{ format_isk_compact(row.range_low) }} … {{ format_isk_compact(row.range_high) }}{% else %}—{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endfor %}
+{% endif %}
+
+{% elif plan_count == 0 %}
 <p class="meta-line" style="margin: 0;">No active campaigns — activate a plan and its buy demand joins the bill. A real state, not an error.</p>
 {% elif enabled_count == 0 %}
 <p class="meta-line" style="margin: 0;">No markets enabled — enable one on the <a href="/markets">Markets</a> page. Without a market there is nothing to walk the stacked demand against.</p>

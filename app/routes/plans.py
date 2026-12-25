@@ -26,6 +26,19 @@ from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
 from ..facilities import RIG_FAMILY_COVERAGE, default_refinery
+from ..hauling import (
+    PlanDemand,
+    anchor_chip_links,
+    anchored_bill_view,
+    combined_bill_view,
+    market_chip_links,
+    material_buy_gaps,
+    ore_recomposed_gaps,
+    parse_anchor_choice,
+    parse_market_selection,
+    remember_anchor,
+    remember_markets,
+)
 from ..industry import (
     material_source_stock,
     product_families,
@@ -67,19 +80,6 @@ from ..models import (
     BuildPlanNode,
     BuildPlanNotification,
     Character,
-)
-from ..overview import (
-    PlanDemand,
-    anchor_chip_links,
-    anchored_bill_view,
-    combined_bill_view,
-    market_chip_links,
-    material_buy_gaps,
-    ore_recomposed_gaps,
-    parse_anchor_choice,
-    parse_market_selection,
-    remember_anchor,
-    remember_markets,
 )
 from ..planner import (
     SDE_ACTIVITY_KEYS,
@@ -157,6 +157,7 @@ from ..plans import (
 from ..presence import (
     POST_BUILD_STATUSES,
     market_presence_view,
+    markets_to_target_types,
     plan_sold_counts,
     sales_projection,
 )
@@ -454,20 +455,24 @@ async def plans_page(request: Request, db: DbDep):
     )
 
 
-@router.get("/plans/overview")
-async def plan_overview_page(request: Request, db: DbDep):
-    """The plan-of-plans overview (#498): one screen for every active
-    campaign. The combined bill stacks each active plan's buy demand
-    per type — the multibuy gaps plus the invention-input ceiling
-    gaps, both stock-netted per plan, move lines excluded — resolves
-    the stacked totals through ONE sourced walk across the enabled
-    markets (the stacking scenario of record: 100 + 200 + 300 is one
-    line at 600), and groups the priced lines into haul trips by
-    their chosen hub. Drafts stay out — they join on activation
-    (owner call, 2026-12-24). #198's waves-and-phases Gantt joins
-    this page at the top when it lands."""
+@router.get("/plans/hauling")
+async def hauling_page(request: Request, db: DbDep, tab: str = ""):
+    """The Hauling screen (#498's surface, reshaped per owner
+    direction 2026-12-24): the operation's freight in two tabs.
+    PICKUPS (the default) — every active campaign's buy demand stacked
+    per type, resolved through ONE sourced walk across the selected
+    markets, grouped into haul trips, with the anchored closest-market
+    comparison pricing whether the trip is worth the savings (#507).
+    DELIVERIES — the finished-product legs: the markets-to-target
+    comparison moved from the market Analytics page, its type scope
+    expanded to the ACTIVE campaigns still building (what's coming),
+    not just the sales-era delivered stock. Station-to-station moves
+    (phase/wave inputs between facilities) are the recorded follow-on
+    scope. #198's waves-and-phases Gantt joins the Pickups tab when it
+    lands."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
+    active_tab = "deliveries" if tab == "deliveries" else "pickups"
     active_plans = (
         (
             await db.execute(
@@ -479,6 +484,29 @@ async def plan_overview_page(request: Request, db: DbDep):
         .scalars()
         .all()
     )
+    if active_tab == "deliveries":
+        # The deliveries leg needs the corp (the roster's main keys
+        # the listed stock and the campaign scope) — the pickups half
+        # never reads the roster.
+        characters = (
+            (await db.execute(select(Character).order_by(Character.name)))
+            .scalars()
+            .all()
+        )
+        main = next((c for c in characters if c.is_main), None)
+        return templates.TemplateResponse(
+            request,
+            "hauling.html",
+            {
+                "authenticated": True,
+                "active": "hauling",
+                "tab": active_tab,
+                "plan_count": len(active_plans),
+                "deliveries": await markets_to_target_types(
+                    db, main.corporation_id if main is not None else None
+                ),
+            },
+        )
     demands: list[PlanDemand] = []
     materials_by_plan: dict[int, list[BuildPlanMaterial]] = {}
     if active_plans:
@@ -567,10 +595,11 @@ async def plan_overview_page(request: Request, db: DbDep):
         }
     return templates.TemplateResponse(
         request,
-        "plans_overview.html",
+        "hauling.html",
         {
             "authenticated": True,
-            "active": "plans-overview",
+            "active": "hauling",
+            "tab": active_tab,
             "bill": bill,
             "anchored_bill": anchored,
             "comparison": comparison,

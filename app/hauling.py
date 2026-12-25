@@ -49,12 +49,12 @@ from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes
 # it, absent params read it back — the owner's standing travel
 # preference survives their own navigation, and a link carrying
 # explicit params overrides (owner direction 2026-12-24).
-SESSION_MARKETS_KEY = "overview_markets"
+SESSION_MARKETS_KEY = "hauling_markets"
 
 # The anchor's session key (the same pattern): the picked sales-area
 # hub the closest-market walk measures from. `anchor=<id>` writes it,
 # `anchor=none` clears it (the home=none rule), absent reads it back.
-SESSION_ANCHOR_KEY = "overview_anchor"
+SESSION_ANCHOR_KEY = "hauling_anchor"
 
 # The seed hubs' systems (verified against the live mirror,
 # 2026-12-24): the constants the distance walk keys on. Custom region
@@ -156,7 +156,7 @@ def market_chip_links(
     chips: list[dict] = [
         {
             "label": "All markets",
-            "href": "/plans/overview?"
+            "href": "/plans/hauling?"
             + "&".join(f"mkt={hub.id}" for hub in enabled),
             "selected": chosen_ids is None,
             "title": "Walk every enabled market — the default, the "
@@ -175,7 +175,7 @@ def market_chip_links(
         chips.append(
             {
                 "label": hub_label(hub),
-                "href": f"/plans/overview?{pairs}" if pairs else "/plans/overview?mkt=",
+                "href": f"/plans/hauling?{pairs}" if pairs else "/plans/hauling?mkt=",
                 "selected": hub.id in selected_set,
                 "title": (
                     f"{'Drop' if hub.id in selected_set else 'Add'}"
@@ -199,7 +199,7 @@ def anchor_chip_links(registered: list[HubRow], anchor_id: int | None) -> list[d
         chips.append(
             {
                 "label": "No anchor",
-                "href": "/plans/overview?anchor=none",
+                "href": "/plans/hauling?anchor=none",
                 "selected": False,
                 "title": "Drop the anchor — the closest-market comparison "
                 "hides until one is picked again.",
@@ -209,7 +209,7 @@ def anchor_chip_links(registered: list[HubRow], anchor_id: int | None) -> list[d
         chips.append(
             {
                 "label": hub_label(hub),
-                "href": f"/plans/overview?anchor={hub.id}",
+                "href": f"/plans/hauling?anchor={hub.id}",
                 "selected": hub.id == anchor_id,
                 "title": (
                     f"Measure from {hub_label(hub)} — the comparison walks "

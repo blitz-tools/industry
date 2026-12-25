@@ -16,15 +16,7 @@ import respx
 from sqlalchemy import update
 
 from app.db import utc_now
-from app.markets import BuyQuote, HubRow, hub_rows
-from app.models import (
-    BuildPlan,
-    BuildPlanMaterial,
-    MarketOrder,
-    SyncHub,
-    UniverseLocation,
-)
-from app.overview import (
+from app.hauling import (
     SESSION_MARKETS_KEY,
     PlanDemand,
     PlanShare,
@@ -34,6 +26,14 @@ from app.overview import (
     remember_markets,
     shape_bill,
     stack_demands,
+)
+from app.markets import BuyQuote, HubRow, hub_rows
+from app.models import (
+    BuildPlan,
+    BuildPlanMaterial,
+    MarketOrder,
+    SyncHub,
+    UniverseLocation,
 )
 from app.plans import MOVE_ACQUIRE
 from app.sourcing import HubQuote, SourcedQuote
@@ -250,7 +250,7 @@ def _order(order_id, type_id, price, volume, *, region_id=FORGE):
 
 @pytest.mark.usefixtures("planner_db")
 async def test_overview_requires_auth(client):
-    response = await client.get("/plans/overview", follow_redirects=False)
+    response = await client.get("/plans/hauling", follow_redirects=False)
     assert response.status_code == 302
     assert response.headers["location"] == "/"
 
@@ -261,12 +261,12 @@ async def test_overview_empty_states_render_real_states(client, db_session):
     """No active campaigns is a real state, not an error — and active
     campaigns with no gaps say so too."""
     await _login(client)
-    response = await client.get("/plans/overview")
+    response = await client.get("/plans/hauling")
     assert response.status_code == 200
     assert "No active campaigns" in response.text
     db_session.add(_plan("Plan A", "active"))
     await db_session.commit()
-    response = await client.get("/plans/overview")
+    response = await client.get("/plans/hauling")
     assert response.status_code == 200
     assert "none short against their measured stock" in response.text
 
@@ -299,13 +299,13 @@ async def test_overview_stacks_active_plans_into_haul_trips(client, db_session):
     )
     await db_session.commit()
 
-    response = await client.get("/plans/overview")
+    response = await client.get("/plans/hauling")
     assert response.status_code == 200
     page = response.text
     # The nav carries the page.
-    assert 'href="/plans/overview"' in page
+    assert 'href="/plans/hauling"' in page
     # #498's chip-nowrap scope: the region id the CSS keys on.
-    assert 'id="plan-overview"' in page
+    assert 'id="plan-hauling"' in page
     # The stacked need, the per-plan split chips, the chosen hub.
     assert FORGE_LABEL in page
     assert "Plan A · 100" in page
@@ -348,7 +348,7 @@ async def test_overview_renders_unlisted_and_short_lines(client, db_session):
     )
     await db_session.commit()
 
-    response = await client.get("/plans/overview")
+    response = await client.get("/plans/hauling")
     assert response.status_code == 200
     page = response.text
     assert "No market lists these" in page
@@ -415,16 +415,16 @@ def test_market_chip_links_serialize_the_resulting_selection():
     # All-selected (None): All reads selected; each hub drops itself.
     chips = market_chip_links(enabled, None)
     assert chips[0]["selected"] is True
-    assert chips[1]["href"] == "/plans/overview?mkt=2"
-    assert chips[2]["href"] == "/plans/overview?mkt=1"
+    assert chips[1]["href"] == "/plans/hauling?mkt=2"
+    assert chips[2]["href"] == "/plans/hauling?mkt=1"
     # A strict subset: the All chip unselected; Rens stays selected
     # (dropping itself empties the walk — the sentinel), Jita adds.
     chips = market_chip_links(enabled, [2])
     assert chips[0]["selected"] is False
     assert chips[1]["selected"] is False
-    assert chips[1]["href"] == "/plans/overview?mkt=1&mkt=2"
+    assert chips[1]["href"] == "/plans/hauling?mkt=1&mkt=2"
     assert chips[2]["selected"] is True
-    assert chips[2]["href"] == "/plans/overview?mkt="
+    assert chips[2]["href"] == "/plans/hauling?mkt="
 
 
 @pytest.mark.usefixtures("planner_db")
@@ -459,19 +459,19 @@ async def test_market_selection_narrows_the_walk_and_sticks(client, db_session):
     await db_session.commit()
 
     # The default walks every enabled hub: the cheap Forge book wins.
-    page = (await client.get("/plans/overview")).text
+    page = (await client.get("/plans/hauling")).text
     assert "1,200.00 Ƶ" in page  # 300 @ 4.0
     assert HEIMATAR_LABEL in page  # the chip row lists every enabled hub
 
     # Select Heimatar alone: the dearer local hub wins the trip.
     page = (
-        await client.get("/plans/overview", params={"mkt": str(heimatar_id)})
+        await client.get("/plans/hauling", params={"mkt": str(heimatar_id)})
     ).text
     assert "3,000.00 Ƶ" in page  # 300 @ 10.0
     assert "1,200.00 Ƶ" not in page
 
     # The param-less visit reads the remembered selection.
-    page = (await client.get("/plans/overview")).text
+    page = (await client.get("/plans/hauling")).text
     assert "3,000.00 Ƶ" in page
     assert "1,200.00 Ƶ" not in page
 
@@ -479,11 +479,11 @@ async def test_market_selection_narrows_the_walk_and_sticks(client, db_session):
     all_ids = [
         ("mkt", str(row.id)) for row in await hub_rows(db_session) if row.enabled
     ]
-    page = (await client.get("/plans/overview", params=all_ids)).text
+    page = (await client.get("/plans/hauling", params=all_ids)).text
     assert "1,200.00 Ƶ" in page
 
     # The empty sentinel is its own state — the chips stay renderable.
-    page = (await client.get("/plans/overview", params={"mkt": ""})).text
+    page = (await client.get("/plans/hauling", params={"mkt": ""})).text
     assert "No markets selected" in page
 
 
@@ -602,7 +602,7 @@ async def test_ore_composed_plan_stacks_its_ore_bill(client, db_session):
     # Default composition: ore. The bill walks at The Forge's seeded
     # Veldspar ask (10.0): ceil(1000 / 248) = 5 batches → 500 units
     # → 5,000.00 Ƶ.
-    page = (await client.get("/plans/overview")).text
+    page = (await client.get("/plans/hauling")).text
     assert "Compressed Veldspar" in page
     assert ">500</td>" in page
     assert "5,000.00 Ƶ" in page
@@ -610,7 +610,7 @@ async def test_ore_composed_plan_stacks_its_ore_bill(client, db_session):
 
     # Pin raw: the mineral returns, unlisted (no book anywhere).
     await client.post(f"/plans/{plan_a.id}/ore", data={"mode": "raw"})
-    page = (await client.get("/plans/overview")).text
+    page = (await client.get("/plans/hauling")).text
     assert "Tritanium" in page
     assert "No market lists these" in page
     assert "Compressed Veldspar" not in page
@@ -650,7 +650,7 @@ def test_anchored_reselect_picks_closest_covering():
     to dearer-close; a line nothing covers stops at the closest
     listing, short; unreachable hubs (no resolvable system) sort
     last; equal-distance ties break on walked price."""
-    from app.overview import anchored_reselect
+    from app.hauling import anchored_reselect
 
     jumps = {1: 2, 2: 5, 3: None, 4: 2}
     sourced = {
@@ -813,13 +813,13 @@ async def test_the_comparison_prices_the_trip_worthiness(client, db_session):
     )
 
     # No anchor picked: the hint renders, no comparison.
-    page = (await client.get("/plans/overview")).text
+    page = (await client.get("/plans/hauling")).text
     assert "pick the sales area" in page
     assert "Idealized — the selected markets" not in page
 
     # Pick the anchor: the comparison prices the trip.
     page = (
-        await client.get("/plans/overview", params={"anchor": str(anchor_hub.id)})
+        await client.get("/plans/hauling", params={"anchor": str(anchor_hub.id)})
     ).text
     # Selected walk (all enabled): tritanium 300@4 + CPG 5@100 = 1,700.
     assert "1,700.00 Ƶ" in page
@@ -837,10 +837,71 @@ async def test_the_comparison_prices_the_trip_worthiness(client, db_session):
     assert "· 2 jumps" in page
 
     # The anchor is session-remembered on a param-less visit.
-    page = (await client.get("/plans/overview")).text
+    page = (await client.get("/plans/hauling")).text
     assert "The far trip's savings" in page
 
     # The explicit clear drops the comparison.
-    page = (await client.get("/plans/overview", params={"anchor": "none"})).text
+    page = (await client.get("/plans/hauling", params={"anchor": "none"})).text
     assert "The far trip's savings" not in page
     assert "pick the sales area" in page
+
+
+# --- The Hauling reshape: tabs and the deliveries scope (2026-12-24) ---------------
+
+
+def _corp_order(order_id, type_id, *, volume=10, price=1000.0):
+    from app.models import CorpMarketOrder
+
+    return CorpMarketOrder(
+        owner_type="corporation",
+        owner_id=98000001,
+        order_id=order_id,
+        region_id=FORGE,
+        type_id=type_id,
+        location_id=STATION,
+        is_buy_order=False,
+        price=price,
+        volume_remain=volume,
+        volume_total=volume,
+        range="region",
+        issued=utc_now() - timedelta(days=1),
+        duration=90,
+    )
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_the_hauling_tabs_render(client, db_session):
+    """The screen carries the tab row; the deliveries tab renders the
+    moved markets-to-target section with the expanded scope (the
+    ACTIVE campaigns' targets — the building badge — beside the listed
+    and delivered ones), and the analytics page no longer carries the
+    section."""
+    await _login(client)
+    # An active campaign building Typhoons, a recent sales-era
+    # delivery of Charons, and listed Typhoon stock.
+    building = _plan("Plan A", "active")
+    building.target_type_id = 644
+    delivered = _plan("Plan D", "sales", target_name="Charon")
+    delivered.target_type_id = 20185
+    delivered.completed_at = utc_now() - timedelta(days=2)
+    db_session.add_all([building, delivered])
+    await db_session.flush()
+    db_session.add(_corp_order(1, 644, volume=7))
+    await db_session.commit()
+
+    # The pickups tab is the default: the tab row renders, the bill
+    # machinery reads as before.
+    page = (await client.get("/plans/hauling")).text
+    assert 'href="/plans/hauling?tab=deliveries"' in page
+    assert "Pickups" in page
+    # The deliveries tab: the moved section with all three badges.
+    page = (await client.get("/plans/hauling", params={"tab": "deliveries"})).text
+    assert "Typhoon" in page
+    assert "Charon" in page
+    assert "7 listed across 1 order" in page
+    assert "1 plan · 1 unit building" in page
+    assert "1 plan · 1 unit delivered · last 30 days" in page
+    # The analytics page lost the section (the move, not a copy).
+    analytics = (await client.get("/markets/analytics")).text
+    assert "Markets to target" not in analytics

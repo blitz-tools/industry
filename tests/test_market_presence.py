@@ -1158,10 +1158,11 @@ async def test_markets_to_target_bounds_the_delivery_window(chain_db):  # noqa: 
 
 
 @respx.mock
-async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F811
-    """The dashboard section: the type heading with its context
-    badges, the hub table best-paying first, and the honest
-    unpriced-book state."""
+async def test_hauling_deliveries_render_markets_to_target(client, chain_db):  # noqa: F811
+    """The deliveries section (moved from the analytics page to the
+    Hauling screen's Deliveries tab, owner direction 2026-12-24): the
+    type heading with its context badges, the hub table best-paying
+    first, and the honest unpriced-book state."""
     await _login_director(client)
     _mock_director()
     plan = await _aged_plan(chain_db)
@@ -1171,10 +1172,9 @@ async def test_dashboard_renders_markets_to_target(client, chain_db):  # noqa: F
     chain_db.add(_listing(7_410, type_id=TYPHOON, volume_remain=24, volume_total=25))
     await chain_db.commit()
 
-    page = await client.get("/markets/analytics")
+    page = await client.get("/plans/hauling", params={"tab": "deliveries"})
 
     assert page.status_code == 200
-    assert "Markets to target" in page.text
     assert "Floor ask" in page.text
     assert "Book clears in" in page.text
     # The type heading carries the listing badge and the BOUNDED

@@ -19,7 +19,7 @@
     <a class="brand" href="/">soliton</a>
     <nav aria-label="Sections">
       <a href="/dashboard"{% if active == 'dashboard' %} class="active" aria-current="page"{% endif %}>Dashboard</a>
-      {% set planner_active = active is defined and (active.startswith('planner') or active in ('structures', 'plans', 'plans-overview', 'capability', 'training')) %}
+      {% set planner_active = active is defined and (active.startswith('planner') or active in ('structures', 'plans', 'hauling', 'capability', 'training')) %}
       <div class="nav-group" id="nav-planner-group">
         <button class="nav-group-toggle" type="button" aria-controls="nav-planner"
                 aria-expanded="{{ 'true' if planner_active else 'false' }}">
@@ -30,7 +30,7 @@
           <a href="/capability"{% if active == 'capability' %} class="active" aria-current="page"{% endif %}>Capability</a>
           <a href="/planner"{% if active == 'planner' %} class="active" aria-current="page"{% endif %}>Planner</a>
           <a href="/plans"{% if active == 'plans' %} class="active" aria-current="page"{% endif %}>Plans</a>
-          <a href="/plans/overview"{% if active == 'plans-overview' %} class="active" aria-current="page"{% endif %}>Overview</a>
+          <a href="/plans/hauling"{% if active == 'hauling' %} class="active" aria-current="page"{% endif %}>Hauling</a>
           <a href="/training"{% if active == 'training' %} class="active" aria-current="page"{% endif %}>Training</a>
         </div>
       </div>

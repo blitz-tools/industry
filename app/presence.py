@@ -1081,17 +1081,21 @@ async def markets_to_target_types(
     db: AsyncSession, corporation_id: int | None
 ) -> list[dict]:
     """The commodities the corporation is positioned to sell — the
-    markets-to-target section's type list: the types with live sell
-    orders (relistable stock on the books) plus the plans delivered
-    in the LAST 30 DAYS (the built stock, owner direction
-    2026-12-17: the section answers "what did we just build and
-    what's listed now" — older completions drop off, and their live
-    listings keep the type present through the listed half, so both
-    the entries and their context chips stay bounded), deduped. Each
-    entry carries the display facts (name, the listing badge, the
-    delivered-campaign count linking to the filtered per-plan view)
-    and the per-hub comparison rows. Empty when neither source holds
-    a type — the section renders nothing, the honest absence."""
+    deliveries type list: the types with live sell orders
+    (relistable stock on the books), the plans delivered in the LAST
+    30 DAYS (the built stock, owner direction 2026-12-17: the
+    section answers "what did we just build and what's listed now" —
+    older completions drop off, and their live listings keep the type
+    present through the listed half, so both the entries and their
+    context chips stay bounded), and the ACTIVE campaigns still
+    building (the expanded scope, owner direction 2026-12-24: the
+    Hauling screen's Deliveries tab answers what's COMING too, the
+    finished-product legs before they exist), deduped. Each entry
+    carries the display facts (name, the listing badge, the
+    delivered-campaign count linking to the filtered per-plan view,
+    the building-campaign count) and the per-hub comparison rows.
+    Empty when no source holds a type — the section renders nothing,
+    the honest absence."""
     if corporation_id is None:
         return []
     listed = (
@@ -1109,15 +1113,16 @@ async def markets_to_target_types(
             .group_by(CorpMarketOrder.type_id)
         )
     ).all()
+    plan_columns = (
+        BuildPlan.target_type_id,
+        BuildPlan.target_name,
+        BuildPlan.name,
+        BuildPlan.units,
+        BuildPlan.status,
+    )
     plans = (
         await db.execute(
-            select(
-                BuildPlan.target_type_id,
-                BuildPlan.target_name,
-                BuildPlan.name,
-                BuildPlan.units,
-                BuildPlan.status,
-            )
+            select(*plan_columns)
             .where(
                 BuildPlan.status.in_(POST_BUILD_STATUSES),
                 BuildPlan.target_type_id.is_not(None),
@@ -1128,9 +1133,19 @@ async def markets_to_target_types(
             .order_by(BuildPlan.completed_at.desc().nulls_last(), BuildPlan.id)
         )
     ).all()
+    building = (
+        await db.execute(
+            select(*plan_columns)
+            .where(
+                BuildPlan.status == "active",
+                BuildPlan.target_type_id.is_not(None),
+            )
+            .order_by(BuildPlan.id)
+        )
+    ).all()
     type_ids = {row.type_id for row in listed} | {
         row.target_type_id for row in plans
-    }
+    } | {row.target_type_id for row in building}
     if not type_ids:
         return []
     names = dict(
@@ -1149,6 +1164,9 @@ async def markets_to_target_types(
     plans_by_type: dict[int, list] = {}
     for row in plans:
         plans_by_type.setdefault(row.target_type_id, []).append(row)
+    building_by_type: dict[int, list] = {}
+    for row in building:
+        building_by_type.setdefault(row.target_type_id, []).append(row)
     entries = []
     for type_id in sorted(type_ids, key=lambda t: names.get(t, f"#{t}")):
         entry = {
@@ -1161,6 +1179,10 @@ async def markets_to_target_types(
             # the drill-down (?target=) carries the campaigns.
             "plan_count": 0,
             "plan_units": 0,
+            # The expanded scope (owner direction 2026-12-24): what's
+            # still building — the deliveries that don't exist yet.
+            "active_count": 0,
+            "active_units": 0,
             "rows": await markets_to_target_view(db, type_id),
         }
         listing = listed_by_type.get(type_id)
@@ -1170,5 +1192,8 @@ async def markets_to_target_types(
         recent = plans_by_type.get(type_id, [])
         entry["plan_count"] = len(recent)
         entry["plan_units"] = sum(plan.units for plan in recent)
+        upcoming = building_by_type.get(type_id, [])
+        entry["active_count"] = len(upcoming)
+        entry["active_units"] = sum(plan.units for plan in upcoming)
         entries.append(entry)
     return entries

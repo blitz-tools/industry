@@ -227,65 +227,6 @@
   </div>
 </details>
 {% endif %}
-
-{% if markets_to_target %}
-<details class="plan-section" data-section="analytics-markets-target">
-  <summary>
-    <span class="plan-section-title">Markets to target</span>
-    <span class="plan-section-count">{{ markets_to_target|length }} commodit{{ 'y' if markets_to_target|length == 1 else 'ies' }}</span>
-  </summary>
-  <div class="plan-section-body">
-  {# #362's last named remainder (owner direction 2026-12-15: "markets
-     to target for sale"): the commodities we're positioned to sell —
-     live listings plus completed plans' outputs — compared across every
-     enabled hub. The sort IS the suggestion: best-paying first, the
-     saturation context beside it (a full book lengthens the horizon
-     even where the ask is high). Structure hubs read their books but
-     not their candles — history is region-keyed. #}
-  <p class="meta-line">Floor ask is what a listing prices against · traded/day is the 30-day candle average · book clears in divides the outstanding sell volume by that pace. Hubs with no ask on the book read last — a listing there sets the price.</p>
-  {% for entry in markets_to_target %}
-  <div style="margin-bottom: 1.25rem;">
-    <h3 style="margin-bottom: 0.35rem;"><img class="type-icon" src="{{ type_icon_url(entry.type_id, 32) }}" alt="">{{ entry.name }}
-    {% if entry.listed_qty is not none %}
-    <span class="badge bpc" title="Our live sell orders for this type — the relistable stock on the books.">{{ '{:,}'.format(entry.listed_qty) }} listed across {{ entry.listed_orders }} order{{ 's' if entry.listed_orders != 1 }}</span>
-    {% endif %}
-    {% if entry.plan_count %}
-    {# The bounded campaign context (owner direction 2026-12-17): one
-       linked count, never per-plan chips — the 30-day delivery window
-       bounds the entry set, and the drill-down carries the
-       campaigns. #}
-    <a class="badge owned" href="/markets/analytics?target={{ entry.type_id }}" title="The campaigns that delivered this commodity in the last 30 days — the filtered per-plan rows below carry them.">{{ entry.plan_count }} plan{{ 's' if entry.plan_count != 1 }} · {{ '{:,}'.format(entry.plan_units) }} unit{{ 's' if entry.plan_units != 1 }} delivered · last 30 days</a>
-    {% endif %}
-  </h3>
-  <table class="asset-table">
-    <thead>
-      <tr>
-        <th>Hub</th>
-        <th class="num">Floor ask</th>
-        <th class="num">Book</th>
-        <th class="num">Traded/day</th>
-        <th class="num">Book clears in</th>
-        <th class="num">30-day range</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in entry.rows %}
-      <tr{% if loop.first and row.floor_ask is not none %} style="background: var(--panel-hover, var(--panel));"{% endif %}>
-        <td>{{ row.hub_label }}</td>
-        <td class="num" title="{{ format_isk(row.floor_ask) }}">{% if row.floor_ask is not none %}{{ format_isk(row.floor_ask) }}{% else %}<span class="muted" title="No sell order on the book — a listing here sets the price.">no ask</span>{% endif %}</td>
-        <td class="num">{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }}{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td class="num">{% if row.market_per_day is not none %}{{ '{:,.0f}'.format(row.market_per_day) }}{% elif row.is_structure %}<span class="muted" title="Player markets' books read; their candle history can't — history is region-keyed.">—</span>{% else %}<span class="muted" title="No trades in the window's candles.">—</span>{% endif %}</td>
-        <td class="num">{% if row.book_days is not none %}{{ '%.1f'|format(row.book_days) }} d{% else %}<span class="muted">—</span>{% endif %}</td>
-        <td class="num muted">{% if row.range_low is not none %}{{ format_isk_compact(row.range_low) }} … {{ format_isk_compact(row.range_high) }}{% else %}—{% endif %}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endfor %}
-  </div>
-</details>
-{% endif %}
 {% endblock %}
 
 {% block page_scripts %}
