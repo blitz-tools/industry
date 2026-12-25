@@ -1,0 +1,285 @@
+"""The plan-of-plans overview (#498): the combined bill — every ACTIVE
+plan's buy demand stacked per type, resolved by ONE sourced walk over
+the stacked totals, and grouped into haul trips by hub.
+
+The stacking scenario of record (owner direction 2026-12-24): the same
+input needed by three plans — 100 for plan 1, 200 for plan 2, 300 for
+plan 3 — is ONE demand line at 600. The depth math walks the stacked
+total (a hub covering any single plan's share may not cover 600 —
+#303's Graviton-physics lesson at operation scale), and the per-plan
+split renders beside the total so attribution survives the stacking.
+
+Stack-and-flag, never re-allocate (the owner's scope call): each
+plan's own stock-netted lines sum unchanged. Where two plans count
+the same hangar against the same type the line will carry a conflict
+flag — the overlap detection lands with the trip polish; the split
+rendering keeps the stack honest in the meantime by naming every
+plan's share on the line.
+
+Scope of record (owner calls, 2026-12-24): ACTIVE plans only — drafts
+join on activation; one overview page — this bill is the buy-side
+section, and #198's waves-and-phases Gantt joins at the top when it
+lands. The demand composition per plan is the multibuy one (required
+− available, move lines excluded — #413's nothing-buys-a-move rule)
+plus the invention-input ceiling gaps (#411's haul target, moved
+lines excluded the same way).
+"""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .industry import type_names
+from .markets import HubRow, hub_label, hub_rows
+from .models import BuildPlanMaterial
+from .plans import MOVE_ACQUIRE, unit_volumes
+from .sourcing import SourcedQuote, multi_hub_buy_quotes
+
+
+@dataclass(frozen=True)
+class PlanShare:
+    """One plan's contribution to a stacked line: the plan's id, its
+    display label (the plan name — the link target renders beside it),
+    and its quantity — the attribution that survives the stacking (the
+    100 / 200 / 300 split rendered beside the 600)."""
+
+    plan_id: int
+    label: str
+    quantity: int
+
+
+@dataclass(frozen=True)
+class PlanDemand:
+    """One active plan's buy demand as the bill composes it: the
+    multibuy gaps plus the invention-input ceiling gaps, one quantity
+    per type. Already stock-netted per plan — the stack sums these
+    as-is, never re-netting the shared pool."""
+
+    plan_id: int
+    label: str
+    gaps: dict[int, int]
+
+
+@dataclass(frozen=True)
+class BillLine:
+    """One stacked demand line: the total need across plans, the
+    per-plan split, and the sourced walk's resolution — the chosen
+    hub's label, the volume-weighted unit price there, the walked
+    cost, and whether that book covers the stacked need (short lines
+    carry the shortfall). A type no enabled market lists renders
+    unpriced (hub None) — the honest floor, never a guess. ``m3`` is
+    the line's freight volume from the SDE mirror; None when the
+    mirror lacks the type."""
+
+    type_id: int
+    name: str
+    need: int
+    shares: tuple[PlanShare, ...]
+    hub: str | None
+    unit_price: float | None
+    cost: float | None
+    short: bool
+    short_qty: int | None
+    m3: float | None
+
+
+@dataclass(frozen=True)
+class HaulTrip:
+    """The priced lines grouped by their chosen hub — one trip per
+    source market: the lines to buy there, the walked ISK, the
+    freight m³ (known volumes summed, the per-plan convention), and
+    the plans the trip serves (each line's shares, deduped). Short
+    lines count separately — a trip with shorts is a split-fill or a
+    filed-order decision, never a one-stop haul."""
+
+    hub: str
+    lines: tuple[BillLine, ...]
+    isk: float
+    m3: float
+    short_lines: int
+    plans: tuple[PlanShare, ...]
+
+
+@dataclass(frozen=True)
+class CombinedBill:
+    """The whole stacked bill over every active plan: the lines
+    (need-desc, name for ties — the biggest freight first), the haul
+    trips grouped by chosen hub (lines-desc, hub label for ties), the
+    lines no enabled market lists (their own bucket, never dropped),
+    and the totals. ``hub_count`` carries the enabled-market count so
+    the page renders the no-markets state distinctly from unlisted
+    types."""
+
+    plans: tuple[str, ...]
+    hub_count: int
+    lines: tuple[BillLine, ...]
+    trips: tuple[HaulTrip, ...]
+    unlisted: tuple[BillLine, ...]
+    isk_total: float
+    m3_total: float
+    short_lines: int
+
+
+def material_buy_gaps(
+    materials: Iterable[BuildPlanMaterial],
+) -> dict[int, int]:
+    """The multibuy composition as a type-keyed map: required −
+    available per acquisition line, move lines excluded (#413:
+    nothing buys a move — the move list owns them), gaps only. The
+    same filter `multibuy_lines` applies, keyed by type id so the
+    stack can sum across plans."""
+    gaps: dict[int, int] = {}
+    for row in materials:
+        if row.acquire_via == MOVE_ACQUIRE:
+            continue
+        gap = row.required_qty - row.available_qty
+        if gap > 0:
+            gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
+    return gaps
+
+
+def stack_demands(
+    demands: Iterable[PlanDemand],
+) -> tuple[dict[int, int], dict[int, tuple[PlanShare, ...]]]:
+    """Sum the per-plan gap maps into the walk's demand set and the
+    per-type attribution — the stacking of record (100 + 200 + 300 =
+    600). Shares sort quantity-desc, plan id for ties, so the split
+    renders deterministically across syncs."""
+    stack: dict[int, int] = {}
+    shares: dict[int, list[PlanShare]] = {}
+    for demand in demands:
+        for type_id, quantity in demand.gaps.items():
+            stack[type_id] = stack.get(type_id, 0) + quantity
+            shares.setdefault(type_id, []).append(
+                PlanShare(demand.plan_id, demand.label, quantity)
+            )
+    ordered = {
+        type_id: tuple(sorted(rows, key=lambda s: (-s.quantity, s.plan_id)))
+        for type_id, rows in shares.items()
+    }
+    return stack, ordered
+
+
+def shape_bill(
+    stack: Mapping[int, int],
+    shares: Mapping[int, tuple[PlanShare, ...]],
+    sourced: Mapping[int, SourcedQuote],
+    names: Mapping[int, str],
+    volumes: Mapping[int, float | None],
+    plan_labels: Iterable[str],
+    hub_count: int,
+) -> CombinedBill:
+    """The pure shaping over the walk's outputs (the test surface —
+    no DB in sight): every stacked type renders, priced where the
+    walk chose a hub, unlisted otherwise — a need is never silently
+    dropped. Trips group the priced lines by their chosen hub."""
+    order = sorted(stack, key=lambda t: (-stack[t], names.get(t, f"#{t}")))
+    lines: list[BillLine] = []
+    trips: dict[str, list[BillLine]] = {}
+    trip_rows: dict[str, HubRow] = {}
+    unlisted: list[BillLine] = []
+    isk_total = 0.0
+    m3_total = 0.0
+    short_lines = 0
+    for type_id in order:
+        need = stack[type_id]
+        quote = sourced.get(type_id)
+        volume = volumes.get(type_id)
+        line_m3 = volume * need if volume is not None else None
+        if quote is None:
+            unlisted.append(
+                BillLine(
+                    type_id=type_id,
+                    name=names.get(type_id, f"#{type_id}"),
+                    need=need,
+                    shares=shares.get(type_id, ()),
+                    hub=None,
+                    unit_price=None,
+                    cost=None,
+                    short=False,
+                    short_qty=None,
+                    m3=line_m3,
+                )
+            )
+            continue
+        cost = quote.best.quote.total
+        isk_total += cost
+        if line_m3 is not None:
+            m3_total += line_m3
+        short = quote.short
+        if short:
+            short_lines += 1
+        line = BillLine(
+            type_id=type_id,
+            name=names.get(type_id, f"#{type_id}"),
+            need=need,
+            shares=shares.get(type_id, ()),
+            hub=hub_label(quote.best.hub),
+            unit_price=quote.best.quote.unit_price,
+            cost=cost,
+            short=short,
+            short_qty=(need - quote.best.quote.covered_volume) if short else None,
+            m3=line_m3,
+        )
+        lines.append(line)
+        trips.setdefault(line.hub, []).append(line)
+        trip_rows.setdefault(line.hub, quote.best.hub)
+    hauls: list[HaulTrip] = []
+    for hub, trip_lines in trips.items():
+        trip_plans: dict[int, PlanShare] = {}
+        for trip_line in trip_lines:
+            for share in trip_line.shares:
+                trip_plans.setdefault(share.plan_id, share)
+        hauls.append(
+            HaulTrip(
+                hub=hub,
+                lines=tuple(trip_lines),
+                isk=sum(line.cost or 0.0 for line in trip_lines),
+                m3=sum(line.m3 or 0.0 for line in trip_lines),
+                short_lines=sum(1 for line in trip_lines if line.short),
+                plans=tuple(
+                    sorted(trip_plans.values(), key=lambda s: -s.quantity)
+                ),
+            )
+        )
+    hauls.sort(key=lambda trip: (-len(trip.lines), trip.hub))
+    return CombinedBill(
+        plans=tuple(plan_labels),
+        hub_count=hub_count,
+        lines=tuple(lines),
+        trips=tuple(hauls),
+        unlisted=tuple(unlisted),
+        isk_total=isk_total,
+        m3_total=m3_total,
+        short_lines=short_lines,
+    )
+
+
+async def combined_bill_view(
+    db: AsyncSession,
+    demands: list[PlanDemand],
+) -> CombinedBill | None:
+    """The whole bill over the active plans' demands: one multi-hub
+    walk over the stacked map (the engine's own reads — three
+    filtered queries per enabled hub), names and unit volumes beside,
+    then the pure shaping. None when nothing carries a gap — the
+    page's empty state is a real state, never invented work."""
+    if not demands:
+        return None
+    stack, shares = stack_demands(demands)
+    if not stack:
+        return None
+    hubs = [row for row in await hub_rows(db) if row.enabled]
+    sourced = await multi_hub_buy_quotes(db, hubs, stack)
+    names = await type_names(db, sorted(stack))
+    volumes = await unit_volumes(db, set(stack))
+    return shape_bill(
+        stack,
+        shares,
+        sourced,
+        names,
+        volumes,
+        [demand.label for demand in demands],
+        hub_count=len(hubs),
+    )

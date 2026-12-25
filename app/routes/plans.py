@@ -65,6 +65,7 @@ from ..models import (
     BuildPlanNotification,
     Character,
 )
+from ..overview import PlanDemand, combined_bill_view, material_buy_gaps
 from ..planner import (
     SDE_ACTIVITY_KEYS,
     chain_plan,
@@ -432,6 +433,74 @@ async def plans_page(request: Request, db: DbDep):
             "material_total": sum(row["materials"] for row in rows),
             "pool_badge": pool_badge,
             "status_badge": status_badge,
+        },
+    )
+
+
+@router.get("/plans/overview")
+async def plan_overview_page(request: Request, db: DbDep):
+    """The plan-of-plans overview (#498): one screen for every active
+    campaign. The combined bill stacks each active plan's buy demand
+    per type — the multibuy gaps plus the invention-input ceiling
+    gaps, both stock-netted per plan, move lines excluded — resolves
+    the stacked totals through ONE sourced walk across the enabled
+    markets (the stacking scenario of record: 100 + 200 + 300 is one
+    line at 600), and groups the priced lines into haul trips by
+    their chosen hub. Drafts stay out — they join on activation
+    (owner call, 2026-12-24). #198's waves-and-phases Gantt joins
+    this page at the top when it lands."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    active_plans = (
+        (
+            await db.execute(
+                select(BuildPlan)
+                .where(BuildPlan.status == "active")
+                .order_by(BuildPlan.created_at.desc(), BuildPlan.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    demands: list[PlanDemand] = []
+    materials_by_plan: dict[int, list[BuildPlanMaterial]] = {}
+    if active_plans:
+        for material in (
+            (
+                await db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id.in_(
+                            [plan.id for plan in active_plans]
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            materials_by_plan.setdefault(material.plan_id, []).append(material)
+    for plan in active_plans:
+        materials = materials_by_plan.get(plan.id, [])
+        gaps = material_buy_gaps(materials)
+        # The invention-input ceiling bill rides the same stock-netted
+        # composition as the plan's own overlay rows (#411's haul
+        # target, moved lines excluded — nothing buys a move).
+        for row in await _invention_input_rows(db, plan, materials):
+            if row["gap"] and not row["moved"]:
+                gaps[row["type_id"]] = gaps.get(row["type_id"], 0) + row["gap"]
+        if gaps:
+            demands.append(
+                PlanDemand(plan_id=plan.id, label=plan.name, gaps=gaps)
+            )
+    bill = await combined_bill_view(db, demands)
+    return templates.TemplateResponse(
+        request,
+        "plans_overview.html",
+        {
+            "authenticated": True,
+            "active": "plans-overview",
+            "bill": bill,
+            "plan_count": len(active_plans),
         },
     )
 
