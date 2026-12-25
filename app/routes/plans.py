@@ -81,6 +81,7 @@ from ..models import (
     BuildPlanNode,
     BuildPlanNotification,
     Character,
+    Structure,
 )
 from ..planner import (
     SDE_ACTIVITY_KEYS,
@@ -108,6 +109,7 @@ from ..plans import (
     gating_text,
     invention_facility_pin,
     invention_input_routes,
+    pinned_ore_view,
     invention_inputs_body,
     invention_structure_name,
     lp_acquisition,
@@ -611,13 +613,66 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     )
 
 
+async def _plan_destinations(db: AsyncSession, plan, nodes) -> dict[int, tuple[str, ...]]:
+    """Per material type, the FINAL DESTINATIONS (#510's manifest ask,
+    owner direction 2026-12-25): the structure labels of the consuming
+    facility kinds — the plan detail's own staging routes
+    (`type_facility_routes` over the necessary build nodes, plus the
+    invention overlay's) joined to the frozen facility pins. A type
+    consumed at both manufacturing and reactions carries both (the
+    split case); a kind with no pinned structure renders its system
+    name, else the bare kind label — the honest fallbacks, never a
+    guessed structure."""
+    try:
+        facilities = json.loads(plan.facilities_json or "{}")
+    except ValueError:
+        facilities = {}
+
+    def kind_label(kind: str) -> str:
+        pin = facilities.get(kind) or {}
+        return (
+            pin.get("structure_name")
+            or pin.get("system_name")
+            or HOME_KIND_LABELS.get(kind, kind)
+        )
+
+    routes: dict[int, set[str]] = type_facility_routes(nodes)
+    from ..plans import _load_overlays as _load_plan_overlays
+
+    for type_id, kinds in invention_input_routes(
+        _load_plan_overlays(plan.invention_json).values()
+    ).items():
+        routes.setdefault(type_id, set()).update(kinds)
+    return {
+        type_id: tuple(sorted(kind_label(kind) for kind in kinds))
+        for type_id, kinds in routes.items()
+    }
+
+
+async def _ore_refinery_label(db: AsyncSession, plan) -> str:
+    """The refining facility an ore-composed plan's ore lines stage
+    at: the pinned context's refinery (the registry structure's
+    name), else the NPC-station branch — the honest labels, never a
+    guessed structure."""
+    view = pinned_ore_view(plan)
+    if view.refinery_id:
+        structure = await db.get(Structure, view.refinery_id)
+        if structure is not None:
+            return structure.name
+    return "NPC station (reprocessed)"
+
+
 async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
     """The active plans' stacked buy demand — shared by the Pickups
     and Route tabs (#498/#509): each plan's multibuy gaps plus the
     invention-input ceiling gaps, ore-recomposed per plan (#503),
-    move lines excluded throughout — nothing buys a move."""
+    move lines excluded throughout — nothing buys a move. Each demand
+    carries its per-type FINAL DESTINATIONS (the consuming kinds'
+    pinned structures; ore lines the refining facility) for the
+    Route manifest."""
     demands: list[PlanDemand] = []
     materials_by_plan: dict[int, list[BuildPlanMaterial]] = {}
+    nodes_by_plan: dict[int, list[BuildPlanNode]] = {}
     if active_plans:
         for material in (
             (
@@ -633,9 +688,26 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
             .all()
         ):
             materials_by_plan.setdefault(material.plan_id, []).append(material)
+        for node in (
+            (
+                await db.execute(
+                    select(BuildPlanNode).where(
+                        BuildPlanNode.plan_id.in_(
+                            [plan.id for plan in active_plans]
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            nodes_by_plan.setdefault(node.plan_id, []).append(node)
     for plan in active_plans:
         materials = materials_by_plan.get(plan.id, [])
         gaps = material_buy_gaps(materials)
+        destinations = await _plan_destinations(
+            db, plan, nodes_by_plan.get(plan.id, [])
+        )
         # #503: an ore-composed plan's mineral gaps re-solve as the
         # compressed-ore bill at the pinned context — the purchase
         # list matches the plan's own buy export. The raw composition
@@ -643,7 +715,14 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
         if plan.ore_minerals == ORE_MINERALS_ORE:
             recomposed = await ore_recomposed_gaps(db, plan, materials)
             if recomposed is not None:
-                gaps = recomposed
+                recomposed_gaps, ore_types = recomposed
+                gaps = recomposed_gaps
+                # The ore bill's lines stage at the REFINING facility —
+                # their consumer is the reprocessing step, never a
+                # chain kind.
+                refinery = await _ore_refinery_label(db, plan)
+                for type_id in ore_types:
+                    destinations[type_id] = (refinery,)
         # The invention-input ceiling bill rides the same stock-netted
         # composition as the plan's own overlay rows (#411's haul
         # target, moved lines excluded — nothing buys a move).
@@ -651,7 +730,14 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
             if row["gap"] and not row["moved"]:
                 gaps[row["type_id"]] = gaps.get(row["type_id"], 0) + row["gap"]
         if gaps:
-            demands.append(PlanDemand(plan_id=plan.id, label=plan.name, gaps=gaps))
+            demands.append(
+                PlanDemand(
+                    plan_id=plan.id,
+                    label=plan.name,
+                    gaps=gaps,
+                    destinations=destinations,
+                )
+            )
     return demands
 
 

@@ -114,6 +114,7 @@
         <th class="num">Qty</th>
         <th class="num">Unit</th>
         <th class="num">Cost</th>
+        <th>Final destination</th>
       </tr>
     </thead>
     <tbody>
@@ -123,6 +124,12 @@
         <td class="num">{{ '{:,}'.format(line.need) }}</td>
         <td class="num">{{ format_isk(line.unit_price) }}</td>
         <td class="num">{{ format_isk(line.cost) }}</td>
+        <td title="Where the picked-up quantity stages — the consuming facility kinds' pinned structures. A type split across facilities carries both; the post-haul station-to-station legs are the recorded follow-on (#508).">
+          {% for dest in line.destinations %}
+          <span class="chip-button">{{ dest }}</span>
+          {% else %}<span class="muted">—</span>
+          {% endfor %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>

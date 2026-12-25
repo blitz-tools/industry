@@ -229,24 +229,35 @@ def anchor_chip_links(registered: list[HubRow], anchor_id: int | None) -> list[d
 class PlanShare:
     """One plan's contribution to a stacked line: the plan's id, its
     display label (the plan name — the link target renders beside it),
-    and its quantity — the attribution that survives the stacking (the
-    100 / 200 / 300 split rendered beside the 600)."""
+    its quantity — the attribution that survives the stacking (the
+    100 / 200 / 300 split rendered beside the 600) — and the share's
+    FINAL DESTINATIONS (#510's manifest ask, 2026-12-25): the
+    structure labels its consuming facility kinds pin, one per kind —
+    a type consumed at both manufacturing and reactions carries both
+    (the split case), and ore-composed lines carry the refining
+    facility."""
 
     plan_id: int
     label: str
     quantity: int
+    destinations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class PlanDemand:
     """One active plan's buy demand as the bill composes it: the
     multibuy gaps plus the invention-input ceiling gaps, one quantity
-    per type. Already stock-netted per plan — the stack sums these
-    as-is, never re-netting the shared pool."""
+    per type, and per type the FINAL DESTINATIONS — the structure
+    labels of the consuming facility kinds (the plan detail's own
+    staging routes, `type_facility_routes` + the invention overlay's,
+    joined to the frozen facility pins). Already stock-netted per
+    plan — the stack sums these as-is, never re-netting the shared
+    pool."""
 
     plan_id: int
     label: str
     gaps: dict[int, int]
+    destinations: dict[int, tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -270,6 +281,11 @@ class BillLine:
     short: bool
     short_qty: int | None
     m3: float | None
+    # The line's final destinations (#510's manifest ask): the union
+    # of its shares' — the structures the picked-up quantity stages
+    # at, one chip per kind; a type split across facilities carries
+    # both (the reaction-vs-manufacturing case).
+    destinations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -402,15 +418,17 @@ async def ore_recomposed_gaps(
     db: AsyncSession,
     plan,
     materials: list[BuildPlanMaterial],
-) -> dict[int, int] | None:
+) -> tuple[dict[int, int], tuple[int, ...]] | None:
     """#503's recomposition for an ore-composed plan: the mineral gaps
     re-solved as the compressed-ore bill at the plan's PINNED context
     (the same `ore_panel_view` the Ore tab runs — auto-pin handling
     and honest degrades included), the covered minerals dropping and
     the bill's ore rows joining, the unmet minerals staying raw (the
     honest floor — the `plan_multibuy_lines` replacement mode, keyed
-    by type for the stack). None when the panel cannot serve a bill —
-    the raw composition stands, never a guessed ore line."""
+    by type for the stack). Returns the gap map and the ORE BILL'S
+    TYPE IDS (the lines whose final destination is the refining
+    facility, not a consuming kind). None when the panel cannot serve
+    a bill — the raw composition stands, never a guessed ore line."""
     view = pinned_ore_view(plan)
     view = replace(view, ore_minerals=ORE_MINERALS_ORE)
     panel = await ore_panel_view(db, plan, materials, view, [])
@@ -427,9 +445,11 @@ async def ore_recomposed_gaps(
         if row.type_id in MINERAL_IDS and row.type_id not in unmet:
             continue  # the ore bill covers it
         gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
+    ore_types: tuple[int, ...] = ()
     for ore_row in panel.get("bill") or ():
         gaps[ore_row["type_id"]] = gaps.get(ore_row["type_id"], 0) + ore_row["units"]
-    return gaps
+        ore_types = (*ore_types, ore_row["type_id"])
+    return gaps, ore_types
 
 
 def stack_demands(
@@ -442,10 +462,16 @@ def stack_demands(
     stack: dict[int, int] = {}
     shares: dict[int, list[PlanShare]] = {}
     for demand in demands:
+        destinations = demand.destinations or {}
         for type_id, quantity in demand.gaps.items():
             stack[type_id] = stack.get(type_id, 0) + quantity
             shares.setdefault(type_id, []).append(
-                PlanShare(demand.plan_id, demand.label, quantity)
+                PlanShare(
+                    demand.plan_id,
+                    demand.label,
+                    quantity,
+                    destinations.get(type_id, ()),
+                )
             )
     ordered = {
         type_id: tuple(sorted(rows, key=lambda s: (-s.quantity, s.plan_id)))
@@ -479,6 +505,18 @@ def shape_bill(
     isk_total = 0.0
     m3_total = 0.0
     short_lines = 0
+
+    def line_destinations(type_id: int) -> tuple[str, ...]:
+        """The line's final destinations: the ordered union of its
+        shares' — the structures the picked-up quantity stages at
+        (#510's manifest ask)."""
+        seen: list[str] = []
+        for share in shares.get(type_id, ()):
+            for dest in share.destinations:
+                if dest not in seen:
+                    seen.append(dest)
+        return tuple(seen)
+
     for type_id in order:
         need = stack[type_id]
         quote = sourced.get(type_id)
@@ -496,6 +534,7 @@ def shape_bill(
                     cost=None,
                     short=False,
                     short_qty=None,
+                    destinations=line_destinations(type_id),
                     m3=line_m3,
                 )
             )
@@ -517,6 +556,7 @@ def shape_bill(
             cost=cost,
             short=short,
             short_qty=(need - quote.best.quote.covered_volume) if short else None,
+            destinations=line_destinations(type_id),
             m3=line_m3,
         )
         lines.append(line)

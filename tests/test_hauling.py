@@ -1043,6 +1043,43 @@ async def test_the_route_orders_pickups_and_sales_deliveries(client, db_session)
     )
     db_session.add_all([building, selling])
     await db_session.flush()
+    # The building plan's TARGET node: its tritanium demand routes to
+    # the manufacturing kind — the pickup line's final destination.
+    from app.models import BuildPlanNode
+
+    db_session.add(
+        BuildPlanNode(
+            plan_id=building.id,
+            phase=1,
+            type_id=644,
+            name="Typhoon",
+            qty=1,
+            runs=1,
+            jobs=1,
+            activity_id=1,
+            blueprint_type_id=998,
+            products_per_run=1,
+            is_target=True,
+            me=0,
+            te=0,
+            job_seconds=3600,
+            total_seconds=3600,
+            install_json=json.dumps(
+                {
+                    "total": None,
+                    "base_value": None,
+                    "systemIndex": None,
+                    "priced_types": 0,
+                    "missing_types": 0,
+                }
+            ),
+            skills_json="[]",
+            sourcing="build",
+            materials_json=json.dumps(
+                [{"type_id": TRITANIUM, "required_qty": 300, "name": "Tritanium"}]
+            ),
+        )
+    )
     db_session.add_all(
         [
             _material(building.id, TRITANIUM, "Tritanium", 300, 0),
@@ -1107,6 +1144,10 @@ async def test_the_route_orders_pickups_and_sales_deliveries(client, db_session)
     assert "carrying 735,003 m³ onward" in page
     assert "-735,000 m³" in page
     assert "carrying 3 m³ onward" in page
+    # The pickup manifest's final destination: the target node's
+    # tritanium demand routes to the manufacturing pin.
+    assert "Final destination" in page
+    assert ">Home Base</span>" in page
     # The sales-only rule: the ACTIVE plan's target never delivers.
     assert "Plan A — 1 × Typhoon" not in page
 
