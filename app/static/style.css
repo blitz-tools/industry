@@ -4135,6 +4135,17 @@ dialog.app-dialog p {
   white-space: nowrap;
 }
 
+/* #498: the Overview's chips never wrap — the same auto-table
+   squeeze on the Plan split column (a long plan name plus its
+   quantity splitting "Typhoon ×7 · 100" across rows inside its
+   pill), the serves chips in the trip headers, and the Buy-from row
+   all reading broken the same way (the owner's soak find,
+   2026-12-24). Between-chip wrapping stays — the flex rows fold at
+   the gaps, never inside a pill. */
+#plan-overview .chip-button {
+  white-space: nowrap;
+}
+
 /* Same-page swaps fetch in place under app.js's shared swap — the
    rendering standard's overlay and locked inputs (2026-12-24) carry
    the wait; the old dim-under-a-Loading-chip pattern retired with

@@ -304,6 +304,8 @@ async def test_overview_stacks_active_plans_into_haul_trips(client, db_session):
     page = response.text
     # The nav carries the page.
     assert 'href="/plans/overview"' in page
+    # #498's chip-nowrap scope: the region id the CSS keys on.
+    assert 'id="plan-overview"' in page
     # The stacked need, the per-plan split chips, the chosen hub.
     assert FORGE_LABEL in page
     assert "Plan A · 100" in page

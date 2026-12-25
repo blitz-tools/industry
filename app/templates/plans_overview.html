@@ -13,6 +13,12 @@
   activation.
 </p>
 
+{# #498: the page region the chip-nowrap rule scopes to (the #497
+   lesson — a plan chip splitting "Typhoon ×7 · 100" across rows
+   inside its pill reads broken, and the auto table layout squeezes
+   the split column exactly that way). #}
+<div id="plan-overview">
+
 {% if plan_count == 0 %}
 <p class="meta-line" style="margin: 0;">No active campaigns — activate a plan and its buy demand joins the bill. A real state, not an error.</p>
 {% elif enabled_count == 0 %}
@@ -195,5 +201,6 @@
 {% endif %}
 
 {% endif %}
+</div>
 {% endif %}
 {% endblock %}
