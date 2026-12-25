@@ -20,7 +20,11 @@ Each visit runs a fresh scan against the selected **target market**:
   the items whose chain blueprints the pool already holds (the
   producible rows plus the near-misses missing only skills),
   *missing* keeps the items with a blueprint gap — the acquisition
-  decisions.
+  decisions. T2 items count their **invention source** as a chain
+  requirement: each attempt spends a source-BPC run, so the source
+  blueprint — ideally the BPO — must be held with a usable path; a
+  source held nowhere is a blueprint gap and the item reads
+  *missing*.
 - **BPC run coverage** — the Plan chip's count is the market's pace,
   and the pool's copies may not hold that many runs. A run-short row
   is badged (`11/2,360 runs` — the plan-time runs-short vocabulary,

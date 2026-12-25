@@ -3,10 +3,12 @@ buildability classes (producible plus the skill/blueprint near-misses
 behind the toggle), the multi-hub markup (cost-up over the auto walk's
 input bill), the ask-else-average sell basis, the days-of-supply
 saturation, the BPC run shortfall at the pace (pool vs needed, the
-achievable now count), and the route's controls — the structure-first
-default target, the near-miss toggle, the markup floor, the blueprint
-slice, the sort, the now/ideal Plan chips, and the skill-only
-near-misses' training deep-link."""
+achievable now count), the T2 invention source as a chain requirement
+(source held → owned; not → a blueprint gap on the source), and the
+route's controls — the structure-first default target, the near-miss
+toggle, the markup floor, the blueprint slice, the sort, the
+now/ideal Plan chips, and the skill-only near-misses' training
+deep-link."""
 
 import re
 from datetime import timedelta
@@ -29,7 +31,10 @@ from app.models import (
 )
 from app.opportunities import opportunity_scan
 from tests.conftest import token_response
-from tests.test_planner_chain import chain_db  # noqa: F401 (fixture)
+from tests.test_planner_chain import (  # noqa: F401 (fixture, helper)
+    chain_db,
+    seed_panther_sde,
+)
 from tests.test_planner_plan import (  # noqa: F401 (fixture)
     CORP_MEMBER,
     MAIN,
@@ -46,6 +51,9 @@ TRITANIUM = 34
 FUEL = 4100
 FUEL_BP = 4101
 ICE = 4102
+PANTHER = 22440
+PANTHER_BP = 22441
+TYPHOON_BP = 998
 # The fixture's map: system 30002510 sits in region 10000030 — the
 # structure target's history region.
 REGION = 10000030
@@ -603,6 +611,90 @@ async def test_opportunities_train_chip_on_skill_only_near_misses(client, chain_
     assert page.count("Train →") == 1  # the Charon (blueprint gap) carries none
     # The Plan chip still loads the pace beside it.
     assert 'href="/planner?target=644&amp;qty=150"' in page
+
+
+@respx.mock
+async def test_opportunities_t2_owned_requires_the_invention_source(client, chain_db):  # noqa: F811
+    """The invention source in the owned slice (the owner's ask,
+    2026-12-25): the Panther — invented from the Typhoon Blueprint —
+    reads owned while the source BPO is held: a skill-only near-miss
+    (the science skills gate, the Train chip the remediation) that the
+    owned slice keeps and the missing slice drops."""
+    await _login(client)
+    await seed_world(chain_db)
+    await seed_panther_sde(chain_db)
+    chain_db.add_all(
+        [
+            candle(PANTHER, utc_now().date() - timedelta(days=i), 5, average=90_000_000)
+            for i in range(3)
+        ]
+    )
+    await chain_db.commit()
+    page = (
+        await client.get("/markets/opportunities", params={"near": "1"})
+    ).text
+    assert "Panther" in page
+    # The skill-only near-miss: the three invention science-skill gaps,
+    # no blueprint gap, the Train chip beside the pace.
+    assert "3 skill gaps and 0 blueprint gaps" in page
+    assert 'href="/training?target=22440"' in page
+    assert page.count("Train →") == 1
+    # The owned slice keeps the T2 item — its source is held.
+    owned = (
+        await client.get("/markets/opportunities", params={"bp": "owned"})
+    ).text
+    assert "Panther" in owned
+    missing = (
+        await client.get("/markets/opportunities", params={"bp": "missing"})
+    ).text
+    assert "Panther" not in missing
+
+
+@respx.mock
+async def test_opportunities_t2_missing_source_is_a_blueprint_gap(client, chain_db):  # noqa: F811
+    """The source gate (the owner's ask, 2026-12-25): the Typhoon BPO
+    deleted, the Panther's invention has nothing to consume — the
+    SOURCE itself reads as the blueprint gap (one MERGED row: it
+    blocks both the Typhoon node and the invention), the item lands in
+    the missing slice, and the Train chip never renders (training
+    alone does not unlock it)."""
+    await _login(client)
+    await seed_world(chain_db)
+    await seed_panther_sde(chain_db)
+    chain_db.add_all(
+        [
+            candle(PANTHER, utc_now().date() - timedelta(days=i), 5, average=90_000_000)
+            for i in range(3)
+        ]
+    )
+    await chain_db.execute(
+        delete(Blueprint).where(Blueprint.type_id == TYPHOON_BP)
+    )
+    await chain_db.commit()
+    # Engine: the merged single gap on the source, the science skills
+    # still gating, the run question moot behind the gap.
+    hubs = [row for row in await hub_rows(chain_db) if row.enabled]
+    target = next(row for row in hubs if row.kind == "structure")
+    scan = await opportunity_scan(
+        db=chain_db, target=target, buy_hubs=hubs, include_near_misses=True
+    )
+    panther = next(row for row in scan.rows if row.type_id == PANTHER)
+    assert panther.near_miss is True
+    assert panther.skill_gaps == 3  # the invention science skills
+    assert panther.blueprint_gaps == 1  # the merged source row, never two
+    assert panther.runs_short is None  # moot behind the gap
+    # Route: the missing slice keeps the Panther, the owned drops it,
+    # and no Train chip renders anywhere.
+    missing = (
+        await client.get("/markets/opportunities", params={"bp": "missing"})
+    ).text
+    assert "Panther" in missing
+    assert "3 skill gaps and 1 blueprint gap" in missing
+    assert "Train →" not in missing
+    owned = (
+        await client.get("/markets/opportunities", params={"bp": "owned"})
+    ).text
+    assert "Panther" not in owned
 
 
 @respx.mock

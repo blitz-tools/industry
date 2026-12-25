@@ -4073,6 +4073,17 @@ portfolio card. The four settled decisions:
   science skills count under the skills gap. The mocked pre-M8 gap
   counts (Panther 33, Hel 35) re-derive from the live match — the
   golden values are the live positions, not the mockup figures.
+  **Source-refined (owner direction 2026-12-25)**: the T2 invention
+  path requires its source blueprint held with a usable path (an
+  original, ideally, or a ≥1-run copy — invention consumes source-BPC
+  runs, so invention from nothing is not a path); a source held
+  nowhere leaves a blueprint gap on the source itself, flipping the
+  target out of producible. Relic grades (T3) carry no source
+  blueprint — item stock stays out of the existence-level match. The
+  planner's requirement overview states the source's owned/missing
+  status up front (the Blueprints tier and the calculated plan's
+  Required blueprints both carry an invention-sources group), never
+  leaving it to the full render's copy plan.
 - **Full-catalog batch from day one**: one shared catalog walk over
   all 5,014 buildable products (the census-proven shape;
   resolve_chain's precomputed-cyclic parameter exists for exactly

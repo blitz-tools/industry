@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import respx
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 from app.db import utc_now
 from app.esi.assets import OWNER_CORPORATION
@@ -29,6 +29,7 @@ from app.models import (
 from app.plans import GATE_CHIP_BUDGET, gate_chip
 from tests.conftest import token_response
 from tests.test_planner_chain import (  # noqa: F401  (fixtures)
+    PANTHER,
     chain_db,
     invention_chain_db,
 )
@@ -459,6 +460,36 @@ async def test_planner_renders_deepened_tiers(client, chain_db):  # noqa: F811
     # Tier 3: full-chain terminators by category.
     assert "Minerals" in response.text and "Ice products" in response.text
     assert "68,582,845" in response.text
+
+
+@respx.mock
+async def test_planner_tier_states_the_invention_source(client, invention_chain_db):  # noqa: F811
+    """The Blueprints tier's invention-sources group (the owner's ask,
+    2026-12-25): the T2 target's source blueprint reads its owned
+    status up front — the summary carrying an invention-sources count
+    beside the chain's, the source row badged Owned · BPO while the
+    Typhoon BPO is held, and Missing once it is not — never a fact
+    that lands only with the full render's copy plan."""
+    await _login(client)
+    page = (await client.get("/planner", params={"target": PANTHER, "qty": 5})).text
+    assert "Invention — the source blueprint" in page
+    assert "1 / 1 invention source" in page
+    assert "Owned · BPO" in page
+    assert "the copy plan invents from copies of it (Panther Blueprint)" in page
+    # The chain row for the invented blueprint itself reads Invented.
+    assert "not owned — BPC via invention" in page
+    assert "Invented" in page
+    # The source gone: the same tier states the acquisition up front.
+    await invention_chain_db.execute(
+        delete(Blueprint).where(Blueprint.type_id == 998)
+    )
+    await invention_chain_db.commit()
+    gone = (
+        await client.get("/planner", params={"target": PANTHER, "qty": 5})
+    ).text
+    assert "0 / 1 invention source" in gone
+    assert "not held — Panther Blueprint invents from its BPC runs" in gone
+    assert "acquire the original (ideally) or copies first" in gone
 
 
 @respx.mock
@@ -1202,6 +1233,13 @@ async def test_plan_page_t2_invention_section(client, invention_chain_db):  # no
     assert "BPCs pending invention" in response.text
     assert "BPCs · invented · 1 run each" in response.text
     assert "Invented — acquisition via the invention plan" in response.text
+    # The invention-sources group (the owner's ask, 2026-12-25): the
+    # source blueprint's owned status stated beside the invented row,
+    # never left to the full render's copy plan.
+    assert "Invention sources — the blueprints the attempts consume" in response.text
+    assert "Owned · BPO" in response.text
+    assert "original — the copy plan invents from its copies" in response.text
+    assert "feeds Panther Blueprint" in response.text
     # The chip rows: the decryptor set and the confidence targets.
     assert "No decryptor" in response.text
     assert "decryptor=Attainment" in response.text

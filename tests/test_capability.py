@@ -151,9 +151,10 @@ def test_blueprint_gap_when_no_path_of_any_kind():
 
 
 def test_invention_path_covers_blueprint_and_adds_science_skills():
-    """The settled invention decision: an unowned T2 blueprint with a
-    valid recipe is an in-pool path (no blueprint gap), and the recipe's
-    science skills count under the skills gap."""
+    """The settled invention decision, source-refined (owner direction
+    2026-12-25): an unowned T2 blueprint with a valid recipe whose
+    source the pool holds is an in-pool path (no blueprint gap), and
+    the recipe's science skills count under the skills gap."""
     recipe = InventionRecipe(
         product_type_id=594,
         sources=(InventionSource(source_type_id=595, probability=0.3,
@@ -168,6 +169,7 @@ def test_invention_path_covers_blueprint_and_adds_science_skills():
                 594: (skill(11445, 1, "Minmatar Starship Engineering"),
                       skill(21791, 1, "Minmatar Encryption Methods"))
             },
+            owned_source_types={595},
         ),
     )
     assert result.buildability == "partial"
@@ -177,6 +179,65 @@ def test_invention_path_covers_blueprint_and_adds_science_skills():
         "Minmatar Starship Engineering", "Minmatar Encryption Methods"
     ]
     assert all(gap.best_holder_name is None for gap in result.skill_gaps)
+    assert result.via_invention is True
+
+
+def test_invention_source_missing_leaves_a_blueprint_gap_on_the_source():
+    """The source gate (the owner's ask, 2026-12-25): invention
+    consumes source-BPC runs, so a source the pool holds nothing of
+    leaves a blueprint gap on the SOURCE itself — the acquisition that
+    unlocks the path — while the path stays invention (the science
+    skills still gate) and the invented blueprint itself reads no
+    gap."""
+    recipe = InventionRecipe(
+        product_type_id=594,
+        sources=(InventionSource(source_type_id=595, probability=0.3,
+                                 runs_per_success=10, siblings=()),),
+    )
+    result = match(
+        540,
+        facts(
+            owned_blueprint_types={590, 591, 592, 593},
+            invention_recipes={594: recipe},
+            invention_skills={594: (skill(21791, 1, "Encryption"),)},
+            blueprint_names={**dict(CATALOG.names), 595: "Source Blueprint"},
+        ),
+    )
+    assert result.buildability == "partial"
+    assert result.gap_counts == {"skill": 1, "blueprint": 1, "lp": 0,
+                                 "facility": 0}
+    (gap,) = result.blueprint_gaps
+    assert gap.blueprint_type_id == 595
+    assert gap.name == "Source Blueprint"
+    assert gap.activity_id == 1  # a blueprint, never a formula — the report's grouping
+    assert gap.node_names == ("T2 Product",)
+    assert result.via_invention is True
+
+
+def test_relic_grades_carry_no_source_gate():
+    """T3 reverse engineering consumes relic ITEMS, not source
+    blueprints — item stock is never an existence-level fact, so a
+    multi-source recipe never leaves a source gap."""
+    recipe = InventionRecipe(
+        product_type_id=594,
+        sources=(
+            InventionSource(source_type_id=701, probability=0.3,
+                            runs_per_success=3, siblings=()),
+            InventionSource(source_type_id=702, probability=0.2,
+                            runs_per_success=4, siblings=()),
+        ),
+    )
+    result = match(
+        540,
+        facts(
+            owned_blueprint_types={590, 591, 592, 593},
+            invention_recipes={594: recipe},
+        ),
+    )
+    assert result.buildability == "producible"
+    assert result.gap_counts == {"skill": 0, "blueprint": 0, "lp": 0,
+                                 "facility": 0}
+    assert result.via_invention is True
 
 
 def test_invention_skills_do_not_gate_when_copy_owned():
@@ -763,7 +824,8 @@ def test_skill_surface_carries_held_states():
 def test_via_invention_marks_invention_pathed_matches():
     """A producible match whose chain builds from an invention-sourced
     blueprint carries via_invention (the ranked table's marker);
-    an owned-blueprint match does not."""
+    an owned-blueprint match does not. The invention path requires its
+    source held (the owner's refinement, 2026-12-25)."""
     recipe = InventionRecipe(
         product_type_id=594,
         sources=(InventionSource(source_type_id=595, probability=0.3,
@@ -775,6 +837,7 @@ def test_via_invention_marks_invention_pathed_matches():
             owned_blueprint_types={590, 591, 592, 593},
             invention_recipes={594: recipe},
             invention_skills={594: ()},
+            owned_source_types={595},
         ),
     )
     assert result.buildability == "producible"

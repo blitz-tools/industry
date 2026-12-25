@@ -713,6 +713,27 @@ async def chain_db(planner_db):  # noqa: F811 (layered fixture: the module-level
     return planner_db
 
 
+async def seed_panther_sde(db):
+    """The T2 slice over the fixture's invention recipe (998 invents
+    22441 at 22%; the invented bp consumes a Typhoon per run): the SDE
+    rows for the invented blueprint and its product — the invention
+    surfaces' shared seed (the capability report adds the datacores'
+    sell orders on top; the opportunities scan adds its trade
+    candle)."""
+    for statement in (
+        "INSERT INTO sde_industryActivity VALUES (22441, 5, 14400)",
+        "INSERT INTO sde_industryBlueprints VALUES (22441, 10)",
+        "INSERT INTO sde_industryActivity VALUES (22441, 1, 18000)",
+        "INSERT INTO sde_industryActivityProducts VALUES (22441, 1, 22440, 1)",
+        "INSERT INTO sde_industryActivityMaterials VALUES (22441, 1, 644, 1)",
+        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
+        " packagedVolume, groupID, published) VALUES"
+        " (22440, 'Panther', 400000.0, 400000.0, 26, 1)",
+    ):
+        await db.execute(text(statement))
+    await db.commit()
+
+
 async def _facilities(db):
     from app.facilities import registration_rows
 

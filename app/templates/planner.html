@@ -112,6 +112,9 @@
         <span class="phase-count">{{ blueprints.total }} types</span>
         <span class="summary-right">
           <span class="stage-state {{ 'ready' if blueprints.owned == blueprints.total else 'missing' }}">{{ blueprints.owned }} / {{ blueprints.total }} owned</span>
+          {% if blueprints.sources %}
+          <span class="stage-state {{ 'ready' if blueprints.sources_held == blueprints.sources | length else 'missing' }}">{{ blueprints.sources_held }} / {{ blueprints.sources | length }} invention source{{ 's' if blueprints.sources | length != 1 }}</span>
+          {% endif %}
         </span>
       </summary>
       <div class="phase-body">
@@ -125,6 +128,16 @@
               <td>{% if node.calc.selected %}<span class="badge owned">Owned · {{ 'BPO' if node.calc.has_original else 'BPC' }}</span>{% elif invention_overlays.get(node.blueprint_type_id) %}<span class="badge bpc">Invented</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
             </tr>
             {% endfor %}
+            {% if blueprints.sources %}
+            <tr class="group-row"><td colspan="3">Invention — the source blueprint{{ 's' if blueprints.sources | length != 1 }} the attempts consume (each attempt spends one source-BPC run)</td></tr>
+            {% for source in blueprints.sources %}
+            <tr>
+              <td><img class="type-icon" src="{{ type_icon_url(source.blueprint_type_id, 32, 'bpc') }}" alt="">{{ source.name }}</td>
+              <td class="muted">{% if source.has_original %}BPO owned — the copy plan invents from copies of it ({{ source.for_names | join(', ') }}){% elif source.pool_runs %}BPC-only: pool {{ '{:,}'.format(source.pool_runs) }} run{{ 's' if source.pool_runs != 1 }} — each attempt consumes one ({{ source.for_names | join(', ') }}){% else %}not held — {{ source.for_names | join(', ') }} invents from its BPC runs; acquire the original (ideally) or copies first{% endif %}</td>
+              <td>{% if source.has_original %}<span class="badge owned">Owned · BPO</span>{% elif source.pool_runs %}<span class="badge owned">Owned · BPC</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
+            </tr>
+            {% endfor %}
+            {% endif %}
           </tbody>
         </table>
       </div>

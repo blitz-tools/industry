@@ -573,6 +573,16 @@ install in-game off those BPCs: one run per attempt, batched as the
 card's setup sheet reads them. Nothing downstream schedules until
 the copies deliver — the consuming phase's start waits them out.
 
+**Check the source up front.** The requirement overview's Blueprints
+tier states the invention source's status before Calculate — the
+summary carries an *invention sources* count beside the chain's
+*owned* count, and the tier's Invention group names the source
+blueprint: an original (the copy plan invents from its copies),
+usable BPCs (each attempt spends one run), or nothing held (the
+source renders *Missing* — acquire the original or copies before
+the attempts; the calculated plan's Required blueprints section
+carries the same readout).
+
 The pending batch card carries the **suggested split** across the
 pool's eligible installers: the characters holding the invention's
 skill set, each with their **free research slots** (the same slots
