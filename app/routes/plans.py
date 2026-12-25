@@ -53,6 +53,7 @@ from ..markets import (
     buy_market_state,
     cost_basis_label,
     cost_basis_pairs,
+    hub_label,
     hub_rows,
     market_state,
     parse_cost_basis,
@@ -69,11 +70,15 @@ from ..models import (
 )
 from ..overview import (
     PlanDemand,
+    anchor_chip_links,
+    anchored_bill_view,
     combined_bill_view,
     market_chip_links,
     material_buy_gaps,
     ore_recomposed_gaps,
+    parse_anchor_choice,
     parse_market_selection,
+    remember_anchor,
     remember_markets,
 )
 from ..planner import (
@@ -516,7 +521,8 @@ async def plan_overview_page(request: Request, db: DbDep):
     # walk considers only the markets worth the trip — the session
     # remembers the selection (the remember_homes pattern), explicit
     # `mkt` params override, and the full set is the all-default.
-    enabled = [row for row in await hub_rows(db) if row.enabled]
+    registered = await hub_rows(db)
+    enabled = [row for row in registered if row.enabled]
     chosen_ids = remember_markets(
         request,
         parse_market_selection(request.query_params),
@@ -527,7 +533,38 @@ async def plan_overview_page(request: Request, db: DbDep):
         if chosen_ids is None
         else [hub for hub in enabled if hub.id in set(chosen_ids)]
     )
+    # The anchor (#507, the trip-worthiness question): the picked
+    # sales-area hub the closest-market walk measures from — any
+    # registered hub, session-remembered the same way.
+    present, anchor_pick = parse_anchor_choice(request.query_params)
+    anchor_id = remember_anchor(
+        request, present, anchor_pick, {hub.id for hub in registered}
+    )
+    anchor_row = next((hub for hub in registered if hub.id == anchor_id), None)
     bill = await combined_bill_view(db, demands, hubs)
+    # The anchored comparison: the same all-enabled walk re-picked by
+    # distance — None when no anchor is picked, or the anchor carries
+    # no resolvable system (a custom region hub), the comparison's
+    # own honest states.
+    anchored = (
+        await anchored_bill_view(db, demands, enabled, anchor_row)
+        if bill is not None and anchor_row is not None
+        else None
+    )
+    comparison = None
+    if bill is not None and anchored is not None:
+        comparison = {
+            "anchor_label": hub_label(anchor_row),
+            "selected_isk": bill.isk_total,
+            "selected_trips": len(bill.trips),
+            "anchored_isk": anchored.isk_total,
+            "anchored_trips": len(anchored.trips),
+            "anchored_short": anchored.short_lines,
+            # Positive: the close walk costs MORE — traveling for the
+            # selected walk saves this much. Negative: the closest
+            # markets are already the cheapest.
+            "savings": anchored.isk_total - bill.isk_total,
+        }
     return templates.TemplateResponse(
         request,
         "plans_overview.html",
@@ -535,10 +572,14 @@ async def plan_overview_page(request: Request, db: DbDep):
             "authenticated": True,
             "active": "plans-overview",
             "bill": bill,
+            "anchored_bill": anchored,
+            "comparison": comparison,
             "plan_count": len(active_plans),
             "enabled_count": len(enabled),
             "selected_ids": chosen_ids,
             "market_chips": market_chip_links(enabled, chosen_ids),
+            "anchor_id": anchor_id,
+            "anchor_chips": anchor_chip_links(registered, anchor_id),
         },
     )
 

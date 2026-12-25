@@ -28,11 +28,12 @@ lines excluded the same way).
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .industry import type_names
+from .industry import jump_distances, type_names
 from .markets import HubRow, hub_label
-from .models import BuildPlanMaterial
+from .models import BuildPlanMaterial, UniverseLocation
 from .plans import (
     MINERAL_IDS,
     MOVE_ACQUIRE,
@@ -41,7 +42,7 @@ from .plans import (
     pinned_ore_view,
     unit_volumes,
 )
-from .sourcing import SourcedQuote, multi_hub_buy_quotes
+from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes
 
 # The session key under which the Overview remembers the market
 # selection (the remember_homes pattern): explicit `mkt` params write
@@ -49,6 +50,58 @@ from .sourcing import SourcedQuote, multi_hub_buy_quotes
 # preference survives their own navigation, and a link carrying
 # explicit params overrides (owner direction 2026-12-24).
 SESSION_MARKETS_KEY = "overview_markets"
+
+# The anchor's session key (the same pattern): the picked sales-area
+# hub the closest-market walk measures from. `anchor=<id>` writes it,
+# `anchor=none` clears it (the home=none rule), absent reads it back.
+SESSION_ANCHOR_KEY = "overview_anchor"
+
+# The seed hubs' systems (verified against the live mirror,
+# 2026-12-24): the constants the distance walk keys on. Custom region
+# hubs carry no single system (a region is not a place) and read
+# unreachable for distance — never a guessed jump count.
+SEED_HUB_SYSTEMS: dict[int, int] = {
+    10000002: 30000142,  # The Forge — Jita
+    10000043: 30002187,  # Domain — Amarr
+    10000030: 30002510,  # Heimatar — Rens
+    10000042: 30002053,  # Metropolis — Hek
+    10000032: 30002659,  # Sinq Laison — Dodixie
+}
+
+
+def parse_anchor_choice(params) -> tuple[bool, int | None]:
+    """`anchor` semantics: absent = the remembered default applies;
+    `<hub id>` = the explicit pick (validated at the remember step);
+    `none` = the explicit clear (the home=none rule). A malformed
+    value reads as absent — the remembered anchor stands, never an
+    error."""
+    raw = str(params.get("anchor", "") or "").strip()
+    if not raw:
+        return False, None
+    if raw == "none":
+        return True, None
+    return (True, int(raw)) if raw.isdigit() else (False, None)
+
+
+def remember_anchor(
+    request, present: bool, hub_id: int | None, registered_ids
+) -> int | None:
+    """The anchor across visits (the remember_markets twin): an
+    explicit pick validates against the REGISTERED hubs — enabled or
+    not, you sell somewhere you don't buy from — writes the session,
+    and returns; the explicit clear empties it; absent params read
+    the memory back, re-validated (a hub deleted since drops, never
+    500s)."""
+    if present:
+        if hub_id is not None and hub_id in registered_ids:
+            request.session[SESSION_ANCHOR_KEY] = hub_id
+            return hub_id
+        request.session.pop(SESSION_ANCHOR_KEY, None)
+        return None
+    remembered = request.session.get(SESSION_ANCHOR_KEY)
+    if remembered is None:
+        return None
+    return remembered if remembered in registered_ids else None
 
 
 def parse_market_selection(params) -> list[int] | None:
@@ -134,6 +187,40 @@ def market_chip_links(
     return chips
 
 
+def anchor_chip_links(registered: list[HubRow], anchor_id: int | None) -> list[dict]:
+    """The Anchor chip row (#507): one chip per REGISTERED hub —
+    enabled or not, you sell somewhere you don't buy from — each
+    carrying the anchor param alone (the session holds the market
+    selection; the two controls stay orthogonal), plus the explicit
+    clear chip rendered only while an anchor is picked (the
+    Exclusive-chips pattern)."""
+    chips: list[dict] = []
+    if anchor_id is not None:
+        chips.append(
+            {
+                "label": "No anchor",
+                "href": "/plans/overview?anchor=none",
+                "selected": False,
+                "title": "Drop the anchor — the closest-market comparison "
+                "hides until one is picked again.",
+            }
+        )
+    for hub in registered:
+        chips.append(
+            {
+                "label": hub_label(hub),
+                "href": f"/plans/overview?anchor={hub.id}",
+                "selected": hub.id == anchor_id,
+                "title": (
+                    f"Measure from {hub_label(hub)} — the comparison walks "
+                    "outward from here, each line at its closest market "
+                    "whose book covers it."
+                ),
+            }
+        )
+    return chips
+
+
 @dataclass(frozen=True)
 class PlanShare:
     """One plan's contribution to a stacked line: the plan's id, its
@@ -188,7 +275,10 @@ class HaulTrip:
     freight m³ (known volumes summed, the per-plan convention), and
     the plans the trip serves (each line's shares, deduped). Short
     lines count separately — a trip with shorts is a split-fill or a
-    filed-order decision, never a one-stop haul."""
+    filed-order decision, never a one-stop haul. ``jumps`` is the
+    anchored walk's context (#507): gate jumps from the anchor to
+    this hub, None on the selected walk (no anchor measured) or when
+    the hub reads unreachable."""
 
     hub: str
     lines: tuple[BillLine, ...]
@@ -196,6 +286,7 @@ class HaulTrip:
     m3: float
     short_lines: int
     plans: tuple[PlanShare, ...]
+    jumps: int | None = None
 
 
 @dataclass(frozen=True)
@@ -234,6 +325,73 @@ def material_buy_gaps(
         if gap > 0:
             gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
     return gaps
+
+
+async def hub_system_map(db: AsyncSession, hubs: list[HubRow]) -> dict[int, int | None]:
+    """Each hub's system id for the distance walk: the seed constants
+    for seeded region hubs, `universe_locations.system_id` for
+    structure markets, None for custom region hubs (a region is not a
+    place) — None reads unreachable downstream, never a guessed jump
+    count."""
+    structure_ids = {
+        hub.location_id for hub in hubs if hub.kind == "structure" and hub.location_id
+    }
+    systems: dict[int, int | None] = {}
+    if structure_ids:
+        rows = (
+            await db.execute(
+                select(UniverseLocation.location_id, UniverseLocation.system_id).where(
+                    UniverseLocation.location_id.in_(structure_ids)
+                )
+            )
+        ).all()
+        systems = {location_id: system_id for location_id, system_id in rows}
+    resolved: dict[int, int | None] = {}
+    for hub in hubs:
+        if hub.kind == "region":
+            resolved[hub.id] = (
+                SEED_HUB_SYSTEMS.get(hub.region_id) if hub.is_seed else None
+            )
+        else:
+            resolved[hub.id] = systems.get(hub.location_id)
+    return resolved
+
+
+def anchored_reselect(
+    sourced: Mapping[int, SourcedQuote], jumps: Mapping[int, int | None]
+) -> dict[int, SourcedQuote]:
+    """The closest-to-anchor walk (#507, owner calls 2026-12-24): every
+    line re-picked from the all-enabled walk's own candidates — the
+    CLOSEST hub whose book COVERS the full stacked need (the
+    coverage-required expansion: a thin book is not "available", the
+    line expands outward until a market fills it), ties on distance
+    breaking on walked price then hub id. When no candidate covers,
+    the closest listing renders short — the expansion's honest stop.
+    Unreachable hubs (no resolvable system) sort last. Pure over the
+    walk's map."""
+    reselected: dict[int, SourcedQuote] = {}
+
+    def distance_key(candidate: HubQuote):
+        distance = jumps.get(candidate.hub.id)
+        return (
+            distance is None,
+            distance if distance is not None else 0,
+            candidate.quote.unit_price,
+            candidate.hub.id,
+        )
+
+    for type_id, quote in sourced.items():
+        candidates = [quote.best, *quote.alternatives]
+        covering = [cand for cand in candidates if not cand.quote.short]
+        pool = covering or candidates
+        chosen = min(pool, key=distance_key)
+        reselected[type_id] = SourcedQuote(
+            best=chosen,
+            alternatives=(),
+            short=chosen.quote.short,
+            need=quote.need,
+        )
+    return reselected
 
 
 async def ore_recomposed_gaps(
@@ -300,11 +458,15 @@ def shape_bill(
     volumes: Mapping[int, float | None],
     plan_labels: Iterable[str],
     hub_count: int,
+    hub_jumps: Mapping[str, int | None] | None = None,
 ) -> CombinedBill:
     """The pure shaping over the walk's outputs (the test surface —
     no DB in sight): every stacked type renders, priced where the
     walk chose a hub, unlisted otherwise — a need is never silently
-    dropped. Trips group the priced lines by their chosen hub."""
+    dropped. Trips group the priced lines by their chosen hub.
+    ``hub_jumps`` (the anchored walk's context) keys hub label →
+    gate jumps from the anchor, rendered on the trip headers; absent
+    on the selected walk."""
     order = sorted(stack, key=lambda t: (-stack[t], names.get(t, f"#{t}")))
     lines: list[BillLine] = []
     trips: dict[str, list[BillLine]] = {}
@@ -372,6 +534,7 @@ def shape_bill(
                 plans=tuple(
                     sorted(trip_plans.values(), key=lambda s: -s.quantity)
                 ),
+                jumps=(hub_jumps or {}).get(hub),
             )
         )
     hauls.sort(key=lambda trip: (-len(trip.lines), trip.hub))
@@ -415,4 +578,52 @@ async def combined_bill_view(
         volumes,
         [demand.label for demand in demands],
         hub_count=len(hubs),
+    )
+
+
+async def anchored_bill_view(
+    db: AsyncSession,
+    demands: list[PlanDemand],
+    all_enabled: list[HubRow],
+    anchor: HubRow,
+) -> CombinedBill | None:
+    """The closest-to-anchor comparison (#507, the trip-worthiness
+    question): the same all-enabled walk the selected view runs, every
+    line re-picked by DISTANCE from the anchor — the closest hub whose
+    book covers the stacked need, expanding outward per line until one
+    does (the owner's coverage-required call). None when the anchor
+    carries no resolvable system (a custom region hub — the
+    comparison's own honest state, never a guessed jump count) or the
+    demands carry nothing."""
+    if not demands or not all_enabled:
+        return None
+    stack, shares = stack_demands(demands)
+    if not stack:
+        return None
+    systems = await hub_system_map(db, [*all_enabled, anchor])
+    anchor_system = systems.get(anchor.id)
+    if anchor_system is None:
+        return None
+    walk = await multi_hub_buy_quotes(db, all_enabled, stack)
+    distances = await jump_distances(
+        db, anchor_system, [sid for sid in systems.values() if sid is not None]
+    )
+    jumps_by_hub = {
+        hub.id: distances.get(systems.get(hub.id)) for hub in all_enabled
+    }
+    anchored = anchored_reselect(walk, jumps_by_hub)
+    names = await type_names(db, sorted(stack))
+    volumes = await unit_volumes(db, set(stack))
+    jumps_by_label = {
+        hub_label(hub): jumps_by_hub.get(hub.id) for hub in all_enabled
+    }
+    return shape_bill(
+        stack,
+        shares,
+        anchored,
+        names,
+        volumes,
+        [demand.label for demand in demands],
+        hub_count=len(all_enabled),
+        hub_jumps=jumps_by_label,
     )
