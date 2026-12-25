@@ -88,7 +88,22 @@ walk and grouped into haul trips — stands up the plan-of-plans
 overview page, with #198 rescoped the same day to land the
 waves-and-phases Gantt into it; the owner's scope calls
 (active-plans-only, one overview page, stack-and-flag) live on the
-issues. **The buffer/Move-verdict arc is complete**
+issues. **The buildability-read arc landed 2026-12-25 (PR #512,
+approved same-day)**: the Opportunities screen's blueprint slice
+(`bp=owned|missing` URL-state chips, an active slice implying the
+near-miss rows), the now-vs-ideal Plan chips (the BPC run shortfall
+read at the Plan chip's own count — pool vs needed in the plan-time
+runs-short vocabulary, the pool-covered count a chip beside the
+pace, the achievable bound verified against the walk and degrading
+to zero rather than over-promising), the skill-only near-misses'
+Train chip into /training, and the invention source as a chain
+requirement (the M12 definition of record source-refined — a T2
+invention consumes source-BPC runs, so the source, ideally the BPO,
+gates the in-pool path; a source held nowhere is a merged blueprint
+gap on the source; the planner's Blueprints tier and the calculated
+plan's Required blueprints state the source's status up front). The
+saved plan's Blueprints tab carrying the same source row is filed
+as its own issue. **The buffer/Move-verdict arc is complete**
 (2026-12-20/21, PRs #455/#462/#464/#465/#467/#469): the staging,
 the never-count hints, the node-level verdict with its bulk sweep
 and export exclusions, and the type-keyed half — the raw lines and
@@ -4073,6 +4088,17 @@ portfolio card. The four settled decisions:
   science skills count under the skills gap. The mocked pre-M8 gap
   counts (Panther 33, Hel 35) re-derive from the live match — the
   golden values are the live positions, not the mockup figures.
+  **Source-refined (owner direction 2026-12-25)**: the T2 invention
+  path requires its source blueprint held with a usable path (an
+  original, ideally, or a ≥1-run copy — invention consumes source-BPC
+  runs, so invention from nothing is not a path); a source held
+  nowhere leaves a blueprint gap on the source itself, flipping the
+  target out of producible. Relic grades (T3) carry no source
+  blueprint — item stock stays out of the existence-level match. The
+  planner's requirement overview states the source's owned/missing
+  status up front (the Blueprints tier and the calculated plan's
+  Required blueprints both carry an invention-sources group), never
+  leaving it to the full render's copy plan.
 - **Full-catalog batch from day one**: one shared catalog walk over
   all 5,014 buildable products (the census-proven shape;
   resolve_chain's precomputed-cyclic parameter exists for exactly

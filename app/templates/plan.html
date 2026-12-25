@@ -371,6 +371,19 @@
       <td class="muted"><span class="activity-tag inv">invention</span> staged attempts — see the invention plan</td>
     </tr>
     {% endfor %}
+    {% if blueprints.sources %}
+    <tr class="group-row"><td colspan="6">Invention sources — the blueprints the attempts consume</td></tr>
+    {% for source in blueprints.sources %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(source.blueprint_type_id, 32, 'bpc') }}" alt="">{{ source.name }}</td>
+      <td><span class="activity-tag inv">invention</span></td>
+      <td>{% if source.has_original %}<span class="badge owned">Owned · BPO</span>{% elif source.pool_runs %}<span class="badge owned">Owned · BPC</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
+      <td class="muted">{% if source.has_original %}original — the copy plan invents from its copies{% elif source.pool_runs %}{{ '{:,}'.format(source.pool_runs) }} BPC run{{ 's' if source.pool_runs != 1 }} — each attempt consumes one{% else %}no usable path — acquire the original (ideally) or copies before the attempts{% endif %}</td>
+      <td class="muted">{{ source.selected.location_name if source.selected else '—' }}</td>
+      <td class="muted">feeds {{ source.for_names | join(', ') }}</td>
+    </tr>
+    {% endfor %}
+    {% endif %}
     {% endif %}
     {% if plain_rows %}
     <tr class="group-row"><td colspan="6">Exceptions — no original in the pool</td></tr>

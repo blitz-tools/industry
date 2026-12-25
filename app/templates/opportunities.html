@@ -24,11 +24,12 @@
 
 {# The rendering standard (#495, owner direction 2026-12-24): the
    scan region opts into the in-place swap — the target chips, the
-   markup floors, the near toggle, and the sort headers fetch under
-   the "Rendering…" overlay with the inputs locked for the duration
-   (a racing second scan is impossible), the sequence guard dropping
-   stale responses. The Plan chips carry data-no-swap: they navigate
-   to the planner for real — that page binds its own scripts. #}
+   markup floors, the near toggle, the blueprint slice, and the sort
+   headers fetch under the "Rendering…" overlay with the inputs locked
+   for the duration (a racing second scan is impossible), the sequence
+   guard dropping stale responses. The Plan chips carry data-no-swap:
+   they navigate to the planner for real — that page binds its own
+   scripts. #}
 <div data-swap-nav id="opportunities-scan">
 
 {# The controls row: the target market (every enabled hub), the
@@ -53,7 +54,11 @@
   {% endif %}
   {% endfor %}
   <span class="muted" style="font-size: 0.85rem; margin-left: 0.75rem;">Near-misses</span>
-  <a class="chip-button{{ ' selected' if near }}" href="{{ near_links.on if not near else near_links.off }}" title="{{ 'Hide the near-miss rows — items the pool cannot build yet, missing only skills and/or blueprints.' if near else 'Show the near-miss rows — items missing only skills and/or blueprints, flagged beside the producible set (a partial with a great markup is a training decision, not a tonight-opportunity).' }}">{{ 'Shown' if near else 'Hidden' }}{% if near_count %} ({{ near_count }}){% endif %}</a>
+  <a class="chip-button{{ ' selected' if near }}" href="{{ near_links.on if not near else near_links.off }}" title="{{ ('Hide the near-miss rows — items the pool cannot build yet, missing only skills and/or blueprints.' ~ (' The blueprint slice clears with it — its rows are the near-misses.' if bp else '')) if near else 'Show the near-miss rows — items missing only skills and/or blueprints, flagged beside the producible set (a partial with a great markup is a training decision, not a tonight-opportunity).' }}">{{ 'Shown' if near else 'Hidden' }}{% if near_count %} ({{ near_count }}){% endif %}</a>
+  <span class="muted" style="font-size: 0.85rem; margin-left: 0.75rem;">Blueprints</span>
+  <a class="chip-button{{ ' selected' if not bp }}" href="{{ bp_links.any }}" title="Clear the blueprint slice — every candidate the near-miss toggle admits renders again.">any</a>
+  <a class="chip-button{{ ' selected' if bp == 'owned' }}" href="{{ bp_links.owned }}" title="Keep the candidates whose chain blueprints the pool already holds — the producible rows plus the near-misses missing only skills (each row's badge names the gaps). The slice shows the near-miss rows; the toggle follows.">owned</a>
+  <a class="chip-button{{ ' selected' if bp == 'missing' }}" href="{{ bp_links.missing }}" title="Keep the candidates missing at least one chain blueprint — the acquisition decisions (each row's badge names the gap counts). The slice shows the near-miss rows; the toggle follows.">missing</a>
 </div>
 
 {% if scan %}
@@ -88,6 +93,9 @@
         {% if row.near_miss %}
         <span class="badge missing" title="A near-miss — the pool cannot build this yet: {{ row.skill_gaps }} skill gap{{ 's' if row.skill_gaps != 1 }} and {{ row.blueprint_gaps }} blueprint gap{{ 's' if row.blueprint_gaps != 1 }}. Everything else prices as the producible rows do.">near-miss</span>
         {% endif %}
+        {% if row.runs_short %}
+        <span class="badge missing" title="Pool BPCs hold {{ '{:,}'.format(row.runs_short.pool) }} of the {{ '{:,}'.format(row.runs_short.needed) }} runs {{ row.runs_short.binding_name }} needs at ×{{ '{:,}'.format(row.plan_qty or 1) }}{% if row.runs_short.short_count > 1 %} — {{ row.runs_short.short_count }} blueprint types run short{% endif %}. The rest is the acquisition story: more copies off contract, an original, or invention.">{{ '{:,}'.format(row.runs_short.pool) }}/{{ '{:,}'.format(row.runs_short.needed) }} runs</span>
+        {% endif %}
         {% if row.stub %}
         <span class="badge missing" title="The mirror's material bill for this blueprint is a placeholder (empty or ≤2 units) — the markup prices the sell side alone, never a buildable return.">stub</span>
         {% endif %}
@@ -104,15 +112,18 @@
       <td class="num">{{ '{:,.1f}'.format(row.per_day) if row.per_day is not none else '—' }}</td>
       <td class="num" title="{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }} units on the target's ask side{% if row.days_of_supply is not none %} — about {{ '%.1f'|format(row.days_of_supply) }} days at the market's pace{% endif %}{% else %}Nothing listed at the target — an empty book{% if row.per_day is not none %} with the market still trading {{ '{:,.1f}'.format(row.per_day) }}/day: a listing gap{% endif %}{% endif %}.">{{ '%.1f'|format(row.days_of_supply) if row.days_of_supply is not none else '—' }}</td>
       <td>
-        {# The Plan chip (#187's pattern): loads the planner at the
-           market's own 3-day pace — the entry page's sell-through
-           suggestion confirms beside the stepper. #}
-        <a class="chip-button" data-no-swap href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ entry.row.plan_qty or 1 }} — the market's {{ horizon_days }}-day pace. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 %} ×{{ '{:,}'.format(row.plan_qty) }}{% endif %}</a>
+        {# The Plan chips (#187's pattern): the market's own pace
+           always loads — the entry page's sell-through suggestion
+           confirms beside the stepper. A run-short row adds the
+           pool-covered count first (what is actually possible right
+           now vs the ideal); a skill-only near-miss adds M13's
+           training deep-link beside the pace. #}
+        {% if entry.now_href %}<a class="chip-button" data-no-swap href="{{ entry.now_href }}" title="Load {{ row.name }} into the planner at ×{{ '{:,}'.format(row.runs_short.qty_now) }} — the count the pool's BPC runs cover right now ({{ '{:,}'.format(row.runs_short.pool) }} of {{ '{:,}'.format(row.runs_short.needed) }} runs on {{ row.runs_short.binding_name }}). The planner's Market panel prices the full chain with the per-line where.">Plan ×{{ '{:,}'.format(row.runs_short.qty_now) }} now</a> {% endif %}<a class="chip-button" data-no-swap href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ '{:,}'.format(row.plan_qty or 1) }} — the market's {{ horizon_days }}-day pace{% if entry.now_href %}; the pool's BPCs run short of it, so the plan's acquisition story covers the rest{% endif %}. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 or entry.now_href %} ×{{ '{:,}'.format(row.plan_qty or 1) }}{% endif %}{% if entry.now_href %} ideal{% endif %}</a>{% if entry.train_href %} <a class="chip-button" data-no-swap href="{{ entry.train_href }}" title="The skill planner on {{ row.name }}: every chain blueprint is already held, the gap is {{ row.skill_gaps }} skill{{ 's' if row.skill_gaps != 1 }} alone — the planner computes the per-character training plans toward this build.">Train →</a>{% endif %}
       </td>
     </tr>
     {% endfor %}
     {% if not table_rows %}
-    <tr><td colspan="10" class="muted">No candidates clear the current filters — loosen the markup floor or the target.</td></tr>
+    <tr><td colspan="10" class="muted">No candidates clear the current filters — loosen the markup floor{% if bp %}, the blueprint slice,{% endif %} or the target.</td></tr>
     {% endif %}
   </tbody>
 </table>

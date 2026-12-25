@@ -10,12 +10,17 @@ tests/test_capability.py):
 
 - **Blueprint path** — the ladder is a usable owned copy (an original,
   or a BPC with ≥1 remaining run; a spent copy is not a path) → a
-  valid invention recipe (in-pool by the M8 decision; the recipe's
-  science skills count under the skills gap) → a synced LP offer the
-  pool's balance covers (≥ an offer's lp_cost at 1 unit) → else a
+  valid invention recipe whose source blueprint the pool holds a
+  usable path to (in-pool by the M8 decision; the recipe's science
+  skills count under the skills gap; a source held nowhere leaves a
+  blueprint gap on the source itself — the owner's refinement,
+  2026-12-25: invention consumes source-BPC runs, so the source —
+  ideally the BPO — is a requirement at existence level, and
+  invention from nothing is not a path. Relic grades carry no source
+  blueprint) → a synced LP offer the pool's
+  balance covers (≥ an offer's lp_cost at 1 unit) → else a
   blueprint gap. BPC-run sufficiency stays plan-time: capability never
-  counts runs. The source-BPC an invention consumes is acquisition
-  detail, matching chain_plan's overlay convention.
+  counts runs.
 - **Facility gap** — stations host every manufacturing node except the
   supercapital classes; reactions are structure-only. A node is
   facility-gapped iff its requirement has no host in {stations} ∪
@@ -38,7 +43,7 @@ to resolve_chain for exactly that.
 
 import asyncio
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -207,6 +212,13 @@ class PoolFacts:
     has_reactions_facility: bool
     has_supercapital_facility: bool
     node_groups: dict[int, str | None]
+    # The T2 invention sources the pool holds a usable path for (an
+    # original or a ≥1-run copy — the owner's ask, 2026-12-25:
+    # invention consumes source-BPC runs, so the source blueprint is
+    # a requirement at existence level, invention from nothing is not
+    # a path). Defaults empty: the pure tests' hand-built facts carry
+    # no invention sources unless a test names them.
+    owned_source_types: set[int] = field(default_factory=set)
 
 
 @dataclass
@@ -251,6 +263,33 @@ class CapabilityMatch:
 # --- The pure match (hermetic — no DB) -----------------------------------------
 
 
+def _merge_blueprint_gap(
+    gaps: list[BlueprintGap],
+    blueprint_type_id: int,
+    name: str,
+    node_names: tuple[str, ...],
+) -> None:
+    """Append a blueprint gap keyed by type, merging node names when
+    the type is already gapped (a chain node and an invention source
+    can share a blueprint type — one acquisition row, every blocked
+    node named)."""
+    for idx, gap in enumerate(gaps):
+        if gap.blueprint_type_id == blueprint_type_id:
+            gaps[idx] = replace(
+                gap,
+                node_names=tuple(dict.fromkeys((*gap.node_names, *node_names))),
+            )
+            return
+    gaps.append(
+        BlueprintGap(
+            blueprint_type_id=blueprint_type_id,
+            name=name,
+            activity_id=1,
+            node_names=node_names,
+        )
+    )
+
+
 def classify_target(
     chain: ChainResult, catalog: ChainCatalog, facts: PoolFacts
 ) -> CapabilityMatch:
@@ -276,12 +315,33 @@ def classify_target(
         header = catalog.headers[type_id]
         bp_type_id = header.blueprint_type_id
 
-        # The blueprint-path ladder: usable copy → invention → LP → gap.
+        # The blueprint-path ladder: usable copy → invention (its
+        # source held — invention consumes source-BPC runs) → LP → gap.
         invention_taken = False
         if bp_type_id not in facts.owned_blueprint_types:
             if bp_type_id in facts.invention_recipes:
                 invention_taken = True
                 invention_pathed = True
+                # The source gate (the owner's ask, 2026-12-25): the
+                # path is invention FROM the source blueprint — an
+                # original (ideally) or a usable copy — so a source
+                # the pool holds nothing of leaves a blueprint gap on
+                # the source itself, the acquisition that unlocks the
+                # path. Relic grades (multiple sources) carry no
+                # source blueprint and stay out.
+                recipe = facts.invention_recipes[bp_type_id]
+                if len(recipe.sources) == 1:
+                    source = recipe.sources[0]
+                    if source.source_type_id not in facts.owned_source_types:
+                        _merge_blueprint_gap(
+                            blueprint_gaps,
+                            source.source_type_id,
+                            facts.blueprint_names.get(
+                                source.source_type_id,
+                                f"#{source.source_type_id}",
+                            ),
+                            node_names,
+                        )
             else:
                 # Only LP-priced offers count as the LP path: the
                 # dataset's zero-LP rows are item/ISK-priced trades
@@ -515,6 +575,31 @@ async def build_pool_facts(
         if invention_facts_row is not None:
             invention_skills[bp_type_id] = invention_facts_row.skills
 
+    # The T2 invention sources' usability (the owner's ask,
+    # 2026-12-25): an invention consumes source-BPC runs, so the
+    # source blueprint — ideally the BPO — is a requirement at
+    # existence level; invention from nothing is not a path. Relic
+    # grades (multiple sources) carry no source blueprint — their
+    # relics are items, and item stock is never an existence-level
+    # fact — so only the single-source (T2) recipes contribute.
+    t2_source_ids = sorted(
+        {
+            recipe.sources[0].source_type_id
+            for recipe in recipes.values()
+            if len(recipe.sources) == 1
+        }
+    )
+    owned_sources = (
+        await usable_blueprint_types(
+            db,
+            t2_source_ids,
+            corporation_id=pool.corporation_id,
+            participant_ids=pool.ids,
+        )
+        if t2_source_ids
+        else set()
+    )
+
     # LP offers for types with neither a copy nor a recipe, and the
     # pool's balances at every offering corporation.
     lp_offers: dict[int, tuple[LpOfferVariant, ...]] = {}
@@ -585,7 +670,9 @@ async def build_pool_facts(
         lp_offers=lp_offers,
         lp_balances=lp_balances,
         corporation_names=corporation_names,
-        blueprint_names=await type_names(db, bp_type_ids),
+        blueprint_names=await type_names(
+            db, sorted({*bp_type_ids, *t2_source_ids})
+        ),
         has_reactions_facility=any(
             row.activity == "reactions" for row in registrations
         ),
@@ -597,6 +684,7 @@ async def build_pool_facts(
             type_id: classified.get(type_id, (None, None))[1]
             for type_id in node_type_ids
         },
+        owned_source_types=owned_sources,
     )
 
 

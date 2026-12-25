@@ -82,6 +82,7 @@ from ..industry import (
     active_skill_levels,
     adjusted_prices,
     catalog_size,
+    owned_blueprints_for_types,
     search_catalog,
     type_names,
 )
@@ -113,11 +114,13 @@ from ..planner import (
     ChainPlan,
     ChainResult,
     apply_sourcing_amendments,
+    bpc_pool_runs,
     chain_plan,
     facility_time_multiplier,
     fresh_node_state,
     invention_attempt_seconds,
     phase_state,
+    select_blueprint,
     skill_time_multiplier,
 )
 from ..plans import (
@@ -701,14 +704,20 @@ def _raw_groups(
     return sorted(groups.items(), key=lambda item: (-len(item[1]), item[0]))
 
 
-def _blueprint_views(
-    chain: ChainResult, overlays: dict[int, InventionPlan] | None = None
+async def _blueprint_views(
+    db: DbDep,
+    chain: ChainResult,
+    overlays: dict[int, InventionPlan] | None = None,
 ) -> dict:
     """The chain-wide blueprint overlay: the owned summary plus the
     exceptions (no original — missing entirely or BPC-only with the
-    run-coverage shortfall). `overlays` marks the exceptions the
-    invention plan covers (acquired by invention, not the contract
-    market)."""
+    run-coverage shortfall), and the invention sources' own status
+    (the owner's ask, 2026-12-25: a T2 invention consumes source-BPC
+    runs, so whether the pool holds the source — ideally the BPO —
+    is a requirement the overview states up front, never a fact that
+    lands only with the full render's copy plan). `overlays` marks
+    the exceptions the invention plan covers (acquired by invention,
+    not the contract market) and names the sources to read."""
     nodes = sorted(chain.buildable_nodes, key=lambda n: n.name)
     owned = sum(1 for node in nodes if node.calc and node.calc.selected is not None)
     with_originals = sum(1 for node in nodes if node.calc and node.calc.has_original)
@@ -729,12 +738,52 @@ def _blueprint_views(
                 ),
             }
         )
+    # The T2 sources (single-source recipes; relic grades carry no
+    # source blueprint), their owned rows and names read once. A
+    # source held nowhere reads Missing — the acquisition that
+    # unlocks the path (the spent-copy rule: 0 runs is not a path).
+    # The read is the unscoped owned_blueprints_for_types convention
+    # chain_plan itself uses — the chain rows beside it read the same
+    # pool.
+    sources: list[dict] = []
+    by_source: dict[int, list[int]] = {}
+    if overlays:
+        for bp_type_id, overlay in overlays.items():
+            if len(overlay.recipe.sources) == 1:
+                by_source.setdefault(
+                    overlay.source.source_type_id, []
+                ).append(bp_type_id)
+    if by_source:
+        rows_by_type = await owned_blueprints_for_types(db, sorted(by_source))
+        names = await type_names(
+            db, sorted({*by_source, *(bp for bps in by_source.values() for bp in bps)})
+        )
+        for source_id in sorted(by_source):
+            rows = rows_by_type.get(source_id, [])
+            has_original = any(row.is_original for row in rows)
+            pool = bpc_pool_runs(rows)
+            sources.append(
+                {
+                    "blueprint_type_id": source_id,
+                    "name": names.get(source_id, f"#{source_id}"),
+                    "for_names": [
+                        names.get(bp_id, f"#{bp_id}")
+                        for bp_id in sorted(by_source[source_id])
+                    ],
+                    "has_original": has_original,
+                    "pool_runs": None if has_original else pool,
+                    "held": has_original or pool >= 1,
+                    "selected": select_blueprint(rows),
+                }
+            )
     return {
         "total": len(nodes),
         "owned": owned,
         "with_originals": with_originals,
         "invented_count": sum(1 for row in exceptions if row["invented"]),
         "exceptions": exceptions,
+        "sources": sources,
+        "sources_held": sum(1 for row in sources if row["held"]),
     }
 
 
@@ -1110,7 +1159,9 @@ async def planner_page(
             "intermediate_views": _intermediate_tier(views),
             "raw_groups": (_raw_groups(plan.chain, plan.t1_input_types) if plan else []),
             "blueprints": (
-                _blueprint_views(plan.chain, plan.invention_overlays) if plan else None
+                await _blueprint_views(db, plan.chain, plan.invention_overlays)
+                if plan
+                else None
             ),
             "invention_overlays": plan.invention_overlays if plan else {},
             "multiplies": _multiplies_lines(plan, chosen) if plan else [],
@@ -2107,7 +2158,9 @@ async def planner_plan_page(
             "move_bulk": move_bulk,
             "raw_groups": raw_groups,
             "covered_count": covered_count,
-            "blueprints": _blueprint_views(plan.chain, plan.invention_overlays),
+            "blueprints": await _blueprint_views(
+                db, plan.chain, plan.invention_overlays
+            ),
             # #442's window facility: the invention pin first, then the
             # copying fallback, manufacturing the last resort — the
             # detail's invention_facility_pin chain mirrored, so the

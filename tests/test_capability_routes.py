@@ -15,6 +15,7 @@ from sqlalchemy import text
 
 from app.esi.assets import OWNER_CHARACTER, OWNER_CORPORATION
 from tests.conftest import token_response
+from tests.test_planner_chain import seed_panther_sde  # noqa: F401 (helper)
 from tests.test_planner_plan import (  # noqa: F401  (fixture)
     CORP_MEMBER,
     MAIN,
@@ -659,40 +660,16 @@ async def test_lp_portfolio_pool_scoped(client, planner_db):  # noqa: F811
     assert "250,100 LP" in response.text
 
 
-@respx.mock
-async def test_report_renders_invention_tree(client, planner_db):  # noqa: F811
-    """The ladder's invention tree: the invented blueprint renders as
-    an indented child under its source BPO's rung, with the datacore
-    bill per attempt and the base-value estimate per expected run."""
+async def _seed_panther_chain(db):
+    """The capability report's Panther setup: the shared T2 SDE slice
+    plus the datacores' sell orders the ladder's base-value estimates
+    read."""
     from datetime import datetime
 
     from app.models import MarketOrder
 
-    await _login(client)
-    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
-    # The Panther chain over the fixture's invention recipe (22440 ←
-    # the invented 22441 ← the Typhoon chain).
-    await planner_db.execute(text(
-        "INSERT INTO sde_industryActivity VALUES (22441, 5, 14400)"
-    ))
-    await planner_db.execute(text(
-        "INSERT INTO sde_industryBlueprints VALUES (22441, 10)"
-    ))
-    await planner_db.execute(text(
-        "INSERT INTO sde_industryActivity VALUES (22441, 1, 18000)"
-    ))
-    await planner_db.execute(text(
-        "INSERT INTO sde_industryActivityProducts VALUES (22441, 1, 22440, 1)"
-    ))
-    await planner_db.execute(text(
-        "INSERT INTO sde_industryActivityMaterials VALUES (22441, 1, 644, 1)"
-    ))
-    await planner_db.execute(text(
-        "INSERT INTO sde_invTypes (typeID, typeName, volume,"
-        " packagedVolume, groupID, published) VALUES"
-        " (22440, 'Panther', 400000.0, 400000.0, 26, 1)"
-    ))
-    planner_db.add_all(
+    await seed_panther_sde(db)
+    db.add_all(
         [
             MarketOrder(order_id=10, type_id=20172, is_buy_order=False,
                         price=100.0, volume_total=1, volume_remain=1,
@@ -706,7 +683,17 @@ async def test_report_renders_invention_tree(client, planner_db):  # noqa: F811
                         duration=90, issued=datetime(2026, 12, 1)),
         ]
     )
-    await planner_db.commit()
+    await db.commit()
+
+
+@respx.mock
+async def test_report_renders_invention_tree(client, planner_db):  # noqa: F811
+    """The ladder's invention tree: the invented blueprint renders as
+    an indented child under its source BPO's rung, with the datacore
+    bill per attempt and the base-value estimate per expected run."""
+    await _login(client)
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    await _seed_panther_chain(planner_db)
 
     response = await client.get("/capability/report/22440")
     assert response.status_code == 200
@@ -716,6 +703,33 @@ async def test_report_renders_invention_tree(client, planner_db):  # noqa: F811
     assert "per expected run" in response.text
     # Base values stated on the line.
     assert "base values" in response.text
+
+
+@respx.mock
+async def test_report_gaps_the_invention_source_when_not_held(client, planner_db):  # noqa: F811
+    """The source gate at the report (the owner's ask, 2026-12-25):
+    the Typhoon BPO deleted, the Panther's invention has no source to
+    consume — the Blueprints group carries the SOURCE blueprint as the
+    acquisition (one merged row: it blocks both its own chain node and
+    the invention), and the invented blueprint itself reads no gap."""
+    from sqlalchemy import delete
+
+    from app.models import Blueprint
+
+    await _login(client)
+    await _seed_cpg_original(planner_db, OWNER_CORPORATION, 98000001)
+    await _seed_panther_chain(planner_db)
+    await planner_db.execute(delete(Blueprint).where(Blueprint.type_id == 998))
+    await planner_db.commit()
+
+    response = await client.get("/capability/report/22440")
+    assert response.status_code == 200
+    assert "Blueprints — 1 manufacturing type" in response.text
+    assert "Typhoon Blueprint" in response.text
+    # The merged row names both blocked nodes.
+    assert "Typhoon" in response.text and "Panther" in response.text
+    # The invented blueprint itself is not gapped — the source is.
+    assert "Panther Blueprint" not in response.text.split("BPO obtainment ladder")[0]
 
 
 # --- The pager's decade jumps (M12 slice 5's final direction) --------------------

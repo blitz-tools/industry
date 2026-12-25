@@ -74,7 +74,7 @@ together, not what's next — the owner's queue order stays the priority
 signal, and the size labels say what fits the window. Labels carry the
 domain; each issue holds its full context.
 
-### The board (updated 2026-12-22)
+### The board (updated 2026-12-25)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #216, #299, #411
@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
-  — #201, #202, #409
+  — #201, #202, #409, #513
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #480
 - [Scale sweep](https://github.com/blitz-tools/industry/milestone/2)
@@ -237,6 +237,13 @@ domain; each issue holds its full context.
   no removal path (size S, priority: low by owner direction — the
   destroy machinery exists and is tested; the open question is the
   gate: delete from archived, and whether finished joins it)
+- [#513](https://github.com/blitz.tools/industry/issues/513) —
+  The saved plan's Blueprints tab should carry the invention
+  source (size S — the buildability-read arc's one named
+  remainder: the entry tier and the calculated plan state the
+  source's status up front, PR #512; the export surface's roster
+  reads every required blueprint live, but the source is not one
+  of them)
 
 ### Ledger & reconciliation
 
