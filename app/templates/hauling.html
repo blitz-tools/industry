@@ -17,8 +17,9 @@
    default) — the in-main swap fetches the tab, the session holds the
    chip selections. #}
 <nav class="plan-tabs" aria-label="Hauling panels">
-  <a class="plan-tab{{ ' selected' if tab != 'deliveries' }}" href="/plans/hauling" title="Every active campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
+  <a class="plan-tab{{ ' selected' if tab != 'deliveries' and tab != 'route' }}" href="/plans/hauling" title="Every active campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
   <a class="plan-tab{{ ' selected' if tab == 'deliveries' }}" href="/plans/hauling?tab=deliveries" title="The finished-product legs: where each commodity pays best and moves fastest, the live listings, and the campaigns still building.">Deliveries</a>
+  <a class="plan-tab{{ ' selected' if tab == 'route' }}" href="/plans/hauling?tab=route" title="The most efficient route over the pickup trips and the sales-position delivery legs — the stop ordering from the build site.">Route</a>
 </nav>
 
 {# #498: the page region the chip-nowrap rule scopes to (the #497
@@ -70,6 +71,94 @@
     {% endfor %}
   </tbody>
 </table>
+</div>
+{% endfor %}
+{% endif %}
+
+{% elif tab == 'route' %}
+
+{# The Route tab (#509's third tab, owner direction 2026-12-24): the
+   most efficient route over the pickup trips (the same Pickups-tab
+   market selection governs the stops) and the SALES-POSITION
+   delivery legs — active plans never deliver; only the sales
+   position joins the route. The nearest-first ordering is greedy and
+   honest about being so: the jump counts let you judge. #510's
+   manifest scope (owner direction 2026-12-25): every stop carries
+   the ENTIRE manifest — the itemized pickup lines and the itemized
+   drop-offs with what they list against; job-level association is
+   the recorded follow-on. #}
+{% if route is none %}
+<p class="meta-line" style="margin: 0;">No route — either no plan pins a manufacturing facility (the home base) or there is nothing to pick up or deliver. A real state, not an error.</p>
+{% else %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">From <b>{{ route.home_label }}</b> — {{ route.stops | length }} stop{{ 's' if route.stops | length != 1 }} nearest-first{% if route.total_jumps is not none %} · {{ route.total_jumps }} jump{{ 's' if route.total_jumps != 1 }} out{% endif %}{% if route.return_jumps is not none %} · {{ route.return_jumps }} jump{{ 's' if route.return_jumps != 1 }} home{% endif %}. Pickups follow your Pickups-tab market selection; deliveries ride only for plans in the sales position.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">Peak cargo <b>{{ format_m3(route.peak_m3) }} m³</b>{% if route.peak_after_label %} leaving <b>{{ route.peak_after_label }}</b>{% endif %}{% if route.unknown_volume_lines %} <span class="badge missing" title="{{ route.unknown_volume_lines }} manifest line{{ 's' if route.unknown_volume_lines != 1 }} the SDE mirror lacks a volume for — the peak reads as a floor, never an exact number.">at least — {{ route.unknown_volume_lines }} unmeasured</span>{% endif %} — ship to it: <b>{{ route.prowlers }}× Prowler{{ 's' if route.prowlers != 1 }}</b> (13,000 m³ each, the lowsec-short tier) or <b>{{ route.dsts }}× DST{{ 's' if route.dsts != 1 }}</b> (60,000 m³ each, the highsec tier). The cargo between stops shrinks and grows with the manifest below — the alignment breakdown is the follow-on.</p>
+{% for stop in route.stops %}
+<div style="margin-bottom: 0.75rem;">
+  <h3 style="margin-bottom: 0.35rem;">
+  {% if stop.jumps_from_prev is not none %}{{ stop.jumps_from_prev }} jump{{ 's' if stop.jumps_from_prev != 1 }} — {% else %}<span class="muted">unreachable —</span> {% endif %}{{ stop.label }}
+  {% if stop.pickup and stop.deliveries %}
+  <span class="badge bpc" title="This market serves both halves — pick up the buy lines and deliver the finished goods at the same stop.">pick up + deliver</span>
+  {% elif stop.pickup %}
+  <span class="badge bpc">pick up</span>
+  {% else %}
+  <span class="badge plan-state active">deliver</span>
+  {% endif %}
+  <span class="muted" style="font-size: 0.85rem;" title="The cargo this stop changes, and what you carry leaving it.">· {% if stop.delta_m3 > 0 %}+{% endif %}{{ format_m3(stop.delta_m3) }} m³ · carrying {{ format_m3(stop.load_after_m3) }} m³ onward</span>
+  </h3>
+  {% if stop.pickup %}
+  <p class="meta-line" style="margin: 0 0 0.25rem;">Pick up {{ stop.pickup.lines | length }} line{{ 's' if stop.pickup.lines | length != 1 }} — {{ format_isk(stop.pickup.isk) }} · {{ format_m3(stop.pickup.m3) }} m³ · serves {% for share in stop.pickup.plans %}<a class="chip-button" href="/plans/{{ share.plan_id }}">{{ share.label }}</a> {% endfor %}</p>
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Pick up</th>
+        <th class="num">Qty</th>
+        <th class="num">Unit</th>
+        <th class="num">Cost</th>
+        <th>Final destination</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for line in stop.pickup.lines %}
+      <tr>
+        <td><img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}{% if line.short %} <span class="badge missing" title="No enabled market's book covers the stacked need — the shortfall rides a split fill or a filed order.">short {{ '{:,}'.format(line.short_qty) }}</span>{% endif %}</td>
+        <td class="num">{{ '{:,}'.format(line.need) }}</td>
+        <td class="num">{{ format_isk(line.unit_price) }}</td>
+        <td class="num">{{ format_isk(line.cost) }}</td>
+        <td title="Where the picked-up quantity stages — the consuming facility kinds' pinned structures. A type split across facilities carries both; the post-haul station-to-station legs are the recorded follow-on (#508).">
+          {% for dest in line.destinations %}
+          <span class="chip-button">{{ dest }}</span>
+          {% else %}<span class="muted">—</span>
+          {% endfor %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  {% if stop.deliveries %}
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Drop off</th>
+        <th class="num">Qty</th>
+        <th class="num">Lists at</th>
+        <th class="num">Listed value</th>
+        <th>Campaign</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for leg in stop.deliveries %}
+      <tr>
+        <td><img class="type-icon" src="{{ type_icon_url(leg.type_id, 32) }}" alt="">{{ leg.type_name }}</td>
+        <td class="num">{{ '{:,}'.format(leg.units) }}</td>
+        <td class="num" title="The destination's floor ask — what a listing prices against. No ask on the book means a listing there sets the price.">{% if leg.floor_ask is not none %}{{ format_isk(leg.floor_ask) }}{% else %}<span class="muted">no ask</span>{% endif %}</td>
+        <td class="num">{% if leg.floor_ask is not none %}{{ format_isk(leg.floor_ask * leg.units) }}{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td><a class="chip-button" href="/plans/{{ leg.plan_id }}" title="The sales-position campaign these units deliver for.">{{ leg.plan_label }}</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
 </div>
 {% endfor %}
 {% endif %}

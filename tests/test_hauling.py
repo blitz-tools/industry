@@ -905,3 +905,297 @@ async def test_the_hauling_tabs_render(client, db_session):
     # The analytics page lost the section (the move, not a copy).
     analytics = (await client.get("/markets/analytics")).text
     assert "Markets to target" not in analytics
+
+
+# --- The Route tab (#509's third tab) ----------------------------------------------
+
+
+def test_manufacturing_home_takes_the_dominant_pin():
+    """The home base: the most common manufacturing system across the
+    route's plans, ties breaking on the first-seen label; plans
+    without a pin and unparseable blobs read as nothing."""
+    from app.hauling import manufacturing_home
+
+    def plan(facilities):
+        row = _plan("P", "active")
+        row.facilities_json = json.dumps(facilities)
+        return row
+
+    home = plan({"manufacturing": {"system_id": 900001, "structure_name": "Home"}})
+    other = plan(
+        {"manufacturing": {"system_id": 900001, "structure_name": "Ignored"}}
+    )
+    far = plan({"manufacturing": {"system_id": 900002, "structure_name": "Far"}})
+    nopin = plan({})
+    assert manufacturing_home([far, home, other, nopin]) == ("Home", 900001)
+    assert manufacturing_home([nopin]) is None
+
+
+def test_order_route_stops_greedy_nearest_first():
+    """The ordering: from the home base, always the closest unvisited
+    stop; ties break on the label (deterministic across syncs);
+    unreachable stops sort last with their leg reading None."""
+    from app.hauling import RouteStop, order_route_stops
+
+    pairwise = {
+        1: {2: 5, 3: 1, 4: None},
+        3: {2: 4, 3: 0, 4: None},
+        2: {2: 0, 4: None},
+    }
+    stops = [
+        RouteStop(kind="pickup", label="Far Hub", system_id=2, jumps_from_prev=None),
+        RouteStop(kind="pickup", label="Near Hub", system_id=3, jumps_from_prev=None),
+        RouteStop(
+            kind="deliver", label="Lost Hub", system_id=4, jumps_from_prev=None
+        ),
+    ]
+    ordered = order_route_stops(1, stops, pairwise)
+    assert [stop.label for stop in ordered] == [
+        "Near Hub",
+        "Far Hub",
+        "Lost Hub",
+    ]
+    assert ordered[0].jumps_from_prev == 1
+    assert ordered[1].jumps_from_prev == 4
+    assert ordered[2].jumps_from_prev is None
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_the_route_orders_pickups_and_sales_deliveries(client, db_session):
+    """End to end: the route starts at the dominant manufacturing
+    facility, orders the pickup stop (the active plan's walked buy
+    bill) nearest-first, and appends the SALES-position plan's
+    delivery leg at its pinned sell market — the active plan's own
+    target never delivers (the owner's rule)."""
+    from sqlalchemy import text
+
+    await _login(client)
+    # The map: home —1 jump— pickup market —2 jumps— delivery market
+    # (via an intermediate system), so the two legs read differently.
+    for statement in (
+        "INSERT INTO sde_mapSolarSystems VALUES (900001, 10000030, 'Home Prime')",
+        "INSERT INTO sde_mapSolarSystems VALUES (900002, 10000030, 'Pickup Prime')",
+        "INSERT INTO sde_mapSolarSystems VALUES (900003, 10000030, 'Deliver Prime')",
+        "INSERT INTO sde_mapSolarSystems VALUES (900004, 10000030, 'Between Prime')",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900001, 900002, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900002, 900001, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900002, 900004, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900004, 900002, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900004, 900003, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900003, 900004, 1, 10000030)",
+    ):
+        await db_session.execute(text(statement))
+    facilities = json.dumps(
+        {
+            "manufacturing": {
+                "system_id": 900001,
+                "structure_name": "Home Base",
+                "structure_id": 777,
+            }
+        }
+    )
+    for location_id, system_id, name in (
+        (920001, 900002, "Pickup Market"),
+        (920002, 900003, "Deliver Market"),
+    ):
+        db_session.add(
+            SyncHub(
+                kind="structure",
+                name=name,
+                location_id=location_id,
+                enabled=True,
+                is_seed=False,
+            )
+        )
+        db_session.add(
+            UniverseLocation(
+                location_id=location_id,
+                kind="structure",
+                name=name,
+                system_id=system_id,
+            )
+        )
+    deliver_hub = next(
+        row for row in await hub_rows(db_session) if row.location_id == 920002
+    )
+    building = _plan("Plan A", "active")
+    building.facilities_json = facilities
+    selling = _plan("Plan S", "sales", target_name="Typhoon")
+    selling.target_type_id = 644
+    selling.units = 3
+    selling.completed_at = utc_now() - timedelta(days=1)
+    selling.facilities_json = facilities
+    selling.market_json = json.dumps(
+        {
+            "id": deliver_hub.id,
+            "kind": "structure",
+            "name": "Deliver Market",
+            "region_id": None,
+            "location_id": 920002,
+        }
+    )
+    db_session.add_all([building, selling])
+    await db_session.flush()
+    # The building plan's TARGET node: its tritanium demand routes to
+    # the manufacturing kind — the pickup line's final destination.
+    from app.models import BuildPlanNode
+
+    db_session.add(
+        BuildPlanNode(
+            plan_id=building.id,
+            phase=1,
+            type_id=644,
+            name="Typhoon",
+            qty=1,
+            runs=1,
+            jobs=1,
+            activity_id=1,
+            blueprint_type_id=998,
+            products_per_run=1,
+            is_target=True,
+            me=0,
+            te=0,
+            job_seconds=3600,
+            total_seconds=3600,
+            install_json=json.dumps(
+                {
+                    "total": None,
+                    "base_value": None,
+                    "systemIndex": None,
+                    "priced_types": 0,
+                    "missing_types": 0,
+                }
+            ),
+            skills_json="[]",
+            sourcing="build",
+            materials_json=json.dumps(
+                [{"type_id": TRITANIUM, "required_qty": 300, "name": "Tritanium"}]
+            ),
+        )
+    )
+    db_session.add_all(
+        [
+            _material(building.id, TRITANIUM, "Tritanium", 300, 0),
+            MarketOrder(
+                order_id=20,
+                region_id=None,
+                type_id=TRITANIUM,
+                location_id=920001,
+                is_buy_order=False,
+                price=4.0,
+                volume_remain=500,
+                volume_total=500,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+            # The delivery market's Typhoon ask — the manifest's
+            # "lists at" column prices the drop.
+            MarketOrder(
+                order_id=21,
+                region_id=None,
+                type_id=644,
+                location_id=920002,
+                is_buy_order=False,
+                price=100_000_000.0,
+                volume_remain=10,
+                volume_total=10,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    page = (await client.get("/plans/hauling", params={"tab": "route"})).text
+    # The home base names itself; the stops order nearest-first: the
+    # 1-jump pickup market before the 2-jump delivery market.
+    assert "From <b>Home Base</b>" in page
+    assert "1 jump — Pickup Market" in page
+    assert "2 jumps — Deliver Market" in page
+    # The pickup manifest: the itemized walked bill.
+    assert "1,200.00 Ƶ" in page  # 300 tritanium @ 4.0
+    assert ">Tritanium</td>" in page
+    assert ">300</td>" in page
+    # The drop manifest: the itemized delivery with its listing
+    # price and value.
+    assert ">Typhoon</td>" in page
+    assert ">3</td>" in page
+    assert "100,000,000.00 Ƶ" in page
+    assert "300,000,000.00 Ƶ" in page
+    assert "Plan S" in page
+    # The cargo profile: the 3 Typhoons (245,000 m³ each) load at
+    # home, the tritanium (0.01 m³ × 300) joins at the pickup stop —
+    # the peak rides the leg leaving it — and the drop sheds the
+    # hulls at the delivery market.
+    assert "Peak cargo <b>735,003 m³</b> leaving <b>Pickup Market</b>" in page
+    assert "57× Prowlers" in page
+    assert "13× DSTs" in page
+    assert "carrying 735,003 m³ onward" in page
+    assert "-735,000 m³" in page
+    assert "carrying 3 m³ onward" in page
+    # The pickup manifest's final destination: the target node's
+    # tritanium demand routes to the manufacturing pin.
+    assert "Final destination" in page
+    assert ">Home Base</span>" in page
+    # The sales-only rule: the ACTIVE plan's target never delivers.
+    assert "Plan A — 1 × Typhoon" not in page
+
+
+# --- The cargo profile and ship sizing (#510, owner direction 2026-12-25) ----------
+
+
+def test_profile_route_tracks_the_between_stops_cargo():
+    """The cargo timeline: the drops LOAD at home, pickups accumulate,
+    drop-offs shed — the load carried on each leg between stops
+    growing and shrinking with the manifest, the PEAK identified
+    where it rides, and unmeasured volumes flagging the peak as a
+    floor."""
+    from app.hauling import DeliveryLeg, HaulTrip, RouteStop, profile_route, ship_counts
+
+    def _trip(m3):
+        return HaulTrip(hub="X", lines=(), isk=0.0, m3=m3, short_lines=0, plans=())
+
+    def _leg(m3):
+        return DeliveryLeg(
+            plan_id=1, plan_label="P", type_id=644, type_name="T", units=1,
+            hub=_hub(1, "H"), m3=m3,
+        )
+
+    stops = (
+        RouteStop(kind="pickup", label="Near", system_id=2, jumps_from_prev=1,
+                  pickup=_trip(10_000.0)),
+        RouteStop(kind="pickup", label="Far", system_id=3, jumps_from_prev=1,
+                  pickup=_trip(50_000.0)),
+        RouteStop(kind="deliver", label="Deliver", system_id=4, jumps_from_prev=1,
+                  deliveries=(_leg(8_000.0),)),
+    )
+    profiled, peak, unknown, peak_label = profile_route(stops)
+    # The drop loads at home: 8,000 carried from the start.
+    # Near: +10,000 → 18,000. Far: +50,000 → 68,000 (the peak, riding
+    # the leg leaving Far). Deliver: −8,000 → 60,000 onward.
+    assert [stop.load_after_m3 for stop in profiled] == [18_000.0, 68_000.0, 60_000.0]
+    assert [stop.delta_m3 for stop in profiled] == [10_000.0, 50_000.0, -8_000.0]
+    assert peak == 68_000.0
+    assert peak_label == "Far"
+    assert unknown == 0
+    # The counts: 68,000 m³ → 6 Prowlers or 2 DSTs.
+    assert ship_counts(peak) == (6, 2)
+    assert ship_counts(0) == (0, 0)
+    # An unmeasured drop volume flags the floor.
+    unmeasured = (RouteStop(kind="deliver", label="D", system_id=4,
+                            jumps_from_prev=1, deliveries=(_leg(None),)),)
+    _p, peak2, unknown2, label2 = profile_route(unmeasured)
+    assert unknown2 == 1
+    assert peak2 == 0.0
+    assert label2 == ""

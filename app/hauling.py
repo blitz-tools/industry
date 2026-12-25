@@ -25,14 +25,16 @@ plus the invention-input ceiling gaps (#411's haul target, moved
 lines excluded the same way).
 """
 
+import json
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .industry import jump_distances, type_names
-from .markets import HubRow, hub_label
+from .industry import jump_distances, jump_distances_multi, type_names
+from .markets import AUTO_KIND, HubRow, hub_ask_prices, hub_label
 from .models import BuildPlanMaterial, UniverseLocation
 from .plans import (
     MINERAL_IDS,
@@ -40,9 +42,11 @@ from .plans import (
     ORE_MINERALS_ORE,
     ore_panel_view,
     pinned_ore_view,
+    resolve_pinned_market,
     unit_volumes,
 )
-from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes
+from .presence import plan_sold_counts
+from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes, sale_recommendation
 
 # The session key under which the Overview remembers the market
 # selection (the remember_homes pattern): explicit `mkt` params write
@@ -225,24 +229,35 @@ def anchor_chip_links(registered: list[HubRow], anchor_id: int | None) -> list[d
 class PlanShare:
     """One plan's contribution to a stacked line: the plan's id, its
     display label (the plan name — the link target renders beside it),
-    and its quantity — the attribution that survives the stacking (the
-    100 / 200 / 300 split rendered beside the 600)."""
+    its quantity — the attribution that survives the stacking (the
+    100 / 200 / 300 split rendered beside the 600) — and the share's
+    FINAL DESTINATIONS (#510's manifest ask, 2026-12-25): the
+    structure labels its consuming facility kinds pin, one per kind —
+    a type consumed at both manufacturing and reactions carries both
+    (the split case), and ore-composed lines carry the refining
+    facility."""
 
     plan_id: int
     label: str
     quantity: int
+    destinations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class PlanDemand:
     """One active plan's buy demand as the bill composes it: the
     multibuy gaps plus the invention-input ceiling gaps, one quantity
-    per type. Already stock-netted per plan — the stack sums these
-    as-is, never re-netting the shared pool."""
+    per type, and per type the FINAL DESTINATIONS — the structure
+    labels of the consuming facility kinds (the plan detail's own
+    staging routes, `type_facility_routes` + the invention overlay's,
+    joined to the frozen facility pins). Already stock-netted per
+    plan — the stack sums these as-is, never re-netting the shared
+    pool."""
 
     plan_id: int
     label: str
     gaps: dict[int, int]
+    destinations: dict[int, tuple[str, ...]] | None = None
 
 
 @dataclass(frozen=True)
@@ -266,6 +281,11 @@ class BillLine:
     short: bool
     short_qty: int | None
     m3: float | None
+    # The line's final destinations (#510's manifest ask): the union
+    # of its shares' — the structures the picked-up quantity stages
+    # at, one chip per kind; a type split across facilities carries
+    # both (the reaction-vs-manufacturing case).
+    destinations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -398,15 +418,17 @@ async def ore_recomposed_gaps(
     db: AsyncSession,
     plan,
     materials: list[BuildPlanMaterial],
-) -> dict[int, int] | None:
+) -> tuple[dict[int, int], tuple[int, ...]] | None:
     """#503's recomposition for an ore-composed plan: the mineral gaps
     re-solved as the compressed-ore bill at the plan's PINNED context
     (the same `ore_panel_view` the Ore tab runs — auto-pin handling
     and honest degrades included), the covered minerals dropping and
     the bill's ore rows joining, the unmet minerals staying raw (the
     honest floor — the `plan_multibuy_lines` replacement mode, keyed
-    by type for the stack). None when the panel cannot serve a bill —
-    the raw composition stands, never a guessed ore line."""
+    by type for the stack). Returns the gap map and the ORE BILL'S
+    TYPE IDS (the lines whose final destination is the refining
+    facility, not a consuming kind). None when the panel cannot serve
+    a bill — the raw composition stands, never a guessed ore line."""
     view = pinned_ore_view(plan)
     view = replace(view, ore_minerals=ORE_MINERALS_ORE)
     panel = await ore_panel_view(db, plan, materials, view, [])
@@ -423,9 +445,11 @@ async def ore_recomposed_gaps(
         if row.type_id in MINERAL_IDS and row.type_id not in unmet:
             continue  # the ore bill covers it
         gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
+    ore_types: tuple[int, ...] = ()
     for ore_row in panel.get("bill") or ():
         gaps[ore_row["type_id"]] = gaps.get(ore_row["type_id"], 0) + ore_row["units"]
-    return gaps
+        ore_types = (*ore_types, ore_row["type_id"])
+    return gaps, ore_types
 
 
 def stack_demands(
@@ -438,10 +462,16 @@ def stack_demands(
     stack: dict[int, int] = {}
     shares: dict[int, list[PlanShare]] = {}
     for demand in demands:
+        destinations = demand.destinations or {}
         for type_id, quantity in demand.gaps.items():
             stack[type_id] = stack.get(type_id, 0) + quantity
             shares.setdefault(type_id, []).append(
-                PlanShare(demand.plan_id, demand.label, quantity)
+                PlanShare(
+                    demand.plan_id,
+                    demand.label,
+                    quantity,
+                    destinations.get(type_id, ()),
+                )
             )
     ordered = {
         type_id: tuple(sorted(rows, key=lambda s: (-s.quantity, s.plan_id)))
@@ -475,6 +505,18 @@ def shape_bill(
     isk_total = 0.0
     m3_total = 0.0
     short_lines = 0
+
+    def line_destinations(type_id: int) -> tuple[str, ...]:
+        """The line's final destinations: the ordered union of its
+        shares' — the structures the picked-up quantity stages at
+        (#510's manifest ask)."""
+        seen: list[str] = []
+        for share in shares.get(type_id, ()):
+            for dest in share.destinations:
+                if dest not in seen:
+                    seen.append(dest)
+        return tuple(seen)
+
     for type_id in order:
         need = stack[type_id]
         quote = sourced.get(type_id)
@@ -492,6 +534,7 @@ def shape_bill(
                     cost=None,
                     short=False,
                     short_qty=None,
+                    destinations=line_destinations(type_id),
                     m3=line_m3,
                 )
             )
@@ -513,6 +556,7 @@ def shape_bill(
             cost=cost,
             short=short,
             short_qty=(need - quote.best.quote.covered_volume) if short else None,
+            destinations=line_destinations(type_id),
             m3=line_m3,
         )
         lines.append(line)
@@ -627,3 +671,375 @@ async def anchored_bill_view(
         hub_count=len(all_enabled),
         hub_jumps=jumps_by_label,
     )
+
+
+# --- The Route tab (#509's third tab, owner direction 2026-12-24) ------------------
+
+
+@dataclass(frozen=True)
+class DeliveryLeg:
+    """One sales-position plan's finished-product leg: the plan's
+    target and the units still to deliver (the target less the sold
+    count — the sell-down's remainder; sold-out plans carry nothing),
+    and the destination hub — the plan's PINNED sell market, an auto
+    pin resolving to the best-ask enabled hub (the sale
+    recommendation's pick; the owner's call 2026-12-24). Active plans
+    never deliver — only the sales position joins the route (the
+    owner's rule)."""
+
+    plan_id: int
+    plan_label: str
+    type_id: int
+    type_name: str
+    units: int
+    hub: HubRow
+    # What the dropped units LIST against at the destination (the
+    # hub's floor ask, the owner's "and listed" ask 2026-12-25) —
+    # None when the book holds no ask: a listing there sets the
+    # price, never a guessed number.
+    floor_ask: float | None = None
+    # The leg's freight volume (unit m³ × units, #310's sizing
+    # number): None when the SDE mirror lacks the type — the peak
+    # reads as a floor, never a guessed volume.
+    m3: float | None = None
+
+
+@dataclass(frozen=True)
+class RouteStop:
+    """One ordered stop: the market (label and system), what happens
+    there — the pickup trip's lines, the delivery legs, or both when
+    a hub serves the two halves — and the gate jumps from the
+    PREVIOUS stop (None reads unreachable, never a guessed count).
+    The cargo profile (#510's sizing ask, 2026-12-25) rides the
+    ordering: ``delta_m3`` the stop's cargo change (pickups add,
+    drop-offs shed), ``load_after_m3`` the running load once it's
+    done."""
+
+    kind: str
+    label: str
+    system_id: int | None
+    jumps_from_prev: int | None
+    pickup: HaulTrip | None = None
+    deliveries: tuple[DeliveryLeg, ...] = ()
+    delta_m3: float | None = None
+    load_after_m3: float | None = None
+
+
+@dataclass(frozen=True)
+class HaulRoute:
+    """The Route tab's view: the home base (the dominant
+    manufacturing facility across the route's plans — where pickups
+    land and the product originates, the owner's call), the
+    nearest-first stop ordering over the pickup trips and the
+    sales-position delivery legs, and the leg totals. The cargo
+    profile rides the ordering: ``peak_m3`` the largest load
+    anywhere on the route — the ship-size floor, the drops loading
+    at home and the pickups accumulating along the way — with
+    ``unknown_volume_lines`` flagging lines the mirror lacks a volume
+    for (the peak then reads as a floor, never an exact number), and
+    the ship counts (#310's recorded guidance: Prowlers ≈ 13,000 m³
+    each, the 3-ship lowsec tier; a DST ≈ 60,000 m³, the highsec
+    tier)."""
+
+    home_label: str
+    stops: tuple[RouteStop, ...]
+    total_jumps: int | None
+    return_jumps: int | None
+    peak_m3: float | None = None
+    # WHERE the peak rides: the stop after which the load is at its
+    # largest ("home" when the initial drop load is the peak) — the
+    # leg the ship sizing answers for.
+    peak_after_label: str = ""
+    unknown_volume_lines: int = 0
+    prowlers: int = 0
+    dsts: int = 0
+
+
+# #310's sizing guidance of record (owner direction 2026-12-14): a
+# group running 3× Prowlers ≈ 39k m³ through the short lowsec route
+# beats a DST when the bill fits; a DST ≈ 60k m³ runs highsec;
+# multiple DSTs when it doesn't fit one.
+PROWLER_M3 = 13_000.0
+DST_M3 = 60_000.0
+
+
+def profile_route(
+    ordered: tuple[RouteStop, ...],
+) -> tuple[tuple[RouteStop, ...], float, int, str]:
+    """The cargo timeline over the ordered stops: the drops LOAD at
+    home (the finished goods originate at the build site), pickups
+    accumulate, drop-offs shed — the load carried on each leg BETWEEN
+    stops growing and shrinking with the manifest. Returns the
+    profiled stops (each carrying its delta and the load carried
+    onward), the PEAK load — the ship-size floor — , the count of
+    lines/legs the mirror lacks a volume for (they read as zero for
+    the arithmetic but flag the peak as a floor), and WHERE the peak
+    rides (the stop after which the load is largest, "home" when the
+    initial drop load is the peak). Pure."""
+    unknown = sum(
+        1 for stop in ordered for leg in stop.deliveries if leg.m3 is None
+    )
+    load = sum(
+        (leg.m3 or 0.0) for stop in ordered for leg in stop.deliveries
+    )
+    peak = load
+    peak_label = "home" if load > 0 else ""
+    profiled: list[RouteStop] = []
+    for stop in ordered:
+        delta = 0.0
+        if stop.pickup is not None:
+            delta += stop.pickup.m3
+            unknown += sum(1 for line in stop.pickup.lines if line.m3 is None)
+        delta -= sum((leg.m3 or 0.0) for leg in stop.deliveries)
+        load += delta
+        if load > peak:
+            peak = load
+            peak_label = stop.label
+        profiled.append(replace(stop, delta_m3=delta, load_after_m3=load))
+    return tuple(profiled), peak, unknown, peak_label
+
+
+def ship_counts(peak_m3: float) -> tuple[int, int]:
+    """The ship sizing at the peak load (#310's tiers): the Prowler
+    count (13,000 m³ each — the lowsec-short tier) and the DST count
+    (60,000 m³ each — the highsec tier), both ceilings of the
+    smallest fleet that clears the load. Zero peak carries nothing."""
+    if peak_m3 <= 0:
+        return 0, 0
+    prowlers = max(1, math.ceil(peak_m3 / PROWLER_M3))
+    dsts = max(1, math.ceil(peak_m3 / DST_M3))
+    return prowlers, dsts
+
+
+def manufacturing_home(plans) -> tuple[str, int] | None:
+    """The route's home base (owner call 2026-12-24): the dominant
+    manufacturing facility across the route's plans — each plan's
+    frozen pin names its structure and system; the most common system
+    wins, ties breaking on the first-seen label. None when no plan
+    pins one — the route's own honest state."""
+    counts: dict[int, int] = {}
+    labels: dict[int, str] = {}
+    for plan in plans:
+        try:
+            facilities = json.loads(plan.facilities_json or "{}")
+        except ValueError:
+            continue
+        pin = facilities.get("manufacturing") or {}
+        system_id = pin.get("system_id")
+        if not isinstance(system_id, int):
+            continue
+        counts[system_id] = counts.get(system_id, 0) + 1
+        labels.setdefault(
+            system_id,
+            pin.get("structure_name")
+            or pin.get("system_name")
+            or f"System #{system_id}",
+        )
+    if not counts:
+        return None
+    system_id = max(counts, key=lambda sid: (counts[sid], -sid))
+    return labels[system_id], system_id
+
+
+def order_route_stops(
+    home_system_id: int | None,
+    stops: list[RouteStop],
+    pairwise: Mapping[int, Mapping[int, int | None]],
+) -> tuple[RouteStop, ...]:
+    """The greedy nearest-first ordering — the owner's "most efficient
+    route" v1 (#509): from the home base, always the closest unvisited
+    stop by gate jumps; ties break on the label so the render is
+    deterministic across syncs. Unreachable stops sort last with their
+    leg reading None — the honest floor. Pure over the pairwise map."""
+    ordered: list[RouteStop] = []
+    remaining = list(stops)
+    current = home_system_id
+
+    def leg_distance(stop: RouteStop) -> int | None:
+        if current is None:
+            return None
+        return (pairwise.get(current) or {}).get(stop.system_id)
+
+    while remaining:
+        chosen = min(
+            remaining,
+            key=lambda stop: (
+                leg_distance(stop) is None,
+                leg_distance(stop) or 0,
+                stop.label,
+            ),
+        )
+        ordered.append(replace(chosen, jumps_from_prev=leg_distance(chosen)))
+        remaining.remove(chosen)
+        current = chosen.system_id
+    return tuple(ordered)
+
+
+async def route_view(
+    db: AsyncSession,
+    active_plans,
+    sales_plans,
+    bill: "CombinedBill | None",
+    enabled: list[HubRow],
+) -> HaulRoute | None:
+    """The Route tab's whole view: the pickup trips from the same
+    session-governed walk the Pickups tab runs (the stops follow the
+    Pickups market selection), the sales-position delivery legs, both
+    merged per hub (a market serving both halves is ONE stop — the
+    route-efficiency point), ordered nearest-first from the home
+    base. None when no home base resolves or the route carries no
+    stops — the tab's own honest states, never a guessed leg."""
+    home = manufacturing_home([*active_plans, *sales_plans])
+    if home is None:
+        return None
+    home_label, home_system_id = home
+    legs = await sales_delivery_legs(db, sales_plans, enabled)
+    hub_by_label = {hub_label(hub): hub for hub in enabled}
+    systems = await hub_system_map(db, enabled)
+    stops: dict[int, dict] = {}
+    if bill is not None:
+        for trip in bill.trips:
+            hub = hub_by_label.get(trip.hub)
+            stops.setdefault(
+                hub.id if hub else hash(trip.hub),
+                {
+                    "label": trip.hub,
+                    "system_id": systems.get(hub.id) if hub else None,
+                    "pickup": trip,
+                    "deliveries": [],
+                },
+            )
+    for leg in legs:
+        stop = stops.setdefault(
+            leg.hub.id,
+            {
+                "label": hub_label(leg.hub),
+                "system_id": systems.get(leg.hub.id),
+                "pickup": None,
+                "deliveries": [],
+            },
+        )
+        stop["deliveries"].append(leg)
+    if not stops:
+        return None
+    built = [
+        RouteStop(
+            kind="deliver" if entry["deliveries"] and not entry["pickup"] else "pickup",
+            label=entry["label"],
+            system_id=entry["system_id"],
+            jumps_from_prev=None,
+            pickup=entry["pickup"],
+            deliveries=tuple(entry["deliveries"]),
+        )
+        for entry in stops.values()
+    ]
+    stop_systems = [stop.system_id for stop in built]
+    pairwise = await jump_distances_multi(
+        db,
+        [sid for sid in (home_system_id, *stop_systems) if sid is not None],
+        [sid for sid in (home_system_id, *stop_systems) if sid is not None],
+    )
+    ordered = order_route_stops(home_system_id, built, pairwise)
+    legs_out = [stop.jumps_from_prev for stop in ordered]
+    total = None if any(leg is None for leg in legs_out) else sum(legs_out or [0])
+    return_jumps = None
+    if ordered and ordered[-1].system_id is not None:
+        return_jumps = (pairwise.get(ordered[-1].system_id) or {}).get(home_system_id)
+    profiled, peak, unknown, peak_label = profile_route(ordered)
+    prowlers, dsts = ship_counts(peak)
+    return HaulRoute(
+        home_label=home_label,
+        stops=profiled,
+        total_jumps=total,
+        return_jumps=return_jumps,
+        peak_m3=peak,
+        peak_after_label=peak_label,
+        unknown_volume_lines=unknown,
+        prowlers=prowlers,
+        dsts=dsts,
+    )
+
+
+async def sales_delivery_legs(
+    db: AsyncSession, sales_plans, enabled: list[HubRow]
+) -> list[DeliveryLeg]:
+    """The sales-position plans' delivery legs: each plan's target and
+    its sell-down remainder, destined for the plan's pinned sell
+    market (an auto pin resolving to the best-ask enabled hub).
+    Sold-out plans and plans no market resolves for drop — the route
+    carries only legs that exist and land somewhere."""
+    if not sales_plans:
+        return []
+    sold = await plan_sold_counts(db, list(sales_plans))
+    legs: list[DeliveryLeg] = []
+    for plan in sales_plans:
+        units = max(plan.units - sold.get(plan.id, 0), 0)
+        if units <= 0:
+            continue
+        # The destination (owner call 2026-12-24): the plan's pinned
+        # sell market. An AUTO pin — resolve_pinned_market answers
+        # pinned-path consumers with the registry default, never the
+        # sentinel — reads the pin itself and resolves to the
+        # best-ask enabled hub (the sale recommendation's pick).
+        hub = None
+        if plan.market_json:
+            try:
+                pin = json.loads(plan.market_json)
+            except ValueError:
+                pin = None
+            if isinstance(pin, dict) and pin.get("kind") == AUTO_KIND:
+                recommendation = await sale_recommendation(
+                    db, enabled, plan.target_type_id, units
+                )
+                hub = (
+                    recommendation.recommended.hub
+                    if recommendation.recommended
+                    else None
+                )
+        if hub is None:
+            hub = await resolve_pinned_market(db, plan.market_json)
+        if hub is None:
+            continue
+        legs.append(
+            DeliveryLeg(
+                plan_id=plan.id,
+                plan_label=plan.name,
+                type_id=plan.target_type_id,
+                type_name=plan.target_name,
+                units=units,
+                hub=hub,
+            )
+        )
+    # The listing prices (the owner's "and listed" manifest ask): one
+    # floor-ask read per DISTINCT destination hub over its leg types —
+    # the manifest's drop rows carry what the units list against —
+    # and one volume read for the freight sizing (#310's number on
+    # the route).
+    asks_by_hub: dict[int, dict[int, float]] = {}
+    volumes_by_type: dict[int, float | None] = {}
+    by_hub: dict[int, list[DeliveryLeg]] = {}
+    for leg in legs:
+        by_hub.setdefault(leg.hub.id, []).append(leg)
+    for hub_id, hub_legs in by_hub.items():
+        hub = hub_legs[0].hub
+        asks = await hub_ask_prices(
+            db, hub.region_id, [leg.type_id for leg in hub_legs],
+            location_id=hub.location_id,
+        )
+        asks_by_hub[hub_id] = asks
+    if legs:
+        volumes_by_type = await unit_volumes(
+            db, {leg.type_id for leg in legs}
+        )
+    return [
+        replace(
+            leg,
+            floor_ask=asks_by_hub[leg.hub.id].get(leg.type_id),
+            m3=(
+                volumes_by_type[leg.type_id] * leg.units
+                if volumes_by_type.get(leg.type_id) is not None
+                else None
+            ),
+        )
+        for leg in legs
+    ]
