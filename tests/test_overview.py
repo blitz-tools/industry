@@ -17,7 +17,13 @@ from sqlalchemy import update
 
 from app.db import utc_now
 from app.markets import BuyQuote, HubRow, hub_rows
-from app.models import BuildPlan, BuildPlanMaterial, MarketOrder, SyncHub
+from app.models import (
+    BuildPlan,
+    BuildPlanMaterial,
+    MarketOrder,
+    SyncHub,
+    UniverseLocation,
+)
 from app.overview import (
     SESSION_MARKETS_KEY,
     PlanDemand,
@@ -606,3 +612,233 @@ async def test_ore_composed_plan_stacks_its_ore_bill(client, db_session):
     assert "Tritanium" in page
     assert "No market lists these" in page
     assert "Compressed Veldspar" not in page
+
+
+# --- The trip-worthiness comparison (#507) -----------------------------------------
+
+
+def _anchored_candidate(hub_id, unit, covered, *, short=False):
+    """One candidate HubQuote at a fixture hub — the walk's candidate
+    shape the anchored re-selection consumes."""
+    return HubQuote(
+        hub=_hub(hub_id, f"Hub {hub_id}"),
+        quote=BuyQuote(
+            unit_price=unit,
+            total=unit * covered,
+            covered_volume=covered,
+            short=short,
+        ),
+        floor_ask=None,
+        top_bid=None,
+    )
+
+
+def _anchored_sourced(candidates, need):
+    return SourcedQuote(
+        best=candidates[0],
+        alternatives=tuple(candidates[1:]),
+        short=candidates[0].quote.short,
+        need=need,
+    )
+
+
+def test_anchored_reselect_picks_closest_covering():
+    """#507's rule (owner calls 2026-12-24): the CLOSEST hub whose book
+    COVERS the need — coverage-required expansion, cheaper-far loses
+    to dearer-close; a line nothing covers stops at the closest
+    listing, short; unreachable hubs (no resolvable system) sort
+    last; equal-distance ties break on walked price."""
+    from app.overview import anchored_reselect
+
+    jumps = {1: 2, 2: 5, 3: None, 4: 2}
+    sourced = {
+        # Dearer-near covering beats cheaper-far covering.
+        34: _anchored_sourced(
+            [
+                _anchored_candidate(2, 4.0, 300),
+                _anchored_candidate(1, 10.0, 300),
+            ],
+            need=300,
+        ),
+        # Near short expands to the far covering hub.
+        35: _anchored_sourced(
+            [
+                _anchored_candidate(1, 1.0, 5, short=True),
+                _anchored_candidate(2, 8.0, 50),
+            ],
+            need=50,
+        ),
+        # Nothing covers: the closest listing renders short.
+        36: _anchored_sourced(
+            [
+                _anchored_candidate(2, 2.0, 5, short=True),
+                _anchored_candidate(1, 3.0, 8, short=True),
+            ],
+            need=50,
+        ),
+        # Unreachable covering loses to reachable covering.
+        37: _anchored_sourced(
+            [
+                _anchored_candidate(3, 1.0, 10),
+                _anchored_candidate(2, 9.0, 10),
+            ],
+            need=10,
+        ),
+        # Equal distance: the cheaper walk wins.
+        38: _anchored_sourced(
+            [
+                _anchored_candidate(1, 100.0, 10),
+                _anchored_candidate(4, 90.0, 10),
+            ],
+            need=10,
+        ),
+    }
+    picked = anchored_reselect(sourced, jumps)
+    assert picked[34].best.hub.id == 1
+    assert picked[35].best.hub.id == 2
+    assert picked[36].best.hub.id == 1
+    assert picked[36].short is True
+    assert picked[37].best.hub.id == 2
+    assert picked[38].best.hub.id == 4
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_the_comparison_prices_the_trip_worthiness(client, db_session):
+    """End to end: the selected walk buys cheap at the far market; the
+    anchored walk pays dearer at the closest covering market — the
+    comparison strip names both totals and the savings, the anchored
+    trips expand per line (a market with no listing for a line is not
+    "available"), and the anchor is session-remembered until
+    cleared."""
+    from sqlalchemy import text
+
+    await _login(client)
+    # The map: anchor —1 jump— near —1 jump— far (anchor→far = 2).
+    for statement in (
+        "INSERT INTO sde_mapSolarSystems VALUES (900001, 10000030, 'Anchor Prime')",
+        "INSERT INTO sde_mapSolarSystems VALUES (900002, 10000030, 'Near Prime')",
+        "INSERT INTO sde_mapSolarSystems VALUES (900003, 10000030, 'Far Prime')",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900001, 900002, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900002, 900001, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900002, 900003, 1, 10000030)",
+        "INSERT INTO sde_mapSolarSystemJumps VALUES"
+        " (10000030, 1, 900003, 900002, 1, 10000030)",
+    ):
+        await db_session.execute(text(statement))
+    # Three structure hubs: the anchor, the near market, the far one.
+    for location_id, system_id, name in (
+        (910001, 900001, "Anchor Market"),
+        (910002, 900002, "Near Market"),
+        (910003, 900003, "Far Market"),
+    ):
+        db_session.add(
+            SyncHub(
+                kind="structure",
+                name=name,
+                location_id=location_id,
+                enabled=location_id != 910001,
+                is_seed=False,
+            )
+        )
+        db_session.add(
+            UniverseLocation(
+                location_id=location_id,
+                kind="structure",
+                name=name,
+                system_id=system_id,
+            )
+        )
+    plan_a = _plan("Plan A", "active")
+    db_session.add(plan_a)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan_a.id, TRITANIUM, "Tritanium", 300, 0),
+            _material(plan_a.id, CPG, "Capital Power Generator", 5, 0),
+            # The far market: cheap and covering.
+            MarketOrder(
+                order_id=10,
+                region_id=None,
+                type_id=TRITANIUM,
+                location_id=910003,
+                is_buy_order=False,
+                price=4.0,
+                volume_remain=500,
+                volume_total=500,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=11,
+                region_id=None,
+                type_id=CPG,
+                location_id=910003,
+                is_buy_order=False,
+                price=100.0,
+                volume_remain=50,
+                volume_total=50,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+            # The near market: dearer tritanium, NO CPG listing.
+            MarketOrder(
+                order_id=12,
+                region_id=None,
+                type_id=TRITANIUM,
+                location_id=910002,
+                is_buy_order=False,
+                price=10.0,
+                volume_remain=500,
+                volume_total=500,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    await db_session.commit()
+    anchor_hub = next(
+        row for row in await hub_rows(db_session) if row.location_id == 910001
+    )
+
+    # No anchor picked: the hint renders, no comparison.
+    page = (await client.get("/plans/overview")).text
+    assert "pick the sales area" in page
+    assert "Idealized — the selected markets" not in page
+
+    # Pick the anchor: the comparison prices the trip.
+    page = (
+        await client.get("/plans/overview", params={"anchor": str(anchor_hub.id)})
+    ).text
+    # Selected walk (all enabled): tritanium 300@4 + CPG 5@100 = 1,700.
+    assert "1,700.00 Ƶ" in page
+    # Anchored walk: tritanium dearer-near 300@10 = 3,000; the CPG
+    # expands to the far market (the near market has none) 5@100=500
+    # → 3,500.
+    assert "3,500.00 Ƶ" in page
+    # The savings: 3,500 − 1,700 = 1,800, green.
+    assert "+1,800.00 Ƶ" in page
+    assert "The far trip's savings" in page
+    # The anchored trips: near (1 jump) and the expanded far line
+    # (2 jumps), the jump counts on the headers.
+    assert "The anchored walk — closest to Anchor Market" in page
+    assert "· 1 jump" in page
+    assert "· 2 jumps" in page
+
+    # The anchor is session-remembered on a param-less visit.
+    page = (await client.get("/plans/overview")).text
+    assert "The far trip's savings" in page
+
+    # The explicit clear drops the comparison.
+    page = (await client.get("/plans/overview", params={"anchor": "none"})).text
+    assert "The far trip's savings" not in page
+    assert "pick the sales area" in page

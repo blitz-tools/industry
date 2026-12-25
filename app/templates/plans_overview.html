@@ -23,11 +23,24 @@
    considers only the markets worth the trip. Session-remembered —
    the selection survives your own navigation; a link with explicit
    params overrides. #}
-<div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem;">
+<div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem;">
   <span class="muted" style="font-size: 0.85rem;">Buy from:</span>
   {% for chip in market_chips %}
   <a class="chip-button{{ ' selected' if chip.selected }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a>
   {% endfor %}
+</div>
+
+{# The anchor (#507, the trip-worthiness question): the sales-area hub
+   the closest-market walk measures from — any registered hub,
+   session-remembered the same way. No pick, no comparison. #}
+<div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem;">
+  <span class="muted" style="font-size: 0.85rem;">Anchor:</span>
+  {% for chip in anchor_chips %}
+  <a class="chip-button{{ ' selected' if chip.selected }}" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a>
+  {% endfor %}
+  {% if anchor_id is none %}
+  <span class="muted" style="font-size: 0.85rem;">— pick the sales area to see whether the trip is worth the savings</span>
+  {% endif %}
 </div>
 
 {% if selected_ids is not none and not selected_ids %}
@@ -52,10 +65,42 @@
   </div>
 </div>
 
-{% for trip in bill.trips %}
+{# The trip-worthiness comparison (#507, owner direction 2026-12-24):
+   the idealized selected-markets total against the closest-markets
+   walk measured from the anchor — is the trip worth the savings?
+   Positive delta: the close walk costs more, traveling saves it.
+   Negative: the closest markets are already the cheapest. #}
+{% if comparison %}
+<div class="stats">
+  <div class="stat">
+    <p class="stat-value">{{ format_isk_compact(comparison.selected_isk) }}</p>
+    <p class="stat-label">Idealized — the selected markets · {{ comparison.selected_trips }} trip{{ 's' if comparison.selected_trips != 1 }}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value">{{ format_isk_compact(comparison.anchored_isk) }}</p>
+    <p class="stat-label">Closest to {{ comparison.anchor_label }} · {{ comparison.anchored_trips }} trip{{ 's' if comparison.anchored_trips != 1 }}{% if comparison.anchored_short %} · {{ comparison.anchored_short }} short{% endif %}</p>
+  </div>
+  <div class="stat">
+    {% if comparison.savings > 0 %}
+    <p class="stat-value" style="color: var(--green);">+{{ format_isk_compact(comparison.savings) }}</p>
+    <p class="stat-label">The far trip's savings — what traveling beyond the anchor buys</p>
+    {% elif comparison.savings < 0 %}
+    <p class="stat-value" style="color: var(--pink);">{{ format_isk_compact(comparison.savings) }}</p>
+    <p class="stat-label">The selected walk costs this much MORE — the closest markets are already cheapest</p>
+    {% else %}
+    <p class="stat-value">{{ format_isk_compact(comparison.savings) }}</p>
+    <p class="stat-label">Both walks cost the same</p>
+    {% endif %}
+  </div>
+</div>
+{% elif anchor_id is not none %}
+<p class="meta-line" style="margin: 0 0 1rem;">The anchor carries no resolvable system — a custom region hub is a region, not a place. Pick a seeded or structure market to measure the closest-markets walk.</p>
+{% endif %}
+
+{% macro trip_block(trip) %}
 <div style="margin-bottom: 1.5rem;">
   <div style="display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; margin-bottom: 0.4rem;">
-    <h2 style="margin: 0; font-size: 1.05rem;">{{ trip.hub }}</h2>
+    <h2 style="margin: 0; font-size: 1.05rem;">{{ trip.hub }}{% if trip.jumps is not none %} <span class="muted" style="font-size: 0.85rem;" title="Gate jumps from the anchor — the distance this haul covers.">· {{ trip.jumps }} jump{{ 's' if trip.jumps != 1 }}</span>{% endif %}</h2>
     <span class="meta-line" style="margin: 0;">
       {{ trip.lines | length }} line{{ 's' if trip.lines | length != 1 }} ·
       <b>{{ format_isk(trip.isk) }}</b> walked ·
@@ -100,7 +145,21 @@
     </tbody>
   </table>
 </div>
+{% endmacro %}
+
+{% for trip in bill.trips %}
+{{ trip_block(trip) }}
 {% endfor %}
+
+{% if anchored_bill and anchored_bill.trips %}
+<details style="margin: 0 0 1.5rem;">
+  <summary class="meta-line" style="cursor: pointer; margin: 0 0 0.5rem;">The anchored walk — closest to {{ comparison.anchor_label if comparison else 'the anchor' }} ({{ anchored_bill.trips | length }} trip{{ 's' if anchored_bill.trips | length != 1 }})</summary>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">Every line at its closest market whose book covers the stacked need, expanding outward until one does — the minimal-travel answer the comparison totals price.</p>
+  {% for trip in anchored_bill.trips %}
+  {{ trip_block(trip) }}
+  {% endfor %}
+</details>
+{% endif %}
 
 {% if bill.unlisted %}
 <div style="margin-bottom: 1.5rem;">
