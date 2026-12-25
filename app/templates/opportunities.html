@@ -24,11 +24,12 @@
 
 {# The rendering standard (#495, owner direction 2026-12-24): the
    scan region opts into the in-place swap — the target chips, the
-   markup floors, the near toggle, and the sort headers fetch under
-   the "Rendering…" overlay with the inputs locked for the duration
-   (a racing second scan is impossible), the sequence guard dropping
-   stale responses. The Plan chips carry data-no-swap: they navigate
-   to the planner for real — that page binds its own scripts. #}
+   markup floors, the near toggle, the blueprint slice, and the sort
+   headers fetch under the "Rendering…" overlay with the inputs locked
+   for the duration (a racing second scan is impossible), the sequence
+   guard dropping stale responses. The Plan chips carry data-no-swap:
+   they navigate to the planner for real — that page binds its own
+   scripts. #}
 <div data-swap-nav id="opportunities-scan">
 
 {# The controls row: the target market (every enabled hub), the
@@ -53,7 +54,11 @@
   {% endif %}
   {% endfor %}
   <span class="muted" style="font-size: 0.85rem; margin-left: 0.75rem;">Near-misses</span>
-  <a class="chip-button{{ ' selected' if near }}" href="{{ near_links.on if not near else near_links.off }}" title="{{ 'Hide the near-miss rows — items the pool cannot build yet, missing only skills and/or blueprints.' if near else 'Show the near-miss rows — items missing only skills and/or blueprints, flagged beside the producible set (a partial with a great markup is a training decision, not a tonight-opportunity).' }}">{{ 'Shown' if near else 'Hidden' }}{% if near_count %} ({{ near_count }}){% endif %}</a>
+  <a class="chip-button{{ ' selected' if near }}" href="{{ near_links.on if not near else near_links.off }}" title="{{ ('Hide the near-miss rows — items the pool cannot build yet, missing only skills and/or blueprints.' ~ (' The blueprint slice clears with it — its rows are the near-misses.' if bp else '')) if near else 'Show the near-miss rows — items missing only skills and/or blueprints, flagged beside the producible set (a partial with a great markup is a training decision, not a tonight-opportunity).' }}">{{ 'Shown' if near else 'Hidden' }}{% if near_count %} ({{ near_count }}){% endif %}</a>
+  <span class="muted" style="font-size: 0.85rem; margin-left: 0.75rem;">Blueprints</span>
+  <a class="chip-button{{ ' selected' if not bp }}" href="{{ bp_links.any }}" title="Clear the blueprint slice — every candidate the near-miss toggle admits renders again.">any</a>
+  <a class="chip-button{{ ' selected' if bp == 'owned' }}" href="{{ bp_links.owned }}" title="Keep the candidates whose chain blueprints the pool already holds — the producible rows plus the near-misses missing only skills (each row's badge names the gaps). The slice shows the near-miss rows; the toggle follows.">owned</a>
+  <a class="chip-button{{ ' selected' if bp == 'missing' }}" href="{{ bp_links.missing }}" title="Keep the candidates missing at least one chain blueprint — the acquisition decisions (each row's badge names the gap counts). The slice shows the near-miss rows; the toggle follows.">missing</a>
 </div>
 
 {% if scan %}
@@ -112,7 +117,7 @@
     </tr>
     {% endfor %}
     {% if not table_rows %}
-    <tr><td colspan="10" class="muted">No candidates clear the current filters — loosen the markup floor or the target.</td></tr>
+    <tr><td colspan="10" class="muted">No candidates clear the current filters — loosen the markup floor{% if bp %}, the blueprint slice,{% endif %} or the target.</td></tr>
     {% endif %}
   </tbody>
 </table>

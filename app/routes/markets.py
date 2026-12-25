@@ -291,6 +291,7 @@ async def markets_opportunities_page(
     mkt: str = "",
     near: str = "",
     floor: str = "",
+    bp: str = "",
     sort: str = "",
     dir: str = "",
 ):
@@ -303,7 +304,8 @@ async def markets_opportunities_page(
     target defaults to the first enabled player structure (the owner's
     Amamake), else the liquidity-reference region; every enabled hub
     is selectable. Producible-only by default, the skill/blueprint
-    near-misses behind the toggle; server-side sort with markup desc
+    near-misses behind the toggle, the blueprint slice (`owned` /
+    `missing`) over the same rows; server-side sort with markup desc
     the opening read. DB-pure and computed on demand — the liquidity
     pre-filter keeps the scan seconds-scale."""
     if not is_authenticated(request):
@@ -327,6 +329,8 @@ async def markets_opportunities_page(
                 "near_count": 0,
                 "floor": None,
                 "floor_links": {},
+                "bp": None,
+                "bp_links": {},
                 "target_links": {},
             },
         )
@@ -349,6 +353,19 @@ async def markets_opportunities_page(
             default,
         )
     include_near = near.strip() == "1"
+    # The blueprint slice (the owner's filter ask, 2026-12-25): `owned`
+    # keeps the candidates whose chain blueprints the pool already
+    # holds, `missing` the candidates with at least one blueprint gap —
+    # the acquisition decisions. Both slices are defined over the
+    # near-miss rows (every missing-blueprint row IS a near-miss, and
+    # an owned slice without them would be a no-op — producible rows
+    # hold their blueprints by definition), so an active slice implies
+    # the toggle's shown state. Garbage drops silently (the floor's
+    # rule).
+    blueprint_state = (
+        bp.strip() if bp.strip() in ("owned", "missing") else None
+    )
+    near_effective = include_near or blueprint_state is not None
     markup_floor = (
         float(floor)
         if floor.strip().replace(".", "", 1).isdigit()
@@ -356,15 +373,16 @@ async def markets_opportunities_page(
         else None
     )
     # The cached scan (owner direction 2026-12-24): one scan per
-    # (target, near toggle) per window — the sort, floor, and toggle
-    # clicks re-render over the cached rows instead of re-walking the
-    # books, and a seconds-scale event-loop-blocking compute can't
-    # stack behind a burst of view changes.
+    # (target, near-miss rows — the toggle or an active slice sets it)
+    # per window — the sort, floor, and slice clicks re-render over the
+    # cached rows instead of re-walking the books, and a seconds-scale
+    # event-loop-blocking compute can't stack behind a burst of view
+    # changes.
     scan = await opportunity_scan_cached(
         db,
         target=target,
         buy_hubs=rows,
-        include_near_misses=include_near,
+        include_near_misses=near_effective,
     )
     scan_age = (
         round(scan_cache_age_seconds(scan)) if scan is not None else None
@@ -380,6 +398,16 @@ async def markets_opportunities_page(
             if markup_floor is not None:
                 if row.markup is None or row.markup < markup_floor:
                     continue
+            # The blueprint slice rides the floor (the same route-side
+            # filter over the cached rows): `owned` keeps the rows
+            # whose chain blueprints the pool already holds (a
+            # producible row holds them by definition; so does a
+            # near-miss missing only skills), `missing` the rows with
+            # a gap.
+            if blueprint_state == "owned" and row.blueprint_gaps:
+                continue
+            if blueprint_state == "missing" and not row.blueprint_gaps:
+                continue
             plan_href = (
                 "/planner?target="
                 + str(row.type_id)
@@ -430,52 +458,55 @@ async def markets_opportunities_page(
         return 0.0
 
     table_rows.sort(key=_sort_value, reverse=sort_desc)
-    # The carried state: every control's link preserves the others.
-    state: list[tuple[str, str]] = [("mkt", str(target.id))]
-    if include_near:
-        state.append(("near", "1"))
-    if markup_floor is not None:
-        state.append(("floor", str(markup_floor)))
+    # The carried state: every control's link preserves the others —
+    # the target, the toggle, the floor, and the blueprint slice (each
+    # control drops only itself).
+    def _carry(drop: frozenset[str] = frozenset()) -> list[tuple[str, str]]:
+        params: list[tuple[str, str]] = []
+        if "mkt" not in drop:
+            params.append(("mkt", str(target.id)))
+        if include_near and "near" not in drop:
+            params.append(("near", "1"))
+        if markup_floor is not None and "floor" not in drop:
+            params.append(("floor", str(markup_floor)))
+        if blueprint_state is not None and "bp" not in drop:
+            params.append(("bp", blueprint_state))
+        return params
+
     sort_links = header_sort_links(
         "/markets/opportunities",
         OPPORTUNITY_SORT_KEYS,
         sort_key,
         sort_desc,
-        state,
+        _carry(),
     )
-    near_state = [("mkt", str(target.id))]
-    if markup_floor is not None:
-        near_state.append(("floor", str(markup_floor)))
+    # The near toggle reads the effective state (an active slice
+    # implies the near-miss rows), and its off link clears the slice
+    # with it — hiding the near-miss rows while keeping a slice
+    # defined over them would render an empty table, a no-op click.
     near_links = {
         "on": "/markets/opportunities?"
-        + urlencode([*near_state, ("near", "1")]),
-        "off": "/markets/opportunities?" + urlencode(near_state),
+        + urlencode([*_carry({"near"}), ("near", "1")]),
+        "off": "/markets/opportunities?" + urlencode(_carry({"near", "bp"})),
     }
     floor_links = {
         str(value): "/markets/opportunities?"
-        + urlencode(
-            [
-                *(
-                    [("mkt", str(target.id))]
-                    + ([("near", "1")] if include_near else [])
-                ),
-                ("floor", str(value)),
-            ]
-        )
+        + urlencode([*_carry({"floor"}), ("floor", str(value))])
         for value in OPPORTUNITY_MARKUP_FLOORS
     }
     floor_links["clear"] = "/markets/opportunities?" + urlencode(
-        [("mkt", str(target.id))] + ([("near", "1")] if include_near else [])
+        _carry({"floor"})
     )
+    bp_links = {
+        "any": "/markets/opportunities?" + urlencode(_carry({"bp"})),
+        "owned": "/markets/opportunities?"
+        + urlencode([*_carry({"bp"}), ("bp", "owned")]),
+        "missing": "/markets/opportunities?"
+        + urlencode([*_carry({"bp"}), ("bp", "missing")]),
+    }
     target_links = {
         row.id: "/markets/opportunities?"
-        + urlencode(
-            [
-                *([("floor", str(markup_floor))] if markup_floor else []),
-                *([("near", "1")] if include_near else []),
-                ("mkt", str(row.id)),
-            ]
-        )
+        + urlencode([*_carry({"mkt"}), ("mkt", str(row.id))])
         for row in rows
     }
     return templates.TemplateResponse(
@@ -493,11 +524,13 @@ async def markets_opportunities_page(
             "sort": sort_key,
             "sort_desc": sort_desc,
             "sort_links": sort_links,
-            "near": include_near,
+            "near": near_effective,
             "near_count": (scan.near_misses_hidden if scan else 0),
             "near_links": near_links,
             "floor": markup_floor,
             "floor_links": floor_links,
+            "bp": blueprint_state,
+            "bp_links": bp_links,
             "target_links": target_links,
             "horizon_days": 3,
             "scan_age": scan_age,

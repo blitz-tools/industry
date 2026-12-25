@@ -13,7 +13,11 @@ Each visit runs a fresh scan against the selected **target market**:
   default. Behind the **near-miss** toggle sit the items missing only
   skills and/or blueprints — flagged with their gap counts, priced
   like everything else, because a partial with a great markup is a
-  training decision, not a tonight-opportunity.
+  training decision, not a tonight-opportunity. The **blueprint**
+  chips slice that set by availability: *owned* keeps the items whose
+  chain blueprints the pool already holds (the producible rows plus
+  the near-misses missing only skills), *missing* keeps the items
+  with a blueprint gap — the acquisition decisions.
 - **Input pricing** — the build side prices at the cheapest ask walk
   across every enabled market: each input line at its cheapest
   covering source, install included. Pinning nothing and buying where
@@ -58,17 +62,21 @@ where.
 The **target market** chips scan against any enabled hub — the
 default is the first enabled player structure, else the trade-hub
 reference. The **markup floor** chips (`≥ 10/25/50/100%`) focus the
-table on the candidates that clear a bar; every column header sorts,
-and the screen opens at markup descending.
+table on the candidates that clear a bar. The **blueprint** chips
+(`any / owned / missing`) slice the table by whether the pool already
+holds every chain blueprint: an active slice shows the near-miss rows
+(the toggle reads *Shown*), and hiding the near-misses clears the
+slice with them, since its rows are the near-misses. Every column
+header sorts, and the screen opens at markup descending.
 
 Every control re-runs the scan as an in-place swap: a **Rendering…**
 chip names the wait (with a live counter) and the controls lock for
 the duration — a second click can never fire a racing scan, and the
 newest request always owns the page. The scan itself runs **once per
-target per 5 minutes** — the sort, floor, and toggle clicks re-render
-over the cached rows instantly; a target change re-scans. The **Plan**
-chip is the one control that navigates away — it loads the planner, a
-page of its own.
+target per 5 minutes** — the sort, floor, toggle, and slice clicks
+re-render over the cached rows instantly; a target change re-scans.
+The **Plan** chip is the one control that navigates away — it loads
+the planner, a page of its own.
 
 Unpriced facts render as badges, never guessed numbers: an input no
 enabled market lists, or a missing install basis, shows as

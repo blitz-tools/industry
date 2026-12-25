@@ -3,9 +3,10 @@ buildability classes (producible plus the skill/blueprint near-misses
 behind the toggle), the multi-hub markup (cost-up over the auto walk's
 input bill), the ask-else-average sell basis, the days-of-supply
 saturation, and the route's controls — the structure-first default
-target, the near-miss toggle, the markup floor, the sort, and the Plan
-chip's deep link."""
+target, the near-miss toggle, the markup floor, the blueprint slice,
+the sort, and the Plan chip's deep link."""
 
+import re
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -338,6 +339,9 @@ async def test_opportunities_page_renders_the_scan_and_controls(client, chain_db
     # The markup floor chips.
     assert "≥ 25%" in page
     assert "floor=25" in page
+    # The blueprint slice chips (any / owned / missing).
+    assert ">owned</a>" in page
+    assert "bp=missing" in page
 
     # The near toggle's page: the Charon renders flagged.
     near_page = (
@@ -365,6 +369,79 @@ async def test_opportunities_page_renders_the_scan_and_controls(client, chain_db
         )
     ).text
     assert "(avg)" in region_page
+
+
+@respx.mock
+async def test_opportunities_blueprint_slice_filters_the_rows(client, chain_db):  # noqa: F811
+    """The blueprint slice (the owner's filter ask, 2026-12-25):
+    `missing` keeps the Charon — the blueprint-gap near-miss — and
+    drops the Typhoon, the near-miss rows implied (no separate toggle
+    click; the toggle reads Shown); `owned` keeps the Typhoon and drops
+    the Charon; garbage drops silently (the floor's rule); and the
+    chips carry the other controls' state — the floor rides the slice's
+    links, the slice rides the floor's, and the toggle's off link
+    clears the slice with it (its rows are the near-misses)."""
+    await _login(client)
+    await seed_world(chain_db)
+    # bp=missing alone: the slice implies the near-miss rows — the
+    # Charon renders flagged, the Typhoon drops, the toggle reads
+    # Shown, and its off link strips the slice (keeping it would
+    # render an empty table: a no-op click).
+    missing = (
+        await client.get("/markets/opportunities", params={"bp": "missing"})
+    ).text
+    assert "Charon" in missing
+    assert "Typhoon" not in missing
+    assert "near-miss" in missing
+    toggle = re.search(r'href="([^"]+)"[^>]*>Shown</a>', missing)
+    assert toggle is not None
+    assert "bp=" not in toggle.group(1)
+    # bp=owned: the Typhoon renders and the Charon drops — the slice,
+    # not the toggle, deciding; the toggle still reads Shown.
+    owned = (
+        await client.get("/markets/opportunities", params={"bp": "owned"})
+    ).text
+    assert "Typhoon" in owned
+    assert "Charon" not in owned
+    assert ">Shown</a>" in owned
+    # Garbage drops silently: the default producible-only view.
+    garbage = (
+        await client.get("/markets/opportunities", params={"bp": "banana"})
+    ).text
+    assert "Typhoon" in garbage
+    assert "Charon" not in garbage
+    # The chips carry the other controls' state: the floor rides the
+    # owned chip's link, and the slice rides the floor's chips.
+    floored = (
+        await client.get(
+            "/markets/opportunities", params={"bp": "missing", "floor": "25"}
+        )
+    ).text
+    owned_chip = re.search(r'href="([^"]+)"[^>]*>owned</a>', floored)
+    assert owned_chip is not None
+    assert "floor=25" in owned_chip.group(1)
+    floor_chip = re.search(
+        r'href="([^"]*floor=25[^"]*)"[^>]*>≥ 25%</a>', floored
+    )
+    assert floor_chip is not None
+    assert "bp=missing" in floor_chip.group(1)
+    # The any chip clears the slice without implying the near-miss
+    # rows: its link drops bp, and the default view returns.
+    any_chip = re.search(r'href="([^"]+)"[^>]*>any</a>', missing)
+    assert any_chip is not None
+    cleared = (await client.get(any_chip.group(1))).text
+    assert "Typhoon" in cleared
+    assert "Charon" not in cleared
+    # An explicit near=1 rides the any chip (the toggle the user set
+    # survives clearing the slice).
+    near_sliced = (
+        await client.get(
+            "/markets/opportunities", params={"near": "1", "bp": "owned"}
+        )
+    ).text
+    any_keeps_near = re.search(r'href="([^"]+)"[^>]*>any</a>', near_sliced)
+    assert any_keeps_near is not None
+    assert "near=1" in any_keeps_near.group(1)
 
 
 @respx.mock

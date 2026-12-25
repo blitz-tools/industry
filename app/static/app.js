@@ -263,14 +263,14 @@ document.addEventListener("click", (event) => {
 });
 
 // --- The opportunities controls (the scan's chip links) ------------------------
-// The scan is seconds-scale: the target chips, the markup floors, and
-// the near-miss toggle re-run it, so their clicks swap in place under
-// the rendering standard — the overlay names the wait and the locked
-// inputs make a racing second scan impossible. Scoped to the scan
-// region's id (never the generic data-swap-nav: other pages' chip
-// buttons keep their own semantics); links marked data-no-swap (the
-// Plan chip navigates to the planner for real — that page carries its
-// own scripts) sit inside the region but navigate.
+// The scan is seconds-scale: the target chips, the markup floors, the
+// near-miss toggle, and the blueprint slice re-run it, so their clicks
+// swap in place under the rendering standard — the overlay names the
+// wait and the locked inputs make a racing second scan impossible.
+// Scoped to the scan region's id (never the generic data-swap-nav:
+// other pages' chip buttons keep their own semantics); links marked
+// data-no-swap (the Plan chip navigates to the planner for real — that
+// page carries its own scripts) sit inside the region but navigate.
 document.addEventListener("click", (event) => {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const region = document.getElementById("opportunities-scan");
