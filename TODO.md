@@ -79,7 +79,7 @@ domain; each issue holds its full context.
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #216, #299, #411
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
-  — #498, #413, #303, #307, #310
+  — #498, #413, #307, #310, #508
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
@@ -88,15 +88,17 @@ domain; each issue holds its full context.
   — #201, #202, #409, #513
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #480
-- [Scale sweep](https://github.com/blitz-tools/industry/milestone/2)
-  — #406
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
   (the context sweep; the TODO record consumed 2026-12-20 — the
-  MILESTONES distillation remains its open half)
+  MILESTONES distillation remains its open half),
+  [#494](https://github.com/blitz-tools/industry/issues/494) (the
+  analytics campaign-where: per-campaign where-bought / where-sold
+  from the wallet transactions' locations — #490's named follow-on,
+  filed 2026-12-24; the milestone call stays the owner's)
 
 ### Waves & installs (current focus)
 
-- [#284](https://github.com/blitz.tools/industry/issues/284) —
+- [#284](https://github.com/blitz-tools/industry/issues/284) —
   The pipelining design call: cross-phase slot fill, per-edge
   eligibility (open, design-first — #266's F3/F4 findings and data;
   constrained by #325's landed delivered-fact gate)
@@ -114,7 +116,7 @@ domain; each issue holds its full context.
   — the run is in flight: plan 7 active, the 5/5/5 invention attempt
   split installed, the copy-wave legibility and the batch alignment
   landed beneath it, PRs #472/#473)
-- [#411](https://github.com/blitz.tools/industry/issues/411) —
+- [#411](https://github.com/blitz-tools/industry/issues/411) —
   Invention inputs bill the worst case (open by owner choice — the
   completion record on the issue: all four scope items landed and
   live-verified; the toggle waits on a pinned-decryptor scenario's
@@ -122,14 +124,14 @@ domain; each issue holds its full context.
 
 ### Buy-side & haul logistics
 
-- [#498](https://github.com/blitz.tools/industry/issues/498) —
+- [#498](https://github.com/blitz-tools/industry/issues/498) —
   The combined bill (open, size L — the plan-of-plans buy side:
   stacked demand across every ACTIVE plan, one sourced walk over
   the stacked totals, haul trips grouped by hub with the per-plan
   split riding each line. Stands up the plan-of-plans overview
   page #198's Gantt joins; the scope calls — active-only, one
   page, stack-and-flag — recorded on the issue, 2026-12-24)
-- [#413](https://github.com/blitz.tools/industry/issues/413) —
+- [#413](https://github.com/blitz-tools/industry/issues/413) —
   Hint hangars / the buffer (open, size L — the buffer core and the
   node-level Move verdict landed 2026-12-20, PRs #455/#462/#464/#465,
   and the type-keyed half — the raw-line and invention-input Move
@@ -138,19 +140,12 @@ domain; each issue holds its full context.
   markings, the bulk sweep, and the export exclusions, the records on
   the issue and in MILESTONES. Remaining: the owner's live soak of
   the full move workflow)
-- [#303](https://github.com/blitz-tools/industry/issues/303) —
-  Buy-side depth awareness (open, design-first, size L — the
-  buy-market pin is binary today; when a line's requirement exceeds
-  the pinned market's sell-side volume, flag it and list
-  alternate-hub fills with their extra cost, steering the builder
-  at setup time. The sell-side mirror of #190; the Graviton-physics
-  datacore wall from the live-run setup — 7 sell units in Hek vs 50
-  needed — is the seed case on the issue)
 - [#307](https://github.com/blitz-tools/industry/issues/307) —
   The raw materials page's buy destination + sourcing-mode chip
   (open, size M — the first field feedback of the live run: name
   the target location to travel to, and carry a computed
-  ask-walk/buy-orders chip from the #303 depth math; ask-walk
+  ask-walk/buy-orders chip from #490's auto-walk math
+  (subsuming #303's depth ask); ask-walk
   means bring the hauler, buy-orders means shuttle the market alt.
   Rides #211's chip surface; "ask walk" reuses the M12 basis
   picker's term)
@@ -164,6 +159,13 @@ domain; each issue holds its full context.
   markets-to-target hub, the same m³-then-ship computation. First
   slice — the m³ column and visible-rows totals on both
   raw-materials tables — landed same-session)
+- [#508](https://github.com/blitz-tools/industry/issues/508) —
+  The Deliveries tab's station-to-station moves (open, size L — the
+  Hauling screen's Deliveries tab grows its second half: materials
+  moving between facilities as inputs to another phase or wave, the
+  build-site staging legs, distinct from the market-delivery legs
+  the tab carries today. The owner's 2026-12-24 direction and
+  the #498/#216 relationships live on the issue; filed 2026-12-25)
 
 ### Platform & operations
 
@@ -199,7 +201,7 @@ domain; each issue holds its full context.
 
 ### Planning surfaces
 
-- [#187](https://github.com/blitz.tools/industry/issues/187) —
+- [#187](https://github.com/blitz-tools/industry/issues/187) —
   Blueprint → plan chip (open — the chip landed 2026-12-21 on both
   surfaces the issue names, the blueprints pages and the planner's
   owned-copies overlay: a BPC loads at its max target, a BPO at 1;
@@ -214,7 +216,7 @@ domain; each issue holds its full context.
   EFT fit import → the multi-plan campaign builder (open,
   design-first; pairs with #198's plan-of-plans page carrying the
   Gantt)
-- [#438](https://github.com/blitz.tools/industry/issues/438) —
+- [#438](https://github.com/blitz-tools/industry/issues/438) —
   Per-family facility recommendation — flag the coverage mismatch on
   the planner's facility selectors (open, size M — the owner's idea
   from the #436 review rounds: when the selected facility leaves a
@@ -224,7 +226,7 @@ domain; each issue holds its full context.
 
 ### Small polish
 
-- [#201](https://github.com/blitz.tools/industry/issues/201) —
+- [#201](https://github.com/blitz-tools/industry/issues/201) —
   Paused skill queues on the roster — wording revisit
 - [#202](https://github.com/blitz-tools/industry/issues/202) —
   Corporation filter on the Character Roster (open — the simpler
@@ -237,7 +239,7 @@ domain; each issue holds its full context.
   no removal path (size S, priority: low by owner direction — the
   destroy machinery exists and is tested; the open question is the
   gate: delete from archived, and whether finished joins it)
-- [#513](https://github.com/blitz.tools/industry/issues/513) —
+- [#513](https://github.com/blitz-tools/industry/issues/513) —
   The saved plan's Blueprints tab should carry the invention
   source (size S — the buildability-read arc's one named
   remainder: the entry tier and the calculated plan state the
@@ -259,17 +261,6 @@ domain; each issue holds its full context.
   and units derive from its `contract_items`, joining the plan-owned
   sold count beside market sales. The tag-first half landed first as
   PR #479; this is the contract half of the same association story)
-
-### Scale sweep
-
-- [#406](https://github.com/blitz-tools/industry/issues/406) —
-  The scale sweep: bound and test every unbounded surface — the
-  markets-to-target lesson, generalized (the audit names the
-  analytics per-plan realized table, the plans page's working list
-  and archived panel, and the per-item realized table; the ask: a
-  scale-test module seeding synthetic high volume with per-surface
-  bounded-contract assertions, plus the every-list-surface-names-
-  its-bound convention recorded in docs/development/)
 
 ### Landed / closed
 
