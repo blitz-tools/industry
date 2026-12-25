@@ -13,11 +13,21 @@ Each visit runs a fresh scan against the selected **target market**:
   default. Behind the **near-miss** toggle sit the items missing only
   skills and/or blueprints — flagged with their gap counts, priced
   like everything else, because a partial with a great markup is a
-  training decision, not a tonight-opportunity. The **blueprint**
-  chips slice that set by availability: *owned* keeps the items whose
-  chain blueprints the pool already holds (the producible rows plus
-  the near-misses missing only skills), *missing* keeps the items
-  with a blueprint gap — the acquisition decisions.
+  training decision, not a tonight-opportunity; the skill-only ones
+  (every chain blueprint already held) carry a **Train →** chip into
+  the skill planner's per-character plans toward that build. The
+  **blueprint** chips slice that set by availability: *owned* keeps
+  the items whose chain blueprints the pool already holds (the
+  producible rows plus the near-misses missing only skills),
+  *missing* keeps the items with a blueprint gap — the acquisition
+  decisions.
+- **BPC run coverage** — the Plan chip's count is the market's pace,
+  and the pool's copies may not hold that many runs. A run-short row
+  is badged (`11/2,360 runs` — the plan-time runs-short vocabulary,
+  the binding blueprint named) and carries two Plan chips: the
+  achievable count (*now* — what the pool's runs actually cover) and
+  the pace (*ideal* — the plan's acquisition story covers the rest:
+  more copies off contract, an original, or invention).
 - **Input pricing** — the build side prices at the cheapest ask walk
   across every enabled market: each input line at its cheapest
   covering source, install included. Pinning nothing and buying where
@@ -55,7 +65,11 @@ slow one does not. Nothing listed reads as zero — a listing gap.
 
 **Plan** — loads the planner at the market's 3-day pace; the
 planner's Market panel then prices the full chain with the per-line
-where.
+where. A run-short row leads with the pool-covered count first —
+*Plan ×40 now*, what is actually possible right now — beside the
+pace's *ideal*; a near-miss missing only skills carries **Train →**
+beside the pace — the skill planner's per-character plans toward
+this build.
 
 ## The controls
 
@@ -81,4 +95,7 @@ the planner, a page of its own.
 Unpriced facts render as badges, never guessed numbers: an input no
 enabled market lists, or a missing install basis, shows as
 *unpriced*; a blueprint whose material bill is the mirror's
-placeholder shows as *stub* and never reads as a buildable return.
+placeholder shows as *stub* and never reads as a buildable return; a
+copy pool short of the pace's runs shows as *N/M runs* — the
+plan-time runs-short vocabulary, the binding blueprint named on
+hover.

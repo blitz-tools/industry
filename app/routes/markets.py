@@ -305,7 +305,9 @@ async def markets_opportunities_page(
     Amamake), else the liquidity-reference region; every enabled hub
     is selectable. Producible-only by default, the skill/blueprint
     near-misses behind the toggle, the blueprint slice (`owned` /
-    `missing`) over the same rows; server-side sort with markup desc
+    `missing`) over the same rows, the run-short rows carrying the
+    now/ideal Plan chips (the skill-only near-misses a Train chip);
+    server-side sort with markup desc
     the opening read. DB-pure and computed on demand — the liquidity
     pre-filter keeps the scan seconds-scale."""
     if not is_authenticated(request):
@@ -413,10 +415,38 @@ async def markets_opportunities_page(
                 + str(row.type_id)
                 + (f"&qty={row.plan_qty}" if row.plan_qty and row.plan_qty != 1 else "")
             )
+            # The now-plan chip (the owner's ask, 2026-12-25): the
+            # achievable count when the pool's BPC runs fall short of
+            # the ideal — the plan against what is actually possible
+            # right now. None when the row is clean, the pools cover
+            # nothing, or skills already gate the build (a near-miss's
+            # "now" is zero regardless of runs).
+            now_href = None
+            if (
+                row.runs_short is not None
+                and row.runs_short.qty_now >= 1
+                and not row.near_miss
+            ):
+                now_href = (
+                    f"/planner?target={row.type_id}"
+                    f"&qty={row.runs_short.qty_now}"
+                )
+            # The training chip (the owner's ask, 2026-12-25): the
+            # skill-only near-misses — every chain blueprint held, the
+            # gap training alone — deep-link M13's planner, which
+            # computes the per-character plans toward this build. The
+            # default pool matches the scan's own.
+            train_href = (
+                "/training?target=" + str(row.type_id)
+                if row.near_miss and row.skill_gaps and not row.blueprint_gaps
+                else None
+            )
             table_rows.append(
                 {
                     "row": row,
                     "plan_href": plan_href,
+                    "now_href": now_href,
+                    "train_href": train_href,
                     "sell_basis_label": {
                         "ask": "the floor ask",
                         "avg": "the 30-day average",

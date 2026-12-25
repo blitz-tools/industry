@@ -22,9 +22,13 @@ M12 margin's sell-down; the two never share a denominator. The sell
 side prices at the target's floor ask, falling back to the 30-day
 average when the book is empty (an empty book with flowing demand is
 a listing gap, not a missing market — the basis is marked per row).
-Prices degrade, never guess: an unpriced input, a missing ask, or an
-absent candle reads as absence, and the row keeps its honest partial
-columns.
+The BPC run shortfall reads at the Plan chip's own count (the owner's
+ask, 2026-12-25): every copy-backed blueprint's pool against its
+needed runs — the plan-time runs-short vocabulary, at scan time —
+with the achievable count the pools still cover: the now-vs-ideal
+planning fork. Prices degrade, never guess: an unpriced input, a
+missing ask, or an absent candle reads as absence, and the row keeps
+its honest partial columns.
 """
 
 from dataclasses import dataclass, field
@@ -72,6 +76,8 @@ from .markets import (
 from .planner import (
     SDE_ACTIVITY_KEYS,
     ChainAdjustments,
+    ChainCatalog,
+    ChainResult,
     _cyclic_types,
     bpc_pool_runs,
     facility_material_multiplier,
@@ -112,6 +118,23 @@ class TradedFact:
 
 
 @dataclass(frozen=True)
+class RunsShort:
+    """The BPC run shortfall at the ideal plan quantity (the owner's
+    ask, 2026-12-25): the binding blueprint's pool vs needed runs at
+    the Plan chip's own count — the plan-time runs-short gate's
+    vocabulary, read at scan time — how many blueprint types run
+    short, and the achievable target count the pools still cover
+    (what is actually possible right now; 0 when they cover
+    nothing)."""
+
+    binding_name: str
+    pool: int
+    needed: int
+    short_count: int
+    qty_now: int
+
+
+@dataclass(frozen=True)
 class OpportunityRow:
     """One candidate's composed opportunity: the build side (the auto
     walk's per-unit input bill, install included), the sell side (the
@@ -140,6 +163,7 @@ class OpportunityRow:
     plan_qty: int | None
     unpriced: int
     stub: bool
+    runs_short: RunsShort | None
 
 
 @dataclass(frozen=True)
@@ -298,6 +322,122 @@ def _merged_walk_quotes(
     if not per_hub:
         return {}
     return chosen_quotes(merge_hub_quotes(demands, per_hub))
+
+
+def _needed_runs(chain: ChainResult, catalog: ChainCatalog) -> dict[int, int]:
+    """The blueprint-type → needed-runs aggregate over a resolved
+    chain (bp_demand_runs' semantics: a recurring commodity is several
+    nodes drawing one pool — the sum, never one node's share)."""
+    needed: dict[int, int] = {}
+    for node in chain.buildable_nodes:
+        bp_id = catalog.headers[node.type_id].blueprint_type_id
+        needed[bp_id] = needed.get(bp_id, 0) + (node.runs or 0)
+    return needed
+
+
+def _short_pools(
+    needed: dict[int, int],
+    owned_map: dict[int, list],
+    overlays: dict[int, object],
+) -> dict[int, tuple[int, int]]:
+    """The copy-backed blueprint types whose pool cannot cover the
+    needed runs — bp → (pool, needed). An original's runs are
+    unlimited (fresh_node_state's rule); a blueprint the invention
+    overlay already covers is skipped (the plan-time gate reads it
+    pending-invention, a planned state, never a gap)."""
+    short: dict[int, tuple[int, int]] = {}
+    for bp_id, runs_needed in needed.items():
+        if bp_id in overlays:
+            continue
+        owned = owned_map.get(bp_id, [])
+        if any(row.is_original for row in owned):
+            continue
+        pool = bpc_pool_runs(owned)
+        if pool < runs_needed:
+            short[bp_id] = (pool, runs_needed)
+    return short
+
+
+def _runs_short_facts(
+    type_id: int,
+    plan_qty: int,
+    units: int,
+    *,
+    catalog: ChainCatalog,
+    cyclic: set[int],
+    adjustments: ChainAdjustments,
+    owned_map: dict[int, list],
+    bp_names: dict[int, str],
+    overlays: dict[int, object],
+) -> RunsShort | None:
+    """The BPC run shortfall at the ideal plan quantity (the owner's
+    ask, 2026-12-25): the chain re-resolved at the Plan chip's own
+    count — the same runs math the planner does at plan time — every
+    copy-backed blueprint's pool against its needed runs. The
+    achievable count (`qty_now`) is a target count the pools still
+    cover: runs are ceil-linear in the target count, so
+    the proportional bound (pool × k_ideal ÷ needed) is exact for a
+    single-node pool and the target's own blueprint, then VERIFIED
+    against the walk — a pool backing several nodes carries per-node
+    ceil slack the bound cannot see, and the now-plan chip never
+    promises more than the pool holds (degrade to zero, never guess).
+    None when the pools cover the ideal or every chain blueprint is
+    an original. Only well-posed when the pool holds every chain
+    blueprint — the caller gates on the match's blueprint gaps (a
+    missing blueprint is the missing slice's story; the run question
+    is moot)."""
+    k_ideal = -(-plan_qty // units)
+    plan_chain = resolve_chain(
+        type_id, plan_qty, catalog, cyclic=cyclic, adjustments=adjustments
+    )
+    short = _short_pools(_needed_runs(plan_chain, catalog), owned_map, overlays)
+    if not short:
+        return None
+    k_now = min(pool * k_ideal // needed for pool, needed in short.values())
+    for _ in range(3):
+        if k_now <= 0:
+            break
+        remaining = _short_pools(
+            _needed_runs(
+                resolve_chain(
+                    type_id,
+                    k_now * units,
+                    catalog,
+                    cyclic=cyclic,
+                    adjustments=adjustments,
+                ),
+                catalog,
+            ),
+            owned_map,
+            overlays,
+        )
+        if not remaining:
+            break
+        k_now = min(
+            pool * k_now // needed for pool, needed in remaining.values()
+        )
+    else:
+        # Unconverged — a pool backs too many nodes for the bound to
+        # settle inside three passes; degrade honestly rather than
+        # promise a count the walk contradicts.
+        k_now = 0
+    # The binding constraint: the short pool with the least achievable
+    # count (the target's own blueprint wins ties — the most intuitive
+    # name); the badge reads its pool-vs-needed AT THE IDEAL.
+    target_bp = catalog.headers[type_id].blueprint_type_id
+
+    def _cap(item: tuple[int, tuple[int, int]]) -> tuple[int, bool, int]:
+        bp_id, (pool, needed) = item
+        return (pool * k_ideal // needed, bp_id != target_bp, bp_id)
+
+    binding_bp, (pool, needed) = min(short.items(), key=_cap)
+    return RunsShort(
+        binding_name=bp_names.get(binding_bp, f"#{binding_bp}"),
+        pool=pool,
+        needed=needed,
+        short_count=len(short),
+        qty_now=k_now * units,
+    )
 
 
 async def opportunity_scan(
@@ -484,6 +624,12 @@ async def opportunity_scan(
         product_families=mfg_families,
         reactor_families=rxn_families,
     )
+    # The blueprint-name map for the runs-short badge (names cover
+    # products and terminators, never the blueprint types themselves).
+    bp_names = {
+        header.blueprint_type_id: header.blueprint_name
+        for header in catalog.headers.values()
+    }
 
     rows: list[OpportunityRow] = []
     for type_id in rows_targets:
@@ -596,6 +742,24 @@ async def opportunity_scan(
         plan_qty = (
             max(1, round(per_day * horizon_days)) if per_day is not None else None
         )
+        # The BPC run shortfall at the Plan chip's own count (the
+        # owner's ask, 2026-12-25): what is actually possible right
+        # now vs the ideal. Well-posed only when the pool holds every
+        # chain blueprint — a missing blueprint is the missing slice's
+        # story, and the run question is moot behind it.
+        runs_short = None
+        if plan_qty is not None and not match.blueprint_gaps:
+            runs_short = _runs_short_facts(
+                type_id,
+                plan_qty,
+                units,
+                catalog=catalog,
+                cyclic=cyclic,
+                adjustments=adjustments,
+                owned_map=owned_map,
+                bp_names=bp_names,
+                overlays=overlays,
+            )
         target_bill_units = sum(
             demand.base_qty for demand in chain.target_node.demands
         )
@@ -622,6 +786,7 @@ async def opportunity_scan(
                 plan_qty=plan_qty,
                 unpriced=unpriced,
                 stub=target_bill_units <= _STUB_BILL_UNITS,
+                runs_short=runs_short,
             )
         )
     return OpportunityScan(

@@ -93,6 +93,9 @@
         {% if row.near_miss %}
         <span class="badge missing" title="A near-miss — the pool cannot build this yet: {{ row.skill_gaps }} skill gap{{ 's' if row.skill_gaps != 1 }} and {{ row.blueprint_gaps }} blueprint gap{{ 's' if row.blueprint_gaps != 1 }}. Everything else prices as the producible rows do.">near-miss</span>
         {% endif %}
+        {% if row.runs_short %}
+        <span class="badge missing" title="Pool BPCs hold {{ '{:,}'.format(row.runs_short.pool) }} of the {{ '{:,}'.format(row.runs_short.needed) }} runs {{ row.runs_short.binding_name }} needs at ×{{ '{:,}'.format(row.plan_qty or 1) }}{% if row.runs_short.short_count > 1 %} — {{ row.runs_short.short_count }} blueprint types run short{% endif %}. The rest is the acquisition story: more copies off contract, an original, or invention.">{{ '{:,}'.format(row.runs_short.pool) }}/{{ '{:,}'.format(row.runs_short.needed) }} runs</span>
+        {% endif %}
         {% if row.stub %}
         <span class="badge missing" title="The mirror's material bill for this blueprint is a placeholder (empty or ≤2 units) — the markup prices the sell side alone, never a buildable return.">stub</span>
         {% endif %}
@@ -109,10 +112,13 @@
       <td class="num">{{ '{:,.1f}'.format(row.per_day) if row.per_day is not none else '—' }}</td>
       <td class="num" title="{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }} units on the target's ask side{% if row.days_of_supply is not none %} — about {{ '%.1f'|format(row.days_of_supply) }} days at the market's pace{% endif %}{% else %}Nothing listed at the target — an empty book{% if row.per_day is not none %} with the market still trading {{ '{:,.1f}'.format(row.per_day) }}/day: a listing gap{% endif %}{% endif %}.">{{ '%.1f'|format(row.days_of_supply) if row.days_of_supply is not none else '—' }}</td>
       <td>
-        {# The Plan chip (#187's pattern): loads the planner at the
-           market's own 3-day pace — the entry page's sell-through
-           suggestion confirms beside the stepper. #}
-        <a class="chip-button" data-no-swap href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ entry.row.plan_qty or 1 }} — the market's {{ horizon_days }}-day pace. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 %} ×{{ '{:,}'.format(row.plan_qty) }}{% endif %}</a>
+        {# The Plan chips (#187's pattern): the market's own pace
+           always loads — the entry page's sell-through suggestion
+           confirms beside the stepper. A run-short row adds the
+           pool-covered count first (what is actually possible right
+           now vs the ideal); a skill-only near-miss adds M13's
+           training deep-link beside the pace. #}
+        {% if entry.now_href %}<a class="chip-button" data-no-swap href="{{ entry.now_href }}" title="Load {{ row.name }} into the planner at ×{{ '{:,}'.format(row.runs_short.qty_now) }} — the count the pool's BPC runs cover right now ({{ '{:,}'.format(row.runs_short.pool) }} of {{ '{:,}'.format(row.runs_short.needed) }} runs on {{ row.runs_short.binding_name }}). The planner's Market panel prices the full chain with the per-line where.">Plan ×{{ '{:,}'.format(row.runs_short.qty_now) }} now</a> {% endif %}<a class="chip-button" data-no-swap href="{{ entry.plan_href }}" title="Load {{ row.name }} into the planner at ×{{ '{:,}'.format(row.plan_qty or 1) }} — the market's {{ horizon_days }}-day pace{% if entry.now_href %}; the pool's BPCs run short of it, so the plan's acquisition story covers the rest{% endif %}. The planner's Market panel prices the full chain with the per-line where.">Plan{% if row.plan_qty and row.plan_qty != 1 or entry.now_href %} ×{{ '{:,}'.format(row.plan_qty or 1) }}{% endif %}{% if entry.now_href %} ideal{% endif %}</a>{% if entry.train_href %} <a class="chip-button" data-no-swap href="{{ entry.train_href }}" title="The skill planner on {{ row.name }}: every chain blueprint is already held, the gap is {{ row.skill_gaps }} skill{{ 's' if row.skill_gaps != 1 }} alone — the planner computes the per-character training plans toward this build.">Train →</a>{% endif %}
       </td>
     </tr>
     {% endfor %}

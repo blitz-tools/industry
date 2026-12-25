@@ -2,9 +2,11 @@
 buildability classes (producible plus the skill/blueprint near-misses
 behind the toggle), the multi-hub markup (cost-up over the auto walk's
 input bill), the ask-else-average sell basis, the days-of-supply
-saturation, and the route's controls — the structure-first default
-target, the near-miss toggle, the markup floor, the blueprint slice,
-the sort, and the Plan chip's deep link."""
+saturation, the BPC run shortfall at the pace (pool vs needed, the
+achievable now count), and the route's controls — the structure-first
+default target, the near-miss toggle, the markup floor, the blueprint
+slice, the sort, the now/ideal Plan chips, and the skill-only
+near-misses' training deep-link."""
 
 import re
 from datetime import timedelta
@@ -15,9 +17,10 @@ import respx
 from sqlalchemy import delete
 
 from app.db import utc_now
-from app.esi.assets import OWNER_CHARACTER
+from app.esi.assets import OWNER_CHARACTER, OWNER_CORPORATION
 from app.markets import hub_rows
 from app.models import (
+    Blueprint,
     MarketHistory,
     MarketOrder,
     Skill,
@@ -41,6 +44,7 @@ CARBIDE = 16672
 CHARON = 20185
 TRITANIUM = 34
 FUEL = 4100
+FUEL_BP = 4101
 ICE = 4102
 # The fixture's map: system 30002510 sits in region 10000030 — the
 # structure target's history region.
@@ -87,60 +91,64 @@ def candle(type_id, day, volume, *, average, region_id=REGION):
     )
 
 
-async def seed_world(db, *, typhoon_ask=True):
+async def seed_world(db, *, typhoon_ask=True, grant_reaction=True):
     """The opportunities fixture: the Amamake structure target (in the
     fixture's region 10000030), The Forge's cheap deep book as the buy
     side, three candles of Typhoon flow, and the reaction gate granted
     so the Typhoon reads producible (the Charon keeps its blueprint
-    gap — the near-miss). Clears the scan cache — it is module-global
-    and must not leak between tests."""
+    gap — the near-miss). `grant_reaction=False` leaves the gate
+    unheld — the Typhoon reads as a skill-only near-miss (every chain
+    blueprint held), the training chip's case. Clears the scan cache —
+    it is module-global and must not leak between tests."""
     from app.opportunities import _SCAN_CACHE
 
     _SCAN_CACHE.clear()
     today = utc_now().date()
-    db.add_all(
-        [
-            SyncHub(
-                kind="structure",
-                name="Amamake - Test Market",
-                location_id=STRUCTURE,
-                enabled=True,
-                is_seed=False,
-            ),
-            UniverseLocation(
-                location_id=STRUCTURE,
-                kind="structure",
-                name="Amamake - Test Market",
-                system_id=30002510,
-            ),
-            # The Forge's deep cheap inputs: Tritanium and the fuel
-            # leg the chain walks.
-            order(901, type_id=TRITANIUM, price=2.5, volume=1_000_000_000),
-            order(902, type_id=FUEL, price=2.0, volume=1_000_000),
-            order(903, type_id=ICE, price=0.5, volume=1_000_000),
-            # The Typhoon's flow at the target's region: three candles
-            # of 50 at 240M — the liquidity, the average, and the
-            # pace the Plan chip sizes from.
-            *[
-                candle(TYPHOON, today - timedelta(days=i), 50, average=240_000_000)
-                for i in range(3)
-            ],
-            # The Forge region trades the Typhoon too (its own candle)
-            # — a region target scans its own flow, never the
-            # structure's.
-            candle(
-                TYPHOON,
-                today,
-                100,
-                average=230_000_000,
-                region_id=FORGE,
-            ),
-            # The Charon trades too — but its blueprint gap keeps it a
-            # near-miss, never a producible row.
-            candle(CHARON, today, 2, average=2_000_000_000),
-            # The reaction gate (the fixture deliberately fails it —
-            # grant it to the corp mate, who holds no 22242 row, so
-            # the Typhoon reads producible).
+    rows = [
+        SyncHub(
+            kind="structure",
+            name="Amamake - Test Market",
+            location_id=STRUCTURE,
+            enabled=True,
+            is_seed=False,
+        ),
+        UniverseLocation(
+            location_id=STRUCTURE,
+            kind="structure",
+            name="Amamake - Test Market",
+            system_id=30002510,
+        ),
+        # The Forge's deep cheap inputs: Tritanium and the fuel
+        # leg the chain walks.
+        order(901, type_id=TRITANIUM, price=2.5, volume=1_000_000_000),
+        order(902, type_id=FUEL, price=2.0, volume=1_000_000),
+        order(903, type_id=ICE, price=0.5, volume=1_000_000),
+        # The Typhoon's flow at the target's region: three candles
+        # of 50 at 240M — the liquidity, the average, and the
+        # pace the Plan chip sizes from.
+        *[
+            candle(TYPHOON, today - timedelta(days=i), 50, average=240_000_000)
+            for i in range(3)
+        ],
+        # The Forge region trades the Typhoon too (its own candle)
+        # — a region target scans its own flow, never the
+        # structure's.
+        candle(
+            TYPHOON,
+            today,
+            100,
+            average=230_000_000,
+            region_id=FORGE,
+        ),
+        # The Charon trades too — but its blueprint gap keeps it a
+        # near-miss, never a producible row.
+        candle(CHARON, today, 2, average=2_000_000_000),
+    ]
+    # The reaction gate (the fixture deliberately fails it — grant it
+    # to the corp mate, who holds no 22242 row, so the Typhoon reads
+    # producible).
+    if grant_reaction:
+        rows.append(
             Skill(
                 owner_type=OWNER_CHARACTER,
                 owner_id=CORP_MEMBER,
@@ -148,9 +156,9 @@ async def seed_world(db, *, typhoon_ask=True):
                 trained_skill_level=5,
                 active_skill_level=5,
                 skillpoints_in_skill=500_000,
-            ),
-        ]
-    )
+            )
+        )
+    db.add_all(rows)
     if typhoon_ask:
         db.add(
             order(
@@ -168,6 +176,50 @@ async def seed_world(db, *, typhoon_ask=True):
         for row in await hub_rows(db)
         if row.enabled  # The Forge seed + the structure above
     ]
+
+
+async def _fuel_bpo_for_copies(db):
+    """The runs-short scenario's fixture swap: the fuel block's BPO
+    becomes a spent copy plus a single 1-run copy, and the fuel block
+    itself trades 400/day at the target — a clean single-node chain
+    where the arithmetic is exact (1 of the 30 runs ×1,200 needs; 40 —
+    the pool's runs × products per run — achievable right now). The
+    1-run pool also shorts the Typhoon's deeper chain (2 fuel runs
+    needed there) beside CPG — the two-short-blueprint-types case."""
+    await db.execute(delete(Blueprint).where(Blueprint.type_id == FUEL_BP))
+    db.add_all(
+        [
+            Blueprint(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=3101,
+                type_id=FUEL_BP,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=1,
+                material_efficiency=0,
+                time_efficiency=0,
+            ),
+            Blueprint(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=3102,
+                type_id=FUEL_BP,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=0,  # exhausted — sums nothing into the pool
+                material_efficiency=0,
+                time_efficiency=0,
+            ),
+            *[
+                candle(FUEL, utc_now().date() - timedelta(days=i), 400, average=200.0)
+                for i in range(3)
+            ],
+        ]
+    )
+    await db.commit()
 
 
 async def test_scan_prices_the_markup_and_liquidity(chain_db):  # noqa: F811
@@ -250,6 +302,64 @@ async def test_scan_near_misses_behind_the_toggle(chain_db):  # noqa: F811
     # The producible set still leads without the flag.
     typhoon = next(row for row in scan.rows if row.type_id == TYPHOON)
     assert typhoon.near_miss is False
+
+
+async def test_scan_flags_the_bpc_run_shortfall(chain_db):  # noqa: F811
+    """The run shortfall at the Plan chip's own count (the owner's ask,
+    2026-12-25): the Typhoon's CPG pool — 11 copy runs — cannot cover
+    the runs ×150 needs, so the row carries the plan-time runs-short
+    vocabulary (the binding blueprint named, pool vs needed) with
+    nothing achievable now (the pool covers no whole pace). The
+    Charon's missing blueprint keeps its row out of the story — the
+    run question is moot behind a gap."""
+    hubs = await seed_world(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    scan = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    typhoon = next(row for row in scan.rows if row.type_id == TYPHOON)
+    assert typhoon.runs_short is not None
+    assert typhoon.runs_short.binding_name == "Capital Power Generator Blueprint"
+    assert typhoon.runs_short.pool == 11  # 5 + 6 — the BPC-only pool
+    # At least one CPG run per Typhoon run (3 per run, ≥45 demanded
+    # after ME and rigs) — the need dwarfs the pool.
+    assert typhoon.runs_short.needed >= 1500
+    assert typhoon.runs_short.short_count == 1
+    assert typhoon.runs_short.qty_now == 0
+    # The blueprint-gap near-miss never carries the run story.
+    near = await opportunity_scan(
+        db=chain_db, target=target, buy_hubs=hubs, include_near_misses=True
+    )
+    charon = next(row for row in near.rows if row.type_id == CHARON)
+    assert charon.runs_short is None
+
+
+async def test_scan_computes_the_achievable_now_count(chain_db):  # noqa: F811
+    """The now-vs-ideal fork (the owner's ask): on a clean single-node
+    chain the achievable count is exactly the pool's runs × products
+    per run — #187's max-target arithmetic — verified against the walk;
+    and the Typhoon's deeper chain, drawing the same 1-run fuel pool,
+    runs short on two blueprint types at once (CPG and the fuel it
+    builds), the min across pools binding at zero with CPG named."""
+    hubs = await seed_world(chain_db)
+    await _fuel_bpo_for_copies(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    scan = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    fuel = next(row for row in scan.rows if row.type_id == FUEL)
+    assert fuel.plan_qty == 1200  # 400/day over the 3-day horizon
+    assert fuel.runs_short is not None
+    assert fuel.runs_short.binding_name == "Test Fuel Block Blueprint"
+    assert fuel.runs_short.pool == 1  # the spent copy sums nothing
+    assert fuel.runs_short.needed == 30  # ceil(1,200 ÷ 40 per run)
+    assert fuel.runs_short.short_count == 1
+    assert fuel.runs_short.qty_now == 40  # 1 run × 40 per run
+    # The Typhoon draws the same fuel pool — its chain needs 2 fuel
+    # runs (2 per carbide run, 24 carbide runs) beside CPG's 11 of
+    # 2,360 — two short blueprint types, nothing achievable now, the
+    # CPG binding (its achievable count is zero).
+    typhoon = next(row for row in scan.rows if row.type_id == TYPHOON)
+    assert typhoon.runs_short is not None
+    assert typhoon.runs_short.short_count == 2
+    assert typhoon.runs_short.binding_name == "Capital Power Generator Blueprint"
+    assert typhoon.runs_short.qty_now == 0
 
 
 async def test_scan_skips_the_untraded(chain_db):  # noqa: F811
@@ -442,6 +552,57 @@ async def test_opportunities_blueprint_slice_filters_the_rows(client, chain_db):
     any_keeps_near = re.search(r'href="([^"]+)"[^>]*>any</a>', near_sliced)
     assert any_keeps_near is not None
     assert "near=1" in any_keeps_near.group(1)
+
+
+@respx.mock
+async def test_opportunities_plan_chips_now_and_ideal(client, chain_db):  # noqa: F811
+    """The Plan cell's fork (the owner's ask, 2026-12-25): the
+    run-short row carries the achievable count's chip first — Plan
+    ×40 now, what the pool's BPC runs actually cover — beside the
+    pace's — Plan ×1,200 ideal, the acquisition story covering the
+    rest — and the Product cell badges the binding pool-vs-needed in
+    the plan-time runs-short vocabulary (the Typhoon's two-type
+    shortfall named in its badge)."""
+    await _login(client)
+    await seed_world(chain_db)
+    await _fuel_bpo_for_copies(chain_db)
+    page = (await client.get("/markets/opportunities")).text
+    # The now chip loads the planner at the achievable count.
+    assert 'href="/planner?target=4100&amp;qty=40"' in page
+    assert "Plan ×40 now" in page
+    # The ideal chip keeps the pace and names its posture.
+    assert 'href="/planner?target=4100&amp;qty=1200"' in page
+    assert "Plan ×1,200 ideal" in page
+    # The badge: the binding pool vs needed, the plan-time wording —
+    # the fuel row's own chain, and the Typhoon's two-type shortfall.
+    assert "1/30 runs" in page
+    assert "2 blueprint types run short" in page
+    # The now chip precedes the ideal chip (the actionable read first).
+    assert page.index("Plan ×40 now") < page.index("Plan ×1,200 ideal")
+    # The Typhoon row: short with nothing achievable — the pace chip
+    # alone, unmarked, the badge carrying the story.
+    assert 'href="/planner?target=644&amp;qty=150"' in page
+    assert 'href="/planner?target=644&amp;qty=' not in page.replace(
+        'href="/planner?target=644&amp;qty=150"', ""
+    )
+
+
+@respx.mock
+async def test_opportunities_train_chip_on_skill_only_near_misses(client, chain_db):  # noqa: F811
+    """The training chip (the owner's ask, 2026-12-25): the skill-only
+    near-miss — every chain blueprint held, the gap training alone —
+    carries M13's deep-link beside the Plan chip; the blueprint-gap
+    near-miss never does (training alone does not unblock it)."""
+    await _login(client)
+    await seed_world(chain_db, grant_reaction=False)
+    page = (
+        await client.get("/markets/opportunities", params={"near": "1"})
+    ).text
+    # The Typhoon: skill-capped only — the chip deep-links the planner.
+    assert 'href="/training?target=644"' in page
+    assert page.count("Train →") == 1  # the Charon (blueprint gap) carries none
+    # The Plan chip still loads the pace beside it.
+    assert 'href="/planner?target=644&amp;qty=150"' in page
 
 
 @respx.mock
