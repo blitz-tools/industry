@@ -3603,11 +3603,16 @@ class PlanNodeRef:
 
 @dataclass(frozen=True)
 class PlanRef:
-    """One non-terminal plan as the matcher sees it."""
+    """One non-terminal plan as the matcher sees it. ``status`` rides
+    for the jobs view (the all-plans walk): the matcher's own set
+    never holds terminal plans, but their nodes still explain jobs —
+    a completed effort's delivered work reads 'built by <plan>', never
+    'No plan builds this'."""
 
     plan_id: int
     created_at: datetime
     nodes: tuple[PlanNodeRef, ...]
+    status: str = ""
 
 
 @dataclass(frozen=True)
@@ -3707,14 +3712,19 @@ class JobCandidate:
     "claim" (this is where it landed), "claimed" (the one-claim rule
     gave it to another plan — the walk's oldest-first order), "date"
     (the job predates the plan's export — pre-export installs belong
-    to a previous effort), or "location" (the job runs elsewhere than
-    the node's pinned facility). Empty gate: every check passes yet no
-    claim exists — the invariant flag, rendered as a loud note."""
+    to a previous effort), "location" (the job runs elsewhere than
+    the node's pinned facility), or "terminal" (the plan is completed
+    — sales/finished/archived — its claims dropped at completion by
+    the walk's own rule; a delivered job matching it reads as that
+    effort's work, never an unclaimed miss). Empty gate: every check
+    passes on a non-terminal plan yet no claim exists — the invariant
+    flag, rendered as a loud note."""
 
     plan_id: int
     node_id: int
     exported_at: datetime
     gate: str
+    status: str = ""
 
 
 @dataclass(frozen=True)
@@ -3741,10 +3751,15 @@ def job_sync_rows(
     instead of deciding): per claimable job, its stored claim and the
     candidate plans whose nodes match its blueprint and reconciled
     activity, each carrying the gate that kept the claim from landing
-    there. Candidates sort oldest-plan-first (the walk's own order, so
-    the claiming plan reads first). PURE — the caller joins names."""
+    there. ALL plans walk — terminal plans gate "terminal" (a
+    completed effort's delivered work reads as its own); the claim is
+    read from the stored claims, never re-walked. Candidates sort
+    oldest-plan-first (the walk's own order, so the claiming plan
+    reads first). PURE — the caller joins names."""
     # Nodes indexed by (blueprint, activity) over every plan, kept in
-    # the walk's order (plan created_at, phase).
+    # the walk's order (plan created_at, phase). Terminal plans join
+    # the index too — the snapshot outlives the claim, so a completed
+    # effort's work reads as its own, never as unclaimed stock.
     index: dict[tuple[int, int], list[tuple[PlanRef, PlanNodeRef]]] = {}
     for plan in sorted(plans, key=lambda p: (p.created_at, p.plan_id)):
         for node in sorted(plan.nodes, key=lambda n: (n.phase, n.node_id)):
@@ -3760,10 +3775,13 @@ def job_sync_rows(
         for plan, node in index.get(
             (job.blueprint_type_id, ACTIVITY_RECONCILE.get(job.activity_id, -1)), ()
         ):
+            terminal = plan.status not in ("", "draft", "active")
             if claim is not None and (
                 claim.plan_id == plan.plan_id and claim.node_id == node.node_id
             ):
                 gate = "claim"
+            elif terminal:
+                gate = "terminal"
             elif (
                 job.start_date is not None and job.start_date < plan.created_at
             ):
@@ -3783,6 +3801,7 @@ def job_sync_rows(
                     node_id=node.node_id,
                     exported_at=plan.created_at,
                     gate=gate,
+                    status=plan.status,
                 )
             )
         rows.append(
@@ -3952,22 +3971,20 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
         return claims
 
 
-async def _plan_refs(db: AsyncSession) -> list[PlanRef]:
-    """The non-terminal plans as the matcher sees them: the nodes with
-    their pinned facilities resolved to sighting locations. Shared by
-    the claim rewrite and the jobs-across-plans view — one build, two
-    readers, never a divergent matcher shape."""
-    plans = (
-        (
-            await db.execute(
-                select(BuildPlan)
-                .where(BuildPlan.status.in_(("draft", "active")))
-                .order_by(BuildPlan.created_at, BuildPlan.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
+async def _plan_refs(
+    db: AsyncSession, statuses: tuple[str, ...] | None = ("draft", "active")
+) -> list[PlanRef]:
+    """The plans as the matcher sees them: the nodes with their pinned
+    facilities resolved to sighting locations. Shared by the claim
+    rewrite (the non-terminal default — the matcher's own set) and the
+    jobs-across-plans view (``statuses=None`` walks EVERY plan: the
+    snapshot outlives the claim, so a completed effort's delivered
+    work reads 'built by <plan>', never 'No plan builds this'). One
+    build, two readers, never a divergent matcher shape."""
+    query = select(BuildPlan).order_by(BuildPlan.created_at, BuildPlan.id)
+    if statuses is not None:
+        query = query.where(BuildPlan.status.in_(statuses))
+    plans = (await db.execute(query)).scalars().all()
     nodes: list[BuildPlanNode] = []
     if plans:
         nodes = (
@@ -4029,6 +4046,7 @@ async def _plan_refs(db: AsyncSession) -> list[PlanRef]:
                 plan_id=plan.id,
                 created_at=plan.created_at,
                 nodes=tuple(plan_nodes),
+                status=plan.status,
             )
         )
     return refs

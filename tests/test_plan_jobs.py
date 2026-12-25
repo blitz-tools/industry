@@ -45,11 +45,12 @@ def _job(job_id, *, blueprint=TYPHOON_BP, activity=1, status="active",
     )
 
 
-def _plan_ref(plan_id, created_at, nodes):
+def _plan_ref(plan_id, created_at, nodes, status=""):
     return PlanRef(
         plan_id=plan_id,
         created_at=created_at,
         nodes=tuple(nodes),
+        status=status,
     )
 
 
@@ -138,6 +139,23 @@ def test_job_sync_rows_report_the_gates():
     }
     assert rows[("corporation", 98000001, 4)].candidates == ()
 
+    # A TERMINAL plan's delivered work reads as that effort's own —
+    # the gate is "terminal", never the invariant flag or a miss.
+    done_plan = _plan_ref(
+        7,
+        now - timedelta(days=30),
+        [_node_ref(71)],
+        status="sales",
+    )
+    plans = [*plans, done_plan]
+    rows = {
+        (r.owner_type, r.owner_id, r.job_id): r
+        for r in job_sync_rows(plans, [early_job], {})
+    }
+    row = rows[("corporation", 98000001, 2)]
+    gates = {(c.plan_id, c.node_id): c.gate for c in row.candidates}
+    assert gates[(7, 71)] == "terminal"
+
     # Terminal statuses never read.
     cancelled = _job(5, status="cancelled")
     assert job_sync_rows(plans, [cancelled], {}) == []
@@ -177,7 +195,16 @@ async def test_the_jobs_page_renders_the_syncs(client, db_session):
         created_at=now - timedelta(days=3),
         activated_at=now - timedelta(days=2),
     )
-    db_session.add_all([old_plan, new_plan])
+    done_plan = BuildPlan(
+        name="Done Plan", target_type_id=TYPHOON, target_name="Typhoon",
+        units=1, status="sales", corporation_id=98000001,
+        participants_json=json.dumps([{"character_id": MAIN, "name": "Test Pilot"}]),
+        facilities_json=json.dumps({}), source_query="", cycles_json="[]",
+        created_at=now - timedelta(days=20),
+        activated_at=now - timedelta(days=19),
+        completed_at=now - timedelta(days=6),
+    )
+    db_session.add_all([old_plan, new_plan, done_plan])
     await db_session.flush()
     install_json = json.dumps(
         {"total": None, "base_value": None, "system_index": None,
@@ -197,7 +224,8 @@ async def test_the_jobs_page_renders_the_syncs(client, db_session):
         )
     node_a = _node(old_plan.id)
     node_b = _node(new_plan.id)
-    db_session.add_all([node_a, node_b])
+    node_c = _node(done_plan.id)
+    db_session.add_all([node_a, node_b, node_c])
     await db_session.flush()
     # The stored claim: the older plan holds the job.
     db_session.add(
@@ -230,11 +258,12 @@ async def test_the_jobs_page_renders_the_syncs(client, db_session):
     page = response.text
     assert 'href="/plans/jobs"' in page  # the nav carries the page
     # The claimed job: the claim link and the gated candidate on the
-    # newer plan.
+    # newer plan; the completed effort reads as its own work.
     assert "Old Plan" in page
     assert "New Plan" in page
     assert "Typhoon (phase 1)" in page
     assert "claimed by an older plan" in page
+    assert "Done Plan — built by this campaign (sales)" in page
     # The research job: an activity no plan node carries.
     assert "No plan builds this" in page
 

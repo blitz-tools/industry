@@ -477,7 +477,7 @@ async def plan_jobs_page(request: Request, db: DbDep):
     are read from the stored rows, never re-walked."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
-    refs = await _plan_refs(db)
+    refs = await _plan_refs(db, statuses=None)
     jobs = (
         (
             await db.execute(
@@ -516,10 +516,12 @@ async def plan_jobs_page(request: Request, db: DbDep):
         candidate.plan_id for row in sync_rows.values() for candidate in row.candidates
     } | {row.claim.plan_id for row in sync_rows.values() if row.claim is not None}
     plan_names = {
-        plan_id: name
-        for plan_id, name in (
+        plan_id: (name, status)
+        for plan_id, name, status in (
             await db.execute(
-                select(BuildPlan.id, BuildPlan.name).where(BuildPlan.id.in_(plan_ids))
+                select(BuildPlan.id, BuildPlan.name, BuildPlan.status).where(
+                    BuildPlan.id.in_(plan_ids)
+                )
             )
         ).all()
     }
@@ -566,7 +568,7 @@ async def plan_jobs_page(request: Request, db: DbDep):
                 "status_class": JOB_STATUS_CLASSES.get(job.status, "warn"),
                 "claim": sync.claim,
                 "claim_plan": (
-                    plan_names.get(sync.claim.plan_id) if sync.claim else None
+                    plan_names.get(sync.claim.plan_id, ("", "")) if sync.claim else None
                 ),
                 "claim_node": (
                     node_names.get(sync.claim.node_id) if sync.claim else None
@@ -574,8 +576,10 @@ async def plan_jobs_page(request: Request, db: DbDep):
                 "candidates": [
                     {
                         "plan_name": plan_names.get(
-                            candidate.plan_id, f"#{candidate.plan_id}"
-                        ),
+                            candidate.plan_id, ("", "")
+                        )[0]
+                        or f"#{candidate.plan_id}",
+                        "plan_status": candidate.status,
                         "node": node_names.get(candidate.node_id),
                         "gate": candidate.gate,
                         "exported_at": candidate.exported_at,
