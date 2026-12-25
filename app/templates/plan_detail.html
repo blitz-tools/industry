@@ -644,20 +644,25 @@
     </div>
   </div>
 
-  {# The buy export's mineral composition (the 2026-12-10 owner
-     direction; composed-by-default the same day's follow-up): the
-     compressed-ore bill replaces the minerals by default, composed at
-     THIS tab's own context (refiner, refinery, implant, exclusions —
-     one page, one ore truth), and raw minerals restore the plain
-     acquisition list. Replacement mode hides the standalone ⚒
-     (the ↗ carries the ore — pasting both would double the buy). #}
+  {# The buy composition (#503, owner direction 2026-12-24): a FACT
+     of the plan, not a view state — the drop PINS (a POST carrying
+     the mode plus the tab's current context, the write-through
+     call), the plan's own export composes at the pin, and the
+     Overview's purchase list matches. Re-clicking a mode re-pins
+     after tuning the context — the v1 write-through affordance.
+     Raw minerals list every short acquisition row plainly; the
+     compressed-ore bill replaces the minerals at THIS tab's own
+     context (one page, one ore truth), minerals no allowed ore
+     yields stay raw (the honest floor). Replacement mode hides the
+     standalone ⚒ (the ↗ carries the ore — pasting both would
+     double the buy). #}
   <div class="field">
     <span class="field-label">Minerals in the buy export</span>
-    <div class="drop-select facility-drop" data-activity="orem" data-default-id="ore">
+    <div class="drop-select facility-drop" data-post-url="/plans/{{ plan.id }}/ore">
       <button type="button" class="chip-button drop-chip">{{ ore_panel.context.ore_minerals }} ▾</button>
       <div class="drop-panel" hidden>
-        <button type="button" class="drop-option" data-id="raw" title="Every short acquisition row listed raw, minerals included — the plain acquisition list, and the standalone ore ⚒ stays available beside it.">Raw minerals</button>
-        <button type="button" class="drop-option" data-id="ore" title="The default: the Ore tab's bill replaces the minerals in the buy export — its compressed-ore lines join instead, at this tab's context; minerals no allowed ore yields stay raw (the honest floor), and the standalone ore ⚒ hides (its lines are already in the plan export).">As compressed ore (default)</button>
+        <button type="button" class="drop-option" data-id="raw" title="Pin this plan to raw minerals — every short acquisition row listed raw, minerals included; the plan's export and the Overview's combined bill both compose raw. The standalone ore ⚒ stays available beside it.">Raw minerals</button>
+        <button type="button" class="drop-option" data-id="ore" title="Pin this plan to compressed ore at THIS tab's context (refiner, refinery, implant, strategy, exclusions) — the bill's ore lines join the export instead of the minerals, and the Overview's combined bill carries the same ore lines. Re-click after tuning the context to re-pin.">As compressed ore</button>
       </div>
     </div>
   </div>

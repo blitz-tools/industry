@@ -963,6 +963,18 @@ class BuildPlan(Base, TimestampMixin):
     # snap to this grid, a fact of the plan of record — the proof-outs'
     # 6h default keeps pre-existing plans reading unchanged.
     window_hours: Mapped[int] = mapped_column(nullable=False, default=6)
+    # The buy composition (#503, owner direction 2026-12-24): minerals
+    # arrive as compressed ore ("ore", the default — the 2026-12-10
+    # export default, now a plan fact) or as raw minerals ("raw", the
+    # explicit opt-out). The Overview composes the plan's bill from
+    # it, so the purchase list matches the plan's own buy list.
+    ore_minerals: Mapped[str] = mapped_column(String(8), nullable=False, default="ore")
+    # The pinned refining context while the composition reads ore (the
+    # write-through pinning call): the OreView fields as JSON —
+    # participant, refinery, implant, strategy, excluded families,
+    # rare class. NULL = the default context (most-trained refiner,
+    # the registry's default refinery, min-cost, no exclusions).
+    ore_context_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     refreshed_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     refresh_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The proactive ladder flag (#203): the chain's max-days-saved

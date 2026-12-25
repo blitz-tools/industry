@@ -847,6 +847,37 @@ if (!window.initPlannerPageWired) {
     }
     const option = event.target.closest(".drop-option");
     if (!option || !drop.contains(option) || !panel || panel.hidden) return;
+    // #503: a drop carrying data-post-url PINS to the plan — a POST
+    // carrying the picked value plus the page's current view state
+    // (the ore context fields, the cost basis, the tab), never a URL
+    // swap. Plan-of-record semantics: the redirect lands back at the
+    // pin, and the Overview composes the same fact. Re-clicking the
+    // pinned value re-pins — the write-through affordance.
+    if (drop.dataset.postUrl) {
+      const form = document.createElement("form");
+      form.method = "post";
+      form.action = drop.dataset.postUrl;
+      const params = new URLSearchParams(window.location.search);
+      const fields = [["mode", option.dataset.id]];
+      const carried = [
+        "orep", "oref", "orei", "ores", "orexf", "orex",
+        "basis", "pct", "tab",
+      ];
+      for (const key of carried) {
+        const value = params.get(key);
+        if (value !== null) fields.push([key, value]);
+      }
+      fields.forEach(([name, value]) => {
+        const input = document.createElement("input");
+        input.type = "hidden";
+        input.name = name;
+        input.value = value;
+        form.appendChild(input);
+      });
+      document.body.appendChild(form);
+      form.submit();
+      return;
+    }
     const next = new URLSearchParams(window.location.search);
     const activity = drop.dataset.activity;
     if (option.dataset.id === drop.dataset.defaultId) {

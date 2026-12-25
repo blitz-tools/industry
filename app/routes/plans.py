@@ -8,6 +8,7 @@ routes (one form, 303 redirects, the server validates everything)."""
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Query, Request
@@ -71,6 +72,7 @@ from ..overview import (
     combined_bill_view,
     market_chip_links,
     material_buy_gaps,
+    ore_recomposed_gaps,
     parse_market_selection,
     remember_markets,
 )
@@ -86,6 +88,7 @@ from ..plans import (
     HOME_KIND_LABELS,
     HOME_KINDS,
     MOVE_ACQUIRE,
+    ORE_MINERALS_LABELS,
     ORE_MINERALS_ORE,
     ORE_STATION,
     RAW_ACQUIRE,
@@ -107,6 +110,7 @@ from ..plans import (
     material_groups,
     necessary_nodes,
     node_home_map,
+    ore_context_blob,
     ore_panel_view,
     ore_view_pairs,
     parse_assignment_state,
@@ -490,6 +494,14 @@ async def plan_overview_page(request: Request, db: DbDep):
     for plan in active_plans:
         materials = materials_by_plan.get(plan.id, [])
         gaps = material_buy_gaps(materials)
+        # #503: an ore-composed plan's mineral gaps re-solve as the
+        # compressed-ore bill at the pinned context — the Overview's
+        # purchase list matches the plan's own buy export. The raw
+        # composition stands when the panel cannot serve a bill.
+        if plan.ore_minerals == ORE_MINERALS_ORE:
+            recomposed = await ore_recomposed_gaps(db, plan, materials)
+            if recomposed is not None:
+                gaps = recomposed
         # The invention-input ceiling bill rides the same stock-netted
         # composition as the plan's own overlay rows (#411's haul
         # target, moved lines excluded — nothing buys a move).
@@ -819,8 +831,13 @@ async def _plan_detail_response(
     cost_basis = basis if basis is not None else parse_cost_basis(request.query_params)
     # The Ore view parses here (before the Market panel — the fifth
     # basis composes its ore side at this same context, one URL one
-    # truth), the panel builds below.
+    # truth), the panel builds below. #503: the PINNED composition is
+    # the tab's default — an explicit `orem` param stays a per-visit
+    # override for exploration (a stale or hand-built link), never the
+    # plan of record; the drop re-pins on click.
     ore_view = parse_ore_view(request.query_params)
+    if "orem" not in request.query_params:
+        ore_view = replace(ore_view, ore_minerals=plan.ore_minerals)
     # The refresh action's outcome (a one-shot `sync` redirect param,
     # validated against the states the sync can report — garbage and
     # stale links render nothing) and the persistent corporation-sync
@@ -2506,6 +2523,43 @@ async def plan_wave_bar_fragment(request: Request, db: DbDep, plan_id: int):
     )
 
 
+@router.post("/plans/{plan_id}/ore")
+async def plan_ore_composition(request: Request, db: DbDep, plan_id: int):
+    """#503: the buy composition pins to the plan — the mode plus the
+    tab's current refining context (write-through pinning, owner
+    direction 2026-12-24; re-clicking a mode re-pins the context, the
+    v1 write-through affordance). The Overview composes the plan's
+    bill from the pin, so the purchase list matches the plan's own
+    buy export. Draft/active only, like the markings — a terminal
+    plan keeps its record."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status not in ("draft", "active"):
+        return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+    form = await request.form()
+    mode = (form.get("mode") or "").strip()
+    if mode not in ORE_MINERALS_LABELS:
+        return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+    plan.ore_minerals = mode
+    plan.ore_context_json = ore_context_blob(parse_ore_view(form))
+    await db.commit()
+    # Back to the viewed state (the marking redirect rule): the cost
+    # basis and the tab the action came from ride the redirect, so
+    # landing reads as the view being kept, never a jump to defaults.
+    basis = parse_cost_basis(form)
+    tab = _form_tab(form)
+    view_pairs = cost_basis_pairs(basis)
+    if tab is not None and tab != _detail_default_tab(plan):
+        view_pairs.append(("tab", tab))
+    view_qs = urlencode(view_pairs)
+    return RedirectResponse(
+        f"/plans/{plan.id}{f'?{view_qs}' if view_qs else ''}", status_code=303
+    )
+
+
 @router.post("/plans/{plan_id}/sourcing")
 async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     """The Purchase⇄Build marking (per-node chips and phase-bulk
@@ -2716,6 +2770,11 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
         return RedirectResponse("/plans", status_code=302)
     plan, _nodes, materials = read
     ore_view = parse_ore_view(request.query_params)
+    # #503: the pinned composition is the export's default too — a
+    # bare link reads the plan of record, an explicit `orem` param
+    # stays a per-visit override.
+    if "orem" not in request.query_params:
+        ore_view = replace(ore_view, ore_minerals=plan.ore_minerals)
     ore_panel = None
     if ore_view.ore_minerals == ORE_MINERALS_ORE:
         ore_panel = await ore_panel_view(

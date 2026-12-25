@@ -26,14 +26,21 @@ lines excluded the same way).
 """
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .industry import type_names
 from .markets import HubRow, hub_label
 from .models import BuildPlanMaterial
-from .plans import MOVE_ACQUIRE, unit_volumes
+from .plans import (
+    MINERAL_IDS,
+    MOVE_ACQUIRE,
+    ORE_MINERALS_ORE,
+    ore_panel_view,
+    pinned_ore_view,
+    unit_volumes,
+)
 from .sourcing import SourcedQuote, multi_hub_buy_quotes
 
 # The session key under which the Overview remembers the market
@@ -226,6 +233,40 @@ def material_buy_gaps(
         gap = row.required_qty - row.available_qty
         if gap > 0:
             gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
+    return gaps
+
+
+async def ore_recomposed_gaps(
+    db: AsyncSession,
+    plan,
+    materials: list[BuildPlanMaterial],
+) -> dict[int, int] | None:
+    """#503's recomposition for an ore-composed plan: the mineral gaps
+    re-solved as the compressed-ore bill at the plan's PINNED context
+    (the same `ore_panel_view` the Ore tab runs — auto-pin handling
+    and honest degrades included), the covered minerals dropping and
+    the bill's ore rows joining, the unmet minerals staying raw (the
+    honest floor — the `plan_multibuy_lines` replacement mode, keyed
+    by type for the stack). None when the panel cannot serve a bill —
+    the raw composition stands, never a guessed ore line."""
+    view = pinned_ore_view(plan)
+    view = replace(view, ore_minerals=ORE_MINERALS_ORE)
+    panel = await ore_panel_view(db, plan, materials, view, [])
+    if not panel or not panel.get("export_replaces"):
+        return None
+    unmet = set(panel.get("unmet_type_ids") or ())
+    gaps: dict[int, int] = {}
+    for row in materials:
+        if row.acquire_via == MOVE_ACQUIRE:
+            continue
+        gap = row.required_qty - row.available_qty
+        if gap <= 0:
+            continue
+        if row.type_id in MINERAL_IDS and row.type_id not in unmet:
+            continue  # the ore bill covers it
+        gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
+    for ore_row in panel.get("bill") or ():
+        gaps[ore_row["type_id"]] = gaps.get(ore_row["type_id"], 0) + ore_row["units"]
     return gaps
 
 

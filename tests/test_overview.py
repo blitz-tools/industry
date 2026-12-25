@@ -477,3 +477,132 @@ async def test_market_selection_narrows_the_walk_and_sticks(client, db_session):
     # The empty sentinel is its own state — the chips stay renderable.
     page = (await client.get("/plans/overview", params={"mkt": ""})).text
     assert "No markets selected" in page
+
+
+# --- The buy composition as a plan fact (#503) -------------------------------------
+
+
+def test_ore_context_blob_round_trips_pinned_ore_view():
+    """The pinned context's serialization round-trips: only non-default
+    fields key the blob (absence-means-default — a plan refined at the
+    default context stores {}), and a stale or malformed blob parses
+    back to the defaults, never a 500."""
+    from dataclasses import replace as _replace
+
+    from app.plans import (
+        OreView,
+        ore_context_blob,
+        pinned_ore_view,
+    )
+
+    plan = _plan("Pin", "active")
+    # The default context pins to the empty blob.
+    assert ore_context_blob(OreView()) == "{}"
+    plan.ore_context_json = ore_context_blob(OreView())
+    assert pinned_ore_view(plan) == OreView()
+    # A tuned context round-trips.
+    tuned = _replace(
+        OreView(),
+        participant_id=1234,
+        refinery_id=99,
+        implant="rx802",
+        strategy="min_haul",
+        excluded_families=frozenset({60377}),
+        include_rare=True,
+    )
+    plan.ore_context_json = ore_context_blob(tuned)
+    assert pinned_ore_view(plan) == tuned
+    # Malformed blobs degrade to the defaults, never raise.
+    plan.ore_context_json = "not json"
+    assert pinned_ore_view(plan) == OreView()
+    plan.ore_context_json = json.dumps(["not", "a", "dict"])
+    assert pinned_ore_view(plan) == OreView()
+    plan.ore_context_json = json.dumps({"participant_id": "bad", "strategy": "?"})
+    assert pinned_ore_view(plan) == OreView()
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_ore_pin_writes_the_plan_fact(client, db_session):
+    """The POST pins mode and context: raw flips the composition, ore
+    re-pins carrying the tab's current context; unknown modes and
+    terminal plans leave the record untouched."""
+    await _login(client)
+    plan_a = _plan("Plan A", "active")
+    db_session.add(plan_a)
+    await db_session.commit()
+    # Pin raw.
+    response = await client.post(
+        f"/plans/{plan_a.id}/ore",
+        data={"mode": "raw"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    await db_session.refresh(plan_a)
+    assert plan_a.ore_minerals == "raw"
+    # Re-pin ore carrying a context.
+    response = await client.post(
+        f"/plans/{plan_a.id}/ore",
+        data={"mode": "ore", "orep": "1234", "oref": "0"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    await db_session.refresh(plan_a)
+    assert plan_a.ore_minerals == "ore"
+    assert json.loads(plan_a.ore_context_json) == {
+        "participant_id": 1234,
+        "refinery_id": 0,
+    }
+    # An unknown mode changes nothing.
+    response = await client.post(
+        f"/plans/{plan_a.id}/ore", data={"mode": "bogus"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    await db_session.refresh(plan_a)
+    assert plan_a.ore_minerals == "ore"
+    # A terminal plan keeps its record.
+    plan_b = _plan("Plan B", "sales")
+    db_session.add(plan_b)
+    await db_session.commit()
+    response = await client.post(
+        f"/plans/{plan_b.id}/ore", data={"mode": "raw"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    await db_session.refresh(plan_b)
+    assert plan_b.ore_minerals == "ore"
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_ore_composed_plan_stacks_its_ore_bill(client, db_session):
+    """The Overview composes the plan's PINNED bill (#503): an
+    ore-composed plan's tritanium gap re-solves as the compressed-ore
+    bill at the default context (62.1% → 248 per batch — 4 batches for
+    1000), the ore line walking at The Forge; a raw pin flips the
+    composition back to the mineral, which no market lists — the
+    unlisted bucket, never a guessed ore line."""
+    from tests.test_plans_routes import _seed_ore_world
+
+    await _login(client)
+    await _seed_ore_world(db_session)
+    plan_a = _plan("Plan A", "active")
+    db_session.add(plan_a)
+    await db_session.flush()
+    db_session.add(_material(plan_a.id, TRITANIUM, "Tritanium", 1000, 0))
+    await db_session.commit()
+
+    # Default composition: ore. The bill walks at The Forge's seeded
+    # Veldspar ask (10.0): ceil(1000 / 248) = 5 batches → 500 units
+    # → 5,000.00 Ƶ.
+    page = (await client.get("/plans/overview")).text
+    assert "Compressed Veldspar" in page
+    assert ">500</td>" in page
+    assert "5,000.00 Ƶ" in page
+    assert "Tritanium" not in page
+
+    # Pin raw: the mineral returns, unlisted (no book anywhere).
+    await client.post(f"/plans/{plan_a.id}/ore", data={"mode": "raw"})
+    page = (await client.get("/plans/overview")).text
+    assert "Tritanium" in page
+    assert "No market lists these" in page
+    assert "Compressed Veldspar" not in page
