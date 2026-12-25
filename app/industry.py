@@ -2215,9 +2215,27 @@ async def jump_distances(
     table) — reads unreachable, never infinitely far. The whole graph
     loads per call (~8.5k systems); the eligibility layer calls once
     per distinct facility system."""
+    return (await jump_distances_multi(db, [origin_system_id], target_system_ids))[
+        origin_system_id
+    ]
+
+
+async def jump_distances_multi(
+    db: AsyncSession,
+    origin_system_ids: list[int],
+    target_system_ids: list[int],
+) -> dict[int, dict[int, int | None]]:
+    """One edge load, BFS from EACH origin (jump_distances' multi-stop
+    successor — the Hauling Route tab's stop ordering needs pairwise
+    distances and refuses to reload the map per origin). Origins key
+    their own target maps; the single-origin rules hold per row: None
+    reads unreachable, never infinitely far."""
     targets = {sid for sid in target_system_ids if sid is not None}
-    if not targets or origin_system_id is None:
-        return {sid: None for sid in targets}
+    result: dict[int, dict[int, int | None]] = {
+        origin: {sid: None for sid in targets} for origin in origin_system_ids
+    }
+    if not targets or not origin_system_ids:
+        return result
     edges = (
         await db.execute(
             text(
@@ -2230,26 +2248,27 @@ async def jump_distances(
     for origin, dest in edges:
         adjacency.setdefault(origin, set()).add(dest)
         adjacency.setdefault(dest, set()).add(origin)
-    distances: dict[int, int | None] = {sid: None for sid in targets}
-    if origin_system_id in distances:
-        distances[origin_system_id] = 0
-    if origin_system_id not in adjacency:
-        return distances
-    frontier = [origin_system_id]
-    seen = {origin_system_id}
-    depth = 0
-    while frontier and targets - seen:
-        depth += 1
-        nxt: list[int] = []
-        for system_id in frontier:
-            for neighbor in adjacency.get(system_id, ()):
-                if neighbor not in seen:
-                    seen.add(neighbor)
-                    nxt.append(neighbor)
-                    if neighbor in distances:
-                        distances[neighbor] = depth
-        frontier = nxt
-    return distances
+    for origin in origin_system_ids:
+        distances = result[origin]
+        if origin in distances:
+            distances[origin] = 0
+        if origin not in adjacency:
+            continue
+        frontier = [origin]
+        seen = {origin}
+        depth = 0
+        while frontier and targets - seen:
+            depth += 1
+            nxt: list[int] = []
+            for system_id in frontier:
+                for neighbor in adjacency.get(system_id, ()):
+                    if neighbor not in seen:
+                        seen.add(neighbor)
+                        nxt.append(neighbor)
+                        if neighbor in distances:
+                            distances[neighbor] = depth
+            frontier = nxt
+    return result
 
 
 async def adjusted_prices(

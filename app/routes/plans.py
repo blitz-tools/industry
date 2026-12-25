@@ -38,6 +38,7 @@ from ..hauling import (
     parse_market_selection,
     remember_anchor,
     remember_markets,
+    route_view,
 )
 from ..industry import (
     material_source_stock,
@@ -472,7 +473,7 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     lands."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
-    active_tab = "deliveries" if tab == "deliveries" else "pickups"
+    active_tab = tab if tab in ("deliveries", "route") else "pickups"
     active_plans = (
         (
             await db.execute(
@@ -507,44 +508,6 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
                 ),
             },
         )
-    demands: list[PlanDemand] = []
-    materials_by_plan: dict[int, list[BuildPlanMaterial]] = {}
-    if active_plans:
-        for material in (
-            (
-                await db.execute(
-                    select(BuildPlanMaterial).where(
-                        BuildPlanMaterial.plan_id.in_(
-                            [plan.id for plan in active_plans]
-                        )
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        ):
-            materials_by_plan.setdefault(material.plan_id, []).append(material)
-    for plan in active_plans:
-        materials = materials_by_plan.get(plan.id, [])
-        gaps = material_buy_gaps(materials)
-        # #503: an ore-composed plan's mineral gaps re-solve as the
-        # compressed-ore bill at the pinned context — the Overview's
-        # purchase list matches the plan's own buy export. The raw
-        # composition stands when the panel cannot serve a bill.
-        if plan.ore_minerals == ORE_MINERALS_ORE:
-            recomposed = await ore_recomposed_gaps(db, plan, materials)
-            if recomposed is not None:
-                gaps = recomposed
-        # The invention-input ceiling bill rides the same stock-netted
-        # composition as the plan's own overlay rows (#411's haul
-        # target, moved lines excluded — nothing buys a move).
-        for row in await _invention_input_rows(db, plan, materials):
-            if row["gap"] and not row["moved"]:
-                gaps[row["type_id"]] = gaps.get(row["type_id"], 0) + row["gap"]
-        if gaps:
-            demands.append(
-                PlanDemand(plan_id=plan.id, label=plan.name, gaps=gaps)
-            )
     # The travel-distance control (owner direction 2026-12-24): the
     # walk considers only the markets worth the trip — the session
     # remembers the selection (the remember_homes pattern), explicit
@@ -569,6 +532,41 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
         request, present, anchor_pick, {hub.id for hub in registered}
     )
     anchor_row = next((hub for hub in registered if hub.id == anchor_id), None)
+    demands = await _hauling_demands(db, active_plans)
+    if active_tab == "route":
+        # The Route tab (#509's third tab, owner direction 2026-12-24):
+        # the most efficient route over the pickup trips (the same
+        # session-governed walk the Pickups tab runs) and the
+        # SALES-POSITION delivery legs — active plans never deliver;
+        # only the sales position joins the route (the owner's rule).
+        sales_plans = (
+            (
+                await db.execute(
+                    select(BuildPlan)
+                    .where(BuildPlan.status == "sales")
+                    .order_by(BuildPlan.completed_at.desc().nulls_last())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return templates.TemplateResponse(
+            request,
+            "hauling.html",
+            {
+                "authenticated": True,
+                "active": "hauling",
+                "tab": active_tab,
+                "plan_count": len(active_plans),
+                "route": await route_view(
+                    db,
+                    active_plans,
+                    sales_plans,
+                    await combined_bill_view(db, demands, hubs),
+                    enabled,
+                ),
+            },
+        )
     bill = await combined_bill_view(db, demands, hubs)
     # The anchored comparison: the same all-enabled walk re-picked by
     # distance — None when no anchor is picked, or the anchor carries
@@ -611,6 +609,50 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
             "anchor_chips": anchor_chip_links(registered, anchor_id),
         },
     )
+
+
+async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
+    """The active plans' stacked buy demand — shared by the Pickups
+    and Route tabs (#498/#509): each plan's multibuy gaps plus the
+    invention-input ceiling gaps, ore-recomposed per plan (#503),
+    move lines excluded throughout — nothing buys a move."""
+    demands: list[PlanDemand] = []
+    materials_by_plan: dict[int, list[BuildPlanMaterial]] = {}
+    if active_plans:
+        for material in (
+            (
+                await db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id.in_(
+                            [plan.id for plan in active_plans]
+                        )
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            materials_by_plan.setdefault(material.plan_id, []).append(material)
+    for plan in active_plans:
+        materials = materials_by_plan.get(plan.id, [])
+        gaps = material_buy_gaps(materials)
+        # #503: an ore-composed plan's mineral gaps re-solve as the
+        # compressed-ore bill at the pinned context — the purchase
+        # list matches the plan's own buy export. The raw composition
+        # stands when the panel cannot serve a bill.
+        if plan.ore_minerals == ORE_MINERALS_ORE:
+            recomposed = await ore_recomposed_gaps(db, plan, materials)
+            if recomposed is not None:
+                gaps = recomposed
+        # The invention-input ceiling bill rides the same stock-netted
+        # composition as the plan's own overlay rows (#411's haul
+        # target, moved lines excluded — nothing buys a move).
+        for row in await _invention_input_rows(db, plan, materials):
+            if row["gap"] and not row["moved"]:
+                gaps[row["type_id"]] = gaps.get(row["type_id"], 0) + row["gap"]
+        if gaps:
+            demands.append(PlanDemand(plan_id=plan.id, label=plan.name, gaps=gaps))
+    return demands
 
 
 async def _invention_input_rows(

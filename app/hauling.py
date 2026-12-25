@@ -25,14 +25,15 @@ plus the invention-input ceiling gaps (#411's haul target, moved
 lines excluded the same way).
 """
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .industry import jump_distances, type_names
-from .markets import HubRow, hub_label
+from .industry import jump_distances, jump_distances_multi, type_names
+from .markets import AUTO_KIND, HubRow, hub_label
 from .models import BuildPlanMaterial, UniverseLocation
 from .plans import (
     MINERAL_IDS,
@@ -40,9 +41,11 @@ from .plans import (
     ORE_MINERALS_ORE,
     ore_panel_view,
     pinned_ore_view,
+    resolve_pinned_market,
     unit_volumes,
 )
-from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes
+from .presence import plan_sold_counts
+from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes, sale_recommendation
 
 # The session key under which the Overview remembers the market
 # selection (the remember_homes pattern): explicit `mkt` params write
@@ -627,3 +630,249 @@ async def anchored_bill_view(
         hub_count=len(all_enabled),
         hub_jumps=jumps_by_label,
     )
+
+
+# --- The Route tab (#509's third tab, owner direction 2026-12-24) ------------------
+
+
+@dataclass(frozen=True)
+class DeliveryLeg:
+    """One sales-position plan's finished-product leg: the plan's
+    target and the units still to deliver (the target less the sold
+    count — the sell-down's remainder; sold-out plans carry nothing),
+    and the destination hub — the plan's PINNED sell market, an auto
+    pin resolving to the best-ask enabled hub (the sale
+    recommendation's pick; the owner's call 2026-12-24). Active plans
+    never deliver — only the sales position joins the route (the
+    owner's rule)."""
+
+    plan_id: int
+    plan_label: str
+    type_id: int
+    type_name: str
+    units: int
+    hub: HubRow
+
+
+@dataclass(frozen=True)
+class RouteStop:
+    """One ordered stop: the market (label and system), what happens
+    there — the pickup trip's lines, the delivery legs, or both when
+    a hub serves the two halves — and the gate jumps from the
+    PREVIOUS stop (None reads unreachable, never a guessed count)."""
+
+    kind: str
+    label: str
+    system_id: int | None
+    jumps_from_prev: int | None
+    pickup: HaulTrip | None = None
+    deliveries: tuple[DeliveryLeg, ...] = ()
+
+
+@dataclass(frozen=True)
+class HaulRoute:
+    """The Route tab's view: the home base (the dominant
+    manufacturing facility across the route's plans — where pickups
+    land and the product originates, the owner's call), the
+    nearest-first stop ordering over the pickup trips and the
+    sales-position delivery legs, and the leg totals."""
+
+    home_label: str
+    stops: tuple[RouteStop, ...]
+    total_jumps: int | None
+    return_jumps: int | None
+
+
+def manufacturing_home(plans) -> tuple[str, int] | None:
+    """The route's home base (owner call 2026-12-24): the dominant
+    manufacturing facility across the route's plans — each plan's
+    frozen pin names its structure and system; the most common system
+    wins, ties breaking on the first-seen label. None when no plan
+    pins one — the route's own honest state."""
+    counts: dict[int, int] = {}
+    labels: dict[int, str] = {}
+    for plan in plans:
+        try:
+            facilities = json.loads(plan.facilities_json or "{}")
+        except ValueError:
+            continue
+        pin = facilities.get("manufacturing") or {}
+        system_id = pin.get("system_id")
+        if not isinstance(system_id, int):
+            continue
+        counts[system_id] = counts.get(system_id, 0) + 1
+        labels.setdefault(
+            system_id,
+            pin.get("structure_name")
+            or pin.get("system_name")
+            or f"System #{system_id}",
+        )
+    if not counts:
+        return None
+    system_id = max(counts, key=lambda sid: (counts[sid], -sid))
+    return labels[system_id], system_id
+
+
+def order_route_stops(
+    home_system_id: int | None,
+    stops: list[RouteStop],
+    pairwise: Mapping[int, Mapping[int, int | None]],
+) -> tuple[RouteStop, ...]:
+    """The greedy nearest-first ordering — the owner's "most efficient
+    route" v1 (#509): from the home base, always the closest unvisited
+    stop by gate jumps; ties break on the label so the render is
+    deterministic across syncs. Unreachable stops sort last with their
+    leg reading None — the honest floor. Pure over the pairwise map."""
+    ordered: list[RouteStop] = []
+    remaining = list(stops)
+    current = home_system_id
+
+    def leg_distance(stop: RouteStop) -> int | None:
+        if current is None:
+            return None
+        return (pairwise.get(current) or {}).get(stop.system_id)
+
+    while remaining:
+        chosen = min(
+            remaining,
+            key=lambda stop: (
+                leg_distance(stop) is None,
+                leg_distance(stop) or 0,
+                stop.label,
+            ),
+        )
+        ordered.append(replace(chosen, jumps_from_prev=leg_distance(chosen)))
+        remaining.remove(chosen)
+        current = chosen.system_id
+    return tuple(ordered)
+
+
+async def route_view(
+    db: AsyncSession,
+    active_plans,
+    sales_plans,
+    bill: "CombinedBill | None",
+    enabled: list[HubRow],
+) -> HaulRoute | None:
+    """The Route tab's whole view: the pickup trips from the same
+    session-governed walk the Pickups tab runs (the stops follow the
+    Pickups market selection), the sales-position delivery legs, both
+    merged per hub (a market serving both halves is ONE stop — the
+    route-efficiency point), ordered nearest-first from the home
+    base. None when no home base resolves or the route carries no
+    stops — the tab's own honest states, never a guessed leg."""
+    home = manufacturing_home([*active_plans, *sales_plans])
+    if home is None:
+        return None
+    home_label, home_system_id = home
+    legs = await sales_delivery_legs(db, sales_plans, enabled)
+    hub_by_label = {hub_label(hub): hub for hub in enabled}
+    systems = await hub_system_map(db, enabled)
+    stops: dict[int, dict] = {}
+    if bill is not None:
+        for trip in bill.trips:
+            hub = hub_by_label.get(trip.hub)
+            stops.setdefault(
+                hub.id if hub else hash(trip.hub),
+                {
+                    "label": trip.hub,
+                    "system_id": systems.get(hub.id) if hub else None,
+                    "pickup": trip,
+                    "deliveries": [],
+                },
+            )
+    for leg in legs:
+        stop = stops.setdefault(
+            leg.hub.id,
+            {
+                "label": hub_label(leg.hub),
+                "system_id": systems.get(leg.hub.id),
+                "pickup": None,
+                "deliveries": [],
+            },
+        )
+        stop["deliveries"].append(leg)
+    if not stops:
+        return None
+    built = [
+        RouteStop(
+            kind="deliver" if entry["deliveries"] and not entry["pickup"] else "pickup",
+            label=entry["label"],
+            system_id=entry["system_id"],
+            jumps_from_prev=None,
+            pickup=entry["pickup"],
+            deliveries=tuple(entry["deliveries"]),
+        )
+        for entry in stops.values()
+    ]
+    stop_systems = [stop.system_id for stop in built]
+    pairwise = await jump_distances_multi(
+        db,
+        [sid for sid in (home_system_id, *stop_systems) if sid is not None],
+        [sid for sid in (home_system_id, *stop_systems) if sid is not None],
+    )
+    ordered = order_route_stops(home_system_id, built, pairwise)
+    legs_out = [stop.jumps_from_prev for stop in ordered]
+    total = None if any(leg is None for leg in legs_out) else sum(legs_out or [0])
+    return_jumps = None
+    if ordered and ordered[-1].system_id is not None:
+        return_jumps = (pairwise.get(ordered[-1].system_id) or {}).get(home_system_id)
+    return HaulRoute(
+        home_label=home_label,
+        stops=ordered,
+        total_jumps=total,
+        return_jumps=return_jumps,
+    )
+
+
+async def sales_delivery_legs(
+    db: AsyncSession, sales_plans, enabled: list[HubRow]
+) -> list[DeliveryLeg]:
+    """The sales-position plans' delivery legs: each plan's target and
+    its sell-down remainder, destined for the plan's pinned sell
+    market (an auto pin resolving to the best-ask enabled hub).
+    Sold-out plans and plans no market resolves for drop — the route
+    carries only legs that exist and land somewhere."""
+    if not sales_plans:
+        return []
+    sold = await plan_sold_counts(db, list(sales_plans))
+    legs: list[DeliveryLeg] = []
+    for plan in sales_plans:
+        units = max(plan.units - sold.get(plan.id, 0), 0)
+        if units <= 0:
+            continue
+        # The destination (owner call 2026-12-24): the plan's pinned
+        # sell market. An AUTO pin — resolve_pinned_market answers
+        # pinned-path consumers with the registry default, never the
+        # sentinel — reads the pin itself and resolves to the
+        # best-ask enabled hub (the sale recommendation's pick).
+        hub = None
+        if plan.market_json:
+            try:
+                pin = json.loads(plan.market_json)
+            except ValueError:
+                pin = None
+            if isinstance(pin, dict) and pin.get("kind") == AUTO_KIND:
+                recommendation = await sale_recommendation(
+                    db, enabled, plan.target_type_id, units
+                )
+                hub = (
+                    recommendation.recommended.hub
+                    if recommendation.recommended
+                    else None
+                )
+        if hub is None:
+            hub = await resolve_pinned_market(db, plan.market_json)
+        if hub is None:
+            continue
+        legs.append(
+            DeliveryLeg(
+                plan_id=plan.id,
+                plan_label=plan.name,
+                type_id=plan.target_type_id,
+                type_name=plan.target_name,
+                units=units,
+                hub=hub,
+            )
+        )
+    return legs
