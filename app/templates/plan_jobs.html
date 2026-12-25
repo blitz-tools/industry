@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}soliton — jobs{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1>Jobs</h1>
+</div>
+<p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
+  Every synced job with where it syncs: its claimed plan and node when
+  the correlation matched one, and — claimed or not — every plan whose
+  nodes could have taken it, each with the gate that kept the claim
+  (predating the plan's export, running at a different facility, or the
+  one-claim rule handing it to the oldest plan). The what-goes-with-what
+  read across simultaneous plans.
+</p>
+
+{% if not rows %}
+<p class="meta-line" style="margin: 0;">No claimable jobs synced — install work and the syncs carry it here. A real state, not an error.</p>
+{% else %}
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Job</th>
+      <th>Installer</th>
+      <th>Status</th>
+      <th>Started</th>
+      <th>Station</th>
+      <th>Syncs to</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td>
+        <img class="type-icon" src="{{ type_icon_url(row.job.blueprint_type_id, 32, 'bpc') }}" alt="">{{ row.blueprint_name }}
+        <span class="muted" style="font-size: 0.85rem;">· {{ row.activity }} · {{ row.job.runs }} run{{ 's' if row.job.runs != 1 }} · {{ '{:,}'.format(row.job.job_id) }}</span>
+      </td>
+      <td>{{ row.installer_name or '—' }}</td>
+      <td><span class="badge {{ row.status_class }}">{{ row.job.status }}</span></td>
+      <td class="muted" title="Ends {{ row.job.end_date.strftime('%Y-%m-%d %H:%M') if row.job.end_date else '—' }}">{{ row.job.start_date.strftime('%Y-%m-%d %H:%M') if row.job.start_date else '—' }}</td>
+      <td class="muted">{{ row.station_name or '—' }}</td>
+      <td>
+        {% if row.claim %}
+        <a class="chip-button" href="/plans/{{ row.claim.plan_id }}" title="The plan this job is claimed by — the correlation's one-claim match.">{{ row.claim_plan[0] }}</a>
+        <span class="muted" style="font-size: 0.85rem;">→ {{ row.claim_node[0] }} (phase {{ row.claim_node[1] }})</span>
+        {% elif not row.candidates %}
+        <span class="muted" title="No plan builds this blueprint at this activity — stock work, or an effort outside the plans entirely.">No plan builds this</span>
+        {% endif %}
+        {% for candidate in row.candidates %}
+        {% if candidate.gate == 'terminal' %}
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><a class="badge owned" href="/plans/{{ candidate.plan_id }}" title="This completed effort built this — its claims dropped at completion by the correlation's own rule; the snapshot names whose work it was.">{{ candidate.plan_name }} — built by this campaign ({{ candidate.plan_status }})</a> <span class="muted" style="font-size: 0.8rem;">({{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span></div>
+        {% elif candidate.gate == 'date' %}
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — predates its export</span> <span class="muted" style="font-size: 0.8rem;">(job {{ row.job.start_date.strftime('%m-%d %H:%M') if row.job.start_date else '—' }} · plan {{ candidate.exported_at.strftime('%m-%d %H:%M') }})</span></div>
+        {% elif candidate.gate == 'location' %}
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — different facility</span> <span class="muted" style="font-size: 0.8rem;">({{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span></div>
+        {% elif candidate.gate == 'claimed' %}
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — also matches; claimed by an older plan</span> <span class="muted" style="font-size: 0.8rem;">(the one-claim rule, {{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span></div>
+        {% else %}
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><a class="badge owned" href="/plans/{{ candidate.plan_id }}" title="Every gate passes yet no claim exists — the correlation's invariant flag. Investigate: this is a matcher miss, never an expected state.">{{ candidate.plan_name }} — every gate passes yet unclaimed</a></div>
+        {% endif %}
+        {% endfor %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}
