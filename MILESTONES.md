@@ -81,7 +81,14 @@ in flight** (the owner's 5/5/5 invention attempt split installed;
 the copy-wave legibility and the batch alignment landed beneath it,
 PRs #472/#473), with #413's move-workflow soak, #216's attribution
 slice 4, and #411's pinned-decryptor verification the named
-follow-ons. **The buffer/Move-verdict arc is complete**
+follow-ons. **The multi-plan arc opened 2026-12-24** (the session
+after the Opportunities screen landed): #498 — the combined bill,
+stacked demand across every active plan resolved by one sourced
+walk and grouped into haul trips — stands up the plan-of-plans
+overview page, with #198 rescoped the same day to land the
+waves-and-phases Gantt into it; the owner's scope calls
+(active-plans-only, one overview page, stack-and-flag) live on the
+issues. **The buffer/Move-verdict arc is complete**
 (2026-12-20/21, PRs #455/#462/#464/#465/#467/#469): the staging,
 the never-count hints, the node-level verdict with its bulk sweep
 and export exclusions, and the type-keyed half — the raw lines and
