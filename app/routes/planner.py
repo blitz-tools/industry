@@ -742,6 +742,9 @@ async def _blueprint_views(
     # source blueprint), their owned rows and names read once. A
     # source held nowhere reads Missing — the acquisition that
     # unlocks the path (the spent-copy rule: 0 runs is not a path).
+    # The read is the unscoped owned_blueprints_for_types convention
+    # chain_plan itself uses — the chain rows beside it read the same
+    # pool.
     sources: list[dict] = []
     by_source: dict[int, list[int]] = {}
     if overlays:

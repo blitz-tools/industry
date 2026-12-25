@@ -174,6 +174,15 @@ persists plans):
   overrides), so a default change re-resolves honestly instead of
   pinning stale links. Never serialize the default; always serialize
   an explicit choice.
+- **Every control's link carries the other controls' state** — a
+  filter click never resets a sibling. Build each link from one
+  shared carry helper that appends the control's own param and drops
+  only itself (the opportunities screen's `_carry` in
+  `app/routes/markets.py`). A control whose state another control's
+  semantics depend on clears the dependent with it — the near-miss
+  toggle's Hidden drops the blueprint slice (its rows ARE the
+  near-misses), so no link can render a view the clicked control
+  doesn't own (a guaranteed-empty table is a no-op click).
 - **Absent vs empty are different states** for list params: `p`
   missing = the default participant pool; `?p=` present-but-empty =
   an explicit empty pool. Parse from `request.query_params` — FastAPI's
