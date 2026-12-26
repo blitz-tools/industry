@@ -1007,6 +1007,46 @@
 
 {% if market_panel %}
 <section class="plan-tab-panel" id="plan-tab-market"{% if active_tab != 'market' %} hidden{% endif %}>
+{# #480: the contract association — the corp contract the plan's
+   output sells through. The sold surfaces join its completion
+   payment as the contract half beside market sales (the bar, the
+   burn-down, the sold-out pass); this block carries the facts and
+   the associate/clear action. #}
+<div id="contract-association" style="margin-bottom: 1rem;">
+  {% if contract_associated %}
+  <p class="meta-line" style="margin: 0 0 0.25rem;">Sells through <b>contract {{ contract_associated.contract_id }}</b> — {{ '{:,}'.format(contract_associated.units or 0) }} unit{{ 's' if (contract_associated.units or 0) != 1 }} of {{ plan.target_name }}{% if contract_associated.live %} at {{ format_isk_compact(contract_associated.live.price) }} (ask price){% if contract_associated.contents %} · contents: {% for item in contract_associated.contents %}{% if item.is_included %}{{ '{:,}'.format(item.quantity) }} {{ item.name }}{{ ' · ' if not loop.last }}{% endif %}{% endfor %}{% endif %} · expires {{ contract_associated.live.date_expired.strftime('%Y-%m-%d %H:%M') }}{% else %} — the listing has left the sync (completed or expired); the association and its count remain{% endif %}. The contract's completion payment joins the sold count beside market sales.{% if plan.status in ('draft', 'active', 'sales', 'finished') %}
+  <form method="post" action="/plans/{{ plan.id }}/contract" class="inline-form">{{ view_fields() }}<input type="hidden" name="contract" value=""><button type="submit" class="chip-button" title="Clear the contract association — its payments stop joining the sold count; the market half stands alone.">Clear association</button></form>{% endif %}</p>
+  {% elif contract_candidates and plan.status in ('draft', 'active', 'sales', 'finished') %}
+  <p class="meta-line" style="margin: 0 0 0.25rem;">Sell through a contract? The sold bar reads market sales alone — associate the contract this plan's output sells through and its completion payment joins the count (units from the contract's contents, ISK from the payment).</p>
+  <details class="plan-section" data-section="contract-pick">
+    <summary>Associate a contract ({{ contract_candidates | length }} candidate{{ 's' if contract_candidates | length != 1 }})</summary>
+    <div class="plan-section-body">
+      <table class="asset-table">
+        <thead>
+          <tr>
+            <th>Contract</th>
+            <th class="num">Ask price</th>
+            <th class="num">Target units</th>
+            <th>Expires</th>
+            <th><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for candidate in contract_candidates %}
+          <tr>
+            <td>#{{ candidate.contract_id }}</td>
+            <td class="num">{{ format_isk_compact(candidate.price) }}</td>
+            <td class="num">{{ '{:,}'.format(candidate.units) }}</td>
+            <td class="muted">{{ candidate.expires.strftime('%Y-%m-%d %H:%M') }}</td>
+            <td><form method="post" action="/plans/{{ plan.id }}/contract" class="inline-form">{{ view_fields() }}<input type="hidden" name="contract" value="{{ candidate.contract_id }}"><button type="submit" class="chip-button" title="Associate this contract — its completion payment joins the plan's sold count beside market sales.">Associate</button></form></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+</div>
 {% if post_build %}
 {# The money-forward detail (#387 slice 3): from sales onward the
    Market tab IS the plan's point — the realized ledger and the

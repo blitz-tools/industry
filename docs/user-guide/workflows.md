@@ -410,6 +410,14 @@ the same story: post-build rows swap the build meter for a **units
 sold bar** tracking to 100% — sold out is the campaign's finish line,
 so finished and archived rows read it full.
 
+**Contract sales join the count** (#480): a plan can carry its
+contract association — the Market tab lists the corporation's live
+item-exchange contracts whose contents include the plan's target,
+and associating one makes its completion payment join the sold bar
+beside market sales (units from the contract's contents, ISK from
+the payment). The association outlives the listing — a completed
+contract prunes from the sync, and the count keeps reading.
+
 The Wave installs tab's pager follows the same gate. The open wave
 is the default, its state line reading **landed — deliveries
 confirmed**, **in flight — N jobs running**, **work done — N ready,

@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
-  — #318, #480, #520
+  — #318, #520
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
   (the context sweep; the TODO record consumed 2026-12-20 — the
   MILESTONES distillation remains its open half),
@@ -228,14 +228,6 @@ domain; each issue holds its full context.
   matching basis landed via PR #320's `wallet_transactions` join,
   verified live against the run's purchases; remaining scope is
   the bulk-tagging surface and the suggestion UI)
-- [#480](https://github.com/blitz-tools/industry/issues/480) —
-  Contract↔plan association (open, size M, owner direction
-  2026-12-22 — an "associate contract" action on the plan detail:
-  the contract's revenue journal entries attribute ISK to the plan
-  and units derive from its `contract_items`, joining the plan-owned
-  sold count beside market sales. The tag-first half landed first as
-  PR #479; this is the contract half of the same association story)
-
 - [#520](https://github.com/blitz-tools/industry/issues/520) —
   Attribution without intervention (open, size M — slice 1
   landed: the buy-side bill-match hints on the tag offers — an

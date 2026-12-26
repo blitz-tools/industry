@@ -63,6 +63,7 @@ from .models import (
     BuildPlanNode,
     CorpMarketOrder,
     UniverseLocation,
+    WalletJournal,
     WalletTransaction,
 )
 from .plans import resolve_pinned_market
@@ -322,7 +323,16 @@ async def plan_sell_rate(db: AsyncSession, plan: BuildPlan) -> SellRate | None:
     campaign's tagged sales). The Market tab's block, the plans
     list's sold bar, and the sold-out pass read this same rule, so
     the surfaces never disagree. None when nothing sold (the same
-    honest absence sell_rate reads)."""
+    honest absence sell_rate reads).
+
+    #480: the contract half joins here — the associated contract's
+    completion payment (the corp journal's positive
+    contract_price_payment entries, context_id naming the contract,
+    inside the plan's own bounds — the sold-out freeze holds, late
+    stragglers belong to the ledger's tagging, never the bar)
+    composes as one synthetic sale row: the snapshotted units at the
+    payment's realized average. Every sold surface reads it beside
+    the market sales by construction."""
     if plan.corporation_id is None:
         return None
     window_end = (await campaign_window_ends(db, [plan])).get(plan.id)
@@ -347,14 +357,50 @@ async def plan_sell_rate(db: AsyncSession, plan: BuildPlan) -> SellRate | None:
             .order_by(WalletTransaction.date, WalletTransaction.transaction_id)
         )
     ).all()
-    return _aggregate_rate(
-        plan.target_type_id,
-        [
-            (row.date, row.quantity, row.unit_price)
-            for row in rows
-            if _sale_counts_for_plan(row, plan, tx_plans, window_end)
-        ],
-    )
+    sales = [
+        (row.date, row.quantity, row.unit_price)
+        for row in rows
+        if _sale_counts_for_plan(row, plan, tx_plans, window_end)
+    ]
+    # #480: the contract half — the associated contract's completion
+    # payment joins as one synthetic sale (the snapshotted units at
+    # the payment's realized average), so the burn-down's curve, the
+    # sold count, and the sold-out pass all read it identically.
+    if plan.contract_id is not None and plan.contract_units:
+        contract_rows = (
+            await db.execute(
+                select(
+                    WalletJournal.date,
+                    WalletJournal.amount,
+                    WalletJournal.entry_id,
+                )
+                .where(
+                    WalletJournal.owner_type == OWNER_CORPORATION,
+                    WalletJournal.owner_id == plan.corporation_id,
+                    WalletJournal.context_id == plan.contract_id,
+                    WalletJournal.ref_type == "contract_price_payment_corp",
+                    WalletJournal.amount > 0,
+                    WalletJournal.date >= plan.created_at,
+                )
+                .order_by(WalletJournal.date, WalletJournal.entry_id)
+            )
+        ).all()
+        in_bounds = [
+            row
+            for row in contract_rows
+            if plan.finished_at is None or row.date <= plan.finished_at
+        ]
+        if in_bounds:
+            proceeds = sum(row.amount for row in in_bounds)
+            sales.append(
+                (
+                    in_bounds[-1].date,
+                    plan.contract_units,
+                    proceeds / plan.contract_units,
+                )
+            )
+            sales.sort(key=lambda sale: sale[0])
+    return _aggregate_rate(plan.target_type_id, sales)
 
 
 def _burn_down_chart(rate: SellRate, units: int) -> str:

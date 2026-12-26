@@ -5223,6 +5223,22 @@ consistency sweep.
   pipeline-in-flight one. The sticky activation rule holds
   (never-activated drafts only); the materialized surfaces (meters,
   delivery, lifecycle) stay on the refresh tick's cadence.
+- **Contract sales join the sold count (issue #480, 2026-12-26 —
+  the plan-7 case's named follow-on)**: the association lives ON
+  the plan — `build_plans.contract_id`, no FK by design (the synced
+  listings prune on completion; the association outlives the row),
+  with `contract_units` snapshotting the target type's quantity at
+  association so the count never decays. The attribution reads the
+  corp journal's positive `contract_price_payment_corp` entries
+  (`context_id` names the contract — the live-verified shape)
+  inside the plan's own bounds, composing as one synthetic sale
+  row in `plan_sell_rate` — the bar, the burn-down, and the
+  sold-out pass all read it beside market sales by construction.
+  The picker: the corp's live item-exchange contracts whose
+  included contents carry the target type; the Market tab carries
+  the association block with the associate/clear action. The
+  sold-out freeze holds — payments after the stamp belong to the
+  ledger's tagging, never the bar.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

@@ -945,6 +945,17 @@ class BuildPlan(Base, TimestampMixin):
     # so the rendered plan's economics carries datacores, decryptors,
     # and relics. Null: exported before the pin.
     invention_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # #480: the corp contract the plan's output sells through — the
+    # sold surfaces join its completion payment (the journal's
+    # contract_price_payment_corp entries, context_id naming the
+    # contract) as the contract half beside market sales. NO FK by
+    # design: the synced contracts rows prune from the live listing,
+    # and the association outlives the row — contract_units
+    # snapshots the target type's quantity at association time so the
+    # count never decays with the listing. Both null: no association,
+    # the market half alone.
+    contract_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    contract_units: Mapped[int | None] = mapped_column(nullable=True)
     # Set on the plan a Re-run fork replaced (the only auto-abandon
     # path; fresh exports never touch sibling plans).
     superseded_by_plan_id: Mapped[int | None] = mapped_column(
