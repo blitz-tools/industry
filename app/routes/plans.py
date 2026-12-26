@@ -7,7 +7,7 @@ and the plan-shaping redirects. Conventions follow the structures
 routes (one form, 303 redirects, the server validates everything)."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from urllib.parse import urlencode
 
@@ -53,6 +53,7 @@ from ..invention import DECRYPTORS
 from ..invention_loop import (
     cancel_pending_rearm,
     decide_loop,
+    invention_consumed,
     invention_current_bill,
     invention_loop_view,
     read_loops,
@@ -139,6 +140,7 @@ from ..plans import (
     phase_views,
     pinned_ore_view,
     plan_buffer_view,
+    plan_consumed,
     plan_homes,
     plan_job_views,
     plan_market_view,
@@ -846,7 +848,16 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
             nodes_by_plan.setdefault(node.plan_id, []).append(node)
     for plan in active_plans:
         materials = materials_by_plan.get(plan.id, [])
-        gaps = material_buy_gaps(materials)
+        # #216 slice 4: the consumed term — installed jobs' and
+        # attempts' shares net out of the stacked buy demand, so a
+        # mid-execution plan's consumed inputs never re-enter the
+        # combined bill.
+        inv_consumed_map = await invention_consumed(db, plan)
+        plan_consumed_map = {
+            **(await plan_consumed(db, plan.id)).by_type,
+            **inv_consumed_map,
+        }
+        gaps = material_buy_gaps(materials, plan_consumed_map)
         destinations = await _plan_destinations(
             db, plan, nodes_by_plan.get(plan.id, [])
         )
@@ -855,7 +866,9 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
         # list matches the plan's own buy export. The raw composition
         # stands when the panel cannot serve a bill.
         if plan.ore_minerals == ORE_MINERALS_ORE:
-            recomposed = await ore_recomposed_gaps(db, plan, materials)
+            recomposed = await ore_recomposed_gaps(
+                db, plan, materials, plan_consumed_map
+            )
             if recomposed is not None:
                 recomposed_gaps, ore_types = recomposed
                 gaps = recomposed_gaps
@@ -868,7 +881,9 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
         # The invention-input ceiling bill rides the same stock-netted
         # composition as the plan's own overlay rows (#411's haul
         # target, moved lines excluded — nothing buys a move).
-        for row in await _invention_input_rows(db, plan, materials):
+        for row in await _invention_input_rows(
+            db, plan, materials, inv_consumed_map
+        ):
             if row["gap"] and not row["moved"]:
                 gaps[row["type_id"]] = gaps.get(row["type_id"], 0) + row["gap"]
         if gaps:
@@ -884,7 +899,10 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
 
 
 async def _invention_input_rows(
-    db: AsyncSession, plan: BuildPlan, materials: Sequence[BuildPlanMaterial] = ()
+    db: AsyncSession,
+    plan: BuildPlan,
+    materials: Sequence[BuildPlanMaterial] = (),
+    consumed: Mapping[int, int] | None = None,
 ) -> list[dict]:
     """The invention overlay's input bill as acquisition rows (the
     owner's 2026-12-11 datacore-export ask): one row per input type —
@@ -898,7 +916,10 @@ async def _invention_input_rows(
     carries its bill identically. #413's type-keyed Move markings ride
     the acquisition rows: a move-marked input carries its material row
     id and moved flag — the chip's POST target, the multibuy's
-    exclusion. Empty when the plan invents nothing."""
+    exclusion. `consumed` (#216 slice 4) is the installed attempts'
+    share: the gap nets it out so a mid-flight loop's remaining bill
+    reads honest (the bought bill minus what the installed attempts
+    already took, net of stock). Empty when the plan invents nothing."""
     if not plan.invention_json:
         return []
     expected: dict[int, int] = {}
@@ -907,6 +928,7 @@ async def _invention_input_rows(
             expected[type_id] = expected.get(type_id, 0) + quantity
     if not expected:
         return []
+    consumed_map = consumed or {}
     type_ids = sorted(expected)
     names = await type_names(db, type_ids)
     participants = [
@@ -943,7 +965,16 @@ async def _invention_input_rows(
             "name": names.get(type_id, f"#{type_id}"),
             "expected": expected[type_id],
             "available": on_hand.get(type_id, 0),
-            "gap": max(expected[type_id] - on_hand.get(type_id, 0), 0),
+            # #216 slice 4: the installed attempts' consumed share,
+            # capped at the expected bill (an over-installed loop
+            # never retires more than it provisioned for).
+            "consumed": min(consumed_map.get(type_id, 0), expected[type_id]),
+            "gap": max(
+                expected[type_id]
+                - min(consumed_map.get(type_id, 0), expected[type_id])
+                - on_hand.get(type_id, 0),
+                0,
+            ),
             "buffer": buffer_by_type.get(type_id, 0),
             # The acquisition row the marking rides: the TYPE id (the
             # table's own key with the plan — the per-type design call)
@@ -1124,8 +1155,23 @@ async def _plan_detail_response(
     home_kind_labels = {
         kind: await container_label(db, item_id) for kind, item_id in homes.items()
     }
+    # #216 slice 4 — the consumed term: quantities the plan's
+    # installed jobs and attempts already consumed, derived from the
+    # live claims and loops (render-time only, never persisted; the
+    # #325 obligation grid stays untouched). The node-demand half
+    # (raw terminators, reactions) and the invention half (installed
+    # attempts' datacores) merge into one map — their types are
+    # disjoint by the export's own carve-out.
+    consumed_read = await plan_consumed(db, plan.id)
+    inv_consumed_map = await invention_consumed(db, plan)
+    consumed_map = {**consumed_read.by_type, **inv_consumed_map}
     groups = material_groups(
-        materials, routes, facility_structures, volumes, home_kind_labels
+        materials,
+        routes,
+        facility_structures,
+        volumes,
+        home_kind_labels,
+        consumed_map,
     )
     # The haul-sizing total (owner direction 2026-12-14): the visible
     # rows' requirement volume — the gaps-only default sums the short
@@ -1468,7 +1514,9 @@ async def _plan_detail_response(
     # overlay's input bill in the buy export, the recorded carve-out
     # the unselected default; the param rides the href beside the ore
     # view so the no-script fallback agrees with the dialog.
-    invention_inputs = await _invention_input_rows(db, plan, materials)
+    invention_inputs = await _invention_input_rows(
+        db, plan, materials, inv_consumed_map
+    )
     include_inputs = bool(invention_inputs) and parse_invention_export(
         request.query_params
     )
@@ -1974,6 +2022,7 @@ async def _plan_detail_response(
                     if include_inputs
                     else ()
                 ),
+                consumed=consumed_map,
             ),
             "multibuy_replaces": multibuy_replaces,
             "multibuy_qs": multibuy_qs,
@@ -2027,7 +2076,9 @@ async def _plan_detail_response(
             "stage_text": stage_text,
             "job_views": job_views,
             "locked_nodes": locked_nodes,
-            "stock_meters": stock_gap_meters(nodes, materials),
+            "stock_meters": stock_gap_meters(
+                nodes, materials, consumed_read.node_demands
+            ),
             "correlated_jobs": sum(len(view["jobs"]) for view in job_views.values()),
             "build_count": len(build_nodes),
             "delivered_nodes": delivered_nodes,
@@ -3120,11 +3171,20 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
         ore_panel = await ore_panel_view(
             db, plan, materials, ore_view, [("tab", "ore")]
         )
-    invention_inputs = await _invention_input_rows(db, plan, materials)
+    # #216 slice 4: the consumed term nets the installed attempts'
+    # share out of both the raw rows and the ad hoc invention lines.
+    inv_consumed_map = await invention_consumed(db, plan)
+    invention_inputs = await _invention_input_rows(
+        db, plan, materials, inv_consumed_map
+    )
     # #411's persistent rows carry the invention inputs at their
     # ceiling — the ad hoc composition never re-adds a type the rows
     # already bill (legacy plans keep it).
     material_type_ids = {row.type_id for row in materials}
+    consumed_map = {
+        **(await plan_consumed(db, plan.id)).by_type,
+        **inv_consumed_map,
+    }
     return Response(
         plan_multibuy_body(
             materials,
@@ -3142,6 +3202,7 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
                 )
                 else ()
             ),
+            consumed=consumed_map,
         ),
         media_type="text/plain",
         headers={

@@ -516,7 +516,7 @@
       <td>
         <div class="meter-cell">
           <div class="meter"><div class="meter-fill{{ '' if row.meter == 'full' else ' ' + row.meter }}" style="width: {{ [row.pct, 100]|min }}%"></div></div>
-          <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}</span>
+          <span class="meter-pct">{{ row.pct }}%{% if row.gap %} — short {{ '{:,}'.format(row.gap) }}{% endif %}{% if row.consumed %} <span class="muted" style="font-size: 0.78rem;" title="Consumed (#216) — installed jobs already took this share of the requirement; it is progress, not missing stock. The gap is what remains to acquire or move.">· consumed {{ '{:,}'.format(row.consumed) }}</span>{% endif %}</span>
         </div>
       </td>
       <td>
@@ -842,7 +842,7 @@
       <td>{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.expected) }}</td>
       <td class="num qty">{{ '{:,}'.format(row.available) }}</td>
-      <td class="num qty">{{ '{:,}'.format(row.gap) }}{% if row.buffer %} <span class="muted" style="font-size: 0.78rem;" title="Buffered (#413) — staged stock, never counted: move it into a counted source (the home container) to cover.">· buffer {{ '{:,}'.format(row.buffer) }}</span>{% endif %}</td>
+      <td class="num qty">{{ '{:,}'.format(row.gap) }}{% if row.consumed %} <span class="muted" style="font-size: 0.78rem;" title="Consumed (#216) — the installed attempts already took this share of the bill; the gap is the remaining haul target, net of stock.">· consumed {{ '{:,}'.format(row.consumed) }}</span>{% endif %}{% if row.buffer %} <span class="muted" style="font-size: 0.78rem;" title="Buffered (#413) — staged stock, never counted: move it into a counted source (the home container) to cover.">· buffer {{ '{:,}'.format(row.buffer) }}</span>{% endif %}</td>
       {# #413's type-keyed Move chip (the invention-input half): the
          buffer satisfies the ceiling bill's line — offered at full
          coverage (a partial buffer keeps the where-to-find hint as

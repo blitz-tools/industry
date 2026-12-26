@@ -29,10 +29,16 @@ from app.planner import chain_plan
 from app.plans import (
     PlanNodeRef,
     PlanRef,
+    consumed_by_type,
     correlate_jobs,
+    material_groups,
+    multibuy_lines,
+    node_consumed_demands,
+    plan_consumed,
     plan_job_views,
     refresh_job_claims,
     snapshot_plan,
+    stock_gap_meters,
 )
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
     CARBIDE,
@@ -505,3 +511,168 @@ async def test_runs_short_gates_the_copy_pool(chain_db):  # noqa: F811
     assert cpg.state_reason == "runs-short"
     assert cpg.bpc_pool_runs == 11
     assert gating_text(cpg, set()) == "pool BPCs hold 11 of 158 runs"
+
+
+# --- #216 slice 4: the consumed term --------------------------------------------
+
+
+def _shell_node(node_id: int, runs: int, demands) -> BuildPlanNode:
+    """A detached BuildPlanNode for the pure derivation tests — a real
+    ORM instance (never added to a session), only the fields
+    node_consumed_demands and stock_gap_meters read."""
+    node = BuildPlanNode(
+        id=node_id,
+        plan_id=1,
+        phase=0,
+        type_id=9000 + node_id,
+        name=f"Node {node_id}",
+        qty=runs,
+        runs=runs,
+        jobs=0,
+        activity_id=1,
+        blueprint_type_id=9000 + node_id,
+        products_per_run=1,
+        me=0,
+        te=0,
+        materials_json=json.dumps(demands),
+        available_qty=0,
+    )
+    node.state_reason = "stock-gap"
+    return node
+
+
+def test_consumed_demands_are_runs_proportional():
+    """The consumed term's shape (#216 slice 4, the approved design):
+    a claimed job consumes its runs-proportional share of its node's
+    input bill — exact at integer boundaries, the bill being
+    runs-linear by construction — every demand type keyed per node,
+    aggregated per type across nodes."""
+    node = _shell_node(
+        11,
+        runs=10,
+        demands=[
+            {"type_id": 34, "required_qty": 1000},
+            {"type_id": 35, "required_qty": 500},
+        ],
+    )
+    jobs = [_job(runs=4), _job(runs=1)]
+    consumed = node_consumed_demands([node], {11: jobs})
+    # 5 of 10 runs claimed → half the bill.
+    assert consumed == {11: {34: 500, 35: 250}}
+    assert consumed_by_type(consumed) == {34: 500, 35: 250}
+
+
+def test_consumed_demands_cap_at_the_bill_and_drop_unclaimable():
+    """Claimed runs beyond the node's never consume more than the
+    bill, and only CLAIMABLE_STATUSES jobs count — a cancelled job in
+    the join reads as nothing (its claim drops on the next correlation
+    pass, so its consumption drops with it: under the no-return
+    assumption, owner direction 2026-12-25, its materials genuinely
+    re-enter the missing set)."""
+    node = _shell_node(12, runs=5, demands=[{"type_id": 34, "required_qty": 500}])
+    cancelled = _job(runs=5, status="cancelled")
+    over = _job(runs=99, status="delivered")
+    assert node_consumed_demands([node], {12: [cancelled, over]}) == {
+        12: {34: 500}
+    }
+    # No claims, no consumption.
+    assert node_consumed_demands([node], {}) == {}
+
+
+def test_multibuy_lines_net_the_consumed_term():
+    """The buy list never offers a quantity installed jobs already
+    consumed — the filter and the quantity both net the term, in
+    either mode's arithmetic (#216 slice 4)."""
+    row = BuildPlanMaterial(
+        plan_id=1,
+        type_id=3,
+        name="Robotics",
+        required_qty=100,
+        available_qty=0,
+        acquire_via="Market",
+    )
+    assert multibuy_lines([row], {3: 100}) == []
+    assert multibuy_lines([row], {3: 50}) == [("Robotics", 50)]
+    assert multibuy_lines([row]) == [("Robotics", 100)]
+
+
+def test_stock_gap_meters_count_consumed_as_progress():
+    """The gating meter's coverage counts the consumed share as
+    progress and lets stock cover only the remaining need — a
+    partially-delivered node that re-gates reads its pending share's
+    honest coverage, never a meter that ignores the work already
+    done (#216 slice 4)."""
+    node = _shell_node(21, runs=10, demands=[{"type_id": 34, "required_qty": 1000}])
+    material = BuildPlanMaterial(
+        plan_id=1,
+        type_id=34,
+        name="Tritanium",
+        required_qty=1000,
+        available_qty=300,
+    )
+    # 400 consumed, 300 on hand → 700 of 1000.
+    assert stock_gap_meters([node], [material], {21: {34: 400}}) == {21: 70}
+    # Stock beyond the pending need caps at the requirement.
+    material.available_qty = 999
+    assert stock_gap_meters([node], [material], {21: {34: 400}}) == {21: 100}
+
+
+async def test_the_consumed_term_nets_installed_jobs_out_of_the_gap(chain_db):  # noqa: F811
+    """The owner's mid-execution find (#216 slice 4): once jobs
+    install, their consumed inputs must stop reading as missing. A
+    claimed job at the node's full run count retires the node's whole
+    input bill from every gap surface — the acquisition table's gap
+    and meter, and the multibuy's offers."""
+    plan = await _export(chain_db, units=10)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    chain_db.add(_job(runs=fuel.runs))
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    consumed = await plan_consumed(chain_db, plan.id)
+    demands = json.loads(fuel.materials_json)
+    # The fuel node's bill, fully consumed at matching runs.
+    assert consumed.node_demands[fuel.id] == {
+        demand["type_id"]: demand["required_qty"] for demand in demands
+    }
+
+    materials = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    groups = material_groups(materials, consumed=consumed.by_type)
+    seen = 0
+    for _label, rows in groups:
+        for row in rows:
+            used = min(
+                consumed.by_type.get(row["row"].type_id, 0),
+                row["row"].required_qty,
+            )
+            assert row["consumed"] == used
+            assert row["gap"] == max(
+                0, row["row"].required_qty - used - row["row"].available_qty
+            )
+            seen += 1
+    assert seen == len(materials)
+
+    # The multibuy agrees with the table: same net quantities.
+    expected = sorted(
+        multibuy_lines(materials, consumed.by_type),
+    )
+    offered = sorted(
+        (
+            row["row"].name,
+            row["gap"],
+        )
+        for _label, rows in groups
+        for row in rows
+        if row["gap"] > 0 and row["row"].acquire_via != "Move from buffer"
+    )
+    assert offered == expected

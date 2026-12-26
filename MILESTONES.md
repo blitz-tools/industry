@@ -79,9 +79,10 @@ paid contracts), or **pick a better target**.
 **Pick up at**: **the live-run arc — the #299 plan-7 walkthrough is
 in flight** (the owner's 5/5/5 invention attempt split installed;
 the copy-wave legibility and the batch alignment landed beneath it,
-PRs #472/#473), with #413's move-workflow soak, #216's attribution
-slice 4, and #411's pinned-decryptor verification the named
-follow-ons. **The multi-plan arc opened 2026-12-24** (the session
+PRs #472/#473), with #413's move-workflow soak and #411's
+pinned-decryptor verification the named follow-ons; #216 closed
+2026-12-25 — the consumed term (PR #515) with the cancel-return
+verify confirmed: consumed at job start, nothing returned. **The multi-plan arc opened 2026-12-24** (the session
 after the Opportunities screen landed): #498 — the combined bill,
 stacked demand across every active plan resolved by one sourced
 walk and grouped into haul trips — stands up the plan-of-plans
@@ -5282,6 +5283,69 @@ intentional about how we're running the plans now").
 from plan-level pins; the materials stock lines show physical reality
 against the expectation); the dedicated invention facility pin (filed
 from this session).
+
+## The consumed term (#216 slice 4, 2026-12-25)
+
+The delivery-alignment arc's closing slice, designed and landed in
+one session over the owner's soak verdict. The mid-execution find
+drove the scope: once jobs install, their consumed inputs read as a
+permanent false missing (EVE consumes at installation, the synced
+assets lose them, and the coverage math read required − available
+forever — the plan's own completed work counted against it). The
+approved shape — **job-driven consumption accounting: the installed
+job IS the consumption fact** — over both recorded alternatives:
+time-window stock-delta (fragile — the observed 30-minute ESI
+propagation lag, cross-division moves, overlapping windows; it
+reconstructs what the app already knows) and journal-extension
+(manual, and the wallet journal's industry entries carry ISK events,
+not material lines).
+
+**The term**: `consumed[type] = Σ claimed jobs' runs × per-run
+inputs` — runs-proportional against the node's own ME-adjusted bill
+(exact at integer boundaries; internal consistency over external
+exactness), claimed runs capped at the node's. The invention half
+composes the same way: installed attempts (the batch ledger's
+`attempts_installed`) × per-attempt inputs via the same
+`overlay_input_demands` basis the ceiling bill reads. Derived per
+render from the live `BuildPlanJob` correlations — **no schema
+change**, never persisted, the #325 obligation grid untouched
+(redeal.py's stability rule holds by construction). This is the
+input-side mirror of #325's delivered-fact gate: outputs *landed*
+gate downstream readiness; inputs *consumed* retire from the
+acquisition story.
+
+**The gap math gains one term** — `gap = required − consumed −
+available` (floored) — across the acquisition table (gap, meter, and
+pct read the satisfied share; `on_hand` stays physical, the consumed
+count a muted readout beside the meter), the multibuy and buy-gaps
+compositions (raw mode, the ore-replacement mode, the combined
+bill's per-plan stack), the invention-input rows, and the stock-gap
+gating meter (consumed counts as progress; stock covers only the
+remaining need). A consumed quantity never re-enters a buy list.
+
+**Cancel semantics** (the implementation's refinement of the design
+note, the soak-verified fact): the term reads CLAIMABLE_STATUSES
+only — the same statuses the claims carry — so a cancelled job drops
+its claim on the next correlation pass and its consumption drops with
+it: its materials genuinely re-enter the missing set, because the
+plan must re-acquire them to redo the work. **Verified in-game
+(owner, 2026-12-25): a cancelled job does not return its materials —
+consumed at job start** — the claim-status behavior is the recorded
+fact, not a hedge. **Out-of-app installs stay invisible by design**
+(owner direction): an uncorrelated install surfaces only as a stock
+change — the honest read of an install the app did not recommend.
+
+**Soak verdict of record** (owner, 2026-12-25): station containers
+are the proven working path (2–3 soaks, claims release on completion
+and abandonment); the locked-audit-log-container pin closed as moot;
+move-time sufficiency checking against the app's target counts is the
+established workflow — no new pre-install surface wanted; and the
+cancel-return verify closed the arc — consumed at job start, nothing
+returned.
+
+**Deferred**: the realized-ledger feed (consumption costing for
+per-item profitability — consumed materials are internal transfers
+with no cash event; M16/M17 handle the ISK events).
 
 ## Later tracks (from TODO, not re-planned here)
 
