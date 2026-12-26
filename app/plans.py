@@ -3809,9 +3809,9 @@ def node_consumed_demands(
     consumption drops with it: under the no-return assumption (owner
     direction 2026-12-25) its materials genuinely re-enter the
     missing set, because the plan must re-acquire them to redo the
-    work. The live cancel verify stays an open pin; the app reads
-    honestly under either outcome (returned stock closes the gap
-    through available_qty). PURE."""
+    work. Verified in-game (owner, 2026-12-25): a cancelled job does
+    not return its materials — consumed at job start, the fact the
+    claim-status behavior models exactly. PURE."""
     consumed: dict[int, dict[int, int]] = {}
     for node in nodes:
         jobs = [

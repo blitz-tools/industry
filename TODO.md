@@ -77,7 +77,7 @@ domain; each issue holds its full context.
 ### The board (updated 2026-12-25)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
-  — *current focus* — #284, #216, #299, #411
+  — *current focus* — #284, #299, #411
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
   — #498, #413, #307, #310, #508
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
@@ -102,16 +102,6 @@ domain; each issue holds its full context.
   The pipelining design call: cross-phase slot fill, per-edge
   eligibility (open, design-first — #266's F3/F4 findings and data;
   constrained by #325's landed delivered-fact gate)
-- [#216](https://github.com/blitz-tools/industry/issues/216) —
-  Delivery alignment and material attribution (follow-up to #212;
-  slices 1–3 via PRs #214/#215/#222, the soak verdict recorded
-  2026-12-25 — station containers proven across 2–3 soaks, the
-  locked-container pin closed as moot — and slice 4, the consumed
-  term, designed and landed the same day: job-driven consumption
-  accounting, the installed job IS the consumption fact, the gap
-  nets required — consumed — available on every requirement
-  surface, no schema change. Remaining: the owner's in-game
-  cancel-return verify — the arc's one open soak pin)
 - [#299](https://github.com/blitz-tools/industry/issues/299) —
   The live pipeline walk-through (open, size L — the M16 owner
   validation: a real plan in game through the wallet ledger, buys

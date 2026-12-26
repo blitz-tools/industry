@@ -348,8 +348,8 @@ stock). The same term nets out of the multibuy export, the combined
 bill, and the invention-input rows (the installed attempts' share of
 the datacore bill). A cancelled job's consumption drops with its
 claim: the plan must re-acquire those materials to redo the work, so
-they read missing again — the honest answer at either cancel
-outcome.
+they read missing again — materials are consumed at job start, and
+nothing returns on cancel.
 
 The plan detail carries the state machine as **one green glyph** in
 the header — the preferred *next* workflow action, changing in place

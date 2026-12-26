@@ -79,9 +79,10 @@ paid contracts), or **pick a better target**.
 **Pick up at**: **the live-run arc — the #299 plan-7 walkthrough is
 in flight** (the owner's 5/5/5 invention attempt split installed;
 the copy-wave legibility and the batch alignment landed beneath it,
-PRs #472/#473), with #413's move-workflow soak, #216's cancel-return
-verify (the consumed term landed — the arc's one remaining soak
-pin), and #411's pinned-decryptor verification the named follow-ons. **The multi-plan arc opened 2026-12-24** (the session
+PRs #472/#473), with #413's move-workflow soak and #411's
+pinned-decryptor verification the named follow-ons; #216 closed
+2026-12-25 — the consumed term (PR #515) with the cancel-return
+verify confirmed: consumed at job start, nothing returned. **The multi-plan arc opened 2026-12-24** (the session
 after the Opportunities screen landed): #498 — the combined bill,
 stacked demand across every active plan resolved by one sourced
 walk and grouped into haul trips — stands up the plan-of-plans
@@ -5323,23 +5324,24 @@ gating meter (consumed counts as progress; stock covers only the
 remaining need). A consumed quantity never re-enters a buy list.
 
 **Cancel semantics** (the implementation's refinement of the design
-note): the term reads CLAIMABLE_STATUSES only — the same statuses the
-claims carry — so a cancelled job drops its claim on the next
-correlation pass and its consumption drops with it: under the
-no-return assumption (owner direction 2026-12-25) its materials
-genuinely re-enter the missing set, because the plan must re-acquire
-them to redo the work. The app reads honestly under either live
-outcome (returned stock closes the gap through available_qty); the
-in-game cancel verify stays an open soak pin. **Out-of-app installs
-stay invisible by design** (owner direction): an uncorrelated install
-surfaces only as a stock change — the honest read of an install the
-app did not recommend.
+note, the soak-verified fact): the term reads CLAIMABLE_STATUSES
+only — the same statuses the claims carry — so a cancelled job drops
+its claim on the next correlation pass and its consumption drops with
+it: its materials genuinely re-enter the missing set, because the
+plan must re-acquire them to redo the work. **Verified in-game
+(owner, 2026-12-25): a cancelled job does not return its materials —
+consumed at job start** — the claim-status behavior is the recorded
+fact, not a hedge. **Out-of-app installs stay invisible by design**
+(owner direction): an uncorrelated install surfaces only as a stock
+change — the honest read of an install the app did not recommend.
 
 **Soak verdict of record** (owner, 2026-12-25): station containers
 are the proven working path (2–3 soaks, claims release on completion
 and abandonment); the locked-audit-log-container pin closed as moot;
 move-time sufficiency checking against the app's target counts is the
-established workflow — no new pre-install surface wanted.
+established workflow — no new pre-install surface wanted; and the
+cancel-return verify closed the arc — consumed at job start, nothing
+returned.
 
 **Deferred**: the realized-ledger feed (consumption costing for
 per-item profitability — consumed materials are internal transfers
