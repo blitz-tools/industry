@@ -4229,6 +4229,48 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
         return claims
 
 
+async def activate_claimed_drafts(db: AsyncSession) -> list[int]:
+    """The jobs sync's activation half (the plan-12 find, 2026-12-26):
+    draft plans whose claims exist and were NEVER activated flip to
+    active the moment the observation lands — refresh_plan's step-6
+    rule pulled forward onto the observation clock (#338's jobs
+    sync), so a fresh install correlates and activates in seconds
+    instead of a full materialization tick later (the observed lag:
+    a job installed at :37, synced at :41, claimed and activated at
+    :43 — with the Jobs view's invariant note loud in the :41–:43
+    window, reading as a matcher miss when it was only the pipeline's
+    own cadence). The sticky rule holds exactly (refresh_plan's own):
+    only never-activated drafts flip — the owner's manual activation
+    or deactivation is never overridden. The materialized surfaces
+    (meters, delivery counts, lifecycle) catch up on the refresh
+    tick's own cadence; the caller commits and invalidates each
+    activated plan's schedule."""
+    rows = (
+        await db.execute(
+            select(BuildPlan.id)
+            .join(BuildPlanJob, BuildPlanJob.plan_id == BuildPlan.id)
+            .where(
+                BuildPlan.status == "draft",
+                BuildPlan.activated_at.is_(None),
+            )
+            .distinct()
+        )
+    ).all()
+    activated: list[int] = []
+    for (plan_id,) in rows:
+        plan = await db.get(BuildPlan, plan_id)
+        if (
+            plan is None
+            or plan.status != "draft"
+            or plan.activated_at is not None
+        ):
+            continue  # raced another writer — the sticky rule re-reads
+        plan.status = "active"
+        plan.activated_at = utc_now()
+        activated.append(plan_id)
+    return activated
+
+
 async def _plan_refs(
     db: AsyncSession, statuses: tuple[str, ...] | None = ("draft", "active")
 ) -> list[PlanRef]:
