@@ -1351,6 +1351,10 @@ async def _plan_detail_response(
         for type_id, lines in buffer_by_type.items()
     }
     node_move_types = {node.type_id for node in nodes if node.sourcing == "move"}
+    # The bulk Move chip's count (owner direction, 2026-12-26): the
+    # lines the staged buffer fully covers and the chip could flip in
+    # one shot — the per-line offerable rule, counted.
+    move_offerable = 0
     for _label, group_rows in groups:
         for row in group_rows:
             material = row["row"]
@@ -1362,6 +1366,12 @@ async def _plan_detail_response(
             row["type_marked"] = (
                 row["type_markable"] and material.acquire_via == MOVE_ACQUIRE
             )
+            if (
+                row["type_markable"]
+                and material.acquire_via != MOVE_ACQUIRE
+                and row["buffer_total"] >= material.required_qty > 0
+            ):
+                move_offerable += 1
     # The pinned assignment facts the Wave installs section carries
     # (the owner's 2026-12-04 review call: the detail's Job allocation
     # section dropped — the phase tree and the install cards carry the
@@ -2047,6 +2057,7 @@ async def _plan_detail_response(
                 ore_panel.get("multibuy_text") if ore_panel else None
             ) or "",
             "material_groups": groups,
+            "move_offerable": move_offerable,
             "covered_count": covered_count,
             "show_all": show_all,
             "visible_m3": visible_m3,
@@ -3043,12 +3054,71 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     view_pairs = cost_basis_pairs(basis)
     if tab is not None and tab != _detail_default_tab(plan):
         view_pairs.append(("tab", tab))
+    # The show-all toggle rides back with the rest of the view (the
+    # 2026-12-26 owner find: a Move click from show-all dropped the
+    # toggle, hiding the row the anchor points at).
+    if (form.get("all") or "").strip() == "1":
+        view_pairs.append(("all", "1"))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""
     read = await plan_read(db, plan.id)
     assert read is not None  # the row loaded above
     _plan, nodes, materials = read
     apply_mode = (form.get("apply") or "").strip()
+    if (form.get("scope") or "").strip() == "all" and target == "move":
+        # The bulk Move twin (owner direction, 2026-12-26): every line
+        # the staged buffer fully covers flips to Move in one shot —
+        # the per-line chips' equal, set at once instead of one at a
+        # time. The same offerable rule the per-line chips read
+        # (buffer_total >= required, never a purchase line, never a
+        # node-move type), the same flavor-flip machinery (the marking
+        # amend's walk), one refresh. Invention-input ceiling rows are
+        # materials rows too — the buffer satisfies them equally.
+        counted_refs, buffer_refs = read_source_pin(plan.sources_json)
+        buffer_totals: dict[int, int] = {row.type_id: 0 for row in materials}
+        if buffer_refs:
+            participants = [
+                row["character_id"]
+                for row in json.loads(plan.participants_json or "[]")
+                if isinstance(row, dict)
+                and isinstance(row.get("character_id"), int)
+            ]
+            stock = await material_source_stock(
+                db,
+                sorted(buffer_totals),
+                corporation_id=plan.corporation_id,
+                participant_ids=participants,
+            )
+            for source in select_material_sources(stock, buffer_refs):
+                for type_id, quantity in source.quantities.items():
+                    buffer_totals[type_id] = (
+                        buffer_totals.get(type_id, 0) + quantity
+                    )
+        node_move_types = {node.type_id for node in nodes if node.sourcing == "move"}
+        marked = 0
+        for row in materials:
+            if (
+                not row.is_purchase_line
+                and row.type_id not in node_move_types
+                and row.acquire_via != MOVE_ACQUIRE
+                and buffer_totals.get(row.type_id, 0) >= row.required_qty > 0
+            ):
+                row.acquire_via = MOVE_ACQUIRE
+                marked += 1
+        if marked:
+            loops = await read_loops(db, plan)
+            await apply_sourcing_math(
+                db,
+                nodes,
+                materials,
+                invention_demands=invention_current_bill(loops),
+            )
+            await refresh_plan(db, plan)
+            await db.commit()
+            invalidate_plan_schedule(plan.id)
+        return RedirectResponse(
+            f"/plans/{plan.id}{view_qs}#plan-tab-materials", status_code=303
+        )
     if "material" in form:
         # #413's type-keyed Move marking (the raw-line and
         # invention-input half): the acquisition row's flavor flips —
@@ -3092,7 +3162,9 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
         invalidate_plan_schedule(plan.id)
         # The fetch path skips the 303-then-refetch round trip (the
         # node markings' own pattern); the no-script path keeps the
-        # plain landing — no phase anchor, the row lives in a table.
+        # plain landing — the row's own anchor (#317's scroll-reset
+        # pattern: the reader lands at the line they acted on, never
+        # the tab's entrance).
         if request.headers.get("X-Requested-With") == "fetch":
             response = await _plan_detail_response(
                 request, db, plan.id, basis=basis, tab=tab
@@ -3100,7 +3172,9 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
             if not isinstance(response, RedirectResponse):
                 response.headers["X-Final-Url"] = f"/plans/{plan.id}{view_qs}"
                 return response
-        return RedirectResponse(f"/plans/{plan.id}{view_qs}", status_code=303)
+        return RedirectResponse(
+            f"/plans/{plan.id}{view_qs}#mat-{material_type}", status_code=303
+        )
     if apply_mode == "verdicts":
         # The Market panel's bulk action: every still-build-marked node
         # whose price verdict says Buy flips to Purchase in one shot —
