@@ -55,3 +55,11 @@ tagged-entry tables and the one-click tagging offers.
 
 A plan joins this page once its jobs claim or a wallet entry is
 tagged against it; until then there's nothing realized to compare.
+
+**Traded where** (#494): each row's final column names the locations
+its tagged trades executed at — spent per buy location, earned per
+sell location (the trade's quantity × price, from the wallet
+transactions' own location record). The tag-first association owns
+the attribution: a trade no tag claims never lands in a campaign's
+where. History predating the located-transaction column reads an
+unnamed bucket, never a guess.

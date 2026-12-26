@@ -82,6 +82,7 @@
       {{ sort_th("expected", "Expected", "Sort by expected net — the at-calculation estimate, refined by the observed market drag", num=True) }}
       {{ sort_th("net", "Net", "Sort by net realized", num=True) }}
       {{ sort_th("entries", "Entries", "Sort by tagged entries", num=True) }}
+      <th title="Where the campaign's tagged trades executed — spent per buy location, earned per sell location (the trade's quantity × price). The tag-first association owns the attribution; an untagged trade never lands here.">Traded where</th>
     </tr>
   </thead>
   <tbody>
@@ -116,6 +117,17 @@
          into the record. #}
       <td class="num" title="{{ format_isk(row.net_realized) }}">{{ format_isk_compact(row.net_realized) }}{% if plan.status == "archived" %} <span class="badge pnl-final" title="Final P&amp;L — the campaign's last word: archived plans accept no new tags, so this net never moves again.">final</span>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(row.entries) }}</td>
+      {# #494: the campaign-where — the plan's tagged trades by
+         location: spent per buy location, earned per sell location.
+         Fixed labels, computed slots; the location's line carries
+         its totals on hover; nothing traded reads the honest dash. #}
+      <td class="muted" style="font-size: 0.78rem;">
+        {% if row.traded_where %}
+        {% for loc in row.traded_where %}
+        <div title="{{ loc.name or 'an unnamed location — history predating the located-transaction column' }}{% if loc.spent %} — bought {{ format_isk(loc.spent) }}{% endif %}{% if loc.earned %} · sold {{ format_isk(loc.earned) }}{% endif %}">{{ loc.name or '—' }}{% if loc.spent %} · bought {{ format_isk_compact(loc.spent) }}{% endif %}{% if loc.earned %} · sold {{ format_isk_compact(loc.earned) }}{% endif %}</div>
+        {% endfor %}
+        {% else %}—{% endif %}
+      </td>
     </tr>
     {% endfor %}
   </tbody>

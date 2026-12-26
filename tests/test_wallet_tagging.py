@@ -1386,3 +1386,142 @@ async def test_replan_fork_releases_the_source_ledger(client, chain_db):  # noqa
         chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=fork_id
     )
     assert moved is not None and moved.plan_id == fork_id
+
+
+async def test_plan_traded_locations(chain_db):  # noqa: F811
+    """#494 (the analytics campaign-where, #490's named follow-on):
+    the plan's tagged trades aggregate by location — spent per buy
+    location (the expense tags' escrow releases joining their
+    transactions), earned per sell location (the revenue tags'
+    sales — the primary join, and the dangling-ref fallback ESI's
+    sells carry). An untagged trade never lands (the tag-first
+    association owns the attribution, never a guess); the NULL
+    location (history predating the located-transaction column)
+    reads the unnamed bucket; the sort is total-descending."""
+    from app.models import UniverseLocation
+    from app.wallet import plan_traded_locations
+
+    plan = await _export(chain_db)
+    await _seed_divisions(chain_db)
+    chain_db.add_all(
+        [
+            UniverseLocation(
+                location_id=6001,
+                name="Hek VIII",
+                kind="station",
+                system_id=None,
+                region_id=None,
+            ),
+            UniverseLocation(
+                location_id=6002,
+                name="Rens VI",
+                kind="station",
+                system_id=None,
+                region_id=None,
+            ),
+        ]
+    )
+    # The buy side: an escrow release tagged as an expense, its
+    # transaction located at Hek (the primary join — journal_ref_id).
+    buy = _row(next(_entry_seq), -40_000_000.0)
+    buy.ref_type = "market_escrow"
+    chain_db.add(buy)
+    chain_db.add(
+        WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=930_001,
+            journal_ref_id=buy.entry_id,
+            type_id=FUEL,
+            is_buy=True,
+            quantity=8000,
+            unit_price=5_000.0,
+            client_id=None,
+            date=buy.date,
+            location_id=6001,
+        )
+    )
+    # The sell side one: the primary join at Rens.
+    sale1 = _row(next(_entry_seq), 25_000_000.0)
+    sale1.ref_type = "market_transaction"
+    chain_db.add(sale1)
+    chain_db.add(
+        WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=930_002,
+            journal_ref_id=sale1.entry_id,
+            type_id=FUEL,
+            is_buy=False,
+            quantity=5000,
+            unit_price=5_000.0,
+            client_id=None,
+            date=sale1.date,
+            location_id=6002,
+        )
+    )
+    # The sell side two: the dangling journal ref — the fallback join
+    # (division + timestamp + amount), no location (the pre-#458
+    # history bucket).
+    sale2 = _row(next(_entry_seq), 12_000_000.0)
+    sale2.ref_type = "market_transaction"
+    chain_db.add(sale2)
+    chain_db.add(
+        WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=930_003,
+            journal_ref_id=None,
+            type_id=FUEL,
+            is_buy=False,
+            quantity=3000,
+            unit_price=4_000.0,
+            client_id=None,
+            date=sale2.date,
+            location_id=None,
+        )
+    )
+    # An untagged trade at Rens — never guessed into the plan.
+    stray = _row(next(_entry_seq), -9_000_000.0)
+    stray.ref_type = "market_escrow"
+    chain_db.add(stray)
+    chain_db.add(
+        WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=930_004,
+            journal_ref_id=stray.entry_id,
+            type_id=FUEL,
+            is_buy=True,
+            quantity=1800,
+            unit_price=5_000.0,
+            client_id=None,
+            date=stray.date,
+            location_id=6002,
+        )
+    )
+    await chain_db.commit()
+    for entry in (buy, sale1, sale2):
+        await tag_entry(
+            chain_db, CORP, division=1, entry_id=entry.entry_id, plan_id=plan.id
+        )
+    await chain_db.commit()
+
+    rows = await plan_traded_locations(chain_db, plan)
+    by_name = {row["name"]: row for row in rows}
+    # Hek: the tagged buy alone — 8,000 × 5,000.
+    assert by_name["Hek VIII"]["spent"] == 40_000_000.0
+    assert by_name["Hek VIII"]["earned"] == 0.0
+    # Rens: the tagged sell — 5,000 × 5,000 — never the stray buy.
+    assert by_name["Rens VI"]["earned"] == 25_000_000.0
+    assert by_name["Rens VI"]["spent"] == 0.0
+    # The unnamed bucket: the fallback-matched sell, located NULL.
+    unnamed = next(row for row in rows if row["name"] is None)
+    assert unnamed["earned"] == 12_000_000.0
+    # The sort: Hek first (40M total), Rens second (25M), unnamed
+    # last (12M).
+    assert [row["name"] for row in rows] == ["Hek VIII", "Rens VI", None]

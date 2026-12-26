@@ -5239,6 +5239,17 @@ consistency sweep.
   the association block with the associate/clear action. The
   sold-out freeze holds — payments after the stamp belong to the
   ledger's tagging, never the bar.
+- **The campaign-where (issue #494, 2026-12-26 — #490's named
+  follow-on)**: the analytics dashboard's per-plan rows gain the
+  traded **where** — spent per buy location, earned per sell
+  location, aggregated from `wallet_transactions.location_id` over
+  the tag-first association (the shared two-stage
+  `_entry_transaction_rows` join — primary on the escrow
+  journal_ref_id, the sell-side fallback on
+  division+timestamp+amount — now carrying the location so every
+  attribution surface reads one join). The tag-first rule owns it:
+  an untagged trade never lands in a campaign's where, never a
+  guess; NULL locations (pre-#458 history) read the unnamed bucket.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

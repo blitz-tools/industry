@@ -89,7 +89,6 @@ domain; each issue holds its full context.
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
   (the context sweep; the TODO record consumed 2026-12-20 — the
   MILESTONES distillation remains its open half),
-  [#494](https://github.com/blitz-tools/industry/issues/494) (the
   analytics campaign-where: per-campaign where-bought / where-sold
   from the wallet transactions' locations — #490's named follow-on,
   filed 2026-12-24; the milestone call stays the owner's)

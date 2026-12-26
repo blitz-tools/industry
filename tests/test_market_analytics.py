@@ -87,6 +87,9 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     assert (
         f'href="/plans/{plan.id}?tab=market#realized-ledger"' in page.text
     )
+    # #494: the campaign-where column — the tagged trades aggregated
+    # by location beside the P&L.
+    assert "Traded where" in page.text
     # The migrated flow chart renders (the seeded journal buckets).
     assert "data-wallet-chart" in page.text
 

@@ -51,6 +51,7 @@ from .models import (
     CorpMarketOrder,
     IndustryJob,
     UniverseCorporation,
+    UniverseLocation,
     WalletBalance,
     WalletDivision,
     WalletEntryTag,
@@ -201,7 +202,13 @@ async def _entry_transaction_rows(
     signed by the buy/sell flag. A UNIQUE match attributes; an
     ambiguous one stays out — never a guess. Entries without either
     match key nothing — the caller reads nothing (fees, contracts,
-    transfers)."""
+    transfers).
+
+    #494: each matched row carries the transaction's `location_id`
+    — where the trade executed — so the campaign-where aggregation
+    reads the same join every other surface does (one attribution,
+    every reader).
+    """
     if not entries:
         return {}
     tx_rows = (
@@ -213,6 +220,7 @@ async def _entry_transaction_rows(
                 WalletTransaction.type_id,
                 WalletTransaction.quantity,
                 WalletTransaction.unit_price,
+                WalletTransaction.location_id,
             ).where(
                 WalletTransaction.owner_type == owner_type,
                 WalletTransaction.owner_id == owner_id,
@@ -222,12 +230,12 @@ async def _entry_transaction_rows(
             )
         )
     ).all()
-    raw: dict[tuple[int, int], list[tuple[int, int, int, float]]] = {}
+    raw: dict[tuple[int, int], list[tuple[int, int, int, float, int | None]]] = {}
     matched_tx: set[int] = set()
-    for tx_id, division, entry_id, type_id, quantity, unit_price in tx_rows:
+    for tx_id, division, entry_id, type_id, quantity, unit_price, location_id in tx_rows:
         matched_tx.add(tx_id)
         raw.setdefault((division, int(entry_id or 0)), []).append(
-            (tx_id, type_id, quantity, unit_price)
+            (tx_id, type_id, quantity, unit_price, location_id)
         )
     # The sell-side fallback: unmatched market_transaction rows
     # only — taxes, fees, and escrow releases are not item-bearing
@@ -248,6 +256,7 @@ async def _entry_transaction_rows(
             WalletTransaction.is_buy,
             WalletTransaction.quantity,
             WalletTransaction.unit_price,
+            WalletTransaction.location_id,
         ).where(
             WalletTransaction.owner_type == owner_type,
             WalletTransaction.owner_id == owner_id,
@@ -274,10 +283,10 @@ async def _entry_transaction_rows(
                 )
             ]
             if len(fits) == 1:
-                tx_id, _, _, type_id, _, quantity, unit_price = fits[0]
+                tx_id, _, _, type_id, _, quantity, unit_price, location_id = fits[0]
                 matched_tx.add(tx_id)
                 raw.setdefault((entry.division, entry.entry_id), []).append(
-                    (tx_id, type_id, quantity, unit_price)
+                    (tx_id, type_id, quantity, unit_price, location_id)
                 )
     return raw
 
@@ -295,7 +304,7 @@ async def _entry_transaction_lines(
     return {
         key: [
             (type_id, quantity, unit_price)
-            for _tx_id, type_id, quantity, unit_price in rows
+            for _tx_id, type_id, quantity, unit_price, _location_id in rows
         ]
         for key, rows in (
             await _entry_transaction_rows(db, owner_type, owner_id, entries)
@@ -399,7 +408,7 @@ async def tagged_transaction_plans(
     raw = await _entry_transaction_rows(db, owner_type, owner_id, entries)
     ownership: dict[int, int] = {}
     for entry in entries:
-        for tx_id, _type_id, _quantity, _unit_price in raw.get(
+        for tx_id, _type_id, _quantity, _unit_price, _location_id in raw.get(
             (entry.division, entry.entry_id), []
         ):
             ownership[tx_id] = entry.plan_id
@@ -1875,6 +1884,94 @@ async def release_plan_ledger(db: AsyncSession, plan: BuildPlan) -> None:
     )
 
 
+async def plan_traded_locations(db: AsyncSession, plan: BuildPlan) -> list[dict]:
+    """#494 (the analytics campaign-where, #490's named follow-on):
+    the plan's traded where — its tagged entries' transactions
+    aggregated by location: spent per buy location (the expense
+    tags' escrow releases), earned per sell location (the revenue
+    tags' sales), the trade's quantity × price per location. The
+    tag-first association owns the attribution — a transaction no
+    tag claims never lands here (the drill-down's unattributed
+    bucket is its own read, never guessed into a plan). NULL
+    locations (history predating the located-transaction column,
+    #458) read the unnamed bucket, never a guess. Sorted by the
+    location's total traded, descending; empty when nothing
+    traded."""
+    if plan.corporation_id is None:
+        return []
+    entries = (
+        await db.execute(
+            select(
+                WalletEntryTag.kind,
+                WalletJournal.division,
+                WalletJournal.entry_id,
+                WalletJournal.ref_type,
+                WalletJournal.amount,
+                WalletJournal.date,
+            )
+            .join(
+                WalletJournal,
+                (WalletJournal.owner_type == WalletEntryTag.owner_type)
+                & (WalletJournal.owner_id == WalletEntryTag.owner_id)
+                & (WalletJournal.division == WalletEntryTag.division)
+                & (WalletJournal.entry_id == WalletEntryTag.entry_id),
+            )
+            .where(
+                WalletEntryTag.owner_type == OWNER_CORPORATION,
+                WalletEntryTag.owner_id == plan.corporation_id,
+                WalletEntryTag.state == "tagged",
+                WalletEntryTag.plan_id == plan.id,
+                WalletEntryTag.kind.in_(("revenue", "expense")),
+            )
+        )
+    ).all()
+    if not entries:
+        return []
+    raw = await _entry_transaction_rows(
+        db, OWNER_CORPORATION, plan.corporation_id, entries
+    )
+    spent: dict[int | None, float] = {}
+    earned: dict[int | None, float] = {}
+    for entry in entries:
+        bucket = earned if entry.kind == "revenue" else spent
+        for _tx, _type, quantity, unit_price, location_id in raw.get(
+            (entry.division, entry.entry_id), []
+        ):
+            bucket[location_id] = (
+                bucket.get(location_id, 0.0) + quantity * unit_price
+            )
+    location_ids = {lid for lid in (*spent, *earned) if lid is not None}
+    names: dict[int, str | None] = {}
+    if location_ids:
+        names = dict(
+            (
+                await db.execute(
+                    select(
+                        UniverseLocation.location_id,
+                        UniverseLocation.name,
+                    ).where(
+                        UniverseLocation.location_id.in_(location_ids)
+                    )
+                )
+            ).all()
+        )
+    rows = [
+        {
+            "location_id": location_id,
+            "name": (
+                names.get(location_id)
+                if location_id is not None
+                else None
+            ),
+            "spent": spent.get(location_id, 0.0),
+            "earned": earned.get(location_id, 0.0),
+        }
+        for location_id in {*spent, *earned}
+    ]
+    rows.sort(key=lambda row: -(row["spent"] + row["earned"]))
+    return rows
+
+
 async def realized_plans_overview(db: AsyncSession) -> list[dict]:
     """The market analytics page's rows (M17): the ledger read
     cross-plan — one row per plan with any realized composition
@@ -1929,6 +2026,9 @@ async def realized_plans_overview(db: AsyncSession) -> list[dict]:
                 "tagged_revenue_total": ledger["tagged_revenue_total"],
                 "net_realized": ledger["net_realized"],
                 "entries": len(ledger["expenses"]) + len(ledger["revenue"]),
+                # #494: the campaign-where — the plan's tagged
+                # transactions aggregated by location.
+                "traded_where": await plan_traded_locations(db, plan),
             }
         )
     return rows
