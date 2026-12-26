@@ -2750,8 +2750,11 @@ async def plans_bulk(request: Request, db: DbDep):
     plans (never finished — the tags release with the P&L snapshot
     pinned, the claims drop); Archive: finished plans (the manual
     retirement); Unarchive: archived plans (back to finished); Delete:
-    abandoned plans only, permanently (the snapshot rows cascade away;
-    a superseded-by pointer to a deleted plan nulls out, never
+    abandoned and archived plans, permanently (#409, owner decision
+    2026-12-25 — the retirement chain keeps exactly one destructive
+    exit, finished passing through archive first; the snapshot rows
+    and the plan's tagged wallet entries cascade with the row, the FK
+    rules; a superseded-by pointer to a deleted plan nulls out, never
     dangles). One claims pass plus a synchronous refresh per
     activation, matching the detail page's Activate; abandonment
     clears claims immediately. Plans reject every action they don't
@@ -2816,7 +2819,7 @@ async def plans_bulk(request: Request, db: DbDep):
         elif action == "unarchive" and plan.status == "archived":
             plan.status = "finished"
             plan.archived_at = None
-        elif action == "delete" and plan.status == "abandoned":
+        elif action == "delete" and plan.status in ("abandoned", "archived"):
             await db.delete(plan)
     if activated:
         await refresh_job_claims(db)
