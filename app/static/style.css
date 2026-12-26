@@ -2133,6 +2133,10 @@ a.badge.home,
    a staging fact, not a state. */
 .route-chips {
   display: inline-flex;
+  /* #457's rule reaches the placement chips too (the 2026-12-26
+     review): the flex default stretched a two-chip stack to its
+     tallest member — the chips keep their natural height. */
+  align-items: center;
   gap: 0.25rem;
   margin-left: 0.35rem;
   vertical-align: middle;

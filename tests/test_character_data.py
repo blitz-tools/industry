@@ -623,8 +623,16 @@ async def test_blueprints_plan_chips(client, db_session):
             " (700, 11, 645, 20), (700, 11, 646, 5)"
         )
     )
+    # #187's skill companion: a requirement the roster holds nowhere —
+    # the reaction formula's chips carry the Train → deep-link; the
+    # mirror-seeded blueprints (no skill requirements seeded) read
+    # held.
+    await db_session.execute(
+        text("INSERT INTO sde_industryActivitySkills VALUES (700, 11, 4242, 5)")
+    )
     db_session.add_all(
         [
+            UniverseType(type_id=4242, name="Test Reaction Skill"),
             UniverseType(type_id=700, name="Test Reaction Formula"),
             UniverseType(type_id=645, name="Test Product A"),
             UniverseType(type_id=646, name="Test Product B"),
@@ -692,6 +700,15 @@ async def test_blueprints_plan_chips(client, db_session):
     # The exhausted copy loads nothing — the named chips render exactly
     # twice (the original and the working copy), never for it.
     assert response.text.count("Plan Test Product A") == 2
+    # #187's skill companion: the formula's requirement (skill 999 at
+    # 5, held nowhere) puts the Train → deep-link on every formula
+    # chip, naming the gap; the mirror-seeded blueprints (no seeded
+    # requirements) state their coverage.
+    assert 'href="/training?target=645"' in response.text
+    assert 'href="/training?target=646"' in response.text
+    assert response.text.count("Train →") == 4
+    assert "Test Reaction Skill 5" in response.text
+    assert "✓ skills" in response.text
 
 
 @respx.mock

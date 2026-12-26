@@ -5317,3 +5317,84 @@ async def test_plans_list_carries_the_ladder_flag(client, chain_db):  # noqa: F8
     response = await client.get("/plans")
     assert 'class="badge ladder"' not in response.text
     assert f'href="/plans/{plan_id}"' in response.text
+
+
+@respx.mock
+async def test_raw_move_chip_anchor_and_bulk(client, chain_db):  # noqa: F811
+    """The 2026-12-26 owner finds on the raw-materials tab: the
+    type-keyed Move chip lands at the ROW it acted on (the #317
+    scroll-reset pattern — never the tab's entrance), the show-all
+    toggle rides back with the view, and the bulk "Move all from
+    buffer" chip sets every offerable line in one shot — partial
+    buffers keep their hints and purchase lines never flip."""
+    from app.plans import MOVE_ACQUIRE
+
+    await _login(client)
+    plan_id = await _export(client, buf="office:8000")
+
+    # The single chip: marking the ice line (the office stages exactly
+    # its 10) lands at the row's own anchor, carrying the tab and the
+    # show-all toggle.
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={
+            "material": ICE,
+            "sourcing": "move",
+            "tab": "materials",
+            "all": "1",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == (
+        f"/plans/{plan_id}?tab=materials&all=1#mat-{ICE}"
+    )
+    assert (
+        await _reload_material(chain_db, plan_id, ICE)
+    ).acquire_via == MOVE_ACQUIRE
+
+    # Release back to the market for the bulk pass.
+    await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"material": ICE, "sourcing": "build", "tab": "materials"},
+        follow_redirects=False,
+    )
+    assert (await _reload_material(
+        chain_db, plan_id, ICE
+    )).acquire_via != MOVE_ACQUIRE
+
+    # The bulk chip renders with the offerable count: the ice line
+    # (10 of 10 staged) is the one line the buffer fully covers —
+    # Tritanium's 2,000,000 against the ~68.6M need keeps its hint.
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "materials", "all": "1"}
+        )
+    ).text
+    assert "Move all from buffer (1)" in html
+
+    # One shot: every offerable line flips, the partial lines stay,
+    # and the landing is the materials panel's own anchor.
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"sourcing": "move", "scope": "all", "tab": "materials"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == (
+        f"/plans/{plan_id}?tab=materials#plan-tab-materials"
+    )
+    assert (
+        await _reload_material(chain_db, plan_id, ICE)
+    ).acquire_via == MOVE_ACQUIRE
+    assert (await _reload_material(
+        chain_db, plan_id, TRITANIUM
+    )).acquire_via != MOVE_ACQUIRE
+    # The chip reads its count from the live state: nothing left to
+    # offer, the bulk chip is gone.
+    html = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "materials", "all": "1"}
+        )
+    ).text
+    assert "Move all from buffer" not in html

@@ -30,6 +30,8 @@ MIRROR_DDL = (
     " INTEGER, valueInt INTEGER, valueFloat REAL)",
     "CREATE TABLE sde_industryActivityProducts (typeID INTEGER, activityID"
     " INTEGER, productTypeID INTEGER, quantity INTEGER)",
+    "CREATE TABLE sde_industryActivitySkills (typeID INTEGER, activityID"
+    " INTEGER, skillID INTEGER, level INTEGER)",
 )
 
 # The standard world: the ships market chain plus the two fixture
@@ -132,6 +134,7 @@ MIRROR_ROWS = {
         (999, 1, 644, 1),  # Typhoon Blueprint builds the Typhoon
         (998, 1, 22440, 1),  # Panther Blueprint builds the Panther
     ],
+    "sde_industryActivitySkills": [],
 }
 
 
