@@ -1133,7 +1133,10 @@ async def test_plan_page_renders_move_chips(client, chain_db):  # noqa: F811
     )
     assert marked.status_code == 200
     assert "moving from buffer" in marked.text
-    assert "from the staged buffer" in marked.text  # the move line's badge text
+    # The chip alone carries the move state (the 2026-12-26 owner
+    # review): the verbose badge text is gone — the node's stage chip
+    # reads it, the columns never reshape.
+    assert ">move</span> from the staged buffer" not in marked.text
     # The fuel node's inputs never bill: the ice requirement drops to
     # zero and its row leaves the gaps-only table.
     assert "Test Ice Product" not in marked.text
@@ -1182,7 +1185,10 @@ async def test_plan_page_renders_raw_move_chips(client, chain_db):  # noqa: F811
     assert "Release raw moves (1)" in bulk.text
     assert "moving from buffer" in bulk.text
     assert "short 68,582,845" in bulk.text
-    assert "from the staged buffer" in bulk.text
+    # The chip alone carries the move state (the 2026-12-26 owner
+    # review: the verbose badge text reshaped the columns) — no bare
+    # "from the staged buffer" text anywhere the tooltips don't say.
+    assert ">move</span> from the staged buffer" not in bulk.text
     # The Market panel's raw row never says "buy this" for a move line.
     assert 'class="verdict-chip move"' in bulk.text
     # The marking rides the export form (the snapshot pins it) and the
