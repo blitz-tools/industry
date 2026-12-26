@@ -5262,6 +5262,20 @@ consistency sweep.
   realized-first split — the owner's direction, recorded on the
   issue. The where-history (#494's landed read) rides the row's
   hover for the record.
+- **The facility coverage chips (issue #438, 2026-12-26 — the
+  owner's idea from the #436 rounds)**: the planner's per-activity
+  facility selector flags the coverage mismatch at selection time —
+  when the selection leaves a family the chain builds uncovered,
+  the chip names the best alternative among the activity's other
+  registrations (the strongest ME at its own security class) or
+  states the structural verdict: no rig of the facility's size
+  class covers the family anywhere (the Sotiyo/drones shape —
+  derived from the SDE rig universe, not curated). The families
+  ride #436's own walk classifications; the coverage reads the
+  same `family_factors` the demand walk bills with; stations and
+  no-selections never chip (the registry baseline). The
+  pre-calculation mirror of the multiplies readout, before
+  Calculate.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

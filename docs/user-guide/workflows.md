@@ -35,7 +35,13 @@ Start at **Industry → Planner**.
    override per plan without touching the registry. Every number the
    plan shows multiplies against these: material requirements (ME
    rig), job durations (TE rig + hull), install cost (system cost
-   index × facility tax).
+   index × facility tax). **Coverage chips** (#438): when the
+   selection leaves a family the chain builds uncovered, the
+   selector says so at selection time — naming the best alternative
+   among the other registrations (its ME percent at its security
+   class), or stating that no rig of the facility's size class
+   exists at all (a Sotiyo can never cover drones — a hull-size
+   fact, not a fitting choice).
 
 5. **Markets — sell side and buy side** — where the product would
    sell, and (separately) where materials would be sourced. The

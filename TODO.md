@@ -83,7 +83,7 @@ domain; each issue holds its full context.
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #187, #198, #277, #438
+  — #187, #198, #277
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
@@ -212,13 +212,6 @@ domain; each issue holds its full context.
   EFT fit import → the multi-plan campaign builder (open,
   design-first; pairs with #198's plan-of-plans page carrying the
   Gantt)
-- [#438](https://github.com/blitz-tools/industry/issues/438) —
-  Per-family facility recommendation — flag the coverage mismatch on
-  the planner's facility selectors (open, size M — the owner's idea
-  from the #436 review rounds: when the selected facility leaves a
-  family the chain builds uncovered, say so at selection time and
-  name the best alternative. Rides the registry's per-family
-  coverage data; the registry-rebuild substrate)
 
 ### Ledger & reconciliation
 

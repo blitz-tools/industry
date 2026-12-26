@@ -51,7 +51,7 @@ Both pages swap `<main>` in place (static/planner.js, the structures
 conventions).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Query, Request
@@ -72,10 +72,13 @@ from ..deps import DbDep, is_authenticated
 from ..facilities import (
     ACTIVITIES,
     ACTIVITY_LABELS,
+    RIG_FAMILY_COVERAGE,
     STRUCTURE_TYPES,
     RegistrationRow,
     family_factors,
     lab_te_percent,
+    rig_universe,
+    structure_rig_size,
 )
 from ..industry import (
     ACTIVITY_SLOT_POOLS,
@@ -882,7 +885,118 @@ _FAMILY_LABELS = {
     "reactor-composite": "composite reactions",
     "reactor-hybrid": "hybrid reactions",
     "reactor-biochemical": "biochemical reactions",
+    "invention": "invention",
+    "copy": "copying",
 }
+
+
+async def _rig_family_sizes(db: DbDep) -> dict[str, frozenset[str]]:
+    """#438: the size classes a family's covering rigs come in,
+    anywhere in the SDE — the structural half of the coverage read: a
+    facility whose size class is absent here can NEVER cover the
+    family (the Sotiyo/drones shape — no XL drone set exists in the
+    game), which reads differently from a rig that exists but is not
+    fitted."""
+    universe = await rig_universe(db)
+    sizes: dict[str, set[str]] = {}
+    for fit in universe.values():
+        for family in RIG_FAMILY_COVERAGE.get(fit.family, ()):
+            sizes.setdefault(family, set()).add(fit.size)
+    return {family: frozenset(sz) for family, sz in sizes.items()}
+
+
+def _coverage_gaps(
+    families: set[str],
+    chosen: object | None,
+    rows: Sequence[object],
+    sizes: Mapping[str, frozenset[str]],
+) -> list[dict]:
+    """The pure coverage comparison (#438): per chain family the
+    chosen facility leaves uncovered, the best alternative among the
+    activity's other registrations (the strongest ME percent at its
+    own security class) or the structural verdict when no rig of the
+    facility's size class exists anywhere. Stations and
+    no-selections read empty — the registry baseline needs no
+    chip. PURE over the registration rows."""
+    if chosen is None or structure_rig_size(chosen.structure_type) is None:
+        return []
+    chosen_factors = family_factors(chosen.rigs, chosen.security_class)
+    gaps: list[dict] = []
+    for family in sorted(families):
+        if chosen_factors.get(family, (0.0, 0.0))[0] > 0:
+            continue  # covered
+        best: tuple[float, object] | None = None
+        for row in rows:
+            if row.registration_id == chosen.registration_id:
+                continue
+            if structure_rig_size(row.structure_type) is None:
+                continue  # stations never chip
+            me = family_factors(row.rigs, row.security_class).get(
+                family, (0.0, 0.0)
+            )[0]
+            if me > 0 and (best is None or me > best[0]):
+                best = (me, row)
+        gaps.append(
+            {
+                "family": family,
+                "label": _FAMILY_LABELS.get(family, family),
+                "structural": (
+                    structure_rig_size(chosen.structure_type)
+                    not in sizes.get(family, frozenset())
+                ),
+                "alternative_name": (
+                    best[1].structure_name if best is not None else None
+                ),
+                "alternative_me": best[0] if best is not None else None,
+            }
+        )
+    gaps.sort(key=lambda gap: gap["label"])
+    return gaps
+
+
+async def _facility_coverage_view(
+    db: DbDep,
+    plan: ChainPlan | None,
+    registrations: dict[str, list],
+    chosen: dict[str, object | None],
+) -> dict[str, list[dict]]:
+    """#438 (the owner's idea from the #436 rounds): the per-activity
+    coverage mismatch chips — when the selected facility leaves a
+    family the chain builds uncovered, the selector says so at
+    selection time, naming the best alternative. The families ride
+    #436's own walk classifications (the product families of the
+    manufacturing nodes, the reactor classes of the reaction nodes,
+    the lab families of the chain's invention); the coverage reads
+    the same `family_factors` the demand walk bills with."""
+    if plan is None:
+        return {}
+    families: dict[str, set[str]] = {
+        "manufacturing": set(),
+        "reactions": set(),
+    }
+    for node in plan.chain.buildable_nodes:
+        activity = SDE_ACTIVITY_KEYS.get(node.activity_id, "manufacturing")
+        if activity == "reactions":
+            family = plan.reactor_families.get(node.type_id)
+        elif activity == "manufacturing":
+            family = plan.product_families.get(node.type_id)
+        else:
+            continue
+        if family is not None:
+            families[activity].add(family)
+    if plan.invention_overlays:
+        families["invention"] = {"invention"}
+        families["copying"] = {"copy"}
+    if not any(families.values()):
+        return {}
+    sizes = await _rig_family_sizes(db)
+    return {
+        activity: _coverage_gaps(
+            fams, chosen.get(activity), registrations[activity], sizes
+        )
+        for activity, fams in families.items()
+        if fams and activity in registrations
+    }
 
 
 def _multiplies_lines(plan: ChainPlan, chosen: dict[str, object | None]) -> list[dict]:
@@ -1130,6 +1244,14 @@ async def planner_page(
             ),
             "invention_overlays": plan.invention_overlays if plan else {},
             "multiplies": _multiplies_lines(plan, chosen) if plan else [],
+            # #438: the per-activity coverage mismatch chips — the
+            # selector's pre-calculation mirror of the multiplies
+            # readout.
+            "coverage": (
+                await _facility_coverage_view(db, plan, registrations, chosen)
+                if plan
+                else {}
+            ),
             "backfill": backfill,
             "calculate_href": calculate_href,
             "main": main,
