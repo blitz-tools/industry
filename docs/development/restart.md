@@ -130,6 +130,7 @@ Each row pairs a symptom with its fix:
 | Symptom | Fix |
 |---|---|
 | Every page (and `/healthz`) returns 503 naming "Database schema is behind the code" | A migration is pending. Apply it: `podman exec industry_dev_1 /opt/venv/bin/alembic upgrade head`. The notice clears within seconds — no restart. |
+| The app hangs outright after a code change (`/healthz` times out) | The auto-reloader can wedge mid-restart — rapid successive file changes leave the old process stuck on "Waiting for connections to close", and a held connection blocks the new one. Restart the container: `podman restart industry_dev_1` converges wedged transactions — then apply any pending migration as above (the reloader never runs migrations; a branch carrying one wedges or 503s until it is applied) and verify `/healthz`. |
 | 503 naming "Database schema is AHEAD of the code" | The checkout is older than the database — update the code rather than serving this state. See [upgrades](upgrades.md). |
 | `/healthz` reports `"maintenance":true` unexpectedly | Remove the `.db-maintenance` marker at the repo root to resume writes. |
 | `/healthz` reports `"database":"down"` | Inspect `podman logs industry_dev_1`. |
