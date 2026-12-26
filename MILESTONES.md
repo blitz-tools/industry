@@ -5195,6 +5195,17 @@ consistency sweep.
   history goes with it — delete means delete, the cleanup path for
   retired records that no longer need to exist (the owner's
   Hammerhead test record was the seed case).
+- **The sales state gains a manual finish (issue #518, 2026-12-25 —
+  the plan-7 find)**: "Sales shows no glyph" is superseded — sold
+  out still finishes the plan automatically, but the attribution
+  reads only market transactions, so contract sales or a shortfall
+  would hang the record in sales forever. The glyph's sales branch
+  is the ✓'s twin (confirm dialog, the complete pattern), running
+  the tick's sold-out transition exactly — `finish_sales_plan`,
+  extracted from `sold_out_pass` and shared by both paths: the
+  `finished_at` stamp, the `sold_out` notification carrying the
+  join's honest counts plus a `manual` flag, so the surfaces read
+  identically whichever path fired.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
