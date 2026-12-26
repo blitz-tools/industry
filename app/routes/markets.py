@@ -16,10 +16,12 @@ from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import DbDep, EsiDep, is_authenticated
+from ..esi.assets import OWNER_CORPORATION
 from ..esi.client import ESIError
 from ..industry import header_sort_links, parse_sort_params
 from ..markets import (
@@ -35,13 +37,21 @@ from ..markets import (
     structure_scope_held,
     structure_suggestions,
 )
-from ..models import Character, SyncHub, UniverseLocation, UniverseRegion
+from ..models import (
+    BuildPlan,
+    Character,
+    CorpMarketOrder,
+    SyncHub,
+    UniverseLocation,
+    UniverseRegion,
+)
 from ..opportunities import opportunity_scan_cached, scan_cache_age_seconds
 from ..plans import status_badge
 from ..presence import (
     current_orders_view,
     expected_returns_view,
 )
+from ..sourcing import sale_recommendation
 from ..templates import templates
 from ..wallet import (
     per_item_view,
@@ -175,6 +185,90 @@ async def markets_page(
     return templates.TemplateResponse(request, "markets.html", context)
 
 
+async def campaign_listing_view(
+    db: AsyncSession, plans: list[BuildPlan], hubs: list[HubRow]
+) -> dict[int, dict]:
+    """#530 (the Traded where column's second half, owner direction
+    2026-12-26): the campaign's listing read — where the output IS
+    (or should be) listed. The LISTED half: the corporation's active
+    sell orders for the plan's target name the market(s) (the
+    corp-market-orders family, #365's own-orders sync — the sells
+    read is_buy_order NULL, the sync's live-verified shape). The
+    IDEAL half (when nothing is listed): the sell recommendation's
+    pick — the highest floor ask across the enabled hubs (#190's
+    engine, #490's decision of record: best ask, depth and velocity
+    beside it, the judgment stays the owner's). One own-orders read
+    over every target, one recommendation per distinct target (the
+    campaigns of one type share the read); the where-history rides
+    the caller's tooltip for the record."""
+    if not plans or not hubs:
+        return {}
+    targets = sorted({plan.target_type_id for plan in plans})
+    listed_rows = (
+        await db.execute(
+            select(
+                CorpMarketOrder.type_id,
+                CorpMarketOrder.location_id,
+                CorpMarketOrder.price,
+                CorpMarketOrder.volume_remain,
+                CorpMarketOrder.volume_total,
+            )
+            .where(
+                CorpMarketOrder.owner_type == OWNER_CORPORATION,
+                CorpMarketOrder.owner_id == plans[0].corporation_id,
+                CorpMarketOrder.type_id.in_(targets),
+                or_(CorpMarketOrder.is_buy_order.is_(None),
+                    CorpMarketOrder.is_buy_order.is_(False)),
+            )
+            .order_by(CorpMarketOrder.price)
+        )
+    ).all()
+    location_names: dict[int, str | None] = {}
+    location_ids = {row.location_id for row in listed_rows} - {None}
+    if location_ids:
+        location_names = dict(
+            (
+                await db.execute(
+                    select(
+                        UniverseLocation.location_id, UniverseLocation.name
+                    ).where(UniverseLocation.location_id.in_(location_ids))
+                )
+            ).all()
+        )
+    listed: dict[int, list[dict]] = {}
+    for row in listed_rows:
+        listed.setdefault(row.type_id, []).append(
+            {
+                "location_id": row.location_id,
+                "name": location_names.get(row.location_id),
+                "price": row.price,
+                "volume_remain": row.volume_remain,
+                "volume_total": row.volume_total,
+            }
+        )
+    by_target: dict[int, dict] = {}
+    for plan in plans:
+        target = plan.target_type_id
+        if target in by_target:
+            continue  # one recommendation per distinct target
+        ideal = None
+        if target not in listed:
+            recommendation = await sale_recommendation(
+                db, hubs, target, plan.units
+            )
+            if recommendation.recommended is not None:
+                pick = recommendation.recommended
+                ideal = {
+                    "hub": pick.hub.name,
+                    "ask": pick.ask,
+                    "ask_volume": pick.ask_volume,
+                    "per_day": pick.per_day,
+                    "covers": pick.covers,
+                }
+        by_target[target] = {"listed": listed.get(target, []), "ideal": ideal}
+    return {plan.id: by_target[plan.target_type_id] for plan in plans}
+
+
 @router.get("/markets/analytics")
 async def markets_analytics_page(request: Request, db: DbDep):
     """The market analytics dashboard (M17's aggregation layer, owner
@@ -198,6 +292,14 @@ async def markets_analytics_page(request: Request, db: DbDep):
     ).scalar_one_or_none()
     corporation_id = main.corporation_id if main is not None else None
     rows = await realized_plans_overview(db)
+    # #530: the listing read — the listed markets when the campaign's
+    # output is up, the ideal market when it is not (the Traded where
+    # column's second half; the where-history rides the tooltip).
+    listing = await campaign_listing_view(
+        db, [row["plan"] for row in rows], await hub_rows(db)
+    )
+    for row in rows:
+        row["listing"] = listing.get(row["plan"].id)
     # The Expected column (owner direction 2026-12-23): the
     # at-calculation pin refined by the observed market drag —
     # attached before the filter/sort so the drill-down carries it.

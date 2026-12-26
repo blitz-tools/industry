@@ -56,10 +56,12 @@ tagged-entry tables and the one-click tagging offers.
 A plan joins this page once its jobs claim or a wallet entry is
 tagged against it; until then there's nothing realized to compare.
 
-**Traded where** (#494): each row's final column names the locations
-its tagged trades executed at — spent per buy location, earned per
-sell location (the trade's quantity × price, from the wallet
-transactions' own location record). The tag-first association owns
-the attribution: a trade no tag claims never lands in a campaign's
-where. History predating the located-transaction column reads an
-unnamed bucket, never a guess.
+**Market** (#530): each row's final column reads the campaign's
+listing — the **listed market(s)** when the corporation's own sell
+orders are up (the location, the remaining volume, the ask), the
+**ideal market** when nothing is listed (the highest floor ask
+across the enabled hubs, the book's depth and the window's velocity
+on hover — best ask, context shown, the judgment stays yours). The
+where-history — the tagged trades' locations — rides the row's hover
+for the record (the tag-first attribution owns it: a trade no tag
+claims never lands there).
