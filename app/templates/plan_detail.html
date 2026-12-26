@@ -44,10 +44,13 @@
        state (the badges) and the PREFERRED NEXT workflow action in a
        single slot that changes with the state — ▶ activates a draft,
        ✓ completes an active plan (the complete ACTION: the build is
-       done, the sell-down tracking begins), ⇲ archives a finished
-       one (the manual retirement). Sales shows no glyph — the next
-       step is the market's own (sold out moves the plan to finished
-       automatically). The word buttons are gone: higher-level state
+       done, the sell-down tracking begins), ✓ finishes a sales plan
+       (#518, the plan-7 find: sold out still moves the plan to
+       finished automatically, but the attribution reads only market
+       transactions — the manual finish is the escape hatch when the
+       sell-through is done in reality and the join cannot see it),
+       ⇲ archives a finished one (the manual retirement). The word
+       buttons are gone: higher-level state
        changes (deactivate, abandon, unarchive) live in the plans
        list's bulk bar, and the glyph family carries the green-at-rest
        "your next step" coloring (the assignment-toggle pattern, PR
@@ -65,6 +68,16 @@
        Confirms through the dialog below. #}
     <form method="post" action="/plans/{{ plan.id }}/complete" id="complete-form" class="inline-form">
       <button type="button" id="complete-open" class="icon-button next" title="Complete the build — the manual close-out for finished work the observation missed. The plan moves to sales: its sell-down tracks on the Market tab; the record and its job tags stay." aria-label="Complete the build">✓</button>
+    </form>
+    {% elif plan.status == 'sales' %}
+    {# #518, the plan-7 find: the sell-down's manual close-out — sold
+       out finishes automatically, but the attribution reads only
+       market transactions, so contract sales or a shortfall would
+       hang the record in sales forever. Mirrors the ✓'s shape: the
+       glyph, the confirm dialog, the tick's sold-out transition
+       underneath. #}
+    <form method="post" action="/plans/{{ plan.id }}/finish" id="finish-form" class="inline-form">
+      <button type="button" id="finish-open" class="icon-button next" title="Finish the sell-down — the manual close-out for sold work the attribution missed (contract sales, a shortfall, or the record's time to close). The plan moves to finished: the record and its tags stay, final tagging remains open. Sold out still finishes automatically." aria-label="Finish the sell-down">✓</button>
     </form>
     {% elif plan.status == 'finished' %}
     {# The ledger's retirement: tagging finished, the record stays. #}
@@ -162,6 +175,20 @@
 </dialog>
 {% endif %}
 
+{% if plan.status == 'sales' %}
+<!-- #518: the finish-action confirmation, the complete pattern's
+     sales-state twin -->
+<dialog id="finish-dialog" class="app-dialog" aria-labelledby="finish-dialog-title">
+  <h3 id="finish-dialog-title">Finish the sell-down</h3>
+  <p>Move <b>{{ plan.name }}</b> to finished?</p>
+  <p class="field-hint">For sold work the attribution missed — contract sales the transactions join never reads, a shortfall, or the record's time to close. Sold out still finishes automatically; this is the manual path. The record and its tags stay, final ledger tagging remains open, and the sold-out notification carries whatever count the join sees. Archive is the next step after.</p>
+  <div class="form-actions">
+    <button type="button" id="finish-cancel">Cancel</button>
+    <button type="submit" form="finish-form" class="primary" id="finish-confirm">Finish the sell-down</button>
+  </div>
+</dialog>
+{% endif %}
+
 <p class="meta-line" style="margin: 0 0 1rem;">
   Exported {{ plan.created_at.strftime('%Y-%m-%d %H:%M') }} · refreshed {{ format_age(plan.refreshed_at) }} · assets synced {{ format_age(assets_synced) }}{% if corp_sync_issue %} <span class="badge missing" title="The last corporation asset sync did not complete — the meters read the world as last synced.">corp assets: {{ corp_sync_issue }}</span>{% endif %} · {{ correlated_jobs }} job{{ 's' if correlated_jobs != 1 }} correlated
   {% if plan.refresh_error %} <span class="badge missing" title="{{ plan.refresh_error }}">refresh failed</span>{% endif %}
@@ -193,7 +220,7 @@
 {% for notice in notifications %}
 <div class="plan-notice">
   <div class="plan-notice-body">
-    <p>{% if notice.kind == 'complete' %}Build complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}. Every job's timer is done (the in-game delivery may still be pending); the plan now tracks its sell-down on the Market tab — sold out finishes it, then archive is yours.{% elif notice.kind == 'sold_out' %}Sold out — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}: {{ '{:,}'.format(notice.payload.sold) }} units sold through the market, {{ format_isk(notice.payload.proceeds) }} in proceeds. The plan is finished — final ledger tagging stays open (late proceeds, stragglers); archive when the books are final.{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, buy BPCs, or descope.{% elif notice.kind == 'deal_redealt' %}Install deal re-dealt — {{ notice.payload.node }}: {% if notice.payload.shape_changed %}{{ notice.payload.was }} → {% endif %}{{ notice.payload.now }} against the BPC pool ({{ '{:,}'.format(notice.payload.pool_runs) }} runs held){% if notice.payload.shortfall %} — {{ '{:,}'.format(notice.payload.shortfall) }} run{{ 's' if notice.payload.shortfall != 1 }} short, the unbacked job waits on the loop's supply{% endif %}. The install sheets and the bill follow the deal.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
+    <p>{% if notice.kind == 'complete' %}Build complete — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}. Every job's timer is done (the in-game delivery may still be pending); the plan now tracks its sell-down on the Market tab — sold out finishes it, then archive is yours.{% elif notice.kind == 'sold_out' %}{% if notice.payload.manual %}Finished by hand — the sell-down's manual close-out: {{ '{:,}'.format(notice.payload.sold) }} of {{ '{:,}'.format(notice.payload.units) }} units attributed through the market ({{ format_isk(notice.payload.proceeds) }} in proceeds), the rest closed off-book. The plan is finished — final ledger tagging stays open (late proceeds, stragglers); archive when the books are final.{% else %}Sold out — {{ notice.payload.target }} ×{{ '{:,}'.format(notice.payload.units) }}: {{ '{:,}'.format(notice.payload.sold) }} units sold through the market, {{ format_isk(notice.payload.proceeds) }} in proceeds. The plan is finished — final ledger tagging stays open (late proceeds, stragglers); archive when the books are final.{% endif %}{% elif notice.kind == 'invention_rearm' %}Invention re-armed — {{ notice.payload.blueprint }} batch {{ notice.payload.batch }}: {{ '{:,}'.format(notice.payload.attempts) }} attempt{{ 's' if notice.payload.attempts != 1 }} ({{ notice.payload.cause }}), P(≥{{ notice.payload.successes_target }}) {{ notice.payload.confidence }}%. Installs at the next login — the Invention tab carries the batch, the Wave installs tab the card.{% elif notice.kind == 'invention_decision' %}Invention budget exhausted — {{ notice.payload.blueprint }}: {{ '{:,}'.format(notice.payload.spent) }} of {{ '{:,}'.format(notice.payload.ceiling) }} attempts spent, {{ notice.payload.remaining_successes }} {{ 'success' if notice.payload.remaining_successes == 1 else 'successes' }} still needed ({{ '{:,}'.format(notice.payload.needed_attempts) }} more at the confidence target). The decision is on the Invention tab — extend, buy BPCs, or descope.{% elif notice.kind == 'deal_redealt' %}Install deal re-dealt — {{ notice.payload.node }}: {% if notice.payload.shape_changed %}{{ notice.payload.was }} → {% endif %}{{ notice.payload.now }} against the BPC pool ({{ '{:,}'.format(notice.payload.pool_runs) }} runs held){% if notice.payload.shortfall %} — {{ '{:,}'.format(notice.payload.shortfall) }} run{{ 's' if notice.payload.shortfall != 1 }} short, the unbacked job waits on the loop's supply{% endif %}. The install sheets and the bill follow the deal.{% elif notice.payload.next %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. Next installs: wave {{ notice.payload.next.wave }}, {{ notice.payload.next.day }}.{% else %}Wave {{ notice.payload.wave }} deliveries landed — {{ notice.payload.jobs }} job{{ 's' if notice.payload.jobs != 1 }} complete. No further waves — the plan's remaining work is all in flight.{% endif %}</p>
     {% if notice.kind == 'wave_ready' %}<p class="plan-notice-who">{% for who in notice.payload.characters %}<span class="who">{{ who.name }}</span> — {{ who.jobs }} job{{ 's' if who.jobs != 1 }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
   </div>
   <form method="post" action="/plans/{{ plan.id }}/notifications/{{ notice.id }}/read" class="inline-form">

@@ -17,6 +17,7 @@ from sqlalchemy import select
 from app.db import utc_now
 from app.lifecycle import (
     cumulative_runs,
+    finish_sales_plan,
     landed_waves,
     lifecycle_pass,
     market_drift,
@@ -963,3 +964,37 @@ async def test_lifecycle_pass_shares_the_generation_cache(
     await chain_db.commit()
     assert len(calls) == 2
     assert len(await _notifications(chain_db, plan.id)) == 1
+
+
+async def test_finish_sales_plan_carries_the_manual_flag(chain_db):  # noqa: F811
+    """#518, the plan-7 find: the shared sales → finished transition's
+    manual half — the flag rides the payload so the surfaces read
+    which path fired, while the automatic pass's rows stay unflagged.
+    The transition itself is the same either way: the stamp, the
+    one-way notification guard."""
+    plan = await _sales_plan(chain_db)
+    chain_db.add_all(_tagged_sale(10, plan.id))
+    await chain_db.commit()
+
+    written = await finish_sales_plan(
+        chain_db, plan, sold=10, proceeds=700_000_000.0, manual=True
+    )
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["sold_out"]
+    plan = await _reload_plan(chain_db, plan.id)
+    assert plan.status == "finished" and plan.finished_at is not None
+    payload = json.loads(written[0].payload_json)
+    assert payload["manual"] is True
+    assert payload["sold"] == 10 and payload["units"] == 10
+
+    # The guard: a second write never lands.
+    assert await finish_sales_plan(chain_db, plan, sold=10, proceeds=0.0) == []
+    assert len(await _notifications(chain_db, plan.id)) == 1
+
+    # The automatic path stays unflagged.
+    other = await _sales_plan(chain_db)
+    chain_db.add_all(_tagged_sale(10, other.id))
+    await chain_db.commit()
+    written = await sold_out_pass(chain_db, other)
+    await chain_db.commit()
+    assert "manual" not in json.loads(written[0].payload_json)

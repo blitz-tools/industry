@@ -1710,13 +1710,80 @@ async def test_manual_complete_keeps_the_record(client, chain_db):  # noqa: F811
     plan = await _reload_plan(chain_db, plan_id)
     assert plan.status == "sales" and plan.completed_at == completed_at
 
-    # The sales detail offers no workflow glyph — the next step is the
-    # market's own (sold out finishes it; the archive glyph comes with
-    # finished).
+    # The sales detail's glyph is the manual finish (#518, the plan-7
+    # find): sold out still finishes automatically, but the
+    # attribution reads only market transactions — the escape hatch
+    # is the preferred next action. Complete and archive are out of
+    # reach from sales.
     html = (await client.get(f"/plans/{plan_id}")).text
     assert f'action="/plans/{plan_id}/complete"' not in html
     assert f'action="/plans/{plan_id}/archive"' not in html
-    assert 'class="icon-button next"' not in html
+    assert f'action="/plans/{plan_id}/finish"' in html
+    assert 'id="finish-dialog"' in html
+    assert 'aria-label="Finish the sell-down"' in html
+
+
+@respx.mock
+async def test_manual_finish_closes_the_sell_down(client, chain_db):  # noqa: F811
+    """#518, the plan-7 find: the sell-down's manual close-out runs
+    the tick's sold-out transition exactly — the finished_at stamp,
+    the sold_out notification carrying the join's honest counts plus
+    the manual flag — from a sales plan whose attribution cannot see
+    the full sell-through. Other states are a no-op redirect; the
+    finished detail's glyph moves on to archive."""
+    import json as _json
+
+    from app.models import BuildPlanNotification
+
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "sales"
+
+    # The manual close-out: finished with the stamp and the
+    # manual-flagged notification (nothing sold in the fixture — the
+    # join reads zero, the honest count).
+    response = await client.post(f"/plans/{plan_id}/finish", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}"
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "finished" and plan.finished_at is not None
+    notices = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNotification).where(
+                    BuildPlanNotification.plan_id == plan_id,
+                    BuildPlanNotification.kind == "sold_out",
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(notices) == 1
+    payload = _json.loads(notices[0].payload_json)
+    assert payload["manual"] is True
+    assert payload["sold"] == 0 and payload["units"] == 10
+
+    # The finished detail renders the manual notification wording and
+    # the archive glyph — the next step.
+    detail = (await client.get(f"/plans/{plan_id}")).text
+    assert "Finished by hand" in detail
+    assert f'action="/plans/{plan_id}/archive"' in detail
+    assert f'action="/plans/{plan_id}/finish"' not in detail
+
+    # Past the sell-down: a second POST changes nothing (finished is
+    # resting; the transition is one-way).
+    finished_at = plan.finished_at
+    await client.post(f"/plans/{plan_id}/finish", follow_redirects=False)
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "finished" and plan.finished_at == finished_at
+
+    # A draft never reaches the action: a no-op redirect.
+    draft_id = await _export(client)
+    await client.post(f"/plans/{draft_id}/finish", follow_redirects=False)
+    assert (await _reload_plan(chain_db, draft_id)).status == "draft"
 
 
 @respx.mock
@@ -2403,10 +2470,12 @@ async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # n
     detail shows the current state (the badges) and ONE dynamic glyph
     for the preferred NEXT workflow action, changing in place down the
     state machine — ▶ activates a draft, ✓ completes an active plan
-    (into sales), sales shows none (the market's own step), ⇲ archives
-    a finished one, archived shows none (revival lives in the plans
-    list's bulk bar). The word buttons are gone from every state; the
-    refresh glyph and the plan-shaping glyphs stay."""
+    (into sales), ✓ finishes a sales plan (#518: sold out stays
+    automatic, the manual close-out is the escape hatch the
+    attribution needs), ⇲ archives a finished one, archived shows none
+    (revival lives in the plans list's bulk bar). The word buttons are
+    gone from every state; the refresh glyph and the plan-shaping
+    glyphs stay."""
     await _login(client)
     plan_id = await _export(client)
 
@@ -2430,12 +2499,16 @@ async def test_the_detail_glyps_the_preferred_next_state(client, chain_db):  # n
     assert ">✓</button>" in html
     assert f'action="/plans/{plan_id}/activate"' not in html
 
-    # Sales: no workflow glyph — the sell-down is the market's own
-    # step (sold out finishes it automatically).
+    # Sales: ✓ — the manual finish (#518, the plan-7 find): sold out
+    # still finishes automatically, but the attribution reads only
+    # market transactions, so the escape hatch is the preferred next
+    # action.
     await client.post(f"/plans/{plan_id}/complete", follow_redirects=False)
     html = (await client.get(f"/plans/{plan_id}")).text
-    assert 'class="icon-button next"' not in html
-    assert ">✓</button>" not in html
+    assert f'action="/plans/{plan_id}/finish"' in html
+    assert 'class="icon-button next"' in html
+    assert ">✓</button>" in html
+    assert 'aria-label="Finish the sell-down"' in html
     assert f'action="/plans/{plan_id}/archive"' not in html
 
     # Finished: ⇲ — the archive action, direct (reversible).

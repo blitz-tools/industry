@@ -270,6 +270,20 @@ window.initPlanPage = () => {
     });
   }
 
+  // #518: the finish dialog — the complete pattern's sales-state twin
+  // (the ✓ glyph opens it, Confirm submits the form natively,
+  // Cancel/Escape/backdrop close).
+  const finishOpen = document.getElementById("finish-open");
+  const finishDialog = document.getElementById("finish-dialog");
+  if (finishOpen && finishDialog) {
+    finishOpen.addEventListener("click", () => finishDialog.showModal());
+    finishDialog.addEventListener("click", (event) => {
+      if (event.target.id === "finish-cancel" || event.target === finishDialog) {
+        finishDialog.close();
+      }
+    });
+  }
+
   // Export dialogs (↗ the acquisition list, ⚒ the ore bill, ⚗ the
   // invention inputs): each shopping list in an on-page dialog — a
   // large fixed-width text box to copy from. The ↗ link stays the
