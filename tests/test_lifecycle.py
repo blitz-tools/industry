@@ -998,3 +998,121 @@ async def test_finish_sales_plan_carries_the_manual_flag(chain_db):  # noqa: F81
     written = await sold_out_pass(chain_db, other)
     await chain_db.commit()
     assert "manual" not in json.loads(written[0].payload_json)
+
+
+async def test_contract_sale_joins_the_sold_count(chain_db):  # noqa: F811
+    """#480 (the plan-7 case's named follow-on): the associated
+    contract's completion payment joins the plan-owned sold count as
+    the contract half — one synthetic sale row (the snapshotted units
+    at the payment's realized average), so the bar, the burn-down,
+    and the sold-out pass read it beside market sales by
+    construction. The association outlives the pruned listing (no
+    contracts row needed); the sold-out freeze holds — a payment
+    after the stamp never re-counts."""
+    from app.presence import plan_sell_rate
+
+    plan = await _sales_plan(chain_db)
+    plan.created_at = utc_now() - timedelta(days=2)
+    plan.completed_at = utc_now() - timedelta(days=1)
+    plan.contract_id = 239384813
+    plan.contract_units = 10
+    payment_date = utc_now() - timedelta(hours=12)
+    await chain_db.commit()
+    chain_db.add(
+        WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=830_001,
+            date=payment_date,
+            ref_type="contract_price_payment_corp",
+            description="Contract payment",
+            reason=None,
+            amount=5_000_000.0,
+            balance=0.0,
+            context_id=239384813,
+            first_party_id=9000001,
+            second_party_id=CORP,
+        )
+    )
+    # A payment to ANOTHER contract never counts.
+    chain_db.add(
+        WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=830_002,
+            date=payment_date,
+            ref_type="contract_price_payment_corp",
+            description="Contract payment",
+            reason=None,
+            amount=99_000_000.0,
+            balance=0.0,
+            context_id=111_222,
+            first_party_id=9000001,
+            second_party_id=CORP,
+        )
+    )
+    # The corp ACCEPTING (paying) a contract is an expense, never a
+    # sale — the direction gates.
+    chain_db.add(
+        WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=830_003,
+            date=payment_date,
+            ref_type="contract_price_payment_corp",
+            description="Contract payment",
+            reason=None,
+            amount=-42_000_000.0,
+            balance=0.0,
+            context_id=239384813,
+            first_party_id=CORP,
+            second_party_id=9000001,
+        )
+    )
+    await chain_db.commit()
+
+    rate = await plan_sell_rate(chain_db, plan)
+    assert rate is not None
+    assert rate.sold == 10
+    assert rate.proceeds == 5_000_000.0
+    # One synthetic sale row, at the payment's realized average.
+    (sale_date, sale_qty, sale_price) = rate.sales[0]
+    assert sale_qty == 10 and sale_price == 500_000.0
+    assert sale_date == payment_date
+
+    # The sold-out pass reads the contract half: 10 of 10 units sold
+    # finishes the plan — no market sale ever needed.
+    written = await sold_out_pass(chain_db, plan)
+    await chain_db.commit()
+    assert [row.kind for row in written] == ["sold_out"]
+    plan = await _reload_plan(chain_db, plan.id)
+    assert plan.status == "finished" and plan.finished_at is not None
+    payload = json.loads(written[0].payload_json)
+    assert payload["sold"] == 10 and payload["proceeds"] == 5_000_000.0
+
+    # The freeze: a later payment never re-counts (the rate is
+    # bounded by the stamp) and the pass is one-way.
+    chain_db.add(
+        WalletJournal(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            entry_id=830_004,
+            date=plan.finished_at + timedelta(hours=1),
+            ref_type="contract_price_payment_corp",
+            description="Contract payment",
+            reason=None,
+            amount=5_000_000.0,
+            balance=0.0,
+            context_id=239384813,
+            first_party_id=9000001,
+            second_party_id=CORP,
+        )
+    )
+    await chain_db.commit()
+    frozen = await plan_sell_rate(chain_db, plan)
+    assert frozen.sold == 10  # the straggler stayed out
+    assert await sold_out_pass(chain_db, plan) == []

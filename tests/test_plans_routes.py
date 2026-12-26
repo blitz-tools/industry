@@ -10,7 +10,7 @@ import asyncio
 import json
 import re
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -5398,3 +5398,123 @@ async def test_raw_move_chip_anchor_and_bulk(client, chain_db):  # noqa: F811
         )
     ).text
     assert "Move all from buffer" not in html
+
+
+@respx.mock
+async def test_contract_association_route(client, chain_db):  # noqa: F811
+    """#480 (owner direction 2026-12-22): the associate action — the
+    corp's live item_exchange contracts whose included contents carry
+    the target type are the candidates; the units snapshot at
+    association (the listing prunes, the count outlives the row); a
+    non-candidate is a no-op; clear empties; terminal plans refuse
+    (the retirement gate)."""
+    from datetime import datetime
+
+    from app.models import Contract, ContractItem
+    from tests.test_planner_chain import TYPHOON
+
+    await _login(client)
+    plan_id = await _export(client)
+    now = datetime(2026, 12, 26, tzinfo=UTC)
+    chain_db.add_all(
+        [
+            Contract(
+                contract_id=501,
+                region_id=10000042,
+                type="item_exchange",
+                volume=1.0,
+                price=7_500_000.0,
+                issuer_id=98000001,
+                date_issued=now,
+                date_expired=datetime(2027, 1, 25, tzinfo=UTC),
+                items_fetched=True,
+            ),
+            ContractItem(
+                record_id=5011,
+                contract_id=501,
+                type_id=TYPHOON,
+                quantity=12,
+                is_blueprint_copy=False,
+                is_included=True,
+            ),
+            # Another issuer's contract: never a candidate.
+            Contract(
+                contract_id=502,
+                region_id=10000042,
+                type="item_exchange",
+                volume=1.0,
+                price=5_000_000.0,
+                issuer_id=111111,
+                date_issued=now,
+                date_expired=datetime(2027, 1, 25, tzinfo=UTC),
+                items_fetched=True,
+            ),
+            ContractItem(
+                record_id=5021,
+                contract_id=502,
+                type_id=TYPHOON,
+                quantity=5,
+                is_blueprint_copy=False,
+                is_included=True,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    # The picker: the corp's candidate alone.
+    html = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    ).text
+    assert "Associate a contract (1 candidate)" in html
+    assert "#501" in html
+    assert "#502" not in html
+
+    # Associate: the plan carries the contract and the units snapshot.
+    response = await client.post(
+        f"/plans/{plan_id}/contract",
+        data={"contract": "501", "tab": "market"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"].endswith(
+        f"/plans/{plan_id}?tab=market#contract-association"
+    )
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.contract_id == 501 and plan.contract_units == 12
+
+    # The surface reads the association.
+    html = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    ).text
+    assert "Sells through <b>contract 501</b>" in html
+    assert "12 units of Typhoon" in html
+    assert "Clear association" in html
+
+    # A non-candidate is a no-op — the association stands.
+    await client.post(
+        f"/plans/{plan_id}/contract",
+        data={"contract": "502"},
+        follow_redirects=False,
+    )
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.contract_id == 501
+
+    # Clear empties both halves.
+    await client.post(
+        f"/plans/{plan_id}/contract",
+        data={"contract": ""},
+        follow_redirects=False,
+    )
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.contract_id is None and plan.contract_units is None
+
+    # Terminal plans refuse the action (the retirement gate).
+    plan.status = "archived"
+    await chain_db.commit()
+    await client.post(
+        f"/plans/{plan_id}/contract",
+        data={"contract": "501"},
+        follow_redirects=False,
+    )
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.contract_id is None

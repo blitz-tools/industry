@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..analysis import chain_plan_economics
@@ -84,6 +84,8 @@ from ..models import (
     BuildPlanNode,
     BuildPlanNotification,
     Character,
+    Contract,
+    ContractItem,
     IndustryJob,
     Structure,
     UniverseLocation,
@@ -1687,6 +1689,13 @@ async def _plan_detail_response(
     # The plan's market presence (#365): the listings + burn-down block
     # beside the ledger — what the output actually did on the market.
     presence = await market_presence_view(db, plan)
+    # #480: the contract association — the picker's candidates and the
+    # associated contract's display row (the sold surfaces read the
+    # association through plan_sell_rate; this is the surface's own
+    # facts).
+    contract_candidates, contract_associated = (
+        await plan_contract_association_view(db, plan)
+    )
     # The realization projection (#387 slice 4, owner direction
     # 2026-12-17): the sell-down's forward readout — the potential
     # realized gain at full sell-through, the status toward it, and
@@ -2021,6 +2030,8 @@ async def _plan_detail_response(
             "market_panel": market_panel,
             "realized": realized,
             "presence": presence,
+            "contract_candidates": contract_candidates,
+            "contract_associated": contract_associated,
             "projection": projection,
             "untagged": untagged,
             "likely_offers": likely_offers,
@@ -2744,6 +2755,148 @@ async def plan_finish(request: Request, db: DbDep, plan_id: int):
         await db.commit()
         invalidate_plan_schedule(plan.id)
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+async def plan_contract_association_view(
+    db: AsyncSession, plan: BuildPlan
+) -> tuple[list[dict], dict | None]:
+    """#480: the plan detail's contract association facts — the
+    picker's candidates (the corp's live item_exchange contracts
+    whose included contents carry the plan's target type, expiry
+    ascending) and the associated contract's display row (the live
+    listing row with named contents while it exists; the pruned case
+    reads the id and the snapshotted units alone — the association
+    outlives the listing, the count never decays)."""
+    if plan.corporation_id is None:
+        return [], None
+    rows = (
+        await db.execute(
+            select(
+                Contract.contract_id,
+                Contract.price,
+                Contract.date_expired,
+                func.sum(ContractItem.quantity),
+            )
+            .join(
+                ContractItem, ContractItem.contract_id == Contract.contract_id
+            )
+            .where(
+                Contract.type == "item_exchange",
+                Contract.issuer_id == plan.corporation_id,
+                ContractItem.type_id == plan.target_type_id,
+                ContractItem.is_included.is_(True),
+            )
+            .group_by(
+                Contract.contract_id, Contract.price, Contract.date_expired
+            )
+            .order_by(Contract.date_expired)
+        )
+    ).all()
+    candidates = [
+        {
+            "contract_id": contract_id,
+            "price": price,
+            "expires": date_expired,
+            "units": int(units or 0),
+        }
+        for contract_id, price, date_expired, units in rows
+    ]
+    associated: dict | None = None
+    if plan.contract_id is not None:
+        live = await db.get(Contract, plan.contract_id)
+        item_rows = (
+            (
+                await db.execute(
+                    select(ContractItem).where(
+                        ContractItem.contract_id == plan.contract_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ) if live is not None else []
+        names = await type_names(
+            db,
+            sorted(
+                {item.type_id for item in item_rows} | {plan.target_type_id}
+            ),
+        )
+        associated = {
+            "contract_id": plan.contract_id,
+            "units": plan.contract_units,
+            "live": live,
+            "contents": [
+                {
+                    "name": names.get(item.type_id, f"#{item.type_id}"),
+                    "quantity": item.quantity,
+                    "is_included": item.is_included,
+                }
+                for item in item_rows
+            ],
+        }
+    return candidates, associated
+
+
+@router.post("/plans/{plan_id}/contract")
+async def plan_contract_associate(request: Request, db: DbDep, plan_id: int):
+    """#480 (the plan-7 case's named follow-on, owner direction
+    2026-12-22): associate the corp contract the plan's output sells
+    through — the association lives ON the plan, set once, and the
+    sold surfaces (the bar, the burn-down, the sold-out pass) join
+    its completion payment as the contract half beside market sales.
+    Candidates are the corp's live item_exchange contracts whose
+    included contents carry the target type; the target quantity
+    snapshots at association (the listing prunes on completion — the
+    association and its count outlive the row). An empty post
+    clears. Terminal plans refuse (the retirement gate); every other
+    state accepts — the sell-down and its final tagging stay open
+    through finished."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status in ("archived", "abandoned"):
+        return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+    form = await request.form()
+    raw = (form.get("contract") or "").strip()
+    if not raw:
+        plan.contract_id = None
+        plan.contract_units = None
+        await db.commit()
+        return RedirectResponse(
+            f"/plans/{plan.id}?tab=market#contract-association", status_code=303
+        )
+    if plan.corporation_id is None or not raw.isdigit():
+        return RedirectResponse(
+            f"/plans/{plan.id}?tab=market#contract-association", status_code=303
+        )
+    contract_id = int(raw)
+    units = (
+        await db.execute(
+            select(func.sum(ContractItem.quantity))
+            .join(Contract, Contract.contract_id == ContractItem.contract_id)
+            .where(
+                Contract.contract_id == contract_id,
+                Contract.type == "item_exchange",
+                Contract.issuer_id == plan.corporation_id,
+                ContractItem.type_id == plan.target_type_id,
+                ContractItem.is_included.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if not units:
+        # Not a candidate (unknown, not the corp's, not item_exchange,
+        # or the target not among its included contents) — a no-op.
+        return RedirectResponse(
+            f"/plans/{plan.id}?tab=market#contract-association", status_code=303
+        )
+    plan.contract_id = contract_id
+    plan.contract_units = int(units)
+    await db.commit()
+    return RedirectResponse(
+        f"/plans/{plan.id}?tab=market#contract-association", status_code=303
+    )
 
 
 @router.post("/plans/{plan_id}/archive")
