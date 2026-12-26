@@ -903,6 +903,32 @@
 {% else %}
 <p class="meta-line">No build nodes — nothing to blueprint.</p>
 {% endif %}
+{% if bp_sources %}
+<p class="meta-line">The invention sources — the blueprints the attempts consume. Each attempt spends one source-BPC run, so the source, ideally the original, gates the invention path; status reads the pool live, the plan's math stays pinned at export.</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Invention source</th>
+      <th>Status</th>
+      <th>Held</th>
+      <th>Location</th>
+      <th>Feeds</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr class="group-row"><td colspan="5">Invention sources — {{ bp_sources | selectattr('held') | list | length }} / {{ bp_sources | length }} held</td></tr>
+    {% for source in bp_sources %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(source.blueprint_type_id, 32, 'bpc') }}" alt="">{{ source.name }}</td>
+      <td>{% if source.has_original %}<span class="badge owned">Owned · BPO</span>{% elif source.pool_runs %}<span class="badge owned">Owned · BPC</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
+      <td class="muted">{% if source.has_original %}original — the copy plan invents from its copies{% elif source.pool_runs %}{{ '{:,}'.format(source.pool_runs) }} BPC run{{ 's' if source.pool_runs != 1 }} — each attempt consumes one{% else %}no usable path — acquire the original (ideally) or copies before the attempts{% endif %}</td>
+      <td class="muted">{% if source.location_path %}<span class="bp-path" title="Where the selected source blueprint is stored — live read">{{ source.location_path }}</span>{% else %}—{% endif %}</td>
+      <td class="muted">{{ source.for_names | join(', ') }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
 </section>
 {% endif %}
 

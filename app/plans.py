@@ -123,6 +123,7 @@ from .planner import (
     NodeDemand,
     active_node_state,
     apply_sourcing_amendments,
+    bpc_pool_runs,
     fresh_node_state,
     select_blueprint,
 )
@@ -1277,6 +1278,79 @@ def _load_overlays(pin: str | None) -> dict[int, InventionPlan]:
         int(bp_type_id): _load_dataclass(InventionPlan, data)
         for bp_type_id, data in json.loads(pin).items()
     }
+
+
+async def invention_source_views(
+    db: AsyncSession, overlays: Mapping[int, InventionPlan]
+) -> list[dict]:
+    """The invention-sources readout (#513, the shared shape PR #512
+    introduced): one row per T2 invention source the plan's overlays
+    consume — the source blueprint's LIVE status per the roster's
+    convention (the pool at render, never the export snapshot, so a
+    mid-flight acquisition shows as it is), the selected blueprint's
+    resolved location path, and the invented blueprints it feeds.
+    Relic grades (T3 multi-source recipes) carry no source blueprint
+    and stay out — item stock is never an existence-level fact. The
+    one implementation behind three surfaces: the planner entry's
+    Blueprints tier, the calculated plan's Required blueprints, and
+    the saved plan's Blueprints tab."""
+    by_source: dict[int, list[int]] = {}
+    for bp_type_id, overlay in overlays.items():
+        if len(overlay.recipe.sources) == 1:
+            by_source.setdefault(
+                overlay.source.source_type_id, []
+            ).append(bp_type_id)
+    if not by_source:
+        return []
+    rows_by_type = await owned_blueprints_for_types(db, sorted(by_source))
+    names = await type_names(
+        db,
+        sorted({*by_source, *(bp for bps in by_source.values() for bp in bps)}),
+    )
+    selected = {
+        source_id: select_blueprint(rows_by_type.get(source_id, []))
+        for source_id in by_source
+    }
+    paths = await location_paths(
+        db,
+        [
+            LocationSpec(
+                key=str(row.item_id),
+                location_id=row.location_id or 0,
+                location_flag=row.location_flag,
+                owner_type=row.owner_type or "corporation",
+                owner_id=row.owner_id or 0,
+            )
+            for row in selected.values()
+            if row is not None and row.location_id is not None
+        ],
+    )
+    views: list[dict] = []
+    for source_id in sorted(by_source):
+        rows = rows_by_type.get(source_id, [])
+        has_original = any(row.is_original for row in rows)
+        pool = bpc_pool_runs(rows)
+        choice = selected[source_id]
+        views.append(
+            {
+                "blueprint_type_id": source_id,
+                "name": names.get(source_id, f"#{source_id}"),
+                "for_names": [
+                    names.get(bp_id, f"#{bp_id}")
+                    for bp_id in sorted(by_source[source_id])
+                ],
+                "has_original": has_original,
+                "pool_runs": None if has_original else pool,
+                "held": has_original or pool >= 1,
+                "selected": choice,
+                "location_path": (
+                    paths.get(str(choice.item_id))
+                    if choice is not None and choice.location_id is not None
+                    else None
+                ),
+            }
+        )
+    return views
 
 
 def _snapshot_chain(plan: BuildPlan, nodes: list[BuildPlanNode]) -> ChainResult:

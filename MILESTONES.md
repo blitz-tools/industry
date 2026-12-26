@@ -102,9 +102,11 @@ requirement (the M12 definition of record source-refined — a T2
 invention consumes source-BPC runs, so the source, ideally the BPO,
 gates the in-pool path; a source held nowhere is a merged blueprint
 gap on the source; the planner's Blueprints tier and the calculated
-plan's Required blueprints state the source's status up front). The
-saved plan's Blueprints tab carrying the same source row is filed
-as its own issue. **The buffer/Move-verdict arc is complete**
+plan's Required blueprints state the source's status up front — and
+the saved plan's Blueprints tab carries the same row, closing #513
+2026-12-25: one shared `invention_source_views` implementation
+behind all three surfaces, the roster's own live-status convention,
+the selected source's resolved location path). **The buffer/Move-verdict arc is complete**
 (2026-12-20/21, PRs #455/#462/#464/#465/#467/#469): the staging,
 the never-count hints, the node-level verdict with its bulk sweep
 and export exclusions, and the type-keyed half — the raw lines and

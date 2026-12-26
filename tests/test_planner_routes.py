@@ -493,6 +493,42 @@ async def test_planner_tier_states_the_invention_source(client, invention_chain_
 
 
 @respx.mock
+async def test_blueprints_tab_invention_source(client, invention_chain_db):  # noqa: F811
+    """#513 — the saved plan's Blueprints tab carries the invention
+    source: the same live-status readout the entry tier and the
+    calculated plan state (one shared implementation behind all
+    three), never a fact left to the copy-plan surfaces. The roster's
+    own convention holds — status reads the pool at render, so the
+    source gone mid-flight reads Missing with the acquire-first
+    wording."""
+    await _login(client)
+    export = await client.post(
+        "/plans", data={"target": PANTHER, "qty": 5}, follow_redirects=False
+    )
+    plan_id = int(export.headers["location"].rsplit("/", 1)[1])
+    page = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "blueprints"})
+    ).text
+    assert "Invention sources — 1 / 1 held" in page
+    assert "Owned · BPO" in page
+    assert "original — the copy plan invents from its copies" in page
+    assert "Panther Blueprint" in page
+    # The source gone: the tab states the acquisition up front.
+    await invention_chain_db.execute(
+        delete(Blueprint).where(Blueprint.type_id == 998)
+    )
+    await invention_chain_db.commit()
+    gone = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "blueprints"})
+    ).text
+    assert "Invention sources — 0 / 1 held" in gone
+    assert (
+        "no usable path — acquire the original (ideally) or copies"
+        " before the attempts" in gone
+    )
+
+
+@respx.mock
 async def test_material_sources_selector_and_breakdown(client, chain_db):  # noqa: F811
     """The Material sources selector (`src` URL param): issue #225's
     shape — the default measures nothing (nothing pre-checked), the

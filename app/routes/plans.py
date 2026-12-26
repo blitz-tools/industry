@@ -117,6 +117,7 @@ from ..plans import (
     invention_facility_pin,
     invention_input_routes,
     invention_inputs_body,
+    invention_source_views,
     invention_structure_name,
     job_sync_rows,
     lp_acquisition,
@@ -1577,6 +1578,14 @@ async def _plan_detail_response(
     # location depth — the same owned read the fresh gate uses, plus
     # the missing types' contract peeks.
     bp_roster = await blueprint_roster_view(db, nodes, owned, backfill)
+    # The invention sources beside it (#513): the same live-status
+    # readout the entry tier and the calculated plan carry — the
+    # source is not a chain blueprint, so the roster never listed it,
+    # and the copy-plan surfaces left it implicit until the full
+    # render.
+    bp_sources = await invention_source_views(
+        db, _load_plan_overlays(plan.invention_json)
+    )
     # The blueprint location paths keyed by type — the chain badges and
     # the setup sheets (wave tiles, invention batches) read this map.
     bp_paths = {
@@ -2102,6 +2111,7 @@ async def _plan_detail_response(
             "lp_view": lp_view,
             "backfill": backfill,
             "bp_roster": bp_roster,
+            "bp_sources": bp_sources,
             "facilities_line": facilities_line,
             # The parsed pins themselves (the 2026-12-16 chip pass):
             # the template renders one route-chip per activity, the

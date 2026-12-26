@@ -593,7 +593,9 @@ blueprint: an original (the copy plan invents from its copies),
 usable BPCs (each attempt spends one run), or nothing held (the
 source renders *Missing* — acquire the original or copies before
 the attempts; the calculated plan's Required blueprints section
-carries the same readout).
+and the saved plan's **Blueprints tab** carry the same readout,
+the tab's invention-sources group reading the pool live so a
+mid-flight acquisition shows as it is).
 
 The pending batch card carries the **suggested split** across the
 pool's eligible installers: the characters holding the invention's
