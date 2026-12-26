@@ -3,7 +3,7 @@ resolution, universe resolution inside the sync, outcome recording
 (reauth / no-scope / error), replace semantics, and the never-raising
 background tick."""
 
-from datetime import timedelta
+from datetime import UTC, timedelta
 
 import httpx
 import respx
@@ -542,3 +542,70 @@ async def test_dangling_item_location_resolves_as_structure(app, db_session):
     # names through the resolved location row.
     asset = (await db_session.execute(select(Asset))).scalars().one()
     assert asset.parent_location_id == structure_id
+
+
+@respx.mock
+async def test_jobs_sync_tick_claims_and_activates(app, db_session):
+    """The plan-12 find (2026-12-26): the observation drives its
+    consumer — the tick's tail correlates the freshly synced job and
+    activates a never-activated draft on the spot, never a full
+    materialization tick later. The claim and the activation land in
+    the same tick as the sync."""
+    import json as _json
+    from datetime import datetime
+
+    from app.models import BuildPlan, BuildPlanJob, BuildPlanNode
+
+    character = await _seed_character(db_session, scopes=WITH_JOBS)
+    _mock_jobs(character.character_id, [_job_row(7)])
+    plan = BuildPlan(
+        name="Fast-path plan",
+        target_type_id=1230,
+        target_name="Test Product",
+        units=10,
+        status="draft",
+        corporation_id=None,
+        participants_json=_json.dumps([]),
+        facilities_json="{}",
+        source_query="",
+        cycles_json="[]",
+        created_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+    db_session.add(plan)
+    await db_session.flush()
+    db_session.add(
+        BuildPlanNode(
+            plan_id=plan.id,
+            phase=1,
+            type_id=1230,
+            name="Test Node",
+            qty=10,
+            runs=10,
+            jobs=1,
+            activity_id=1,
+            blueprint_type_id=1230,
+            products_per_run=1,
+            me=0,
+            te=0,
+            materials_json=_json.dumps([]),
+            job_seconds=1800.0,
+            total_seconds=1800.0,
+            install_json="{}",
+            skills_json="[]",
+        )
+    )
+    await db_session.commit()
+
+    await jobs_sync_tick(app.state.session_factory, app.state.http, TEST_SETTINGS)
+
+    # The claim and the activation: the same tick as the sync.
+    claim = (await db_session.execute(select(BuildPlanJob))).scalar_one()
+    assert claim.plan_id == plan.id and claim.job_id == 7
+    fresh = (
+        await db_session.execute(
+            select(BuildPlan)
+            .where(BuildPlan.id == plan.id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    assert fresh.status == "active" and fresh.activated_at is not None

@@ -29,6 +29,7 @@ from app.planner import chain_plan
 from app.plans import (
     PlanNodeRef,
     PlanRef,
+    activate_claimed_drafts,
     consumed_by_type,
     correlate_jobs,
     material_groups,
@@ -676,3 +677,46 @@ async def test_the_consumed_term_nets_installed_jobs_out_of_the_gap(chain_db):  
         if row["gap"] > 0 and row["row"].acquire_via != "Move from buffer"
     )
     assert offered == expected
+
+
+async def _reload_active_plan(db, plan_id):
+    return (
+        await db.execute(
+            select(BuildPlan)
+            .where(BuildPlan.id == plan_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+
+
+async def test_activate_claimed_drafts_holds_the_sticky_rule(chain_db):  # noqa: F811
+    """The activation half pulled forward onto the observation clock
+    (the plan-12 find, 2026-12-26): a never-activated draft with
+    claims flips to active the moment the correlation lands; the
+    sticky rule holds exactly — an owner-deactivated plan (its
+    activated_at stamp) is never overridden by the tick."""
+    plan = await _export(chain_db)
+
+    # No claims yet: nothing flips.
+    assert await activate_claimed_drafts(chain_db) == []
+
+    # A claimed job: the draft activates on the spot.
+    chain_db.add(_job())
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    assert await activate_claimed_drafts(chain_db) == [plan.id]
+    plan = await _reload_active_plan(chain_db, plan.id)
+    assert plan.status == "active" and plan.activated_at is not None
+
+    # Already active: the idempotent no-op.
+    await chain_db.commit()
+    assert await activate_claimed_drafts(chain_db) == []
+
+    # The sticky rule: the owner deactivates (back to draft, the
+    # activation stamp stays) — the claim still exists, but the
+    # observation never overrides the owner's control.
+    plan.status = "draft"
+    await chain_db.commit()
+    assert await activate_claimed_drafts(chain_db) == []
+    plan = await _reload_active_plan(chain_db, plan.id)
+    assert plan.status == "draft"

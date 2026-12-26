@@ -5206,6 +5206,23 @@ consistency sweep.
   `finished_at` stamp, the `sold_out` notification carrying the
   join's honest counts plus a `manual` flag, so the surfaces read
   identically whichever path fired.
+- **The observation clock drives its consumer (issue #524-adjacent,
+  the plan-12 find, 2026-12-26)**: the correlation pass and the
+  draft activation ride the jobs sync tick itself
+  (`activate_claimed_drafts` beside `refresh_job_claims` in the
+  tick's tail) — a fresh install claims and activates in seconds,
+  never a full materialization tick later. The find: a Deuce job
+  installed :37, synced :41 (the 5-minute jobs fast path), claimed
+  and activated :43 (the NEXT 5-minute refresh tick) — two
+  independent cadences in series, a 6.5-minute designed lag that the
+  Jobs view's empty-gate note rendered as a matcher miss during the
+  :41–:43 window. The gates all passed when the pass finally ran;
+  the matcher was never wrong, its input was just late. With the
+  consumer on the observation, the empty-gate note means what it
+  was designed to mean again — a genuinely stuck state, never a
+  pipeline-in-flight one. The sticky activation rule holds
+  (never-activated drafts only); the materialized surfaces (meters,
+  delivery, lifecycle) stay on the refresh tick's cadence.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
