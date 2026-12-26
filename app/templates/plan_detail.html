@@ -14,6 +14,7 @@
     <input type="hidden" name="tab" value="{{ active_tab }}">
     <input type="hidden" name="basis" value="{{ cost_basis.mode }}">
     {% if cost_basis.percent is not none %}<input type="hidden" name="pct" value="{{ '%g'|format(cost_basis.percent) }}">{% endif %}
+    {% if show_all %}<input type="hidden" name="all" value="1">{% endif %}
 {% endmacro %}
 
 {% block content %}
@@ -511,6 +512,12 @@
    error, and the Refresh action re-reads on demand. #}
 <p class="meta-line">Chain terminators summed across all phases, re-measured by the refresh tick as assets sync.{% if market_panel %} Purchases read the <b>{{ market_panel.buy_hub_label or market_panel.hub_label }}</b> book — the buy-side pin from the input setup.{% endif %}{% if home_views %} Materials stage per facility: {% for hv in home_views %}{{ hv.kind_label }} → <b>{{ hv.container }}</b> at {{ hv.structure }}{{ ' · ' if not loop.last }}{% endfor %} — each facility's materials track in its claimed container.{% endif %}{% if bill_factors %} Bills assume {% for f in bill_factors %}{{ f.label }} at {{ f.structure }} ×{{ '%.2f'|format(f.hull) }} hull{% if f.legacy %}{% if f.rig_percent %} · {{ f.rig_tier }} ME rig −{{ '%.1f'|format(f.rig_percent) }}% ({{ f.security }}){% else %} · no ME rig{% endif %}{% else %}{% for fam in f.families %} · {{ fam.label }} {% if fam.rig %}−{{ '%.1f'|format(fam.rig_percent) }}% ({{ fam.rig }}, {{ f.security }}){% else %}no covering rig{% endif %}{% endfor %}{% if f.unclassified %} · other nodes no rig{% endif %}{% endif %}{{ ' · ' if not loop.last }}{% endfor %} — the registered pins, frozen at export; a structure whose fit has drifted reads here, never in-game.{% endif %} Green = covered, yellow = partial, pink = under half. Gaps only by default.</p>
 {% if sources %}{{ source_chips.source_list("Measured against:", sources) }}{% else %}<div class="source-list"><span class="source-list-label">Measured against:</span><div class="source-row">{{ pool_badge | lower }}</div></div>{% endif %}
+{% if move_offerable and plan.status in ('draft', 'active') %}
+{# The bulk Move twin (owner direction, 2026-12-26): every line the
+   staged buffer fully covers flips to Move in one shot — the
+   per-line chips' equal, set at once instead of one at a time. #}
+<form method="post" action="/plans/{{ plan.id }}/sourcing" class="inline-form" style="margin-left: 0.75rem;"><input type="hidden" name="sourcing" value="move"><input type="hidden" name="scope" value="all">{{ view_fields() }}<button type="submit" class="chip-button" title="Mark every line the staged buffer fully covers as moving-from-buffer — the per-line chips' one-shot twin: nothing buys a marked line, and the ledger bills it as-if-purchased at the hub. Partial buffers keep their hints; per-line chips still flip individually afterwards.">Move all from buffer ({{ move_offerable }})</button></form>
+{% endif %}
 
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (materials | length | string) + ' types' }}</a>
@@ -535,7 +542,7 @@
     <tr class="group-row"><td colspan="7">{{ label }}</td></tr>
     {% for row in rows %}
     {% if show_all or row.meter != 'full' %}
-    <tr>
+    <tr id="mat-{{ row.row.type_id }}">
       <td><img class="type-icon" src="{{ type_icon_url(row.row.type_id, 32) }}" alt="">{{ row.row.name }}{% if sources_by_type.get(row.row.type_id) %}<div class="stock-lines">{% for path, qty in sources_by_type[row.row.type_id] %}<div class="stock-line">{{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}{% if buffer_by_type.get(row.row.type_id) %}<div class="stock-lines" title="Buffered (#413) — staged stock, never counted: move it into a counted source (the home container) to cover this line.">{% for path, qty in buffer_by_type[row.row.type_id] %}<div class="stock-line buffer-line">buffer: {{ '{:,}'.format(qty) }} {{ path }}</div>{% endfor %}</div>{% endif %}</td>
       <td class="num qty">{{ '{:,}'.format(row.row.required_qty) }}</td>
       <td class="num">{{ format_m3(row.m3) }}</td>
@@ -865,7 +872,7 @@
   </thead>
   <tbody>
     {% for row in invention_inputs %}
-    <tr>
+    <tr id="mat-{{ row.type_id }}">
       <td>{{ row.name }}</td>
       <td class="num qty">{{ '{:,}'.format(row.expected) }}</td>
       <td class="num qty">{{ '{:,}'.format(row.available) }}</td>

@@ -176,7 +176,10 @@ and invention inputs too**, keyed per type:
   the read). Marking is a flavor on the line, never a collapse: the
   requirement and its meter never move — only the acquire path reads
   satisfied-from-the-buffer, the shopping list drops it, and the
-  realized ledger's imputed line bills it as-if-purchased.
+  realized ledger's imputed line bills it as-if-purchased. Clicking a
+  chip lands back at its own row; the **Move all from buffer** chip
+  beside the measured-against list sets every fully-covered line in
+  one shot.
 - The Invention tab's input rows (the datacores; a T3 relic) carry the
   same chip against the **ceiling bill** — the haul target the move
   satisfies, never the per-attempt expected count the columns read.
