@@ -5250,6 +5250,18 @@ consistency sweep.
   attribution surface reads one join). The tag-first rule owns it:
   an untagged trade never lands in a campaign's where, never a
   guess; NULL locations (pre-#458 history) read the unnamed bucket.
+- **The campaign listing read (issue #530, 2026-12-26 — the Traded
+  where column's second half, the owner's review verdict on #494)**:
+  the column becomes the campaign's **Market** — the listed
+  market(s) when the corporation's own sell orders are up (the
+  corp-market-orders family, #365's own-orders sync), the **ideal
+  market** when nothing is listed (#190's `sale_recommendation`
+  engine: the highest floor ask across the enabled hubs, #490's
+  decision of record — best ask, depth and velocity beside it, the
+  judgment stays the owner's). This deliberately crosses #485's
+  realized-first split — the owner's direction, recorded on the
+  issue. The where-history (#494's landed read) rides the row's
+  hover for the record.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

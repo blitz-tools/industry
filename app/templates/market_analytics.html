@@ -82,7 +82,7 @@
       {{ sort_th("expected", "Expected", "Sort by expected net — the at-calculation estimate, refined by the observed market drag", num=True) }}
       {{ sort_th("net", "Net", "Sort by net realized", num=True) }}
       {{ sort_th("entries", "Entries", "Sort by tagged entries", num=True) }}
-      <th title="Where the campaign's tagged trades executed — spent per buy location, earned per sell location (the trade's quantity × price). The tag-first association owns the attribution; an untagged trade never lands here.">Traded where</th>
+      <th title="Where the campaign's output is (or should be) listed — the corporation's own active sell orders name the market(s); nothing up reads the ideal market (the highest floor ask across the enabled hubs, depth and velocity beside it). The where-history — the tagged trades' locations — rides the row's hover.">Market</th>
     </tr>
   </thead>
   <tbody>
@@ -117,15 +117,17 @@
          into the record. #}
       <td class="num" title="{{ format_isk(row.net_realized) }}">{{ format_isk_compact(row.net_realized) }}{% if plan.status == "archived" %} <span class="badge pnl-final" title="Final P&amp;L — the campaign's last word: archived plans accept no new tags, so this net never moves again.">final</span>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(row.entries) }}</td>
-      {# #494: the campaign-where — the plan's tagged trades by
-         location: spent per buy location, earned per sell location.
-         Fixed labels, computed slots; the location's line carries
-         its totals on hover; nothing traded reads the honest dash. #}
-      <td class="muted" style="font-size: 0.78rem;">
-        {% if row.traded_where %}
-        {% for loc in row.traded_where %}
-        <div title="{{ loc.name or 'an unnamed location — history predating the located-transaction column' }}{% if loc.spent %} — bought {{ format_isk(loc.spent) }}{% endif %}{% if loc.earned %} · sold {{ format_isk(loc.earned) }}{% endif %}">{{ loc.name or '—' }}{% if loc.spent %} · bought {{ format_isk_compact(loc.spent) }}{% endif %}{% if loc.earned %} · sold {{ format_isk_compact(loc.earned) }}{% endif %}</div>
+      {# #530: the campaign's listing read — the listed market(s)
+         when the output is up, the ideal market when it is not.
+         Fixed labels, computed slots; the where-history (the tagged
+         trades' locations) rides the hover for the record. #}
+      <td class="muted" style="font-size: 0.78rem;" title="{% if row.traded_where %}Where the tagged trades executed:{% for loc in row.traded_where %} {{ loc.name or 'an unnamed location' }} (bought {{ format_isk(loc.spent) }}{% if loc.earned %}, sold {{ format_isk(loc.earned) }}{% endif %});{% endfor %}{% else %}No located tagged trades.{% endif %}">
+        {% if row.listing and row.listing.listed %}
+        {% for order in row.listing.listed %}
+        <div title="Listed: the corporation's own sell order at {{ order.name or 'an unnamed location' }} — {{ '{:,}'.format(order.volume_remain) }} of {{ '{:,}'.format(order.volume_total) }} remaining at {{ format_isk(order.price) }}.">{{ order.name or '—' }} · {{ '{:,}'.format(order.volume_remain) }} left at {{ format_isk_compact(order.price) }}</div>
         {% endfor %}
+        {% elif row.listing and row.listing.ideal %}
+        <div title="Not listed anywhere — the ideal market: {{ row.listing.ideal.hub }}, the highest floor ask across the enabled hubs ({{ format_isk(row.listing.ideal.ask) }} at the ask side{% if row.listing.ideal.ask_volume is not none %} · the book holds {{ '{:,}'.format(row.listing.ideal.ask_volume) }}{% endif %}{% if row.listing.ideal.covers is not none %} · {% if row.listing.ideal.covers %}covers{% else %}does not cover{% endif %} the campaign's output{% endif %}{% if row.listing.ideal.per_day is not none %} · trading {{ '%.0f'|format(row.listing.ideal.per_day) }}/day{% endif %}). The judgment stays the owner's.">Ideal: {{ row.listing.ideal.hub }} · ask {{ format_isk_compact(row.listing.ideal.ask) }}</div>
         {% else %}—{% endif %}
       </td>
     </tr>

@@ -87,9 +87,9 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     assert (
         f'href="/plans/{plan.id}?tab=market#realized-ledger"' in page.text
     )
-    # #494: the campaign-where column — the tagged trades aggregated
-    # by location beside the P&L.
-    assert "Traded where" in page.text
+    # #530: the listing column — the listed markets when the
+    # campaign's output is up, the ideal market when it is not.
+    assert ">Market</th>" in page.text
     # The migrated flow chart renders (the seeded journal buckets).
     assert "data-wallet-chart" in page.text
 
@@ -724,3 +724,83 @@ async def test_relist_suggestion_on_completed_plan(client, chain_db):  # noqa: F
     assert "105,000.00 Ƶ per unit" in page.text
     # The 30-day range renders beside them.
     assert "30-day range" in page.text
+
+
+@respx.mock
+async def test_markets_analytics_listing_column(client, chain_db):  # noqa: F811
+    """#530 (the Traded where column's second half, owner direction
+    2026-12-26): the campaign's listing read — the listed market(s)
+    when the corporation's own sell orders are up, the ideal market
+    (the highest floor ask across the enabled hubs) when nothing is
+    listed. The where-history rides the row's hover."""
+    from app.models import MarketOrder, UniverseLocation
+
+    await _login_director(client)
+    _mock_director()
+    plan, _fuel_job, expense, sale = await _seed_route_world(client, chain_db)
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=expense.entry_id, plan_id=plan.id
+    )
+    await tag_entry(
+        chain_db, CORP, division=1, entry_id=sale.entry_id, plan_id=plan.id
+    )
+    await chain_db.commit()
+    chain_db.add(
+        UniverseLocation(
+            location_id=6100,
+            name="Hek VIII — Moon 6",
+            kind="station",
+            system_id=None,
+            region_id=None,
+        )
+    )
+    await chain_db.commit()
+
+    # The ideal case: nothing listed, a Forge ask for the target.
+    chain_db.add(
+        MarketOrder(
+            order_id=940_001,
+            region_id=10000002,
+            type_id=plan.target_type_id,
+            location_id=60005686,
+            is_buy_order=False,
+            price=70_000_000.0,
+            volume_remain=400,
+            volume_total=400,
+            min_volume=1,
+            range="region",
+            issued=utc_now() - timedelta(days=1),
+            duration=90,
+        )
+    )
+    await chain_db.commit()
+    page = (await client.get("/markets/analytics")).text
+    assert "Ideal: The Forge" in page
+    assert "ask 70.00 M" in page
+
+    # The listed case: the corporation's own sell order — its market
+    # names the column, the ideal read stands down.
+    chain_db.add(
+        CorpMarketOrder(
+            owner_type="corporation",
+            owner_id=CORP,
+            order_id=940_002,
+            region_id=10000030,
+            type_id=plan.target_type_id,
+            location_id=6100,
+            is_buy_order=False,
+            price=73_000_000.0,
+            volume_remain=10,
+            volume_total=10,
+            min_volume=1,
+            escrow=None,
+            range="station",
+            issued=utc_now() - timedelta(days=2),
+            duration=90,
+        )
+    )
+    await chain_db.commit()
+    page = (await client.get("/markets/analytics")).text
+    assert "Hek VIII — Moon 6" in page
+    assert "10 left at 73.00 M" in page
+    assert "Ideal:" not in page

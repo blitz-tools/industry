@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
-  — #318, #520, #530
+  — #318, #520
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
   (the context sweep; the TODO record consumed 2026-12-20 — the
   MILESTONES distillation remains its open half),
@@ -235,14 +235,6 @@ domain; each issue holds its full context.
   the plan-7/8 mis-tag incident's direct guard. Remaining: slice 2,
   design-gated — auto-attribution of unambiguous matches,
   gated on slice 1 proving out in the live run)
-
-- [#530](https://github.com/blitz-tools/industry/issues/530) —
-  The Traded where column's second half (open, size M — the
-  listing read: the listed markets when the campaign's output is
-  up, the ideal market when it is not. The owner's review verdict
-  on #494's where-history — keep the column, evolve it; the
-  recommendation half deliberately crosses #485's realized-first
-  split, the call of record on the issue)
 
 ### Landed / closed
 
