@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
-  — #201, #202, #409, #513
+  — #409, #513
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #480
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
@@ -104,9 +104,14 @@ domain; each issue holds its full context.
   constrained by #325's landed delivered-fact gate)
 - [#216](https://github.com/blitz-tools/industry/issues/216) —
   Delivery alignment and material attribution (follow-up to #212;
-  slices 1–3 landed via PRs #214/#215/#222. Remaining: the owner's
-  in-game soak, then slice 4 — the material attribution boundary,
-  design-first)
+  slices 1–3 via PRs #214/#215/#222, the soak verdict recorded
+  2026-12-25 — station containers proven across 2–3 soaks, the
+  locked-container pin closed as moot — and slice 4, the consumed
+  term, designed and landed the same day: job-driven consumption
+  accounting, the installed job IS the consumption fact, the gap
+  nets required — consumed — available on every requirement
+  surface, no schema change. Remaining: the owner's in-game
+  cancel-return verify — the arc's one open soak pin)
 - [#299](https://github.com/blitz-tools/industry/issues/299) —
   The live pipeline walk-through (open, size L — the M16 owner
   validation: a real plan in game through the wallet ledger, buys
@@ -226,19 +231,14 @@ domain; each issue holds its full context.
 
 ### Small polish
 
-- [#201](https://github.com/blitz-tools/industry/issues/201) —
-  Paused skill queues on the roster — wording revisit
-- [#202](https://github.com/blitz-tools/industry/issues/202) —
-  Corporation filter on the Character Roster (open — the simpler
-  filter landed 2026-12-21: multi-select URL-state chips across the
-  top, session-remembered so the roster's own actions keep the
-  selection; the sections variant — grouped panels under the
-  filter — stays the issue's recorded follow-up, the owner's call)
 - [#409](https://github.com/blitz-tools/industry/issues/409) —
   Delete for retired records — the archived panel's records have
-  no removal path (size S, priority: low by owner direction — the
-  destroy machinery exists and is tested; the open question is the
-  gate: delete from archived, and whether finished joins it)
+  no removal path (size S, priority: low by owner direction. The
+  gate is DECIDED, 2026-12-25: delete joins the archived panel's
+  actions only — finished passes through archive first, one
+  retirement path, one destructive exit; the destroy machinery
+  exists and is tested, so the build is the gate extension to
+  the archived panel's bulk bar)
 - [#513](https://github.com/blitz-tools/industry/issues/513) —
   The saved plan's Blueprints tab should carry the invention
   source (size S — the buildability-read arc's one named

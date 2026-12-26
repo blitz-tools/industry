@@ -339,6 +339,18 @@ installer, runs, and time to delivery — and the node moves through
 matching is a heuristic: a job started before the plan was exported
 never matches, and one job claims into at most one plan (the oldest).
 
+Installed jobs also **consume** their inputs: EVE takes a job's
+materials at installation, so every requirement surface nets the
+consumed share out of its gap — the acquisition table's line reads
+*short* only for what genuinely remains to acquire or move, with a
+muted *consumed* count beside the meter (progress, never missing
+stock). The same term nets out of the multibuy export, the combined
+bill, and the invention-input rows (the installed attempts' share of
+the datacore bill). A cancelled job's consumption drops with its
+claim: the plan must re-acquire those materials to redo the work, so
+they read missing again — the honest answer at either cancel
+outcome.
+
 The plan detail carries the state machine as **one green glyph** in
 the header — the preferred *next* workflow action, changing in place
 as the plan moves: **▶ activates a draft**, **✓ completes an active

@@ -30,14 +30,17 @@ from app.invention import (
     DECRYPTORS,
     ChainMaterial,
     InventionFacts,
+    overlay_input_demands,
     plan_invention,
 )
 from app.invention_loop import (
     DECISIONS,
+    BlueprintLoop,
     assign_invention_batches,
     budget_ceiling,
     cancel_pending_rearm,
     decide_loop,
+    invention_consumed_demands,
     invention_loop_pass,
     invention_loop_view,
     rearm_proposal,
@@ -976,3 +979,42 @@ async def test_cancel_route_declines_the_rearm(client, chain_db):  # noqa: F811
         )
     ).scalar_one()
     assert state.halted == "cancelled"
+
+
+# --- #216 slice 4: the invention-input consumed term -----------------------------
+
+
+def test_invention_consumed_demands_bill_installed_attempts():
+    """The invention-input consumed term (#216 slice 4): the batch
+    ledger's installed attempts billed at their per-attempt inputs —
+    the same overlay_input_demands basis the ceiling bill reads — so
+    a mid-flight loop's remaining bill reads honest (the bought
+    ceiling stays the haul target; the installed share retires from
+    the gap). A loop with nothing installed contributes nothing."""
+    overlay = _overlay(runs_needed=3)
+    batch = BuildPlanInventionBatch(
+        plan_id=1,
+        blueprint_type_id=overlay.blueprint_type_id,
+        sequence=1,
+        attempts=overlay.attempts,
+        runs_per_success=overlay.runs_per_success,
+        successes_target=overlay.successes_needed,
+        status="installed",
+        attempts_installed=ATTEMPTS_3,
+        armed_at=utc_now(),
+    )
+    loop = BlueprintLoop(
+        blueprint_type_id=overlay.blueprint_type_id,
+        overlay=overlay,
+        rows=[batch],
+        state=None,
+        jobs=[],
+        assignment={},
+        overflow=[],
+    )
+    assert invention_consumed_demands({overlay.blueprint_type_id: loop}) == (
+        overlay_input_demands(overlay, ATTEMPTS_3)
+    )
+    # Nothing installed: nothing consumed.
+    batch.attempts_installed = 0
+    assert invention_consumed_demands({overlay.blueprint_type_id: loop}) == {}

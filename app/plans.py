@@ -2728,6 +2728,7 @@ def material_groups(
     structures: Mapping[str, str | None] | None = None,
     volumes: Mapping[int, float | None] | None = None,
     homes: Mapping[str, str | None] | None = None,
+    consumed: Mapping[int, int] | None = None,
 ) -> list[tuple[str, list[dict]]]:
     """The acquisition table's grouping: rows by display label, largest
     requirement first within each group, each row carrying its meter
@@ -2742,13 +2743,22 @@ def material_groups(
     directed 2026-12-14: each consuming facility kind with its
     structure AND its claimed container, or an explicit no-claim
     placeholder (the column must answer "where do I put it", never
-    invent a container)."""
+    invent a container). `consumed` (#216 slice 4) is the type-keyed
+    term the plan's installed jobs already consumed: the gap reads
+    required − consumed − available (floored) so a mid-execution plan
+    never shows its consumed inputs as a false missing, the meter and
+    pct read the satisfied share (consumed + on hand — consumed share
+    is progress, not stock), and the row carries the consumed
+    quantity for its own readout beside the physical on_hand."""
     groups: dict[str, list[dict]] = {}
+    consumed_map = consumed or {}
     for row in materials:
         label = raw_label(row.category_name, row.group_name, row.name)
-        if row.available_qty >= row.required_qty:
+        used = min(consumed_map.get(row.type_id, 0), row.required_qty)
+        satisfied = row.available_qty + used
+        if satisfied >= row.required_qty:
             meter = "full"
-        elif row.available_qty * 2 >= row.required_qty:
+        elif satisfied * 2 >= row.required_qty:
             meter = "warn"
         else:
             meter = "low"
@@ -2775,17 +2785,23 @@ def material_groups(
             {
                 "row": row,
                 "on_hand": row.available_qty,
+                # #216 slice 4: the consumed share — inputs installed
+                # jobs already took. Satisfied (consumed + on hand)
+                # drives the meter and the bar; on_hand stays physical
+                # (what the counted sources actually hold) so the
+                # readout names both halves.
+                "consumed": used,
                 # Un-clamped (#411): surplus stock reads as an honest
                 # over-100% — provisioned beyond the need — never a
                 # clamped full bar. The bar's width clamps at render;
                 # the number stays true.
                 "pct": (
-                    int(100 * row.available_qty / row.required_qty)
+                    int(100 * satisfied / row.required_qty)
                     if row.required_qty
                     else 0
                 ),
                 "meter": meter,
-                "gap": max(0, row.required_qty - row.available_qty),
+                "gap": max(0, row.required_qty - satisfied),
                 "at": at,
                 "stages_at": stages,
                 "m3": row.required_qty * unit if unit is not None else None,
@@ -2994,26 +3010,41 @@ async def apply_sourcing_math(
 
 def multibuy_lines(
     materials: list[BuildPlanMaterial],
+    consumed: Mapping[int, int] | None = None,
 ) -> list[tuple[str, int]]:
     """The multibuy export's rows: one (name, quantity) per acquisition
     line short against its marking-amended requirement — raw-material
     gaps plus purchase lines, move lines excluded (#413: nothing buys
     a move; the move list owns them) — name-sorted, ready to paste
-    into the in-game multibuy window."""
+    into the in-game multibuy window. `consumed` (#216 slice 4) nets
+    the installed jobs' share out of both the filter and the
+    quantity: what a job already consumed never re-enters the buy
+    list."""
+    consumed_map = consumed or {}
     return sorted(
-        (row.name, row.required_qty - row.available_qty)
+        (
+            row.name,
+            row.required_qty
+            - consumed_map.get(row.type_id, 0)
+            - row.available_qty,
+        )
         for row in materials
         if row.acquire_via != MOVE_ACQUIRE
-        and row.required_qty > row.available_qty
+        and row.required_qty
+        > consumed_map.get(row.type_id, 0) + row.available_qty
     )
 
 
-def multibuy_body(materials: list[BuildPlanMaterial]) -> str:
+def multibuy_body(
+    materials: list[BuildPlanMaterial],
+    consumed: Mapping[int, int] | None = None,
+) -> str:
     """The multibuy export as its paste body: one `Item Name<TAB>
     Quantity` line per row, no header or footer — the file the export
     route downloads and the shopping-list dialog shows."""
     return "".join(
-        f"{name}\t{quantity}\n" for name, quantity in multibuy_lines(materials)
+        f"{name}\t{quantity}\n"
+        for name, quantity in multibuy_lines(materials, consumed)
     )
 
 
@@ -3047,6 +3078,7 @@ def plan_multibuy_lines(
     materials: list[BuildPlanMaterial],
     ore_panel: Mapping | None,
     input_lines: Sequence[tuple[str, int]] = (),
+    consumed: Mapping[int, int] | None = None,
 ) -> list[tuple[str, int]]:
     """The buy export's rows at the page's ore-minerals mode (the
     2026-12-10 owner direction — minerals or compressed ore listed,
@@ -3059,9 +3091,11 @@ def plan_multibuy_lines(
     the invention overlay's inputs (datacores; T3 relics) as (name,
     net-of-stock) pairs — join only when the page's `inve` selection
     includes them (the 2026-12-11 Ore-setup ask; the carve-out's
-    default composes nothing)."""
+    default composes nothing). `consumed` (#216 slice 4) nets the
+    installed jobs' share out of the raw rows in either mode."""
+    consumed_map = consumed or {}
     if not (ore_panel and ore_panel.get("export_replaces")):
-        lines = multibuy_lines(materials)
+        lines = multibuy_lines(materials, consumed_map)
     else:
         unmet = set(ore_panel.get("unmet_type_ids") or ())
         # #413: move lines never join the buy export in either mode —
@@ -3069,10 +3103,16 @@ def plan_multibuy_lines(
         # mirrored here where the replacement mode composes its own
         # list; the owner's plan-6 find, 2026-12-20).
         lines = [
-            (row.name, row.required_qty - row.available_qty)
+            (
+                row.name,
+                row.required_qty
+                - consumed_map.get(row.type_id, 0)
+                - row.available_qty,
+            )
             for row in materials
             if row.acquire_via != MOVE_ACQUIRE
-            and row.required_qty > row.available_qty
+            and row.required_qty
+            > consumed_map.get(row.type_id, 0) + row.available_qty
             and not (row.type_id in MINERAL_IDS and row.type_id not in unmet)
         ]
         lines.extend(
@@ -3086,6 +3126,7 @@ def plan_multibuy_body(
     materials: list[BuildPlanMaterial],
     ore_panel: Mapping | None = None,
     input_lines: Sequence[tuple[str, int]] = (),
+    consumed: Mapping[int, int] | None = None,
 ) -> str:
     """The buy export as its paste body — plan_multibuy_lines joined:
     the dialog the ↗ shows and the /multibuy download the no-script
@@ -3093,7 +3134,7 @@ def plan_multibuy_body(
     return "".join(
         f"{name}\t{quantity}\n"
         for name, quantity in plan_multibuy_lines(
-            materials, ore_panel, input_lines
+            materials, ore_panel, input_lines, consumed
         )
     )
 
@@ -3101,13 +3142,20 @@ def plan_multibuy_body(
 def stock_gap_meters(
     nodes: list[BuildPlanNode],
     materials: list[BuildPlanMaterial],
+    node_consumed: Mapping[int, Mapping[int, int]] | None = None,
 ) -> dict[int, int]:
     """The stock-gap gating meter's fill percentage per node: its input
     demands' coverage under materialized availability (node and material
     types together — delivered intermediates sit in the pool, so an
-    arrived input stops gating its consumer)."""
+    arrived input stops gating its consumer). `node_consumed` (#216
+    slice 4) adds the consumed term per demand: the share installed
+    jobs already took is progress (satisfied outright), the stock
+    covers only the remaining need — so a partially-delivered node
+    that re-gates reads its pending share's honest coverage, never a
+    meter that ignores the work already done."""
     available = {node.type_id: node.available_qty for node in nodes}
     available.update({row.type_id: row.available_qty for row in materials})
+    shares = node_consumed or {}
     meters: dict[int, int] = {}
     for node in nodes:
         if node.state_reason != "stock-gap":
@@ -3116,10 +3164,15 @@ def stock_gap_meters(
         required = sum(demand["required_qty"] for demand in demands)
         if not required:
             continue
-        covered = sum(
-            min(available.get(demand["type_id"], 0), demand["required_qty"])
-            for demand in demands
-        )
+        node_shares = shares.get(node.id) or {}
+        covered = 0
+        for demand in demands:
+            need = demand["required_qty"]
+            used = min(node_shares.get(demand["type_id"], 0), need)
+            covered += min(
+                used + min(available.get(demand["type_id"], 0), need - used),
+                need,
+            )
         meters[node.id] = int(100 * covered / required)
     return meters
 
@@ -3725,6 +3778,137 @@ class JobCandidate:
     exported_at: datetime
     gate: str
     status: str = ""
+
+
+@dataclass(frozen=True)
+class PlanConsumed:
+    """The consumed term's derived read (#216 slice 4, the approved
+    shape — job-driven consumption accounting): the per-node input
+    shares (the stock-gap gating meter's input) and the type
+    aggregate (every material-level surface's gap term). Render-time
+    only — never persisted, never touching the #325 obligation grid
+    (redeal.py's stability rule holds by construction)."""
+
+    node_demands: dict[int, dict[int, int]]
+    by_type: dict[int, int]
+
+
+def node_consumed_demands(
+    nodes: Sequence[BuildPlanNode],
+    jobs_by_node: Mapping[int, Sequence[IndustryJob]],
+) -> dict[int, dict[int, int]]:
+    """The consumed term's per-node half (#216 slice 4): each claimed
+    job's share of its node's input bill, runs-proportional — the
+    job's runs against the node's, exact at integer boundaries (the
+    bill is runs-linear by construction; consumed mirrors the plan's
+    own ME-adjusted bill, internal consistency over external
+    exactness). Claimed runs cap at the node's: an over-installed
+    node never consumes more than it requires. Only CLAIMABLE_STATUSES
+    jobs count — the same statuses the claims carry — so a cancelled
+    job drops its claim on the next correlation pass and its
+    consumption drops with it: under the no-return assumption (owner
+    direction 2026-12-25) its materials genuinely re-enter the
+    missing set, because the plan must re-acquire them to redo the
+    work. The live cancel verify stays an open pin; the app reads
+    honestly under either outcome (returned stock closes the gap
+    through available_qty). PURE."""
+    consumed: dict[int, dict[int, int]] = {}
+    for node in nodes:
+        jobs = [
+            job
+            for job in jobs_by_node.get(node.id, ())
+            if job.status in CLAIMABLE_STATUSES
+        ]
+        if not jobs or node.runs <= 0:
+            continue
+        claimed = min(sum(job.runs for job in jobs), node.runs)
+        if claimed <= 0:
+            continue
+        try:
+            demands = json.loads(node.materials_json)
+        except (TypeError, ValueError):
+            continue
+        node_share: dict[int, int] = {}
+        for demand in demands:
+            type_id = demand.get("type_id")
+            required = demand.get("required_qty")
+            if not isinstance(type_id, int) or not isinstance(required, int):
+                continue
+            share = required * claimed // node.runs
+            if share:
+                node_share[type_id] = node_share.get(type_id, 0) + share
+        if node_share:
+            consumed[node.id] = node_share
+    return consumed
+
+
+def consumed_by_type(
+    node_consumed: Mapping[int, Mapping[int, int]],
+) -> dict[int, int]:
+    """The consumed term aggregated by type id — the shape every
+    material-level surface reads (the acquisition table's gap, the
+    multibuy, the buy-gaps map). A type several nodes need
+    contributes every node's share, mirroring the material rows' own
+    aggregate bill. PURE."""
+    by_type: dict[int, int] = {}
+    for shares in node_consumed.values():
+        for type_id, qty in shares.items():
+            by_type[type_id] = by_type.get(type_id, 0) + qty
+    return by_type
+
+
+async def plan_consumed(db: AsyncSession, plan_id: int) -> PlanConsumed:
+    """Derive a plan's consumed term from its live claims (#216
+    slice 4) — the correlation pass's own record, rewritten per tick,
+    so this read is as fresh as the last tick. The installed job IS
+    the consumption fact; no schema change rides it. The claims join
+    guarantees the job rows exist unless the sync window dropped
+    them — a dropped job reads unclaimed and its consumption drops
+    with it (the honest degraded answer, never a stale carryover)."""
+    claims = (
+        (
+            await db.execute(
+                select(BuildPlanJob).where(BuildPlanJob.plan_id == plan_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not claims:
+        return PlanConsumed({}, {})
+    jobs = {
+        (job.owner_type, job.owner_id, job.job_id): job
+        for job in (
+            await db.execute(
+                select(IndustryJob).where(
+                    or_(
+                        and_(
+                            IndustryJob.owner_type == claim.owner_type,
+                            IndustryJob.owner_id == claim.owner_id,
+                            IndustryJob.job_id == claim.job_id,
+                        )
+                        for claim in claims
+                    )
+                )
+            )
+        ).scalars()
+    }
+    jobs_by_node: dict[int, list[IndustryJob]] = {}
+    for claim in claims:
+        job = jobs.get((claim.owner_type, claim.owner_id, claim.job_id))
+        if job is not None:
+            jobs_by_node.setdefault(claim.node_id, []).append(job)
+    nodes = (
+        (
+            await db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    node_demands = node_consumed_demands(nodes, jobs_by_node)
+    return PlanConsumed(node_demands, consumed_by_type(node_demands))
 
 
 @dataclass(frozen=True)

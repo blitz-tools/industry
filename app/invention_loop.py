@@ -308,6 +308,33 @@ def invention_current_bill(loops: Mapping[int, "BlueprintLoop"]) -> dict[int, in
     return demands
 
 
+def invention_consumed_demands(
+    loops: Mapping[int, "BlueprintLoop"],
+) -> dict[int, int]:
+    """The invention-input consumed term (#216 slice 4): per-type
+    quantities the INSTALLED attempts already consumed — the batch
+    ledger's own attempts_installed counts billed at their
+    per-attempt inputs (the same overlay_input_demands basis the
+    ceiling bill reads). The open loop's ceiling stays the haul
+    target (#411); this term retires the installed share so the
+    remaining bill reads honest mid-flight. PURE over the loops
+    read."""
+    consumed: dict[int, int] = {}
+    for loop in loops.values():
+        installed = sum(row.attempts_installed or 0 for row in loop.rows)
+        if installed <= 0:
+            continue
+        for type_id, qty in overlay_input_demands(loop.overlay, installed).items():
+            consumed[type_id] = consumed.get(type_id, 0) + qty
+    return consumed
+
+
+async def invention_consumed(db: AsyncSession, plan: BuildPlan) -> dict[int, int]:
+    """A plan's invention-input consumed term over the live loops read
+    (#216 slice 4) — render-time only, never persisted."""
+    return invention_consumed_demands(await read_loops(db, plan))
+
+
 async def rebill_invention_bill(db: AsyncSession, plan: BuildPlan) -> None:
     """The bill follows the loop (#411): recompute the acquisition rows
     through the marking amend's own walk, the invention demands at

@@ -331,17 +331,25 @@ class CombinedBill:
 
 def material_buy_gaps(
     materials: Iterable[BuildPlanMaterial],
+    consumed: Mapping[int, int] | None = None,
 ) -> dict[int, int]:
     """The multibuy composition as a type-keyed map: required −
     available per acquisition line, move lines excluded (#413:
     nothing buys a move — the move list owns them), gaps only. The
     same filter `multibuy_lines` applies, keyed by type id so the
-    stack can sum across plans."""
+    stack can sum across plans. `consumed` (#216 slice 4) nets the
+    installed jobs' share out of both the filter and the quantity —
+    what a job already consumed never re-enters the combined bill."""
     gaps: dict[int, int] = {}
+    consumed_map = consumed or {}
     for row in materials:
         if row.acquire_via == MOVE_ACQUIRE:
             continue
-        gap = row.required_qty - row.available_qty
+        gap = (
+            row.required_qty
+            - consumed_map.get(row.type_id, 0)
+            - row.available_qty
+        )
         if gap > 0:
             gaps[row.type_id] = gaps.get(row.type_id, 0) + gap
     return gaps
@@ -418,6 +426,7 @@ async def ore_recomposed_gaps(
     db: AsyncSession,
     plan,
     materials: list[BuildPlanMaterial],
+    consumed: Mapping[int, int] | None = None,
 ) -> tuple[dict[int, int], tuple[int, ...]] | None:
     """#503's recomposition for an ore-composed plan: the mineral gaps
     re-solved as the compressed-ore bill at the plan's PINNED context
@@ -425,21 +434,28 @@ async def ore_recomposed_gaps(
     and honest degrades included), the covered minerals dropping and
     the bill's ore rows joining, the unmet minerals staying raw (the
     honest floor — the `plan_multibuy_lines` replacement mode, keyed
-    by type for the stack). Returns the gap map and the ORE BILL'S
-    TYPE IDS (the lines whose final destination is the refining
-    facility, not a consuming kind). None when the panel cannot serve
-    a bill — the raw composition stands, never a guessed ore line."""
+    by type for the stack). `consumed` (#216 slice 4) nets the
+    installed jobs' share out of the raw rows first. Returns the gap
+    map and the ORE BILL'S TYPE IDS (the lines whose final destination
+    is the refining facility, not a consuming kind). None when the
+    panel cannot serve a bill — the raw composition stands, never a
+    guessed ore line."""
     view = pinned_ore_view(plan)
     view = replace(view, ore_minerals=ORE_MINERALS_ORE)
     panel = await ore_panel_view(db, plan, materials, view, [])
     if not panel or not panel.get("export_replaces"):
         return None
     unmet = set(panel.get("unmet_type_ids") or ())
+    consumed_map = consumed or {}
     gaps: dict[int, int] = {}
     for row in materials:
         if row.acquire_via == MOVE_ACQUIRE:
             continue
-        gap = row.required_qty - row.available_qty
+        gap = (
+            row.required_qty
+            - consumed_map.get(row.type_id, 0)
+            - row.available_qty
+        )
         if gap <= 0:
             continue
         if row.type_id in MINERAL_IDS and row.type_id not in unmet:
