@@ -752,14 +752,22 @@ async def blueprint_plan_chips(db: AsyncSession, rows: Sequence[BlueprintRow]) -
     carry one chip per product, name-ordered; single-product chips keep
     the compact label. The product of an activity 1/11 row is a catalog
     member by construction (census parity), so every chip's target
-    resolves in the planner."""
+    resolves in the planner.
+
+    #187's skill companion rides every chip: the roster's coverage of
+    the blueprint's activity skill gates (the planner's own gate
+    semantics — at least one character holding every required skill at
+    level; the pool is the whole roster, the pages carry no plan
+    context). Held states the fact on the chip; a gap deep-links M13's
+    /training planner per product, which computes the per-character
+    plans toward the build."""
     type_ids = sorted({row.type_id for row in rows})
     if not type_ids:
         return
     products = (
         await db.execute(
             text(
-                "SELECT p.typeID, p.productTypeID, p.quantity,"
+                "SELECT p.typeID, p.activityID, p.productTypeID, p.quantity,"
                 " COALESCE(inv.typeName, uni.name,"
                 " '#' || p.productTypeID) AS product_name"
                 " FROM sde_industryActivityProducts p"
@@ -772,13 +780,47 @@ async def blueprint_plan_chips(db: AsyncSession, rows: Sequence[BlueprintRow]) -
         )
     ).all()
     by_blueprint: dict[int, list] = {}
-    for bp_type_id, product_id, per_run, name in products:
+    for bp_type_id, activity_id, product_id, per_run, name in products:
         by_blueprint.setdefault(bp_type_id, []).append(
-            (product_id, int(per_run or 1), name)
+            (product_id, int(per_run or 1), name, int(activity_id))
         )
+    # #187's skill companion: the roster's coverage of each
+    # blueprint's activity-1/11 skill gates — the eligibility check
+    # the planner's skill gate already computes, surfaced per row
+    # (held states the fact; a gap deep-links M13's /training
+    # planner, which computes the per-character plans toward the
+    # build). The pool is the whole roster — the blueprints pages
+    # carry no plan context.
+    skills = await activity_skills(db, type_ids)
+    roster_ids = [
+        character_id
+        for (character_id,) in (
+            await db.execute(select(Character.character_id).order_by(
+                Character.character_id
+            ))
+        ).all()
+    ]
+    levels = await active_skill_levels(db, roster_ids)
+
+    def _skill_state(bp_type_id: int, activity_id: int) -> dict:
+        required = skills.get((bp_type_id, activity_id), [])
+        if not required:
+            return {"held": True, "missing": []}
+        holder = any(
+            all(
+                levels.get(cid, {}).get(skill.skill_id, 0) >= skill.level
+                for skill in required
+            )
+            for cid in roster_ids
+        )
+        missing = [] if holder else [
+            f"{skill.name} {skill.level}" for skill in required
+        ]
+        return {"held": holder, "missing": missing}
+
     for row in rows:
         chips = []
-        for product_id, per_run, name in by_blueprint.get(row.type_id, ()):
+        for product_id, per_run, name, activity_id in by_blueprint.get(row.type_id, ()):
             if row.is_original:
                 count = 1
                 basis = "a BPO — unlimited runs, so the target count is yours to step up"
@@ -793,6 +835,7 @@ async def blueprint_plan_chips(db: AsyncSession, rows: Sequence[BlueprintRow]) -
             label = f"Plan ×{count:,}"
             if len(by_blueprint[row.type_id]) > 1:
                 label = f"Plan {name} ×{count:,}"
+            skill = _skill_state(row.type_id, activity_id)
             chips.append(
                 {
                     "label": label,
@@ -803,6 +846,13 @@ async def blueprint_plan_chips(db: AsyncSession, rows: Sequence[BlueprintRow]) -
                         " The commodity-first rule: the planner computes the run"
                         " math; the count is the starting target."
                     ),
+                    "skills_held": skill["held"],
+                    "train_href": (
+                        f"/training?target={product_id}"
+                        if not skill["held"]
+                        else None
+                    ),
+                    "missing_skills": skill["missing"],
                 }
             )
         row.plan_chips = tuple(chips)
