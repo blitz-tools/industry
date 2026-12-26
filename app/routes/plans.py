@@ -1710,14 +1710,17 @@ async def _plan_detail_response(
     # another plan. With the plan in hand, the offers also carry the
     # LIKELY-RELATED set (#387 slice 4): entries whose wallet
     # transactions sell this plan's target inside the campaign window
-    # — guidance for the human associator, never a tag.
-    untagged, likely_offers = (
+    # — guidance for the human associator, never a tag — and #520's
+    # attribution hints: the buy-side bill match that flags where a
+    # purchase's evidence points (this plan, another plan, or after
+    # this plan's completion).
+    untagged, likely_offers, tag_hints = (
         await recent_unassociated_entries(
             db, plan.corporation_id, limit=10, plan=plan
         )
         if plan.corporation_id is not None
         and plan.status not in ("archived", "abandoned")
-        else ([], set())
+        else ([], set(), {})
     )
     # The panel backgrounds (#387 slice 4, owner direction
     # 2026-12-17): the over-time graphs live behind the panels they
@@ -2011,6 +2014,7 @@ async def _plan_detail_response(
             "projection": projection,
             "untagged": untagged,
             "likely_offers": likely_offers,
+            "tag_hints": tag_hints,
             "cost_basis": cost_basis,
             "cost_basis_label": cost_basis_label(cost_basis),
             "multibuy_text": plan_multibuy_body(

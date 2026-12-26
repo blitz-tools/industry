@@ -1979,6 +1979,98 @@ async def realized_pl_series(
     return _flow_series(rows, window_days)
 
 
+async def _plan_bill_windows(
+    db: AsyncSession, corporation_id: int
+) -> list[tuple[int, str, frozenset[int], datetime, datetime | None]]:
+    """#520: the buy-side matcher's plan facts — every taggable plan's
+    acquisition-bill type ids and its buy window (export →
+    completion; a buy after completion belongs to a successor
+    campaign, the same window discipline the sold-count's campaign
+    window reads). Move lines never match (nothing buys a move — the
+    buffer owns them)."""
+    # MOVE_ACQUIRE rides a local import — plans imports wallet at
+    # module level, so the constant flows through the cycle-break
+    # pattern.
+    from .plans import MOVE_ACQUIRE  # noqa: PLC0415 (the cycle break)
+
+    plans = (
+        (
+            await db.execute(
+                select(BuildPlan)
+                .where(
+                    BuildPlan.corporation_id == corporation_id,
+                    BuildPlan.status.not_in(("archived", "abandoned")),
+                )
+                .order_by(BuildPlan.created_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not plans:
+        return []
+    rows = (
+        await db.execute(
+            select(
+                BuildPlanMaterial.plan_id,
+                BuildPlanMaterial.type_id,
+            ).where(
+                BuildPlanMaterial.plan_id.in_([p.id for p in plans]),
+                BuildPlanMaterial.acquire_via != MOVE_ACQUIRE,
+            )
+        )
+    ).all()
+    bills: dict[int, set[int]] = {p.id: set() for p in plans}
+    for plan_id, type_id in rows:
+        bills[plan_id].add(type_id)
+    return [
+        (p.id, p.name, frozenset(bills[p.id]), p.created_at, p.completed_at)
+        for p in plans
+    ]
+
+
+def buy_match_hint(
+    entry,
+    lines,
+    plan,
+    plan_facts: list[tuple[int, str, frozenset[int], datetime, datetime | None]],
+) -> dict | None:
+    """One offered expense entry's buy-side attribution read (#520,
+    the plan-7/8 mis-tag incident's guard) — PURE. An entry with buy
+    transaction lines matches a plan when every line's type sits in
+    that plan's acquisition bill and the entry's date falls inside
+    the plan's buy window. The hint names the relation to the VIEWING
+    plan: "this" (the lines match its bill inside its window),
+    "other" (they match another plan's — the offer flags where the
+    evidence points, never silently; the incident's batch would have
+    read plan 8's bill and window, not the panel it surfaced on), or
+    None. The post-completion flag rides on buy-side entries only:
+    a buy dated after the viewing plan's completion warns (it belongs
+    to a successor campaign), while fees and taxes — no transaction
+    lines — legitimately land post-completion on the sell side and
+    never warn."""
+    if plan is None or entry.date is None or entry.amount >= 0 or not lines:
+        return None
+    hint: dict = {}
+    if plan.completed_at is not None and entry.date > plan.completed_at:
+        hint["post_completion"] = True
+    matched: list[tuple[int, str]] = []
+    for pid, name, bill, start, end in plan_facts:
+        if entry.date < start:
+            continue
+        if end is not None and entry.date > end:
+            continue
+        if bill and all(type_id in bill for type_id, _qty, _price in lines):
+            matched.append((pid, name))
+    if matched:
+        if any(pid == plan.id for pid, _name in matched):
+            hint["relation"] = "this"
+        else:
+            hint["relation"] = "other"
+            hint["names"] = [name for _pid, name in matched]
+    return hint or None
+
+
 async def recent_unassociated_entries(
     db: AsyncSession,
     corporation_id: int | None,
@@ -1998,9 +2090,22 @@ async def recent_unassociated_entries(
     reads (materials and incidental sales never match; sales before
     the export never match). Guidance, never a tag: the entries stay
     unassociated until a human tags them; the flag only marks where
-    the transactions point. Returns (rows, likely entry ids)."""
+    the transactions point. Returns (rows, likely entry ids).
+
+    #520 (the plan-7/8 mis-tag incident) adds the third return: the
+    attribution hints, entry id → {relation: this|other, names,
+    post_completion}. The BUY-side mirror of the likely-related set:
+    an expense entry whose buy transactions match a plan's
+    acquisition bill inside its buy window flags that plan — "this"
+    when it is the viewing plan, "other" with the matching plans'
+    names when it is not (the incident's direct guard: the offer
+    says where the evidence points, never silently), and
+    post_completion on buys dated after the viewing plan's
+    completion (they belong to a successor campaign). Guidance,
+    never a tag.
+    """
     if corporation_id is None:
-        return [], set()
+        return [], set(), {}
     job_linked = select(IndustryJob.job_id)
     rows = (
         (
@@ -2048,19 +2153,30 @@ async def recent_unassociated_entries(
         db, OWNER_CORPORATION, corporation_id, rows
     )
     likely: set[int] = set()
+    hints: dict[int, dict] = {}
     if plan is not None:
+        plan_facts = await _plan_bill_windows(db, corporation_id)
         by_key = {(row.division, row.entry_id): row for row in rows}
         for (division, entry_id), lines in raw.items():
             entry = by_key.get((division, entry_id))
-            if (
-                entry is None
-                or entry.amount <= 0
-                or entry.date is None
-                or entry.date < plan.created_at
-            ):
+            if entry is None or entry.date is None:
                 continue
-            if any(
-                type_id == plan.target_type_id for type_id, _qty, _price in lines
+            # #520: the buy-side attribution read — the guidance the
+            # incident's batch never had. It self-guards (buy-side
+            # entries only) and runs BEFORE the viewing plan's window
+            # skip: a buy predating this plan can still match
+            # ANOTHER plan's bill, and the offer should say so.
+            hint = buy_match_hint(entry, lines, plan, plan_facts)
+            if hint is not None:
+                hints[entry_id] = hint
+            if entry.date < plan.created_at:
+                continue
+            if (
+                entry.amount > 0
+                and any(
+                    type_id == plan.target_type_id
+                    for type_id, _qty, _price in lines
+                )
             ):
                 likely.add(entry_id)
     tx_items = await _apply_tx_names(db, raw)
@@ -2101,7 +2217,7 @@ async def recent_unassociated_entries(
         )
         for row in rows
     ]
-    return offered, likely
+    return offered, likely, hints
 
 
 async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:
