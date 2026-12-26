@@ -5186,6 +5186,15 @@ consistency sweep.
   row's net reads **final** on the analytics page (its tags
   finished before the archive and `tag_entry` refuses retired
   plans).
+- **Delete reaches the archived panel (issue #409, owner decision
+  2026-12-25)**: the retirement chain keeps exactly one destructive
+  exit per terminal state — `abandoned → deleted` and
+  `archived → deleted` — with finished passing through archive
+  first. The snapshot rows and the plan's tagged wallet entries
+  cascade with the row (the FK rules); the record's analytics
+  history goes with it — delete means delete, the cleanup path for
+  retired records that no longer need to exist (the owner's
+  Hammerhead test record was the seed case).
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
