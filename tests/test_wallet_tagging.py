@@ -641,7 +641,7 @@ async def test_tagging_offers_exclude_the_associated(chain_db):  # noqa: F811
     config.baseline_at = utc_now() - timedelta(days=2)
     await chain_db.commit()
 
-    offers, likely = await recent_unassociated_entries(chain_db, CORP)
+    offers, likely, _hints = await recent_unassociated_entries(chain_db, CORP)
 
     assert [row.entry_id for row in offers] == [offered.entry_id]
     assert likely == set()  # no plan in hand: no likely marking
@@ -722,7 +722,7 @@ async def test_offers_mark_likely_target_sales(chain_db):  # noqa: F811
     )
     await chain_db.commit()
 
-    offers, likely = await recent_unassociated_entries(
+    offers, likely, _hints = await recent_unassociated_entries(
         chain_db, CORP, plan=plan
     )
 
@@ -746,6 +746,99 @@ from tests.test_plans_routes import (  # noqa: E402
 )
 
 
+@respx.mock
+async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
+    """#520 (the plan-7/8 mis-tag incident's guard): the buy-side
+    attribution hints. An offered buy matching a successor plan's
+    acquisition bill inside its buy window — dated after the
+    predecessor's completion — flags 'other' with the successor's
+    name plus the post-completion warning on the predecessor's
+    panel, and 'this' on the successor's own panel. Entries without
+    transaction lines (fees, taxes) never hint: they legitimately
+    land post-completion on the sell side."""
+    from app.models import BuildPlanMaterial
+
+    predecessor = await _export(chain_db)
+    now = utc_now()
+    predecessor.created_at = now - timedelta(days=3)
+    predecessor.completed_at = now - timedelta(days=2)
+    await chain_db.commit()
+    successor = await _export(chain_db)
+    assert successor.created_at > predecessor.completed_at
+    await _seed_divisions(chain_db)
+    # A type from the chain's own acquisition bill (the raw
+    # terminators the plan hauls).
+    bill_type = (
+        await chain_db.execute(
+            select(BuildPlanMaterial.type_id)
+            .where(BuildPlanMaterial.plan_id == successor.id)
+            .limit(1)
+        )
+    ).scalar_one()
+
+    # The successor's input haul — one escrow entry buying a bill
+    # type, dated inside the successor's window and after the
+    # predecessor's completion.
+    haul = _row(next(_entry_seq), -2_000_000.0)
+    haul.ref_type = "market_escrow"
+    haul.date = utc_now()
+    # A post-completion fee — no transaction lines, never a hint.
+    tax = _row(next(_entry_seq), -67_500.0)
+    tax.ref_type = "transaction_tax"
+    tax.date = utc_now()
+    chain_db.add_all([haul, tax])
+    chain_db.add(
+        WalletTransaction(
+            owner_type="corporation",
+            owner_id=CORP,
+            division=1,
+            transaction_id=920_001,
+            journal_ref_id=haul.entry_id,
+            type_id=bill_type,
+            is_buy=True,
+            quantity=400,
+            unit_price=5_000.0,
+            client_id=None,
+            date=haul.date,
+        )
+    )
+    await chain_db.commit()
+
+    # On the predecessor's panel: the buy points at the successor,
+    # with the post-completion warning riding it.
+    _offers, _likely, hints = await recent_unassociated_entries(
+        chain_db, CORP, plan=predecessor
+    )
+    assert hints[haul.entry_id] == {
+        "relation": "other",
+        "names": [successor.name],
+        "post_completion": True,
+    }
+    assert tax.entry_id not in hints
+
+    # On the successor's own panel: likely this plan's inputs, no
+    # post-completion flag (the window is open).
+    _offers, _likely, hints = await recent_unassociated_entries(
+        chain_db, CORP, plan=successor
+    )
+    assert hints[haul.entry_id] == {"relation": "this"}
+
+    # The rendered surface: the predecessor's panel names the
+    # successor's bill and carries the post-completion warning; the
+    # successor's own panel reads likely-this-plan's-inputs.
+    await _login_scoped(client)
+    detail = (
+        await client.get(
+            f"/plans/{predecessor.id}", params={"tab": "market"}
+        )
+    ).text
+    assert f"matches {successor.name}'s bill" in detail
+    assert "Landed after this plan's completion" in detail
+    own = (
+        await client.get(f"/plans/{successor.id}", params={"tab": "market"})
+    ).text
+    assert "likely this plan's inputs" in own
+    assert "Landed after this plan's completion" not in own
 async def _login_director(client) -> None:
     """Log in as the fixture main (1234) holding the roles scope —
     the corp pages' role gate needs both."""

@@ -1008,7 +1008,7 @@
    details: the record stays readable, the money stays in front. The
    details remembers its open/closed state (the plan-sections
    localStorage rule rides data-section). #}
-{{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build, likely=likely_offers) }}
+{{ market_blocks.realized_ledger(realized, untagged, plan, post_build=post_build, likely=likely_offers, hints=tag_hints) }}
 {{ market_blocks.presence_block(presence, projection) }}
 {% if market_panel %}
 {{ market_blocks.sale_block(market_panel) }}
@@ -1187,7 +1187,7 @@
 {% if post_build %}
 </details>
 {% else %}
-{{ market_blocks.realized_ledger(realized, untagged, plan, likely=likely_offers) }}
+{{ market_blocks.realized_ledger(realized, untagged, plan, likely=likely_offers, hints=tag_hints) }}
 {{ market_blocks.presence_block(presence, projection) }}
 {% endif %}
 </section>

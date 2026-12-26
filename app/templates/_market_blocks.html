@@ -7,7 +7,7 @@
    not closures over the caller's context); the format_* helpers are
    template globals. #}
 
-{% macro realized_ledger(realized, untagged, plan, post_build=False, likely=None) %}
+{% macro realized_ledger(realized, untagged, plan, post_build=False, likely=None, hints=None) %}
 {% if realized %}
 <div class="realized-ledger{{ ' leading' if post_build }}" id="realized-ledger">
   <h3>Realized ledger</h3>
@@ -112,7 +112,7 @@
      associator. #}
   <details class="plan-section tag-offers" id="tag-offers" data-section="tag-offers">
     <summary>Tag an entry against this plan ({{ untagged|length }} offered{% if likely %} · {{ likely|length }} likely this plan's sales{% endif %})</summary>
-    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.{% if likely %} <span class="badge owned">likely related</span> marks entries whose wallet transaction sells this plan's target inside the campaign window — the same association the burn-down reads. The mark is guidance only; nothing tags itself.{% endif %}</p>
+    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.{% if likely %} <span class="badge owned">likely related</span> marks entries whose wallet transaction sells this plan's target inside the campaign window — the same association the burn-down reads.{% endif %}{% if hints %} <span class="badge owned">likely this plan's inputs</span> marks buys matching this plan's acquisition bill inside its buy window; <span class="badge warn">matches another plan's bill</span> points a buy at the campaign whose bill and window it fits; <span class="badge warn">after completion</span> warns of buys dated past this plan's completion — they belong to a successor.{% endif %} The marks are guidance only; nothing tags itself.</p>
     <table class="asset-table">
       <thead>
         <tr>
@@ -134,7 +134,7 @@
           {{ jc.division_cell(row.division_label) }}
           {{ jc.ref_type_cell(row.ref_type) }}
           {{ jc.description_cell(row.description) }}
-          {{ jc.item_cell(row.tx_items) }}{% if likely and row.entry_id in likely %} <span class="badge owned" title="Likely related — this entry's wallet transaction sells this plan's target inside the campaign window, the burn-down's own association. Guidance, never a tag: the entry stays unassociated until you tag it.">likely related</span>{% endif %}
+          {{ jc.item_cell(row.tx_items) }}{% if likely and row.entry_id in likely %} <span class="badge owned" title="Likely related — this entry's wallet transaction sells this plan's target inside the campaign window, the burn-down's own association. Guidance, never a tag: the entry stays unassociated until you tag it.">likely related</span>{% endif %}{% if hints and row.entry_id in hints %}{% set hint = hints[row.entry_id] %}{% if hint.relation == 'this' %} <span class="badge owned" title="Likely this plan's inputs — every item on this entry matches a type in this plan's acquisition bill, inside its buy window (export to completion). Guidance, never a tag.">likely this plan's inputs</span>{% elif hint.relation == 'other' %} <span class="badge warn" title="Matches another campaign's bill — every item on this entry matches a type in {{ hint.names | join(', ') }}'s acquisition bill inside its buy window, not this plan's. Tag it there; the mark is guidance only.">matches {{ hint.names | join(', ') }}'s bill</span>{% endif %}{% if hint.post_completion %} <span class="badge warn" title="Landed after this plan's completion — a buy this late belongs to a successor campaign, never this one.">after completion</span>{% endif %}{% endif %}
           {{ jc.counterparty_cell(row.counterparty_label) }}
           <td>{{ row.reason or '—' }}</td>
           <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
