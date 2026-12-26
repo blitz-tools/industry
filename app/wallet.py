@@ -2044,16 +2044,21 @@ def buy_match_hint(
     "other" (they match another plan's — the offer flags where the
     evidence points, never silently; the incident's batch would have
     read plan 8's bill and window, not the panel it surfaced on), or
-    None. The post-completion flag rides on buy-side entries only:
-    a buy dated after the viewing plan's completion warns (it belongs
-    to a successor campaign), while fees and taxes — no transaction
-    lines — legitimately land post-completion on the sell side and
-    never warn."""
+    None.
+
+    The post-completion flag (the 2026-12-26 plan-8 find, scoped): it
+    fires ONLY on the mis-tag hazard — a buy whose types sit in the
+    VIEWING plan's own bill but post-date its completion (it looks
+    like this plan's materials, and it is too late to be them). A
+    buy matching another plan already names its destination (the
+    flag is suppressed as redundant), and a buy unrelated to this
+    plan's bill never warns — the offers pool is global recent
+    untagged, so a completed plan's panel would otherwise badge every
+    other campaign's purchases. Fees and taxes — no transaction
+    lines — never warn: they legitimately land post-completion on
+    the sell side."""
     if plan is None or entry.date is None or entry.amount >= 0 or not lines:
         return None
-    hint: dict = {}
-    if plan.completed_at is not None and entry.date > plan.completed_at:
-        hint["post_completion"] = True
     matched: list[tuple[int, str]] = []
     for pid, name, bill, start, end in plan_facts:
         if entry.date < start:
@@ -2062,12 +2067,25 @@ def buy_match_hint(
             continue
         if bill and all(type_id in bill for type_id, _qty, _price in lines):
             matched.append((pid, name))
+    hint: dict = {}
     if matched:
         if any(pid == plan.id for pid, _name in matched):
             hint["relation"] = "this"
         else:
             hint["relation"] = "other"
             hint["names"] = [name for _pid, name in matched]
+            return hint  # the destination named — no completion noise
+    this_bill = next(
+        (bill for pid, _n, bill, _s, _e in plan_facts if pid == plan.id),
+        frozenset(),
+    )
+    if (
+        not matched
+        and plan.completed_at is not None
+        and entry.date > plan.completed_at
+        and any(type_id in this_bill for type_id, _qty, _price in lines)
+    ):
+        hint["post_completion"] = True
     return hint or None
 
 

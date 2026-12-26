@@ -782,38 +782,83 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     haul = _row(next(_entry_seq), -2_000_000.0)
     haul.ref_type = "market_escrow"
     haul.date = utc_now()
+    # The mis-tag hazard (the guard's true case): a buy of the bill's
+    # own types dated after the predecessor's completion but before
+    # any successor's export — no plan's window contains it, but it
+    # LOOKS like the predecessor's materials.
+    hazard = _row(next(_entry_seq), -1_000_000.0)
+    hazard.ref_type = "market_escrow"
+    hazard.date = now - timedelta(days=1)
+    # The plan-8 find (2026-12-26): an unrelated post-completion buy
+    # (a type in no bill) — never warned, or every completed plan's
+    # panel badges the world's purchases.
+    unrelated = _row(next(_entry_seq), -150_000.0)
+    unrelated.ref_type = "market_escrow"
+    unrelated.date = utc_now()
     # A post-completion fee — no transaction lines, never a hint.
     tax = _row(next(_entry_seq), -67_500.0)
     tax.ref_type = "transaction_tax"
     tax.date = utc_now()
-    chain_db.add_all([haul, tax])
-    chain_db.add(
-        WalletTransaction(
-            owner_type="corporation",
-            owner_id=CORP,
-            division=1,
-            transaction_id=920_001,
-            journal_ref_id=haul.entry_id,
-            type_id=bill_type,
-            is_buy=True,
-            quantity=400,
-            unit_price=5_000.0,
-            client_id=None,
-            date=haul.date,
-        )
+    chain_db.add_all([haul, hazard, unrelated, tax])
+    chain_db.add_all(
+        [
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=920_001,
+                journal_ref_id=haul.entry_id,
+                type_id=bill_type,
+                is_buy=True,
+                quantity=400,
+                unit_price=5_000.0,
+                client_id=None,
+                date=haul.date,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=920_002,
+                journal_ref_id=hazard.entry_id,
+                type_id=bill_type,
+                is_buy=True,
+                quantity=200,
+                unit_price=5_000.0,
+                client_id=None,
+                date=hazard.date,
+            ),
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=920_003,
+                journal_ref_id=unrelated.entry_id,
+                type_id=987654,
+                is_buy=True,
+                quantity=1,
+                unit_price=150_000.0,
+                client_id=None,
+                date=unrelated.date,
+            ),
+        ]
     )
     await chain_db.commit()
 
-    # On the predecessor's panel: the buy points at the successor,
-    # with the post-completion warning riding it.
+    # On the predecessor's panel: the haul points at the successor —
+    # the destination named, no completion noise riding it. The
+    # hazard (the bill's own types, post-completion, no successor
+    # window) warns alone; the unrelated buy and the lineless fee
+    # never hint.
     _offers, _likely, hints = await recent_unassociated_entries(
         chain_db, CORP, plan=predecessor
     )
     assert hints[haul.entry_id] == {
         "relation": "other",
         "names": [successor.name],
-        "post_completion": True,
     }
+    assert hints[hazard.entry_id] == {"post_completion": True}
+    assert unrelated.entry_id not in hints
     assert tax.entry_id not in hints
 
     # On the successor's own panel: likely this plan's inputs, no
@@ -833,12 +878,12 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
         )
     ).text
     assert f"matches {successor.name}'s bill" in detail
-    assert "Landed after this plan's completion" in detail
+    assert "Looks like this plan's materials" in detail
     own = (
         await client.get(f"/plans/{successor.id}", params={"tab": "market"})
     ).text
     assert "likely this plan's inputs" in own
-    assert "Landed after this plan's completion" not in own
+    assert "Looks like this plan's materials" not in own
 async def _login_director(client) -> None:
     """Log in as the fixture main (1234) holding the roles scope —
     the corp pages' role gate needs both."""
