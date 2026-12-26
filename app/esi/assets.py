@@ -2181,6 +2181,24 @@ async def jobs_sync_tick(
                     logger.warning(
                         "jobs sync failed for %s: %s", outcome.name, outcome.detail
                     )
+            # The observation drives its consumer (the plan-12 find,
+            # 2026-12-26): the correlation pass and the draft
+            # activation ride the jobs sync itself — a fresh install
+            # claims and activates in seconds, never a full
+            # materialization tick later. The materialization (meters,
+            # delivery counts, the lifecycle) stays on the refresh
+            # tick's own cadence; the sticky activation rule holds.
+            # Local imports: the cycle-break convention (the
+            # bpo_ladder pattern).
+            from ..plans import activate_claimed_drafts, refresh_job_claims
+            from ..scheduler import invalidate_plan_schedule
+
+            await refresh_job_claims(db)
+            await db.commit()
+            activated = await activate_claimed_drafts(db)
+            await db.commit()
+            for plan_id in activated:
+                invalidate_plan_schedule(plan_id)
     except Exception:
         logger.exception("jobs sync tick failed")
 
