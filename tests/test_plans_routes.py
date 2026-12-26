@@ -1429,6 +1429,47 @@ async def test_bulk_delete_removes_abandoned_plans_and_cascades(
 
 
 @respx.mock
+async def test_bulk_delete_reaches_archived_but_never_finished(
+    client, chain_db  # noqa: F811
+):
+    """#409 (owner decision 2026-12-25): delete joins the archived
+    panel's actions — the retirement chain keeps exactly one
+    destructive exit, finished passing through archive first. An
+    archived record deletes with its snapshots cascading away; a
+    finished plan in the same selection survives untouched."""
+    await _login(client)
+    gone_id = await _export(client)
+    await client.post(f"/plans/{gone_id}/activate", follow_redirects=False)
+    await client.post(f"/plans/{gone_id}/complete", follow_redirects=False)
+    plan = await _reload_plan(chain_db, gone_id)
+    plan.status = "finished"
+    plan.finished_at = plan.completed_at
+    await chain_db.commit()
+    await client.post(f"/plans/{gone_id}/archive", follow_redirects=False)
+    assert (await _reload_plan(chain_db, gone_id)).status == "archived"
+    assert (await _plan_rows(chain_db, gone_id, BuildPlanNode))
+    # The gate's other side: a finished plan rides the same selection
+    # and survives — its exit is archive, never delete.
+    keep_id = await _export(client)
+    keep = await _reload_plan(chain_db, keep_id)
+    keep.status = "finished"
+    keep.finished_at = keep.created_at
+    await chain_db.commit()
+
+    response = await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(gone_id), str(keep_id)], "action": "delete"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/plans"
+    assert await _reload_plan(chain_db, gone_id) is None
+    assert not (await _plan_rows(chain_db, gone_id, BuildPlanNode))
+    assert not (await _plan_rows(chain_db, gone_id, BuildPlanMaterial))
+    assert (await _reload_plan(chain_db, keep_id)).status == "finished"
+
+
+@respx.mock
 async def test_completion_drops_the_released_claim_views(client, chain_db):  # noqa: F811
     """Completion releases the container exclusivity, so the plan view
     never presents the claims as live associations (owner direction

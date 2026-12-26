@@ -86,7 +86,7 @@
   <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft, active, and sales plans — terminal. The tagged ledger entries release (free for re-tagging) with the P&L totals pinned on the record; the job claims drop. Never from finished — that plan sold out; archive it instead.">Abandon</button>
   <button type="submit" name="action" value="archive" title="Archive the selected finished plans — the ledger's retirement. The record stays; the plan leaves the list and the tag picker. Reversible (Unarchive).">Archive</button>
   <button type="submit" name="action" value="unarchive" title="Return the selected archived plans to finished — they rejoin the list and the tag picker for final tagging.">Unarchive</button>
-  <button type="submit" name="action" value="delete" data-confirm="delete" class="danger" title="Delete the selected abandoned plans — permanent.">Delete</button>
+  <button type="submit" name="action" value="delete" data-confirm="delete" class="danger" title="Delete the selected abandoned and archived plans — permanent.">Delete</button>
 </div>
 {% endif %}
 <table class="asset-table">
@@ -120,7 +120,7 @@
     <span class="plan-section-count">{{ archived_rows|length }} record{{ 's' if archived_rows|length != 1 }}</span>
   </summary>
   <div class="plan-section-body">
-    <p class="meta-line" style="margin: 0 0 0.75rem;">The retired campaigns — sold out and fully tagged, their P&amp;L final on the <a href="/markets/analytics">analytics</a> page. Select rows to Unarchive one back to finished; nothing else tracks here.</p>
+    <p class="meta-line" style="margin: 0 0 0.75rem;">The retired campaigns — sold out and fully tagged, their P&amp;L final on the <a href="/markets/analytics">analytics</a> page. Select rows to Unarchive one back to finished, or Delete them permanently; nothing else tracks here.</p>
     <table class="asset-table">
       <thead>
         <tr>
@@ -170,8 +170,8 @@
 </dialog>
 <dialog id="bulk-delete-dialog" class="app-dialog" aria-labelledby="bulk-delete-title">
   <h3 id="bulk-delete-title">Delete plans</h3>
-  <p>Delete the selected abandoned plans?</p>
-  <p class="field-hint">Permanent — the plans and their snapshots are removed. Draft and active plans in the selection are untouched.</p>
+  <p>Delete the selected abandoned and archived plans?</p>
+  <p class="field-hint">Permanent — the plans and their snapshots are removed. Draft, active, and finished plans in the selection are untouched; a finished plan reaches deletion only through archive.</p>
   <div class="form-actions">
     <button type="button" data-cancel>Cancel</button>
     <button type="submit" form="plans-bulk-form" name="action" value="delete" class="danger">Delete</button>

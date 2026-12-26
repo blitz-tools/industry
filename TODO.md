@@ -84,8 +84,6 @@ domain; each issue holds its full context.
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
-- [Small polish](https://github.com/blitz-tools/industry/milestone/3)
-  — #409
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #480
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
@@ -218,17 +216,6 @@ domain; each issue holds its full context.
   family the chain builds uncovered, say so at selection time and
   name the best alternative. Rides the registry's per-family
   coverage data; the registry-rebuild substrate)
-
-### Small polish
-
-- [#409](https://github.com/blitz-tools/industry/issues/409) —
-  Delete for retired records — the archived panel's records have
-  no removal path (size S, priority: low by owner direction. The
-  gate is DECIDED, 2026-12-25: delete joins the archived panel's
-  actions only — finished passes through archive first, one
-  retirement path, one destructive exit; the destroy machinery
-  exists and is tested, so the build is the gate extension to
-  the archived panel's bulk bar)
 
 ### Ledger & reconciliation
 
