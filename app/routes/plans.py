@@ -2693,6 +2693,44 @@ async def plan_complete(request: Request, db: DbDep, plan_id: int):
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
 
+@router.post("/plans/{plan_id}/finish")
+async def plan_finish(request: Request, db: DbDep, plan_id: int):
+    """The sell-down's manual close-out (#518, the plan-7 find): the
+    owner's finish moving a SALES plan to finished when the
+    sell-through is done in reality but the attribution's
+    wallet-transactions join cannot see all of it — contract sales
+    the join never reads (#480 covers the automatic side), an
+    attribution shortfall, or simply the record's time to close.
+    Runs the tick's sold-out transition exactly (finish_sales_plan):
+    the finished_at stamp, the sold_out notification carrying the
+    join's honest counts plus the manual flag, so the record reads
+    identically whichever path fired. Sales-only by design: active's
+    close-out is the ✓ (complete); finished onward is the ledger's
+    own (⇲ archive). Other states are a no-op redirect."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status == "sales":
+        # Local imports: the cycle-break convention (plan_complete's
+        # own pattern).
+        from ..lifecycle import finish_sales_plan
+        from ..presence import plan_sell_rate
+
+        rate = await plan_sell_rate(db, plan)
+        await finish_sales_plan(
+            db,
+            plan,
+            sold=rate.sold if rate is not None else 0,
+            proceeds=rate.proceeds if rate is not None else 0.0,
+            manual=True,
+        )
+        await db.commit()
+        invalidate_plan_schedule(plan.id)
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
 @router.post("/plans/{plan_id}/archive")
 async def plan_archive(request: Request, db: DbDep, plan_id: int):
     """Archive: the ledger's retirement — the plan sold out (finished,

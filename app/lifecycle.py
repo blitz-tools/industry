@@ -362,6 +362,56 @@ async def lifecycle_pass(
     return written
 
 
+async def finish_sales_plan(
+    db: AsyncSession,
+    plan: BuildPlan,
+    *,
+    sold: int,
+    proceeds: float,
+    manual: bool = False,
+) -> list[BuildPlanNotification]:
+    """The sales → finished transition shared by the tick's sold-out
+    pass and the manual finish (#518, the plan-7 find): the status
+    flip, the finished_at stamp, and the sold_out notification row
+    (the existing-row guard, same as the complete notice: the
+    transition is one-way so the pass never re-runs for this plan,
+    but two writers racing the same plan keep the IntegrityError
+    away). The payload carries the attribution's honest counts plus
+    the manual flag, so the surfaces read identically whichever path
+    fired. The caller commits."""
+    plan.status = "finished"
+    plan.finished_at = utc_now()
+    written: list[BuildPlanNotification] = []
+    exists = (
+        await db.execute(
+            select(BuildPlanNotification.id).where(
+                BuildPlanNotification.plan_id == plan.id,
+                BuildPlanNotification.kind == "sold_out",
+            )
+        )
+    ).scalar_one_or_none()
+    if exists is None:
+        payload = {
+            "target": plan.target_name,
+            "units": plan.units,
+            "sold": sold,
+            "proceeds": proceeds,
+        }
+        if manual:
+            payload["manual"] = True
+        written.append(
+            BuildPlanNotification(
+                plan_id=plan.id,
+                kind="sold_out",
+                wave_index=0,
+                payload_json=json.dumps(payload),
+            )
+        )
+    for row in written:
+        db.add(row)
+    return written
+
+
 async def sold_out_pass(
     db: AsyncSession, plan: BuildPlan
 ) -> list[BuildPlanNotification]:
@@ -377,7 +427,8 @@ async def sold_out_pass(
     residue; split targets included: 25+25 at two markets reads as 50
     sold against the single plan, while another campaign's sales —
     tagged or windowed — never count here). Sold out → finished
-    (automatic), with the sold_out
+    (automatic, through finish_sales_plan — the shared transition the
+    manual finish also runs), with the sold_out
     notification — final ledger tagging remains; archive is the
     manual step after. The caller commits."""
 
@@ -396,38 +447,12 @@ async def sold_out_pass(
     sold = rate.sold if rate is not None else 0
     if sold < plan.units:
         return written
-    plan.status = "finished"
-    plan.finished_at = utc_now()
-    # The existing-row guard, same as the complete notice: the
-    # transition is one-way so the pass never re-runs for this plan,
-    # but two ticks racing the same plan keep the IntegrityError away.
-    exists = (
-        await db.execute(
-            select(BuildPlanNotification.id).where(
-                BuildPlanNotification.plan_id == plan.id,
-                BuildPlanNotification.kind == "sold_out",
-            )
-        )
-    ).scalar_one_or_none()
-    if exists is None:
-        written.append(
-            BuildPlanNotification(
-                plan_id=plan.id,
-                kind="sold_out",
-                wave_index=0,
-                payload_json=json.dumps(
-                    {
-                        "target": plan.target_name,
-                        "units": plan.units,
-                        "sold": sold,
-                        "proceeds": rate.proceeds if rate is not None else 0.0,
-                    }
-                ),
-            )
-        )
-    for row in written:
-        db.add(row)
-    return written
+    return await finish_sales_plan(
+        db,
+        plan,
+        sold=sold,
+        proceeds=rate.proceeds if rate is not None else 0.0,
+    )
 
 
 async def record_calculation_reading(

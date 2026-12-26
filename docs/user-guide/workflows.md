@@ -356,9 +356,12 @@ the header — the preferred *next* workflow action, changing in place
 as the plan moves: **▶ activates a draft**, **✓ completes an active
 plan's build** (the manual close-out for work the observation
 missed; confirmed through a dialog — the plan moves to sales and
-tracks its sell-down), **⇲ archives a finished plan** (the ledger's
-retirement — reversible). Sales shows no glyph: the next step is the
-market's own (sold out finishes the plan automatically). The
+tracks its sell-down), **✓ finishes a sales plan's sell-down** (the
+manual close-out for sold work the attribution missed — contract
+sales the transactions join never reads, a shortfall, or the
+record's time to close; sold out still finishes automatically), and
+**⇲ archives a finished plan** (the ledger's
+retirement — reversible). The
 higher-level state changes live on the plans list: select rows and
 **Activate**, **Deactivate** (the escape hatch when a false positive
 flipped a plan early — it stays draft while its jobs still
