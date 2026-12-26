@@ -67,7 +67,7 @@
         {# #187's blueprint → plan chip: the row's deep-link into the
            planner — a BPC at its max target (remaining runs ×
            products-per-run), a BPO at 1. #}
-        {% for chip in row.plan_chips %}<a class="chip-button" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a>{% if not loop.last %} {% endif %}{% endfor %}
+        {% for chip in row.plan_chips %}<a class="chip-button" href="{{ chip.href }}" title="{{ chip.title }}">{{ chip.label }}</a>{% if chip.train_href %} <a class="chip-button" href="{{ chip.train_href }}" title="The skill planner on this build: the roster holds no character with every required skill (missing: {{ chip.missing_skills | join(', ') }}) — the planner computes the per-character training plans toward it.">Train →</a>{% elif chip.skills_held %} <span class="muted" style="font-size: 0.78rem;" title="The roster's coverage of this blueprint's activity skills — at least one character holds every required skill.">✓ skills</span>{% endif %}{% if not loop.last %} {% endif %}{% endfor %}
       </td>
     </tr>
     {% endfor %}

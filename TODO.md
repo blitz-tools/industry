@@ -198,8 +198,12 @@ domain; each issue holds its full context.
   Blueprint → plan chip (open — the chip landed 2026-12-21 on both
   surfaces the issue names, the blueprints pages and the planner's
   owned-copies overlay: a BPC loads at its max target, a BPO at 1;
-  the companion price/skill-plan chips wait on M15's market data
-  and M13's calculator per the issue)
+  the skill companion landed 2026-12-26 — every chip states the
+  roster's coverage of the blueprint's activity skill gates, a
+  gap deep-linking M13's /training planner. Remaining: the price
+  companion — estimated per-unit sell and P&L at the default hub
+  via catalog_margins batched per page, the implementation path
+  pinned on the issue)
 - [#198](https://github.com/blitz-tools/industry/issues/198) —
   Plan-of-Plans overview — Gantt across every plan (open, size L
   at the 2026-12-24 rescope — waves and phases per active campaign

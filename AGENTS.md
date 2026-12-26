@@ -41,7 +41,12 @@ Building the app surfaces described by the milestones.
   and ideas live as issues, each carrying its own context).
 - **Standing the app up**: `docs/development/restart.md` is the dev
   container's runbook (start, verify, failure modes) — follow it
-  whenever a session needs the app serving.
+  whenever a session needs the app serving. The container
+  bind-mounts the tree with auto-reload, so **the app always runs
+  the checked-out branch: keep the latest working branch checked
+  out while delivering**, so the owner verifies efforts against the
+  branch as they land — the database is shared across branches, and
+  a branch switch goes live within seconds.
 - **Reference material**: `reference/README.md` (chain-resolution and
   timeline formula reference — the math the planner implements),
   `reference/chains/TYPHOON-CHAIN.md` (golden values to check

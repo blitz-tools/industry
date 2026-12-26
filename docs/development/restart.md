@@ -58,6 +58,28 @@ logs. On a fresh checkout, `up` creates and starts it, building the
 image first when it does not exist. The `-d` flag detaches: the
 command returns once the container is up.
 
+## The dev app runs the working tree
+
+The container bind-mounts the repository at `/app` and runs uvicorn
+with `--reload`, so **the app always serves the checked-out working
+tree** — edits, branch switches, and pulls go live within seconds,
+and open browsers auto-refresh themselves (`DEV_AUTO_RELOAD`, via
+`app/static/dev-reload.js`). The standard practice: keep the latest
+working branch checked out while a session is delivering, so the
+owner verifies efforts against the branch as they land — never a
+stale checkout, and never waiting for a merge. The database is the
+same file across branches, so branch movement never loses state; a
+branch that adds a migration shows the schema-gate banner until it
+is applied (the failure-modes table below).
+
+Two controls while developing:
+
+- **Hold browser reloads**: `touch .dev-reload-paused` — browsers
+  hold while the marker exists; remove it and the next poll reloads.
+- **Code or dependency changes don't take effect?** Python reloads on
+  file change; `pyproject.toml`/`uv.lock` changes need the image
+  rebuilt (the failure-modes table).
+
 ## Verify
 
 **1. The container is Up.**
