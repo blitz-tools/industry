@@ -82,7 +82,6 @@ from ..industry import (
     active_skill_levels,
     adjusted_prices,
     catalog_size,
-    owned_blueprints_for_types,
     search_catalog,
     type_names,
 )
@@ -114,13 +113,11 @@ from ..planner import (
     ChainPlan,
     ChainResult,
     apply_sourcing_amendments,
-    bpc_pool_runs,
     chain_plan,
     facility_time_multiplier,
     fresh_node_state,
     invention_attempt_seconds,
     phase_state,
-    select_blueprint,
     skill_time_multiplier,
 )
 from ..plans import (
@@ -133,6 +130,7 @@ from ..plans import (
     contract_backfill,
     gate_chip,
     home_params,
+    invention_source_views,
     lp_acquisition,
     lp_gate_text,
     lp_offer_types,
@@ -739,43 +737,10 @@ async def _blueprint_views(
             }
         )
     # The T2 sources (single-source recipes; relic grades carry no
-    # source blueprint), their owned rows and names read once. A
-    # source held nowhere reads Missing — the acquisition that
-    # unlocks the path (the spent-copy rule: 0 runs is not a path).
-    # The read is the unscoped owned_blueprints_for_types convention
-    # chain_plan itself uses — the chain rows beside it read the same
-    # pool.
-    sources: list[dict] = []
-    by_source: dict[int, list[int]] = {}
-    if overlays:
-        for bp_type_id, overlay in overlays.items():
-            if len(overlay.recipe.sources) == 1:
-                by_source.setdefault(
-                    overlay.source.source_type_id, []
-                ).append(bp_type_id)
-    if by_source:
-        rows_by_type = await owned_blueprints_for_types(db, sorted(by_source))
-        names = await type_names(
-            db, sorted({*by_source, *(bp for bps in by_source.values() for bp in bps)})
-        )
-        for source_id in sorted(by_source):
-            rows = rows_by_type.get(source_id, [])
-            has_original = any(row.is_original for row in rows)
-            pool = bpc_pool_runs(rows)
-            sources.append(
-                {
-                    "blueprint_type_id": source_id,
-                    "name": names.get(source_id, f"#{source_id}"),
-                    "for_names": [
-                        names.get(bp_id, f"#{bp_id}")
-                        for bp_id in sorted(by_source[source_id])
-                    ],
-                    "has_original": has_original,
-                    "pool_runs": None if has_original else pool,
-                    "held": has_original or pool >= 1,
-                    "selected": select_blueprint(rows),
-                }
-            )
+    # source blueprint) — the shared invention-sources readout
+    # (#513's extraction): one implementation behind the entry tier,
+    # the calculated plan, and the saved plan's Blueprints tab.
+    sources = await invention_source_views(db, overlays or {})
     return {
         "total": len(nodes),
         "owned": owned,

@@ -85,7 +85,7 @@ domain; each issue holds its full context.
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #187, #198, #277, #438
 - [Small polish](https://github.com/blitz-tools/industry/milestone/3)
-  — #409, #513
+  — #409
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #480
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
@@ -229,13 +229,6 @@ domain; each issue holds its full context.
   retirement path, one destructive exit; the destroy machinery
   exists and is tested, so the build is the gate extension to
   the archived panel's bulk bar)
-- [#513](https://github.com/blitz-tools/industry/issues/513) —
-  The saved plan's Blueprints tab should carry the invention
-  source (size S — the buildability-read arc's one named
-  remainder: the entry tier and the calculated plan state the
-  source's status up front, PR #512; the export surface's roster
-  reads every required blueprint live, but the source is not one
-  of them)
 
 ### Ledger & reconciliation
 
