@@ -1165,26 +1165,33 @@ async def test_plan_page_renders_raw_move_chips(client, chain_db):  # noqa: F811
     assert "buffer: 2,000,000" in offered.text
     assert "mv=34" not in offered.text
 
-    # Marking the ice line: the flavor flips — the release chip beside
-    # the move badge, the requirement unchanged (the line keeps its
-    # quantity; only the acquire path reads satisfied-from-the-buffer).
-    marked = await client.get(
+    # The raw-line bulk twin (the 2026-12-26 owner find, #524's
+    # review): the calculated page carries the one-shot equal — the
+    # ice line is the one offerable raw line, so the chip offers at
+    # count 1 with its mv in the href.
+    assert "Move all from buffer (1)" in offered.text
+    assert "mv=4102" in offered.text  # the per-line chip's own state
+    bulk = await client.get(
         "/planner/plan",
         params=[("target", 644), ("qty", 10), ("buf", "office:8000"),
                 ("mv", "4102")],
     )
-    assert marked.status_code == 200
-    assert "moving from buffer" in marked.text
-    assert "from the staged buffer" in marked.text
+    assert bulk.status_code == 200
+    # Marked: the chip flips to the release, the ice line reads its
+    # move flavor, and the requirement never moved.
+    assert "Release raw moves (1)" in bulk.text
+    assert "moving from buffer" in bulk.text
+    assert "short 68,582,845" in bulk.text
+    assert "from the staged buffer" in bulk.text
     # The Market panel's raw row never says "buy this" for a move line.
-    assert 'class="verdict-chip move"' in marked.text
+    assert 'class="verdict-chip move"' in bulk.text
     # The marking rides the export form (the snapshot pins it) and the
     # node chips' state survives beside it.
-    assert 'name="mv" value="4102"' in marked.text
-    assert "mv=4100.1" in marked.text  # the fuel node's chip still offers
+    assert 'name="mv" value="4102"' in bulk.text
+    assert "mv=4100.1" in bulk.text  # the fuel node's chip still offers
     # Never counted, never collapsed: the requirement stays the gap the
     # counted sources read.
-    assert "short 68,582,845" in marked.text
+    assert "short 68,582,845" in bulk.text
 
 
 @respx.mock

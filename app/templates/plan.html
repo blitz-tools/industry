@@ -283,6 +283,10 @@
 <div style="margin-bottom: 0.75rem;">
   <a class="chip-button{{ ' selected' if show_all }}" data-keep-scroll href="{{ toggle_href }}">{{ 'Gaps only' if show_all else 'Show all ' + (chain.raw_totals | length | string) + ' types' }}</a>
   {% if source_groups %}{% include "_source_select.html" %}{% endif %}
+  {# The raw-line bulk twin (#413's type-keyed half, the 2026-12-26
+     owner find): every buffer-covered raw line in one link, the
+     release flipping it — the node bulk's own pattern. #}
+  {% if raw_move_bulk %}<a class="chip-button" href="{{ raw_move_bulk.href }}" title="{{ raw_move_bulk.title }}">{{ raw_move_bulk.label }}</a>{% endif %}
 </div>
 
 <table class="asset-table">

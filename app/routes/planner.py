@@ -2103,6 +2103,51 @@ async def planner_plan_page(
         }
     else:
         move_bulk = None
+    # The raw-line bulk twin (the 2026-12-26 owner find, #524's
+    # review): the per-line Move chips' one-shot equal on the
+    # calculated page — every unmarked, buffer-covered raw line
+    # flips in one link, the node bulk's own pattern and flip: with
+    # marked lines the chip reads the release. Node-marked and
+    # purchase lines never join (their action lives elsewhere); a
+    # partial buffer keeps its hint.
+    raw_move_marked = {
+        row["row"].type_id
+        for _label, group_rows in raw_groups
+        for row in group_rows
+        if row.get("move_marked")
+    }
+    raw_move_offerable = {
+        row["row"].type_id
+        for _label, group_rows in raw_groups
+        for row in group_rows
+        if row.get("move_href") and not row.get("move_marked")
+    }
+    if raw_move_marked:
+        raw_move_bulk = {
+            "label": f"Release raw moves ({len(raw_move_marked)})",
+            "href": _raw_move_href(raw_moves - raw_move_marked),
+            "title": (
+                "Release every move-marked raw line back to the market — "
+                "their lines rejoin the buy list and the ledger's "
+                "as-if-purchased imputation drops. The per-line chips "
+                "stay individually flippable afterwards."
+            ),
+        }
+    elif raw_move_offerable:
+        raw_move_bulk = {
+            "label": f"Move all from buffer ({len(raw_move_offerable)})",
+            "href": _raw_move_href(raw_moves | raw_move_offerable),
+            "title": (
+                "Mark every raw line the staged buffers fully cover as "
+                "moving-from-buffer — the requirements are satisfied by "
+                "moving stock into the input homes; nothing buys a move, "
+                "and the ledger bills each as-if-purchased at the hub's "
+                "ask walk. Partially-covered lines keep their hints; the "
+                "per-line chips stay individually flippable afterwards."
+            ),
+        }
+    else:
+        raw_move_bulk = None
     # The Target gate chips: each participant's missing-skill list
     # bounded to the inline budget, the rest behind the "…X more"
     # training link — the nowrap badge with an unbounded list is what
@@ -2121,6 +2166,7 @@ async def planner_plan_page(
             "chain": plan.chain,
             "phase_views": views,
             "move_bulk": move_bulk,
+            "raw_move_bulk": raw_move_bulk,
             "raw_groups": raw_groups,
             "covered_count": covered_count,
             "blueprints": await _blueprint_views(
