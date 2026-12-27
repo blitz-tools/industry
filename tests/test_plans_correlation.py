@@ -720,3 +720,20 @@ async def test_activate_claimed_drafts_holds_the_sticky_rule(chain_db):  # noqa:
     assert await activate_claimed_drafts(chain_db) == []
     plan = await _reload_active_plan(chain_db, plan.id)
     assert plan.status == "draft"
+
+
+async def test_activate_claimed_drafts_flips_approved_plans(chain_db):  # noqa: F811
+    """#538: the sticky rule's set widens to the approved state — a
+    never-activated approved plan with claims flips to active exactly
+    as a draft does (an in-game install means the materials arrived),
+    and the clock stamps at the flip."""
+    plan = await _export(chain_db)
+    plan.status = "approved"
+    await chain_db.commit()
+
+    chain_db.add(_job())
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    assert await activate_claimed_drafts(chain_db) == [plan.id]
+    plan = await _reload_active_plan(chain_db, plan.id)
+    assert plan.status == "active" and plan.activated_at is not None

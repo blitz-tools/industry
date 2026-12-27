@@ -205,8 +205,13 @@ and the acquisition lines, all pinned at export. Roster changes,
 registry edits, and stock movements never move a saved plan — the
 snapshot is what was true at save time.
 
-The plan starts as a **draft**. It activates when its first job
-installs (or when activated manually), and the **complete** action —
+The plan starts as a **draft**. **Approve** (✓) settles it: the
+plan's input demand joins the Hauling screen's pickup bill while the
+clock stays unstamped — the gathering state, where you buy and haul
+the materials to their home locations. **Activate** (▶) stamps the
+clock when the materials have arrived (or the plan activates when its
+first job installs — approval is the preferred path, never a gate;
+a draft can still activate directly). The **complete** action —
 the tick observing every job's timer done (the in-game delivery may
 still be pending), or the owner's manual close-out — moves it to
 **sales**: the build is finished and the sell-down tracks against the
@@ -217,11 +222,22 @@ that.
 ## Work with saved plans
 
 **Industry → Plans** lists the working plans with their pool, status,
-and snapshot counts, and manages them in bulk: select any rows (the
+and snapshot counts, and manages them in bulk through the workflow
+view: the bar's actions enable only for the transitions the
+selection's states can actually take (the lifecycle map — approve →
+activate → complete → finish → archive, with each state's way back).
+Select any rows (the
 header checkbox selects all — the archived panel's rows select
-individually) and **Activate** the drafts, **Deactivate** the active
+individually) and **Approve** the drafts (their demand joins the
+pickup bill while the clock stays unstamped),
+**Activate** the drafts and approved plans, **Unapprove** the
+approved plans back to draft, **Deactivate** the active
 plans, **Complete** the active plans (confirm dialog — the build is
-done; the plan moves to sales), **Abandon** the draft, active, and
+done; the plan moves to sales), **Finish** the sales plans'
+sell-down (confirm dialog — the manual close-out for sold work the
+attribution missed),
+**Abandon** the draft, approved,
+active, and
 sales plans (confirm dialog — the tagged ledger entries release with
 the P&L totals pinned on the record), **Archive** the finished plans,
 **Unarchive** the archived ones back to finished, or **Delete** the
@@ -361,9 +377,15 @@ claim: the plan must re-acquire those materials to redo the work, so
 they read missing again — materials are consumed at job start, and
 nothing returns on cancel.
 
-The plan detail carries the state machine as **one green glyph** in
-the header — the preferred *next* workflow action, changing in place
-as the plan moves: **▶ activates a draft**, **✓ completes an active
+The plan detail carries the state machine as **action glyphs** in
+the header — the preferred *next* workflow action in green with its
+secondary beside it, changing in place
+as the plan moves: **✓ approves a draft** (the plan settles and its
+demand joins the pickup bill while the clock stays unstamped — the
+gathering state) with **▶ Activate** beside it (direct activation,
+skipping the gathering state), **▶ activates an approved plan** when
+the materials have arrived, with **↩ Unapprove** back to draft,
+**✓ completes an active
 plan's build** (the manual close-out for work the observation
 missed; confirmed through a dialog — the plan moves to sales and
 tracks its sell-down), **✓ finishes a sales plan's sell-down** (the

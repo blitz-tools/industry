@@ -2734,6 +2734,10 @@ button.primary:hover,
    distinct from active's outline), finished purple (final tagging
    only), archived grey (the quiet record state). */
 .badge.plan-state { border-color: var(--yellow); color: var(--yellow); }
+.badge.plan-state.approved {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
 .badge.plan-state.active { border-color: var(--green); color: var(--green); }
 .badge.plan-state.sales {
   border-color: var(--green);
@@ -3628,6 +3632,17 @@ dialog.app-dialog p {
   margin-right: auto;
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+/* The workflow view's hiding (#538's follow-on): the bar's chips
+   carry [hidden] for transitions the selection cannot take — and the
+   author rule below is REQUIRED to make it bite, because the global
+   button styling (display: inline-flex) outranks the UA stylesheet's
+   [hidden] { display: none }, which would otherwise leave "hidden"
+   chips fully rendered (the owner's find: the bar never visibly
+   changed). */
+.bulk-bar [hidden] {
+  display: none;
 }
 
 .asset-table .bulk-col {

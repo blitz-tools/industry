@@ -1601,6 +1601,234 @@ async def test_bulk_deactivate_applies_to_active_plans(client, chain_db):  # noq
 
 
 @respx.mock
+async def test_approve_settles_the_plan_and_unapprove_returns(client, chain_db):  # noqa: F811
+    """#538: Approve settles a draft — the demand's visibility signal
+    without the clock (activated_at stays unstamped; the observation,
+    the Gantt's calendar, and the auto-activation's sticky marker all
+    wait for activation). Unapprove is the way back to draft, and each
+    action no-ops outside its state."""
+    await _login(client)
+    plan_id = await _export(client)
+
+    # The draft's action glyphs: Approve preferred (the green next
+    # tone), Activate direct beside it — approval is never a gate.
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert f'action="/plans/{plan_id}/approve"' in html
+    assert 'class="icon-button next" title="Approve' in html
+    assert 'aria-label="Activate"' in html
+    assert f'action="/plans/{plan_id}/unapprove"' not in html
+
+    response = await client.post(f"/plans/{plan_id}/approve", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/{plan_id}"
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "approved" and plan.activated_at is None
+
+    # The approved glyphs: Activate preferred, Unapprove the way back;
+    # the badge carries the approved tone.
+    html = (await client.get(f"/plans/{plan_id}")).text
+    assert 'aria-label="Approve"' not in html
+    assert f'action="/plans/{plan_id}/unapprove"' in html
+    assert 'class="badge plan-state approved"' in html
+    assert "Approved" in html
+
+    # The way back: nothing else moves — no stamp, and the plan can be
+    # approved again.
+    response = await client.post(f"/plans/{plan_id}/unapprove", follow_redirects=False)
+    assert response.status_code == 303
+    plan = await _reload_plan(chain_db, plan_id)
+    assert plan.status == "draft" and plan.activated_at is None
+
+    # No-ops outside the state: the server never trusts form
+    # construction.
+    await client.post(f"/plans/{plan_id}/unapprove", follow_redirects=False)
+    assert (await _reload_plan(chain_db, plan_id)).status == "draft"
+
+
+@respx.mock
+async def test_activate_stamps_the_clock_from_both_draft_and_approved(
+    client, chain_db,  # noqa: F811
+):
+    """#538: activation works from approved AND directly from draft —
+    approval is the preferred path, never a gate — and either way the
+    clock stamps and the plan tracks."""
+    await _login(client)
+    direct_id = await _export(client)
+    approved_id = await _export(client)
+    await client.post(f"/plans/{approved_id}/approve", follow_redirects=False)
+
+    for plan_id in (direct_id, approved_id):
+        response = await client.post(
+            f"/plans/{plan_id}/activate", follow_redirects=False
+        )
+        assert response.status_code == 303
+        plan = await _reload_plan(chain_db, plan_id)
+        assert plan.status == "active"
+        assert plan.activated_at is not None
+
+
+@respx.mock
+async def test_approved_plans_stay_editable_like_drafts(client, chain_db):  # noqa: F811
+    """#538: the working-status gates — an approved plan takes markings
+    exactly as a draft does (the gathering state still amends the
+    bill); the terminal freeze waits for the post-build states."""
+    await _login(client)
+    plan_id = await _export(client)
+    await client.post(f"/plans/{plan_id}/approve", follow_redirects=False)
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "purchase"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (await _reload_node(chain_db, plan_id, FUEL)).sourcing == "purchase"
+    # The release back, proving the gate is the working-status set and
+    # not a one-way door.
+    response = await client.post(
+        f"/plans/{plan_id}/sourcing",
+        data={"node": fuel.id, "sourcing": "build"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (await _reload_node(chain_db, plan_id, FUEL)).sourcing == "build"
+
+
+@respx.mock
+async def test_bulk_activate_lifts_approved_plans_with_drafts(client, chain_db):  # noqa: F811
+    """The bulk bar's Activate works from both draft and approved (#538)
+    — the mixed selection activates the applicable rows and leaves the
+    terminal ones untouched."""
+    await _login(client)
+    draft_id = await _export(client)
+    approved_id = await _export(client)
+    sales_id = await _export(client)
+    await client.post(f"/plans/{approved_id}/approve", follow_redirects=False)
+    await client.post(f"/plans/{sales_id}/activate", follow_redirects=False)
+    sales_plan = await _reload_plan(chain_db, sales_id)
+    sales_plan.status = "sales"
+    await chain_db.commit()
+
+    response = await client.post(
+        "/plans/bulk",
+        data={
+            "plan_id": [str(draft_id), str(approved_id), str(sales_id)],
+            "action": "activate",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (await _reload_plan(chain_db, draft_id)).status == "active"
+    assert (await _reload_plan(chain_db, approved_id)).status == "active"
+    assert (await _reload_plan(chain_db, sales_id)).status == "sales"
+
+
+@respx.mock
+async def test_bulk_approve_settles_the_selected_drafts(client, chain_db):  # noqa: F811
+    """#538's owner ask: the Plans page's bulk bar carries Approve —
+    multi-select drafts and settle them in one shot, the demand joining
+    the pickup bill while the clock stays unstamped. Approved and
+    active plans in the same selection are untouched (each action
+    applies to its applicable subset), and the way back is the bulk
+    Unapprove."""
+    await _login(client)
+    draft_a = await _export(client)
+    draft_b = await _export(client)
+    active_id = await _export(client)
+    await client.post(f"/plans/{active_id}/activate", follow_redirects=False)
+
+    response = await client.post(
+        "/plans/bulk",
+        data={
+            "plan_id": [str(draft_a), str(draft_b), str(active_id)],
+            "action": "approve",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/plans"
+    for plan_id in (draft_a, draft_b):
+        plan = await _reload_plan(chain_db, plan_id)
+        assert plan.status == "approved" and plan.activated_at is None
+    active_plan = await _reload_plan(chain_db, active_id)
+    assert active_plan.status == "active" and active_plan.activated_at is not None
+
+    # The plans list renders the bulk Approve chip, the approved
+    # badge, and the workflow view's data wiring: every row's
+    # checkbox carries its plan's status, every chip its source set.
+    html = (await client.get("/plans")).text
+    assert 'value="approve"' in html
+    assert "Approve the selected drafts" in html
+    assert "plan-state approved" in html
+    assert 'data-sources="draft"' in html
+    assert 'data-sources="draft approved"' in html
+    # The rendered rows carry their plans' statuses — approved and
+    # active at this point in the flow.
+    assert 'data-status="approved"' in html and 'data-status="active"' in html
+
+    # Re-approving an approved plan is the applicable-subset no-op.
+    response = await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(draft_a)], "action": "approve"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert (await _reload_plan(chain_db, draft_a)).status == "approved"
+
+    # The bulk Unapprove: the way back, drafts keep their unstamped
+    # clocks.
+    response = await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(draft_a), str(draft_b)], "action": "unapprove"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    for plan_id in (draft_a, draft_b):
+        plan = await _reload_plan(chain_db, plan_id)
+        assert plan.status == "draft" and plan.activated_at is None
+
+
+@respx.mock
+async def test_bulk_finish_closes_the_selected_sell_downs(client, chain_db):  # noqa: F811
+    """#518's manual close-out gains its bulk twin (the workflow view's
+    complete surface): sales plans finish with the sold-out transition
+    running exactly — the finished_at stamp and the manual flag riding
+    the notification — while other states in the selection are
+    untouched."""
+    from app.models import BuildPlanNotification
+
+    await _login(client)
+    sales_id = await _export(client)
+    await client.post(f"/plans/{sales_id}/activate", follow_redirects=False)
+    sales_plan = await _reload_plan(chain_db, sales_id)
+    sales_plan.status = "sales"
+    await chain_db.commit()
+
+    response = await client.post(
+        "/plans/bulk",
+        data={"plan_id": [str(sales_id)], "action": "finish"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    sales_plan = await _reload_plan(chain_db, sales_id)
+    assert sales_plan.status == "finished" and sales_plan.finished_at is not None
+    # The manual flag rides the sold-out notification's payload, so
+    # the record reads identically whichever path fired.
+    notes = (
+        await chain_db.execute(
+            select(BuildPlanNotification).where(
+                BuildPlanNotification.plan_id == sales_id,
+                BuildPlanNotification.kind == "sold_out",
+            )
+        )
+    ).scalars().all()
+    assert notes and all(
+        json.loads(note.payload_json).get("manual") for note in notes
+    )
+
+
+@respx.mock
 async def test_plans_bulk_validates(client, chain_db):  # noqa: F811
     """A bad action, no selection, or non-numeric plan ids are no-op
     redirects — the server never trusts form construction."""

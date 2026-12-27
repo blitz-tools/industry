@@ -5332,6 +5332,52 @@ consistency sweep.
   the shared-axis builder; the stacking scenario's projection
   (four weekly iterations) is the tests' fixture shape, and the
   first real row was plan 13 on the dev deployment.
+- **The approved plan state (issue #538, 2026-12-27 — the lifecycle
+  split: demand visibility decoupled from the clock)**: a new
+  `approved` state between draft and active. Activation had been
+  doing two jobs at once — the only "this plan is settled" signal
+  (the demand joins the pickup bill) AND the clock (`activated_at`,
+  the observation's zero anchor). The approved state splits them:
+  Approve (✓, the draft's preferred glyph with ▶ direct activation
+  still beside it — approval is never a gate) settles the plan, and
+  its input demand rides the Hauling pickup bill and the Route
+  tab's pickup half while the clock stays unstamped; Activate
+  (manual, or the claimed-install auto-flip — the never-activated
+  sticky rule widened to the state) stamps the clock when the
+  materials reach their home locations; Unapprove (↩) is the way
+  back to draft. The Gantt and the deliveries' still-building read
+  stay ACTIVE-only (an approved plan carries no calendar anchor);
+  every mutable gate and claim-visibility read keys on the new
+  `WORKING_STATUSES` set (draft, approved, active); abandon applies
+  from approved as from draft; the badge reads cyan (in motion,
+  gathering — distinct from active's green); the bulk bar carries
+  **Approve** (the owner's multi-select ask — drafts settle in one
+  shot, the primary chip) beside its Activate, which lifts approved
+  plans with drafts.
+- **The workflow view (2026-12-27, #538's follow-on — the owner's
+  Jira-style ask)**: the plan lifecycle's transitions live as data
+  (`BULK_ACTION_SOURCES`, each bulk action's source statuses) and
+  the Plans list's bulk bar renders FROM the map — every row's
+  checkbox carries its plan's status, every chip its source set,
+  and the page script offers only the transitions the selection
+  can actually take, the inapplicable chips carrying [hidden]
+  (nothing selected: the hint stands alone — the workflow panel
+  needs a context). The map is the contract: the bulk route
+  validates against it (the applicable-subset rule as data, the
+  if-chain's conditions no longer a parallel that can drift), and
+  the chips are only the view — with scripting off, every chip
+  submits and the server holds the rule. The owner's first-pass
+  find rode the same lesson as #497: the global button styling
+  outranks both the UA stylesheet's hidden handling AND its
+  disabled grey-out, so the author rule (`.bulk-bar [hidden]
+  { display: none }`) must say the hiding itself — a disabled chip
+  wearing full custom colors read as "nothing changed".
+  Unapprove and Finish join the bar beside their detail twins
+  (#518's manual close-out gains its bulk form — the sold-out
+  transition runs exactly, the manual flag riding the
+  notification), so every defined transition is reachable from the
+  list; Finish confirms through its own dialog, the reversible
+  transitions never confirm.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

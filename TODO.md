@@ -83,7 +83,7 @@ domain; each issue holds its full context.
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #277 (#198 landed 2026-12-27, PR #536 — the Gantt atop the
+  — #277, #538 (#198 landed 2026-12-27, PR #536 — the Gantt atop the
   Pickups tab; the per-character lane cut stays the named follow-on)
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520

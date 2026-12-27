@@ -91,6 +91,7 @@ from .planner import (
     skill_time_multiplier,
 )
 from .plans import (
+    WORKING_STATUSES,
     _load_overlays,
     apply_sourcing_math,
     contract_backfill,
@@ -450,13 +451,13 @@ async def _joined_invention_jobs(
         .scalars()
         .all()
     )
-    # The one-claim rule's invention half: older non-terminal plans
+    # The one-claim rule's invention half: older working plans
     # with the same invention source claim first.
     older_claims: list[tuple[int, datetime]] = []
     for pin, created in (
         await db.execute(
             select(BuildPlan.invention_json, BuildPlan.created_at).where(
-                BuildPlan.status.in_(("draft", "active")),
+                BuildPlan.status.in_(WORKING_STATUSES),
                 BuildPlan.id != plan.id,
                 BuildPlan.created_at < plan.created_at,
                 BuildPlan.invention_json.isnot(None),

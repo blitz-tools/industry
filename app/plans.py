@@ -332,6 +332,37 @@ HOME_KINDS = ("manufacturing", "reactions", "invention")
 # the tooltips.
 HOME_KIND_LABELS = {"manufacturing": "mfg", "reactions": "rxn", "invention": "inv"}
 
+# The working statuses (#538's approved state joins draft and active):
+# the plan is being shaped (draft), gathered (approved — the demand
+# rides the pickup bill while the clock stays unstamped), or built
+# (active). Every mutable gate and every claim-visibility read keys on
+# this set; the post-build record states (sales, finished, archived)
+# and abandoned are its complement.
+WORKING_STATUSES = ("draft", "approved", "active")
+
+# The lifecycle's workflow map (#538's follow-on, owner direction
+# 2026-12-27): each bulk action's SOURCE statuses — the transitions
+# that actually exist, the Jira-style workflow. The Plans list's bulk
+# bar renders its chips from this (only the actions the selection can
+# take stay enabled; each row's checkbox carries its plan's status and
+# each chip its source set) and the bulk route validates against it
+# (the applicable-subset rule as data, never a parallel if-chain that
+# can drift). Unapprove and Finish ride the bar beside their detail
+# twins so the workflow view is complete: every defined transition is
+# reachable from the list.
+BULK_ACTION_SOURCES = {
+    "approve": ("draft",),
+    "activate": ("draft", "approved"),
+    "unapprove": ("approved",),
+    "deactivate": ("active",),
+    "complete": ("active",),
+    "finish": ("sales",),
+    "abandon": ("draft", "approved", "active", "sales"),
+    "archive": ("finished",),
+    "unarchive": ("archived",),
+    "delete": ("abandoned", "archived"),
+}
+
 
 def home_params(owned_containers: dict[str, int]) -> list[tuple[str, str]]:
     """The `home` params for a claims map — state_pairs' serialization
@@ -487,18 +518,18 @@ async def container_claims(
     db: AsyncSession, *, exclude_plan_id: int | None = None
 ) -> dict[int, str]:
     """The live container claims: {container item id → plan name} over
-    every draft/active plan that owns containers — the per-facility
+    every working-status plan that owns containers — the per-facility
     maps' values flattened (a container homing two kinds of one plan
     claims once; exclusivity is cross-plan). A claim holds while its
-    plan is draft or active and releases on complete/abandoned, so the
-    container returns to the shared pool. `exclude_plan_id` keeps a
-    plan's own claims visible to itself (the Re-run fork re-plans with
-    its claims intact; the fork's save auto-abandons the origin,
-    releasing them)."""
+    plan is working (draft, approved, or active) and releases on
+    complete/abandoned, so the container returns to the shared pool.
+    `exclude_plan_id` keeps a plan's own claims visible to itself (the
+    Re-run fork re-plans with its claims intact; the fork's save
+    auto-abandons the origin, releasing them)."""
     query = (
         select(BuildPlan.id, BuildPlan.owned_containers_json, BuildPlan.name)
         .where(
-            BuildPlan.status.in_(["draft", "active"]),
+            BuildPlan.status.in_(WORKING_STATUSES),
             BuildPlan.owned_containers_json.is_not(None),
         )
         .order_by(BuildPlan.id)
@@ -1208,7 +1239,7 @@ async def snapshot_plan(
     # cycle break, the bpo_ladder pattern).
     if from_plan_id is not None:
         source = await db.get(BuildPlan, from_plan_id)
-        if source is not None and source.status in ("draft", "active"):
+        if source is not None and source.status in WORKING_STATUSES:
             from .wallet import release_plan_ledger
 
             await release_plan_ledger(db, source)
@@ -2953,13 +2984,16 @@ def pool_badge(plan: BuildPlan) -> str:
 
 
 def status_badge(plan: BuildPlan) -> str:
-    """The plan-state badge's class (#387's vocabulary): draft neutral
-    (yellow), active green outline, sales green FILL (the sell-down
-    tracking — the money-forward state), finished purple (final
-    tagging only), abandoned muted, archived grey (the quiet record
-    state — neutral history)."""
+    """The plan-state badge's class (#387's vocabulary, #538's
+    approved state): draft neutral (yellow), approved cyan (in
+    motion — the plan is settled and its demand rides the pickup
+    bill, but the clock has not started), active green outline, sales
+    green FILL (the sell-down tracking — the money-forward state),
+    finished purple (final tagging only), abandoned muted, archived
+    grey (the quiet record state — neutral history)."""
     return {
         "draft": "plan-state",
+        "approved": "plan-state approved",
         "active": "plan-state active",
         "sales": "plan-state sales",
         "finished": "plan-state finished",
@@ -4033,7 +4067,7 @@ def job_sync_rows(
         for plan, node in index.get(
             (job.blueprint_type_id, ACTIVITY_RECONCILE.get(job.activity_id, -1)), ()
         ):
-            terminal = plan.status not in ("", "draft", "active")
+            terminal = plan.status not in ("", *WORKING_STATUSES)
             if claim is not None and (
                 claim.plan_id == plan.plan_id and claim.node_id == node.node_id
             ):
@@ -4231,26 +4265,26 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
 
 async def activate_claimed_drafts(db: AsyncSession) -> list[int]:
     """The jobs sync's activation half (the plan-12 find, 2026-12-26):
-    draft plans whose claims exist and were NEVER activated flip to
-    active the moment the observation lands — refresh_plan's step-6
-    rule pulled forward onto the observation clock (#338's jobs
-    sync), so a fresh install correlates and activates in seconds
-    instead of a full materialization tick later (the observed lag:
-    a job installed at :37, synced at :41, claimed and activated at
-    :43 — with the Jobs view's invariant note loud in the :41–:43
-    window, reading as a matcher miss when it was only the pipeline's
-    own cadence). The sticky rule holds exactly (refresh_plan's own):
-    only never-activated drafts flip — the owner's manual activation
-    or deactivation is never overridden. The materialized surfaces
-    (meters, delivery counts, lifecycle) catch up on the refresh
-    tick's own cadence; the caller commits and invalidates each
-    activated plan's schedule."""
+    never-activated DRAFT-FAMILY plans (draft or approved, #538) whose
+    claims exist flip to active the moment the observation lands —
+    refresh_plan's step-6 rule pulled forward onto the observation
+    clock (#338's jobs sync), so a fresh install correlates and
+    activates in seconds instead of a full materialization tick later
+    (the observed lag: a job installed at :37, synced at :41, claimed
+    and activated at :43 — with the Jobs view's invariant note loud in
+    the :41–:43 window, reading as a matcher miss when it was only the
+    pipeline's own cadence). The sticky rule holds exactly
+    (refresh_plan's own): only never-activated plans flip — the
+    owner's manual activation or deactivation is never overridden. The
+    materialized surfaces (meters, delivery counts, lifecycle) catch
+    up on the refresh tick's own cadence; the caller commits and
+    invalidates each activated plan's schedule."""
     rows = (
         await db.execute(
             select(BuildPlan.id)
             .join(BuildPlanJob, BuildPlanJob.plan_id == BuildPlan.id)
             .where(
-                BuildPlan.status == "draft",
+                BuildPlan.status.in_(("draft", "approved")),
                 BuildPlan.activated_at.is_(None),
             )
             .distinct()
@@ -4261,7 +4295,7 @@ async def activate_claimed_drafts(db: AsyncSession) -> list[int]:
         plan = await db.get(BuildPlan, plan_id)
         if (
             plan is None
-            or plan.status != "draft"
+            or plan.status not in ("draft", "approved")
             or plan.activated_at is not None
         ):
             continue  # raced another writer — the sticky rule re-reads
@@ -4272,7 +4306,7 @@ async def activate_claimed_drafts(db: AsyncSession) -> list[int]:
 
 
 async def _plan_refs(
-    db: AsyncSession, statuses: tuple[str, ...] | None = ("draft", "active")
+    db: AsyncSession, statuses: tuple[str, ...] | None = WORKING_STATUSES
 ) -> list[PlanRef]:
     """The plans as the matcher sees them: the nodes with their pinned
     facilities resolved to sighting locations. Shared by the claim
@@ -5049,7 +5083,7 @@ async def refresh_plans_tick(
                 for (plan_id,) in (
                     await db.execute(
                         select(BuildPlan.id).where(
-                            BuildPlan.status.in_(("draft", "active"))
+                            BuildPlan.status.in_(WORKING_STATUSES)
                         )
                     )
                 ).all()
