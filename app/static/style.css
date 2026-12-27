@@ -1663,6 +1663,16 @@ button.danger:hover {
   font: inherit;
   font-size: 0.75rem;
   cursor: pointer;
+  /* A pill never folds mid-label — the #497 lesson, generalized
+     2026-12-27 after its third surface: the Opportunities scan
+     (#495), the Overview's plan-split column (#498, whose scoped
+     rule went dead when the region became #plan-hauling), and the
+     plan detail's Move-from-buffer chips (the owner's "double
+     height" find — a long label folding inside its pill in the
+     auto-layout squeeze reads as twice the chip). The label holds
+     one line; the containing row or cell folds BETWEEN chips, and
+     the auto table sizes the column to the chip instead. */
+  white-space: nowrap;
 }
 
 /* The observability page's periodic-redraw chip (2026-12-06): Live
@@ -4130,25 +4140,12 @@ dialog.app-dialog p {
 /* --- Capability page (M12): the pool picker and the ranked table's
        bits not already covered by the shared table/badge classes ------- */
 
-/* #495: the opportunities table's Plan chips never wrap — the auto
-   table layout squeezes the last column and split "Plan ×150" across
-   rows inside its pill. Scoped to the table cells (the scan's control
-   chips and the deal-chip rows elsewhere keep their own wrap
-   behavior). */
-#opportunities-scan td .chip-button {
-  white-space: nowrap;
-}
-
-/* #498: the Overview's chips never wrap — the same auto-table
-   squeeze on the Plan split column (a long plan name plus its
-   quantity splitting "Typhoon ×7 · 100" across rows inside its
-   pill), the serves chips in the trip headers, and the Buy-from row
-   all reading broken the same way (the owner's soak find,
-   2026-12-24). Between-chip wrapping stays — the flex rows fold at
-   the gaps, never inside a pill. */
-#plan-overview .chip-button {
-  white-space: nowrap;
-}
+/* #495/#498's chip-nowrap scoping retired here (2026-12-27): the
+   pills-never-fold rule moved to .chip-button itself after its third
+   surface (the plan detail's Move chips, the owner's double-height
+   find) — the #498 scope had already gone dead when the Overview
+   region became the Hauling tab's #plan-hauling, and the same fold
+   read broken on every auto-layout squeeze since. */
 
 /* Same-page swaps fetch in place under app.js's shared swap — the
    rendering standard's overlay and locked inputs (2026-12-24) carry
