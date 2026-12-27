@@ -22,10 +22,11 @@
   <a class="plan-tab{{ ' selected' if tab == 'route' }}" href="/plans/hauling?tab=route" title="The most efficient route over the pickup trips and the sales-position delivery legs — the stop ordering from the build site.">Route</a>
 </nav>
 
-{# #498: the page region the chip-nowrap rule scopes to (the #497
-   lesson — a plan chip splitting "Typhoon ×7 · 100" across rows
-   inside its pill reads broken, and the auto table layout squeezes
-   the split column exactly that way). #}
+{# #498: the page region anchor (the #497 lesson's scoped chip-nowrap
+   rule lived here by id until 2026-12-27, when the third surface —
+   the plan detail's Move chips — generalized it onto .chip-button
+   itself; the id stays as the region marker the tests and the
+   chip-nowrap history point at). #}
 <div id="plan-hauling">
 
 {% if tab == 'deliveries' %}
