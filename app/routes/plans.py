@@ -37,9 +37,12 @@ from ..hauling import (
     ore_recomposed_gaps,
     parse_anchor_choice,
     parse_market_selection,
+    pickup_map,
+    prune_pickups,
     remember_anchor,
     remember_markets,
     route_view,
+    stack_demands,
 )
 from ..industry import (
     ACTIVITY_LABELS,
@@ -87,6 +90,7 @@ from ..models import (
     Character,
     Contract,
     ContractItem,
+    HaulingPickup,
     IndustryJob,
     Structure,
     UniverseLocation,
@@ -179,7 +183,13 @@ from ..presence import (
     plan_sold_counts,
     sales_projection,
 )
-from ..scheduler import invalidate_plan_schedule, schedule_plan
+from ..scheduler import (
+    MISSING,
+    cached_derivation,
+    invalidate_plan_schedule,
+    schedule_plan,
+    store_derivation,
+)
 from ..shapes import (
     CONVERGE_MAX_PASSES,
     allocation_shapes,
@@ -720,6 +730,13 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
             if a_refs and a_refs & b_refs:
                 overlap_types |= a_types & b_types
     overlaps = {type_id: True for type_id in overlap_types}
+    # #540's picked-up counts: the shopping state every bill read nets
+    # against (the pickups, the anchored comparison, the route
+    # manifest — one shaping pass), and the marking's own lifecycle
+    # rides the render: rows for types that left the bill prune here
+    # (the gap resolved — the sync measured the arrivals — or the
+    # plans moved on).
+    pickups = await pickup_map(db)
     if active_tab == "route":
         # The Route tab (#509's third tab, owner direction 2026-12-24):
         # the most efficient route over the pickup trips (the same
@@ -749,7 +766,9 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
                     db,
                     active_plans,
                     sales_plans,
-                    await combined_bill_view(db, demands, hubs, overlaps),
+                    await combined_bill_view(
+                        db, demands, hubs, overlaps, pickups
+                    ),
                     enabled,
                 ),
             },
@@ -763,13 +782,16 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     gantt = await gantt_view(
         db, [plan for plan in active_plans if plan.status == "active"]
     )
-    bill = await combined_bill_view(db, demands, hubs, overlaps)
+    bill = await combined_bill_view(db, demands, hubs, overlaps, pickups)
+    # The marking's lifecycle prune: the bill's own stack is the
+    # honest "still gapping" set (priced and unlisted alike).
+    await prune_pickups(db, set(stack_demands(demands)[0]))
     # The anchored comparison: the same all-enabled walk re-picked by
     # distance — None when no anchor is picked, or the anchor carries
     # no resolvable system (a custom region hub), the comparison's
     # own honest states.
     anchored = (
-        await anchored_bill_view(db, demands, enabled, anchor_row, overlaps)
+        await anchored_bill_view(db, demands, enabled, anchor_row, overlaps, pickups)
         if bill is not None and anchor_row is not None
         else None
     )
@@ -843,6 +865,54 @@ async def hauling_gantt_fragment(request: Request, db: DbDep):
     return templates.TemplateResponse(request, "_gantt.html", {"gantt": gantt})
 
 
+@router.post("/plans/hauling/pickup")
+async def hauling_pickup_mark(request: Request, db: DbDep):
+    """#540, the double-buy bridge: set one type's picked-up count
+    against the bill's CURRENT line — the shopping state between
+    buying an item and the sync measuring its arrival. The count
+    clamps to the line's need ([0, need]; zero clears the row), and
+    the type must be on the current bill — a marking for a type that
+    no longer gaps is a no-op redirect, the server never trusting
+    form construction. The lifecycle prune rides the redirect's
+    render (rows for types that left the bill die there), and the
+    redirect lands at the acted line (#523's row-anchor lesson — the
+    list never jumps away mid-shop)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    raw_type = (form.get("type") or "").strip()
+    raw_picked = (form.get("picked") or "").strip()
+    if not raw_type.isdigit() or not raw_picked.isdigit():
+        return RedirectResponse("/plans/hauling", status_code=303)
+    type_id = int(raw_type)
+    active_plans = (
+        (
+            await db.execute(
+                select(BuildPlan)
+                .where(BuildPlan.status.in_(("approved", "active")))
+                .order_by(BuildPlan.created_at.desc(), BuildPlan.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    stack, _shares = stack_demands(await _hauling_demands(db, active_plans))
+    need = stack.get(type_id)
+    if need is None:
+        return RedirectResponse("/plans/hauling", status_code=303)
+    picked = max(0, min(int(raw_picked), need))
+    if picked:
+        row = await db.get(HaulingPickup, type_id)
+        if row is None:
+            db.add(HaulingPickup(type_id=type_id, picked_qty=picked))
+        else:
+            row.picked_qty = picked
+    else:
+        await db.execute(delete(HaulingPickup).where(HaulingPickup.type_id == type_id))
+    await db.commit()
+    return RedirectResponse(f"/plans/hauling#line-{type_id}", status_code=303)
+
+
 async def _plan_destinations(db: AsyncSession, plan, nodes) -> dict[int, tuple[str, ...]]:
     """Per material type, the FINAL DESTINATIONS (#510's manifest ask,
     owner direction 2026-12-25): the structure labels of the consuming
@@ -892,6 +962,12 @@ async def _ore_refinery_label(db: AsyncSession, plan) -> str:
     return "NPC station (reprocessed)"
 
 
+# The hauling bill's per-plan demand derivation's cache kind (#540's
+# round-trip fix): the pickups page's dominant read, shared by the
+# marking POST's validation and every bill render.
+_DEMAND_KIND = "hauling-demands"
+
+
 async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
     """The active plans' stacked buy demand — shared by the Pickups
     and Route tabs (#498/#509): each plan's multibuy gaps plus the
@@ -899,41 +975,43 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
     move lines excluded throughout — nothing buys a move. Each demand
     carries its per-type FINAL DESTINATIONS (the consuming kinds'
     pinned structures; ore lines the refining facility) for the
-    Route manifest."""
+    Route manifest.
+
+    The per-plan derivation rides the scheduler's generation cache
+    (#540's round-trip fix, #329's pattern): the walk is the pickups
+    page's dominant cost, and nothing on the page mutates it — one
+    derivation per plan per tick generation, the marking POST's
+    validation and the redirect's render sharing the same entry. The
+    mutating routes' invalidate_plan_schedule drops a plan's entry
+    (a Purchase⇄Build marking changes the bill), and the tick's bump
+    clears wholesale."""
     demands: list[PlanDemand] = []
-    materials_by_plan: dict[int, list[BuildPlanMaterial]] = {}
-    nodes_by_plan: dict[int, list[BuildPlanNode]] = {}
-    if active_plans:
-        for material in (
+    for plan in active_plans:
+        cached = cached_derivation(_DEMAND_KIND, plan.id)
+        if cached is not MISSING:
+            if cached is not None:
+                demands.append(cached)
+            continue
+        materials = (
             (
                 await db.execute(
                     select(BuildPlanMaterial).where(
-                        BuildPlanMaterial.plan_id.in_(
-                            [plan.id for plan in active_plans]
-                        )
+                        BuildPlanMaterial.plan_id == plan.id
                     )
                 )
             )
             .scalars()
             .all()
-        ):
-            materials_by_plan.setdefault(material.plan_id, []).append(material)
-        for node in (
+        )
+        nodes = (
             (
                 await db.execute(
-                    select(BuildPlanNode).where(
-                        BuildPlanNode.plan_id.in_(
-                            [plan.id for plan in active_plans]
-                        )
-                    )
+                    select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
                 )
             )
             .scalars()
             .all()
-        ):
-            nodes_by_plan.setdefault(node.plan_id, []).append(node)
-    for plan in active_plans:
-        materials = materials_by_plan.get(plan.id, [])
+        )
         # #216 slice 4: the consumed term — installed jobs' and
         # attempts' shares net out of the stacked buy demand, so a
         # mid-execution plan's consumed inputs never re-enter the
@@ -944,9 +1022,7 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
             **inv_consumed_map,
         }
         gaps = material_buy_gaps(materials, plan_consumed_map)
-        destinations = await _plan_destinations(
-            db, plan, nodes_by_plan.get(plan.id, [])
-        )
+        destinations = await _plan_destinations(db, plan, nodes)
         # #503: an ore-composed plan's mineral gaps re-solve as the
         # compressed-ore bill at the pinned context — the purchase
         # list matches the plan's own buy export. The raw composition
@@ -972,15 +1048,17 @@ async def _hauling_demands(db: AsyncSession, active_plans) -> list[PlanDemand]:
         ):
             if row["gap"] and not row["moved"]:
                 gaps[row["type_id"]] = gaps.get(row["type_id"], 0) + row["gap"]
+        demand = None
         if gaps:
-            demands.append(
-                PlanDemand(
-                    plan_id=plan.id,
-                    label=plan.name,
-                    gaps=gaps,
-                    destinations=destinations,
-                )
+            demand = PlanDemand(
+                plan_id=plan.id,
+                label=plan.name,
+                gaps=gaps,
+                destinations=destinations,
             )
+        store_derivation(_DEMAND_KIND, plan.id, demand)
+        if demand is not None:
+            demands.append(demand)
     return demands
 
 
@@ -3302,6 +3380,11 @@ async def plan_ore_composition(request: Request, db: DbDep, plan_id: int):
     plan.ore_minerals = mode
     plan.ore_context_json = ore_context_blob(parse_ore_view(form))
     await db.commit()
+    # The pin is a demands input (#540's derivation cache rides the
+    # marking routes' invalidation contract): the ore recomposition
+    # changes the hauling bill, so the plan's cached derivation dies
+    # with the schedule's own entry.
+    invalidate_plan_schedule(plan.id)
     # Back to the viewed state (the marking redirect rule): the cost
     # basis and the tab the action came from ride the redirect, so
     # landing reads as the view being kept, never a jump to defaults.

@@ -1644,22 +1644,64 @@ async def schedule_chain(
 _schedule_cache: dict[tuple[int, int], WaveSchedule] = {}
 _schedule_generation = 0
 
+# The per-plan derivation cache (#540's round-trip fix, #329's pattern
+# generalized): heavy page reads that nothing on the page itself
+# mutates — the hauling bill's demand walk, the pickups page's
+# dominant cost — ride the same generation machinery. One entry per
+# (kind, plan) per generation, fresh under the identical contract:
+# the tick's bump clears wholesale, a mutating route's
+# invalidate_plan_schedule drops the plan's every derivation (a
+# marking changes the bill). The marking POST validates against the
+# cached walk, so the round trip never re-pays it.
+_derivation_cache: dict[tuple[str, int, int], object] = {}
+
+# cached_derivation's absent marker — None is a storable value (a
+# plan with no gaps caches its emptiness).
+MISSING = object()
+
+
+def cached_derivation(kind: str, plan_id: int):
+    """One plan's cached derivation for this generation — MISSING when
+    absent (the caller derives and stores)."""
+    return _derivation_cache.get((kind, plan_id, _schedule_generation), MISSING)
+
+
+def store_derivation(kind: str, plan_id: int, value) -> None:
+    """Cache one plan's derivation for this generation — None stores
+    (an honest empty result is a result)."""
+    _derivation_cache[(kind, plan_id, _schedule_generation)] = value
+
+
+def clear_derivations() -> None:
+    """The jobs sync's claims pass (the consumed term's input): every
+    plan's claims may have moved, so the cached derivations that read
+    them die wholesale — the generation itself stands (the schedules
+    read none of it; their own contract stays the materialization
+    tick)."""
+    _derivation_cache.clear()
+
 
 def bump_schedule_generation() -> None:
     """The plans tick's materialization signal: the world the cache
     reads just moved, so a new generation begins and every plan
-    re-derives on its next read. Old-generation entries die here — the
-    cache is bounded by the plans one generation actually renders."""
+    re-derives on its next read. Old-generation entries die here —
+    both caches are bounded by the plans one generation
+    actually renders."""
     global _schedule_generation
     _schedule_generation += 1
     _schedule_cache.clear()
+    _derivation_cache.clear()
 
 
 def invalidate_plan_schedule(plan_id: int) -> None:
     """A plan-mutating route's eager drop (markings, activation,
     refresh, invention actions, abandon): the next render re-derives
-    against the mutated plan, never the pre-mutation schedule."""
+    against the mutated plan, never the pre-mutation schedule — and
+    never its cached derivations either (the hauling bill's demand
+    walk rides the same drop: a marking changes the bill)."""
     _schedule_cache.pop((plan_id, _schedule_generation), None)
+    for key in [key for key in _derivation_cache if key[1] == plan_id]:
+        del _derivation_cache[key]
 
 
 def reset_schedule_cache() -> None:
@@ -1669,6 +1711,7 @@ def reset_schedule_cache() -> None:
     global _schedule_generation
     _schedule_generation = 0
     _schedule_cache.clear()
+    _derivation_cache.clear()
 
 
 async def schedule_plan(

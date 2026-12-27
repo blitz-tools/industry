@@ -122,9 +122,9 @@
     </thead>
     <tbody>
       {% for line in stop.pickup.lines %}
-      <tr>
+      <tr{% if line.remaining == 0 %} class="picked-up"{% endif %}>
         <td><img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}{% if line.short %} <span class="badge missing" title="No enabled market's book covers the stacked need — the shortfall rides a split fill or a filed order.">short {{ '{:,}'.format(line.short_qty) }}</span>{% endif %}</td>
-        <td class="num">{{ '{:,}'.format(line.need) }}</td>
+        <td class="num" title="{% if line.picked %}The remaining share to pick up — {{ '{:,}'.format(line.picked) }} of the {{ '{:,}'.format(line.need) }} need already picked up.{% else %}The stacked need across every plan's share.{% endif %}">{{ '{:,}'.format(line.remaining) }}</td>
         <td class="num">{{ format_isk(line.unit_price) }}</td>
         <td class="num">{{ format_isk(line.cost) }}</td>
         <td title="Where the picked-up quantity stages — the consuming facility kinds' pinned structures. A type split across facilities carries both; the post-haul station-to-station legs are the recorded follow-on (#508).">
@@ -266,7 +266,7 @@
 <p class="meta-line" style="margin: 0 0 1rem;">The anchor carries no resolvable system — a custom region hub is a region, not a place. Pick a seeded or structure market to measure the closest-markets walk.</p>
 {% endif %}
 
-{% macro trip_block(trip) %}
+{% macro trip_block(trip, interactive=true) %}
 <div style="margin-bottom: 1.5rem;">
   <div style="display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; margin-bottom: 0.4rem;">
     <h2 style="margin: 0; font-size: 1.05rem;">{{ trip.hub }}{% if trip.jumps is not none %} <span class="muted" style="font-size: 0.85rem;" title="Gate jumps from the anchor — the distance this haul covers.">· {{ trip.jumps }} jump{{ 's' if trip.jumps != 1 }}</span>{% endif %}</h2>
@@ -274,6 +274,8 @@
       {{ trip.lines | length }} line{{ 's' if trip.lines | length != 1 }} ·
       <b>{{ format_isk(trip.isk) }}</b> walked ·
       {{ format_m3(trip.m3) }} m³
+      {%- set picked_lines = trip.lines | selectattr('picked') | list | length %}
+      {%- if picked_lines %} · <b>{{ picked_lines }} picked up</b>{% endif %}
       {%- if trip.short_lines %} · <b>{{ trip.short_lines }} short</b>{% endif %}
       {%- if trip.destinations %} · lands at {% for dest in trip.destinations %}{{ dest }}{{ ' · ' if not loop.last }}{% endfor %}{% endif %}
       {%- if trip.short_lines %} <span class="badge warn" title="Buy orders — the hub's ask side cannot cover the stacked need ({{ trip.short_lines }} short line{{ 's' if trip.short_lines != 1 }}): file buy orders for the shortfall and shuttle the market alt; the ask walk alone will not fill this trip.">buy-orders</span>{% else %} <span class="badge owned" title="Ask-walk — every line fills at this hub's ask side: bring the hauler, buy the walked orders outright.">ask-walk</span>{% endif %}
@@ -292,11 +294,12 @@
         <th class="num">Cost</th>
         <th class="num">m³</th>
         <th>Where else</th>
+        {% if interactive %}<th>Picked up</th>{% endif %}
       </tr>
     </thead>
     <tbody>
       {% for line in trip.lines %}
-      <tr>
+      <tr{% if line.remaining == 0 %} class="picked-up"{% endif %}{% if interactive %} id="line-{{ line.type_id }}"{% endif %}>
         <td>
           <img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}
           {% if line.short %}
@@ -306,16 +309,33 @@
           <span class="badge warn" title="Shared source — two active plans count the same pinned stock source against this type, so each plan's own gap may already be covered by the same on-hand units. The stack is never re-allocated; check the plans' sources before hauling.">shared source</span>
           {% endif %}
         </td>
-        <td class="num" title="The stacked need across every plan's share.">{{ '{:,}'.format(line.need) }}</td>
+        <td class="num" title="The stacked need across every plan's share{% if line.picked %} — {{ '{:,}'.format(line.picked) }} picked up, {{ '{:,}'.format(line.remaining) }} still to buy{% endif %}.">{{ '{:,}'.format(line.need) }}</td>
         <td>
           {% for share in line.shares %}
           <a class="chip-button" href="/plans/{{ share.plan_id }}" title="{{ share.label }} needs {{ '{:,}'.format(share.quantity) }} — the plan's own stock-netted gap for this line.">{{ share.label }} · {{ '{:,}'.format(share.quantity) }}</a>
           {% endfor %}
         </td>
         <td class="num" title="The volume-weighted unit price of walking this hub's sell orders against the stacked need.">{{ format_isk(line.unit_price) }}</td>
-        <td class="num" title="The walked cost at this hub for the stacked need.">{{ format_isk(line.cost) }}</td>
-        <td class="num" title="The line's freight volume from the SDE mirror.">{{ format_m3(line.m3) }}</td>
+        <td class="num" title="{% if line.picked %}The remaining share at this hub's walked unit price — what you'll actually still buy ({{ '{:,}'.format(line.picked) }} of {{ '{:,}'.format(line.need) }} already picked up).{% else %}The walked cost at this hub for the stacked need.{% endif %}">{{ format_isk(line.cost) }}</td>
+        <td class="num" title="{% if line.picked %}The remaining share's freight volume ({{ '{:,}'.format(line.picked) }} of {{ '{:,}'.format(line.need) }} already picked up).{% else %}The line's freight volume from the SDE mirror.{% endif %}">{{ format_m3(line.m3) }}</td>
         <td class="muted" style="font-size: 0.78rem;" title="The other enabled hubs whose books cover the stacked need, with their walked unit prices — #490's where-else data beside the choice.">{% for alt_hub, alt_price in line.alternatives %}<span>{{ alt_hub }} {{ format_isk_compact(alt_price) }}</span>{{ ' · ' if not loop.last }}{% else %}—{% endfor %}</td>
+        {% if interactive %}
+        <td>
+          {# #540's double-buy bridge: the picked-up count against this
+             line — the input prefills with the remaining, so one click
+             marks the whole line bought; edit for a partial buy; zero
+             clears. The line nets to its remaining share until the
+             sync measures the arrivals. #}
+          <form method="post" action="/plans/hauling/pickup" class="inline-form picked-form">
+            <input type="hidden" name="type" value="{{ line.type_id }}">
+            <input type="number" name="picked" min="0" max="{{ line.need }}" value="{{ line.remaining }}" title="Mark what you've picked up — the remaining need nets out of the bill until the sync measures the arrivals. Set 0 to clear the marking." aria-label="Picked up count for {{ line.name }}">
+            <button type="submit" class="chip-button" title="Mark {{ line.remaining }} picked up — the line nets to what's still to buy (set the field to 0 to clear the marking).">✓</button>
+          </form>
+          {% if line.picked %}
+          <span class="picked-note" title="Picked up {{ '{:,}'.format(line.picked) }} of the {{ '{:,}'.format(line.need) }} need — the marking bridges the buy to the sync's measurement and prunes itself when the gap resolves.">picked {{ '{:,}'.format(line.picked) }}{% if line.remaining %} · {{ '{:,}'.format(line.remaining) }} left{% else %} · done{% endif %}</span>
+          {% endif %}
+        </td>
+        {% endif %}
       </tr>
       {% endfor %}
     </tbody>
@@ -332,7 +352,7 @@
   <summary class="meta-line" style="cursor: pointer; margin: 0 0 0.5rem;">The anchored walk — closest to {{ comparison.anchor_label if comparison else 'the anchor' }} ({{ anchored_bill.trips | length }} trip{{ 's' if anchored_bill.trips | length != 1 }})</summary>
   <p class="meta-line" style="margin: 0 0 0.75rem;">Every line at its closest market whose book covers the stacked need, expanding outward until one does — the minimal-travel answer the comparison totals price.</p>
   {% for trip in anchored_bill.trips %}
-  {{ trip_block(trip) }}
+  {{ trip_block(trip, interactive=false) }}
   {% endfor %}
 </details>
 {% endif %}
@@ -350,19 +370,30 @@
         <th class="num">Need</th>
         <th>Plan split</th>
         <th class="num">m³</th>
+        <th>Picked up</th>
       </tr>
     </thead>
     <tbody>
       {% for line in bill.unlisted %}
-      <tr>
+      <tr{% if line.remaining == 0 %} class="picked-up"{% endif %} id="line-{{ line.type_id }}">
         <td><img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}</td>
-        <td class="num">{{ '{:,}'.format(line.need) }}</td>
+        <td class="num" title="The stacked need across every plan's share{% if line.picked %} — {{ '{:,}'.format(line.picked) }} picked up, {{ '{:,}'.format(line.remaining) }} still to source{% endif %}.">{{ '{:,}'.format(line.need) }}</td>
         <td>
           {% for share in line.shares %}
           <a class="chip-button" href="/plans/{{ share.plan_id }}" title="{{ share.label }} needs {{ '{:,}'.format(share.quantity) }} — the plan's own stock-netted gap for this line.">{{ share.label }} · {{ '{:,}'.format(share.quantity) }}</a>
           {% endfor %}
         </td>
         <td class="num">{{ format_m3(line.m3) }}</td>
+        <td>
+          <form method="post" action="/plans/hauling/pickup" class="inline-form picked-form">
+            <input type="hidden" name="type" value="{{ line.type_id }}">
+            <input type="number" name="picked" min="0" max="{{ line.need }}" value="{{ line.remaining }}" title="Mark what you've picked up — the remaining need nets out of the bill until the sync measures the arrivals. Set 0 to clear the marking." aria-label="Picked up count for {{ line.name }}">
+            <button type="submit" class="chip-button" title="Mark {{ line.remaining }} picked up — the line nets to what's still to source (set the field to 0 to clear the marking).">✓</button>
+          </form>
+          {% if line.picked %}
+          <span class="picked-note" title="Picked up {{ '{:,}'.format(line.picked) }} of the {{ '{:,}'.format(line.need) }} need — the marking bridges the buy to the sync's measurement and prunes itself when the gap resolves.">picked {{ '{:,}'.format(line.picked) }}{% if line.remaining %} · {{ '{:,}'.format(line.remaining) }} left{% else %} · done{% endif %}</span>
+          {% endif %}
+        </td>
       </tr>
       {% endfor %}
     </tbody>
