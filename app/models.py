@@ -998,6 +998,12 @@ class BuildPlan(Base, TimestampMixin):
         BigInteger, nullable=True
     )
     activated_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
+    # #542's approval stamp: the moment the plan settled (draft →
+    # approved) — the tagging window's floor (purchases before it are
+    # never offered). Cleared on Unapprove (no second job, unlike
+    # activated_at's never-activated marker); plans that activated
+    # directly stay NULL and coalesce to created_at.
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(), nullable=True)
     # When the complete ACTION fired (active → sales — the build done,
     # timers expired or the owner's manual close-out; the in-game
     # delivery may still be pending).

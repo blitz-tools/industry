@@ -641,7 +641,7 @@ async def test_tagging_offers_exclude_the_associated(chain_db):  # noqa: F811
     config.baseline_at = utc_now() - timedelta(days=2)
     await chain_db.commit()
 
-    offers, likely, _hints = await recent_unassociated_entries(chain_db, CORP)
+    offers, likely, _hints, _total = await recent_unassociated_entries(chain_db, CORP)
 
     assert [row.entry_id for row in offers] == [offered.entry_id]
     assert likely == set()  # no plan in hand: no likely marking
@@ -722,12 +722,14 @@ async def test_offers_mark_likely_target_sales(chain_db):  # noqa: F811
     )
     await chain_db.commit()
 
-    offers, likely, _hints = await recent_unassociated_entries(
+    offers, likely, _hints, _total = await recent_unassociated_entries(
         chain_db, CORP, plan=plan
     )
 
     offered_ids = {row.entry_id for row in offers}
-    assert offered_ids == {sale.entry_id, material.entry_id, early.entry_id}
+    # #542's floor scope: the pre-plan sale is never even offered.
+    assert offered_ids == {sale.entry_id, material.entry_id}
+    assert early.entry_id not in offered_ids
     # Only the in-window target sale carries the mark.
     assert likely == {sale.entry_id}
     # Guidance, never a tag: no review rows exist.
@@ -850,7 +852,7 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     # hazard (the bill's own types, post-completion, no successor
     # window) warns alone; the unrelated buy and the lineless fee
     # never hint.
-    _offers, _likely, hints = await recent_unassociated_entries(
+    _offers, _likely, hints, _total = await recent_unassociated_entries(
         chain_db, CORP, plan=predecessor
     )
     assert hints[haul.entry_id] == {
@@ -863,7 +865,7 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
 
     # On the successor's own panel: likely this plan's inputs, no
     # post-completion flag (the window is open).
-    _offers, _likely, hints = await recent_unassociated_entries(
+    _offers, _likely, hints, _total = await recent_unassociated_entries(
         chain_db, CORP, plan=successor
     )
     assert hints[haul.entry_id] == {"relation": "this"}
@@ -877,7 +879,7 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
             f"/plans/{predecessor.id}", params={"tab": "market"}
         )
     ).text
-    assert f"matches {successor.name}'s bill" in detail
+    assert f"another campaign's buy → {successor.name}" in detail
     assert "Looks like this plan's materials" in detail
     own = (
         await client.get(f"/plans/{successor.id}", params={"tab": "market"})
@@ -916,6 +918,10 @@ async def _seed_route_world(client, db, *, reconcile: bool = True):
 
     plan_id = await _export_route(client)
     plan = await db.get(BuildPlan, plan_id)
+    # #542's floor: the plan predates the fixture entries (dated
+    # yesterday) — the real-world order, so they fall inside its
+    # tagging window.
+    plan.created_at = utc_now() - timedelta(days=2)
     fuel_job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
     db.add(fuel_job)
     await refresh_job_claims(db)
@@ -1149,6 +1155,11 @@ async def test_fresh_activation_renders_the_ledger_and_offers(client, chain_db):
     await _login_director(client)
     _mock_director()
     plan_id = await _export_route(client)
+    # #542's floor: the plan predates the fixture entries (dated
+    # yesterday), the real-world order.
+    plan = await chain_db.get(BuildPlan, plan_id)
+    plan.created_at = utc_now() - timedelta(days=2)
+    await chain_db.commit()
     # Divisions reconciled, an unassociated expense and sale offered —
     # but no claimed job and no tags: the all-zero ledger.
     await _seed_divisions(chain_db)
@@ -1525,3 +1536,108 @@ async def test_plan_traded_locations(chain_db):  # noqa: F811
     # The sort: Hek first (40M total), Rens second (25M), unnamed
     # last (12M).
     assert [row["name"] for row in rows] == ["Hek VIII", "Rens VI", None]
+
+
+# --- #542: the window floor, the partial tier, the pagination --------------------
+
+
+def test_buy_match_hint_marks_partial_baskets():
+    """#542's partial tier (pure): a mixed basket — some lines in the
+    viewing plan's bill, some not, matching no plan whole — reads its
+    overlap counts, in-window only, never beside a full match (the
+    relation tiers own that read) or the post-completion warning."""
+    from types import SimpleNamespace
+
+    from app.wallet import buy_match_hint
+
+    t0 = utc_now() - timedelta(days=2)
+    plan = SimpleNamespace(id=7, completed_at=None)
+    bill = frozenset({34, 35})
+    facts = [
+        (7, "Plan A", bill, t0, None),
+        (8, "Plan B", frozenset({36}), t0, None),
+    ]
+
+    # A mixed basket in-window: 1 of 2 lines in the viewing plan's
+    # bill, the other matching no plan.
+    entry = SimpleNamespace(date=t0 + timedelta(hours=1), amount=-100.0)
+    mixed = [(34, 10, 5.0), (99, 1, 500.0)]
+    assert buy_match_hint(entry, mixed, plan, facts) == {"partial": (1, 2)}
+
+    # A full match owns the read — never partial beside it.
+    whole = [(34, 10, 5.0), (35, 2, 3.0)]
+    assert buy_match_hint(entry, whole, plan, facts) == {"relation": "this"}
+
+    # Another plan's full match: the destination named, no partial
+    # noise on the viewing plan's panel.
+    theirs = [(36, 1, 2.0)]
+    assert buy_match_hint(entry, theirs, plan, facts) == {
+        "relation": "other",
+        "names": ["Plan B"],
+    }
+
+    # Before the window floor: not this plan's business.
+    early = SimpleNamespace(date=t0 - timedelta(hours=1), amount=-100.0)
+    assert buy_match_hint(early, mixed, plan, facts) is None
+
+    # Past a completed plan: the hazard warning alone, never partial.
+    t1 = utc_now() - timedelta(days=1)
+    done = SimpleNamespace(id=7, completed_at=t1)
+    facts_done = [(7, "Plan A", bill, t0, t1)]
+    late = SimpleNamespace(date=t1 + timedelta(hours=1), amount=-100.0)
+    assert buy_match_hint(late, mixed, done, facts_done) == {
+        "post_completion": True
+    }
+
+
+@respx.mock
+async def test_the_offers_ride_the_plans_window_floor(client, chain_db):  # noqa: F811
+    """#542's scope: the offers start at the plan's floor — the
+    approved_at stamp (coalescing to created_at), so draft-era
+    purchases never surface — and the window paginates: a 25-buy
+    shopping run walks pages of 20, the pager riding the tab state."""
+    from app.models import BuildPlan
+
+    await _login_director(client)
+    _mock_director()
+    plan_id = await _export_route(client)
+    plan = await chain_db.get(BuildPlan, plan_id)
+    plan.created_at = utc_now() - timedelta(days=3)
+    # The approval stamp moves the floor past the draft era.
+    plan.approved_at = utc_now() - timedelta(days=1, hours=12)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+
+    # A draft-era purchase (after creation, before approval): never
+    # offered. Then 25 purchases after approval — the shopping run.
+    draft_era = _row(next(_entry_seq), -1_000_000.0, reason="Draft era")
+    draft_era.date = plan.created_at + timedelta(hours=1)
+    chain_db.add(draft_era)
+    run = []
+    for index in range(25):
+        row = _row(next(_entry_seq), -1_000_000.0, reason=f"Run {index:02d}")
+        row.date = plan.approved_at + timedelta(minutes=index + 1)
+        chain_db.add(row)
+        run.append(row)
+    await chain_db.commit()
+
+    # Page 1: the 20 newest of the run — the draft-era buy never
+    # surfaces.
+    page = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    ).text
+    assert "Run 24" in page and "Run 05" in page
+    assert "Run 04" not in page
+    assert "Draft era" not in page
+    assert "(26" not in page  # the total is the run alone, never the floor-less count
+
+    # Page 2: the remainder, the pager carrying the tab state.
+    page2 = (
+        await client.get(
+            f"/plans/{plan_id}", params={"tab": "market", "tag_page": "2"}
+        )
+    ).text
+    assert "Run 04" in page2 and "Run 00" in page2
+    assert "Run 05" not in page2
+    assert 'class="pagination"' in page2
+    assert "25 offered" in page2

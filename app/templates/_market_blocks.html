@@ -1,4 +1,6 @@
 {% import "_journal_cells.html" as jc %}
+{% import "_pagination.html" as pagination %}
+{% import "_pagination.html" as pagination %}
 {# The Market tab's money-forward blocks (#387 slice 3): the realized
    ledger and the listings & burn-down presence, extracted so the tab
    can order them FIRST from sales onward (the money-forward detail)
@@ -7,7 +9,7 @@
    not closures over the caller's context); the format_* helpers are
    template globals. #}
 
-{% macro realized_ledger(realized, untagged, plan, post_build=False, likely=None, hints=None) %}
+{% macro realized_ledger(realized, untagged, plan, post_build=False, likely=None, hints=None, untagged_total=None, tag_pager=None) %}
 {% if realized %}
 <div class="realized-ledger{{ ' leading' if post_build }}" id="realized-ledger">
   <h3>Realized ledger</h3>
@@ -99,7 +101,7 @@
     </tbody>
   </table>
   {% endif %}
-  {% if untagged %}
+  {% if untagged or untagged_total %}
   {# The offers block carries its own anchor + section memory: a tag
      post's round trip lands HERE (not the market panel's top — the
      2026-12-15 owner find, the #317 scroll-reset pattern's sibling),
@@ -109,10 +111,13 @@
      transactions sell this plan's target inside the campaign window
      — the burn-down's own association — carry the badge and the
      quiet tint. Guidance, never a tag: the human stays the
-     associator. #}
+     associator. #542's scope: the offers start at the plan's own
+     floor — its approval stamp (coalescing to created_at), so
+     draft-era purchases never surface — and the window paginates
+     (20 a page, the pager riding the tab state). #}
   <details class="plan-section tag-offers" id="tag-offers" data-section="tag-offers">
-    <summary>Tag an entry against this plan ({{ untagged|length }} offered{% if likely %} · {{ likely|length }} likely this plan's sales{% endif %})</summary>
-    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries from the corporation's reconciled wallet divisions — job fees join automatically; these need a human. The note prefills from the entry's reason comment.{% if likely %} <span class="badge owned">likely related</span> marks entries whose wallet transaction sells this plan's target inside the campaign window — the same association the burn-down reads.{% endif %}{% if hints %} <span class="badge owned">likely this plan's inputs</span> marks buys matching this plan's acquisition bill inside its buy window; <span class="badge warn">matches another plan's bill</span> points a buy at the campaign whose bill and window it fits; <span class="badge warn">after completion</span> warns of a buy carrying this plan's own material types but dated past its completion — it looks like this plan's, and it is too late to be.{% endif %} The marks are guidance only; nothing tags itself.</p>
+    <summary>Tag an entry against this plan ({{ untagged_total }} offered{% if likely %} · {{ likely|length }} likely this plan's sales{% endif %})</summary>
+    <p class="meta-line" style="margin: 0.5rem 0;">Unassociated entries dated after this plan settled (its approval) — job fees join automatically; these need a human. The note prefills from the entry's reason comment.{% if likely %} <span class="badge owned">likely related</span> marks entries whose wallet transaction sells this plan's target inside the campaign window — the same association the burn-down reads.{% endif %}{% if hints %} <span class="badge owned">likely this plan's inputs</span> marks buys matching this plan's acquisition bill inside its buy window; <span class="badge partial-badge">N of M lines in this plan's bill</span> marks a mixed basket — some lines in the bill, some not; <span class="badge warn">another campaign's buy</span> points a buy at the campaign whose bill and window it fits; <span class="badge warn">after completion</span> warns of a buy carrying this plan's own material types but dated past its completion — it looks like this plan's, and it is too late to be.{% endif %} The marks are guidance only; nothing tags itself.</p>
     <table class="asset-table">
       <thead>
         <tr>
@@ -134,7 +139,7 @@
           {{ jc.division_cell(row.division_label) }}
           {{ jc.ref_type_cell(row.ref_type) }}
           {{ jc.description_cell(row.description) }}
-          {{ jc.item_cell(row.tx_items) }}{% if likely and row.entry_id in likely %} <span class="badge owned" title="Likely related — this entry's wallet transaction sells this plan's target inside the campaign window, the burn-down's own association. Guidance, never a tag: the entry stays unassociated until you tag it.">likely related</span>{% endif %}{% if hints and row.entry_id in hints %}{% set hint = hints[row.entry_id] %}{% if hint.relation == 'this' %} <span class="badge owned" title="Likely this plan's inputs — every item on this entry matches a type in this plan's acquisition bill, inside its buy window (export to completion). Guidance, never a tag.">likely this plan's inputs</span>{% elif hint.relation == 'other' %} <span class="badge warn" title="Matches another campaign's bill — every item on this entry matches a type in {{ hint.names | join(', ') }}'s acquisition bill inside its buy window, not this plan's. Tag it there; the mark is guidance only.">matches {{ hint.names | join(', ') }}'s bill</span>{% endif %}{% if hint.post_completion %} <span class="badge warn" title="Looks like this plan's materials — the types sit in its acquisition bill — but the buy post-dates its completion: it belongs to a successor campaign, never this one.">after completion</span>{% endif %}{% endif %}
+          {{ jc.item_cell(row.tx_items) }}{% if likely and row.entry_id in likely %} <span class="badge owned" title="Likely related — this entry's wallet transaction sells this plan's target inside the campaign window, the burn-down's own association. Guidance, never a tag: the entry stays unassociated until you tag it.">likely related</span>{% endif %}{% if hints and row.entry_id in hints %}{% set hint = hints[row.entry_id] %}{% if hint.relation == 'this' %} <span class="badge owned" title="Likely this plan's inputs — every item on this entry matches a type in this plan's acquisition bill, inside its buy window (approval to completion). Guidance, never a tag.">likely this plan's inputs</span>{% elif hint.relation == 'other' %} <span class="badge warn" title="Another campaign's buy — every item on this entry matches a type in {{ hint.names | join(', ') }}'s acquisition bill inside its buy window, not this plan's. Tag it there; the mark is guidance only.">another campaign's buy → {{ hint.names | join(', ') }}</span>{% endif %}{% if hint.partial %} <span class="badge partial-badge" title="A mixed basket — {{ hint.partial[0] }} of the {{ hint.partial[1] }} item line{{ 's' if hint.partial[1] != 1 }} on this entry match types in this plan's acquisition bill, inside its buy window; the rest match no plan whole. Guidance, never a tag.">{{ hint.partial[0] }} of {{ hint.partial[1] }} lines in this plan's bill</span>{% endif %}{% if hint.post_completion %} <span class="badge warn" title="Looks like this plan's materials — the types sit in its acquisition bill — but the buy post-dates its completion: it belongs to a successor campaign, never this one.">after completion</span>{% endif %}{% endif %}
           {{ jc.counterparty_cell(row.counterparty_label) }}
           <td>{{ row.reason or '—' }}</td>
           <td class="num">{{ '{:+,.2f}'.format(row.amount) }}</td>
@@ -154,6 +159,9 @@
         {% endfor %}
       </tbody>
     </table>
+    {% if tag_pager and tag_pager | length > 1 %}
+    {{ pagination.pager(tag_pager, untagged_total, 'offered entry', 'Tag-offer pages') }}
+    {% endif %}
   </details>
   {% endif %}
 </div>
