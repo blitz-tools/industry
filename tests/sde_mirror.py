@@ -32,6 +32,19 @@ MIRROR_DDL = (
     " INTEGER, productTypeID INTEGER, quantity INTEGER)",
     "CREATE TABLE sde_industryActivitySkills (typeID INTEGER, activityID"
     " INTEGER, skillID INTEGER, level INTEGER)",
+    # The margins engine's reads (#187's price companion reaches them
+    # through build_chain_catalog): the standard world's blueprints
+    # carry their production limits and EMPTY material bills — the
+    # companion runs the real read and degrades honestly (no book, no
+    # ask, no bill: the chip keeps its absence, never a guess).
+    "CREATE TABLE sde_industryBlueprints (typeID INTEGER,"
+    " maxProductionLimit INTEGER)",
+    "CREATE TABLE sde_industryActivityMaterials (typeID INTEGER, activityID"
+    " INTEGER, materialTypeID INTEGER, quantity INTEGER)",
+    "CREATE TABLE sde_industryActivity (typeID INTEGER, activityID INTEGER,"
+    " time INTEGER)",
+    "CREATE TABLE sde_industryActivityProbabilities (typeID INTEGER,"
+    " productTypeID INTEGER, probability REAL)",
 )
 
 # The standard world: the ships market chain plus the two fixture
@@ -134,7 +147,14 @@ MIRROR_ROWS = {
         (999, 1, 644, 1),  # Typhoon Blueprint builds the Typhoon
         (998, 1, 22440, 1),  # Panther Blueprint builds the Panther
     ],
+    "sde_industryBlueprints": [
+        (999, 10),
+        (998, 10),
+    ],
     "sde_industryActivitySkills": [],
+    "sde_industryActivityMaterials": [],
+    "sde_industryActivity": [],
+    "sde_industryActivityProbabilities": [],
 }
 
 

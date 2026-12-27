@@ -22,6 +22,13 @@ Everything the registered characters own, original and copy:
   from there). Multi-product blueprints (reactions) carry one chip
   per product; an exhausted copy offers none. The planner computes
   the run math — the count is just the starting target.
+- Beside each chip, the **companion reads**: ✓ skills (the roster
+  covers the blueprint's activity skills — or a Train → chip into
+  the skill planner naming the gap) and the **default hub's
+  estimate** (#187's price companion: ≈ ISK per unit at the hub's
+  floor ask, with the margin against the cheapest-ask input walk —
+  one run of the blueprint, live reads; unpriced inputs keep the
+  honest absence, never a guessed number).
 
 These are the rows the planner's owned-blueprint overlay will join
 against: which chains can be built today, from which blueprints, sitting

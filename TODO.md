@@ -83,7 +83,7 @@ domain; each issue holds its full context.
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #187, #198, #277
+  — #198, #277
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
@@ -192,26 +192,6 @@ domain; each issue holds its full context.
   write path once on the engine that stays)
 
 ### Planning surfaces
-
-- [#187](https://github.com/blitz-tools/industry/issues/187) —
-  Blueprint → plan chip (open — the chip landed 2026-12-21 on both
-  surfaces the issue names, the blueprints pages and the planner's
-  owned-copies overlay: a BPC loads at its max target, a BPO at 1;
-  the skill companion landed 2026-12-26 — every chip states the
-  roster's coverage of the blueprint's activity skill gates, a
-  gap deep-linking M13's /training planner. Remaining: the price
-  companion — estimated per-unit sell and P&L at the default hub
-  via catalog_margins batched per page, the implementation path
-  pinned on the issue)
-- [#198](https://github.com/blitz-tools/industry/issues/198) —
-  Plan-of-Plans overview — Gantt across every plan (open, size L
-  at the 2026-12-24 rescope — waves and phases per active campaign
-  on one shared now-axis, landing into the overview page #498
-  stands up)
-- [#277](https://github.com/blitz-tools/industry/issues/277) —
-  EFT fit import → the multi-plan campaign builder (open,
-  design-first; pairs with #198's plan-of-plans page carrying the
-  Gantt)
 
 ### Ledger & reconciliation
 

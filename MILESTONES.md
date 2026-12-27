@@ -5276,6 +5276,18 @@ consistency sweep.
   no-selections never chip (the registry baseline). The
   pre-calculation mirror of the multiplies readout, before
   Calculate.
+- **The blueprint chips' price companion (issue #187's remainder,
+  2026-12-26)**: every plan chip on the blueprints pages carries the
+  default hub's estimate — the per-unit sell (one run of the
+  blueprint, the run's sell value ÷ its products per run) and the
+  margin against the cheapest-ask input walk, one `catalog_margins`
+  pass per page (M12's batch engine — the same read the Est. margin
+  ranking uses). `MarginOutcome` gained the absolute
+  `sell_value`/`profit` fields; `default_market_hub` (markets.py)
+  resolves the Opportunities default for any consumer. The unpriced
+  degrade keeps the honest absence; stub bills carry their flag on
+  the tooltip. With the skill companion (PR #522), the issue's
+  two-chip remainder is complete.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
