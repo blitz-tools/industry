@@ -847,18 +847,17 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     )
     await chain_db.commit()
 
-    # On the predecessor's panel: the haul points at the successor —
-    # the destination named, no completion noise riding it. The
-    # hazard (the bill's own types, post-completion, no successor
-    # window) warns alone; the unrelated buy and the lineless fee
-    # never hint.
-    _offers, _likely, hints, _total = await recent_unassociated_entries(
+    # On the predecessor's panel (#542's second scope call): the haul
+    # — whose evidence points WHOLE at the successor — never offers
+    # (it rides the successor's own tab; the wrong-panel mis-tag
+    # surface dies structurally). The hazard (the bill's own types,
+    # post-completion, no successor window) warns alone; the
+    # unrelated buy and the lineless fee never hint.
+    offers, _likely, hints, _total = await recent_unassociated_entries(
         chain_db, CORP, plan=predecessor
     )
-    assert hints[haul.entry_id] == {
-        "relation": "other",
-        "names": [successor.name],
-    }
+    offered_ids = {row.entry_id for row in offers}
+    assert haul.entry_id not in offered_ids
     assert hints[hazard.entry_id] == {"post_completion": True}
     assert unrelated.entry_id not in hints
     assert tax.entry_id not in hints
@@ -870,8 +869,8 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     )
     assert hints[haul.entry_id] == {"relation": "this"}
 
-    # The rendered surface: the predecessor's panel names the
-    # successor's bill and carries the post-completion warning; the
+    # The rendered surface: the predecessor's panel carries the
+    # post-completion warning and never the successor's haul; the
     # successor's own panel reads likely-this-plan's-inputs.
     await _login_scoped(client)
     detail = (
@@ -879,7 +878,6 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
             f"/plans/{predecessor.id}", params={"tab": "market"}
         )
     ).text
-    assert f"another campaign's buy → {successor.name}" in detail
     assert "Looks like this plan's materials" in detail
     own = (
         await client.get(f"/plans/{successor.id}", params={"tab": "market"})
