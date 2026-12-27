@@ -49,23 +49,36 @@ def pager_window(page: int, pages: int, span: int = 2) -> list:
 
 
 def pager_entries(
-    page: int, pages: int, base: str, params: Sequence[tuple[str, str]] = ()
+    page: int,
+    pages: int,
+    base: str,
+    params: Sequence[tuple[str, str]] = (),
+    *,
+    param: str = "page",
+    fragment: str | None = None,
 ) -> list[dict]:
     """pager_window as the template's render list: one entry per chip
     ({label, href, current}) with {gap: True} markers for the ellipses.
     `params` are the carried query pairs (filters, sort, the character
     selection) so paging never drops the viewer's state; the page
-    number rides last."""
+    number rides last under `param` (a surface sharing a page with
+    another pager names its own — the plan detail's tag offers read
+    `tag_page`), and `fragment` lands the page at its anchor (the
+    #317 scroll-reset lesson: paging a section stays at the
+    section)."""
     entries: list[dict] = []
     for entry in pager_window(page, pages):
         if entry == "…":
             entries.append({"gap": True})
             continue
-        query = urlencode([*params, ("page", entry)])
+        query = urlencode([*params, (param, entry)])
+        href = f"{base}?{query}"
+        if fragment:
+            href = f"{href}#{fragment}"
         entries.append(
             {
                 "label": entry,
-                "href": f"{base}?{query}",
+                "href": href,
                 "current": entry == page,
             }
         )

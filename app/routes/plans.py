@@ -1934,6 +1934,8 @@ async def _plan_detail_response(
         tag_pages,
         f"/plans/{plan.id}",
         [("tab", "market")],
+        param="tag_page",
+        fragment="tag-offers",
     )
     # The panel backgrounds (#387 slice 4, owner direction
     # 2026-12-17): the over-time graphs live behind the panels they

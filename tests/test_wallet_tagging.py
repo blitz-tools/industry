@@ -1641,3 +1641,12 @@ async def test_the_offers_ride_the_plans_window_floor(client, chain_db):  # noqa
     assert "Run 05" not in page2
     assert 'class="pagination"' in page2
     assert "25 offered" in page2
+    # The pager's own links (the owner's find: the chips carried the
+    # wrong param name — page 1's URL changed, the offers never did):
+    # each chip reads tag_page and lands at the offers' anchor.
+    assert (
+        f'href="/plans/{plan_id}?tab=market&amp;tag_page=1#tag-offers"' in page2
+    )
+    assert (
+        f'href="/plans/{plan_id}?tab=market&amp;tag_page=2#tag-offers"' in page2
+    )
