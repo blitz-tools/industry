@@ -74,7 +74,7 @@ together, not what's next — the owner's queue order stays the priority
 signal, and the size labels say what fits the window. Labels carry the
 domain; each issue holds its full context.
 
-### The board (updated 2026-12-25)
+### The board (updated 2026-12-27)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #299, #411
@@ -83,7 +83,8 @@ domain; each issue holds its full context.
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #198, #277
+  — #277 (#198 landed 2026-12-27, PR #536 — the Gantt atop the
+  Pickups tab; the per-character lane cut stays the named follow-on)
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520
 - Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
