@@ -365,6 +365,49 @@ async def test_overview_stacks_active_plans_into_haul_trips(client, db_session):
 
 @pytest.mark.usefixtures("planner_db")
 @respx.mock
+async def test_overview_flags_shared_sources_on_pinned_pairs(client, db_session):
+    """The overlap derivation reads the plans' PINNED sources through
+    read_source_pin — a list, never the set the pair intersection
+    needs (the 2026-12-27 live find: three pinned plans crashed the
+    page on `list & list`). Two active plans counting the same
+    container against the same type read the shared-source badge; a
+    plan pinned elsewhere never flags."""
+    await _login(client)
+    plan_a = _plan("Plan A", "active")
+    plan_b = _plan("Plan B", "active")
+    plan_c = _plan("Plan C", "active")
+    for plan in (plan_a, plan_b):
+        plan.sources_json = json.dumps(
+            {"counted": ["container:1056851923828"], "buffer": []}
+        )
+    plan_c.sources_json = json.dumps({"counted": ["container:999"], "buffer": []})
+    db_session.add_all([plan_a, plan_b, plan_c])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan_a.id, TRITANIUM, "Tritanium", 100, 0),
+            _material(plan_b.id, TRITANIUM, "Tritanium", 200, 0),
+            _material(plan_c.id, CPG, "Capital Power Generator", 5, 0),
+            _order(1, TRITANIUM, 3.0, 400),
+            _order(2, CPG, 900.0, 5),
+        ]
+    )
+    await db_session.commit()
+
+    response = await client.get("/plans/hauling")
+    assert response.status_code == 200
+    page = response.text
+    # The tritanium line carries the badge — both plans count the same
+    # container against it — and the CPG line never flags: pinning
+    # alone is not a collision, the shared ref against the shared type
+    # is.
+    assert page.count("shared source") == 1
+    # The flagged plan split reads on the line.
+    assert "Plan A · 100" in page and "Plan B · 200" in page
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
 async def test_overview_renders_unlisted_and_short_lines(client, db_session):
     """A type no enabled market lists renders in its own bucket with
     no guessed price, and a book that cannot cover the stack carries

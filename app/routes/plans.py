@@ -687,14 +687,18 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     # #498's overlap flag: the types whose plans' pinned stock
     # sources collide — two active plans counting the same source
     # against the same type may double-count availability. The stack
-    # is never re-allocated; the line carries the flag.
+    # is never re-allocated; the line carries the flag. read_source_pin
+    # hands back a LIST (or None, unpinned) — the intersection needs
+    # the set form of both sides, the pinned pair included (the
+    # 2026-12-27 live find: three pinned plans crashed the page on
+    # `list & list`).
     plans_by_id = {plan.id: plan for plan in active_plans}
     needs_refs = [
         (
             set(demand.gaps),
-            (
+            set(
                 read_source_pin(plans_by_id[demand.plan_id].sources_json)[0]
-                or frozenset()
+                or ()
             ),
         )
         for demand in demands

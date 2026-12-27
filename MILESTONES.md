@@ -5304,7 +5304,10 @@ consistency sweep.
   verdict (#307's ask-walk / buy-orders chip per trip, from the
   short-line count). The stacked demand map, the sourced walk, the
   per-plan split, and the trips themselves landed with PRs 509,
-  510, 507, and 504; the #216 consumed term rides the gaps.
+  510, 507, and 504; the #216 consumed term rides the gaps. (The
+  overlap flag's pair intersection crashed on the first pinned
+  pair — `read_source_pin` hands back a list, the flag assumed a
+  set; fixed 2026-12-27 with the set form on both sides, PR #536.)
 - **The waves-and-phases Gantt (issue #198, 2026-12-27 — the
   plan-of-plans overview's timeline half, PR #536)**: every ACTIVE
   campaign's schedule on one shared calendar axis, at the top of the
