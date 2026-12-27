@@ -682,6 +682,27 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     )
     anchor_row = next((hub for hub in registered if hub.id == anchor_id), None)
     demands = await _hauling_demands(db, active_plans)
+    # #498's overlap flag: the types whose plans' pinned stock
+    # sources collide — two active plans counting the same source
+    # against the same type may double-count availability. The stack
+    # is never re-allocated; the line carries the flag.
+    plans_by_id = {plan.id: plan for plan in active_plans}
+    needs_refs = [
+        (
+            set(demand.gaps),
+            (
+                read_source_pin(plans_by_id[demand.plan_id].sources_json)[0]
+                or frozenset()
+            ),
+        )
+        for demand in demands
+    ]
+    overlap_types: set[int] = set()
+    for i, (a_types, a_refs) in enumerate(needs_refs):
+        for b_types, b_refs in needs_refs[i + 1 :]:
+            if a_refs and a_refs & b_refs:
+                overlap_types |= a_types & b_types
+    overlaps = {type_id: True for type_id in overlap_types}
     if active_tab == "route":
         # The Route tab (#509's third tab, owner direction 2026-12-24):
         # the most efficient route over the pickup trips (the same
@@ -711,18 +732,18 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
                     db,
                     active_plans,
                     sales_plans,
-                    await combined_bill_view(db, demands, hubs),
+                    await combined_bill_view(db, demands, hubs, overlaps),
                     enabled,
                 ),
             },
         )
-    bill = await combined_bill_view(db, demands, hubs)
+    bill = await combined_bill_view(db, demands, hubs, overlaps)
     # The anchored comparison: the same all-enabled walk re-picked by
     # distance — None when no anchor is picked, or the anchor carries
     # no resolvable system (a custom region hub), the comparison's
     # own honest states.
     anchored = (
-        await anchored_bill_view(db, demands, enabled, anchor_row)
+        await anchored_bill_view(db, demands, enabled, anchor_row, overlaps)
         if bill is not None and anchor_row is not None
         else None
     )

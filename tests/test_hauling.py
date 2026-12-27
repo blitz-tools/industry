@@ -90,6 +90,42 @@ def _sourced(hub, unit, covered, need, *, short=False):
     )
 
 
+def _sourced_with_alts(hub, unit, covered, need, alt_specs):
+    """A fixture SourcedQuote carrying where-else candidates: each
+    spec a (hub, unit price, covered volume, need) tuple — #498's
+    alternatives rendering under test."""
+    alternatives = tuple(
+        HubQuote(
+            hub=alt_hub,
+            quote=BuyQuote(
+                unit_price=alt_unit,
+                total=alt_unit * alt_covered,
+                covered_volume=alt_covered,
+                short=alt_covered < alt_need,
+            ),
+            floor_ask=alt_unit,
+            top_bid=None,
+        )
+        for alt_hub, alt_unit, alt_covered, alt_need in alt_specs
+    )
+    return SourcedQuote(
+        best=HubQuote(
+            hub=hub,
+            quote=BuyQuote(
+                unit_price=unit,
+                total=unit * covered,
+                covered_volume=covered,
+                short=covered < need,
+            ),
+            floor_ask=unit,
+            top_bid=None,
+        ),
+        alternatives=alternatives,
+        short=covered < need,
+        need=need,
+    )
+
+
 # --- The pure core -----------------------------------------------------------------
 
 
@@ -1199,3 +1235,61 @@ def test_profile_route_tracks_the_between_stops_cargo():
     assert unknown2 == 1
     assert peak2 == 0.0
     assert label2 == ""
+
+
+def test_shape_bill_renders_alternatives_destinations_and_overlap():
+    """#498's four completions on the pure shaping: the where-else
+    alternatives (the OTHER covering hubs beside the choice — depth-
+    warned candidates stay out), the trip destinations (the ordered
+    union of its lines' — one trip serving several plans' homes
+    reads them all), and the overlap flag (the type whose plans'
+    pinned sources collide — flagged on both the priced and the
+    unlisted line, never re-allocated)."""
+    stack = {TRITANIUM: 600, CPG: 10}
+    shares = {
+        TRITANIUM: (
+            PlanShare(2, "Plan 2", 200, destinations=("Azbel A",)),
+            PlanShare(1, "Plan 1", 100, destinations=("Azbel A",)),
+            PlanShare(3, "Plan 3", 300, destinations=("Sotiyo S",)),
+        ),
+        CPG: (PlanShare(1, "Plan 1", 4, destinations=("Azbel A",)),),
+    }
+    sourced = {
+        TRITANIUM: _sourced_with_alts(
+            _hub(1, "Jita"),
+            4.0,
+            600,
+            600,
+            [(_hub(2, "Rens"), 4.6, 600, 600), (_hub(3, "Hek"), 9.0, 400, 600)],
+        ),
+        CPG: _sourced(_hub(2, "Rens"), 900.0, 10, 10),
+    }
+    names = {TRITANIUM: "Tritanium", CPG: "Capital Power Generator"}
+    volumes = {TRITANIUM: 0.01, CPG: 100.0}
+    bill = shape_bill(
+        stack,
+        shares,
+        sourced,
+        names,
+        volumes,
+        ["Plan 1", "Plan 2", "Plan 3"],
+        3,
+        overlaps={TRITANIUM: True},
+    )
+    tri = next(line for line in bill.lines if line.type_id == TRITANIUM)
+    # The where-else: the covering alternative only — Hek's
+    # depth-warned candidate stays out.
+    assert tri.alternatives == (("Rens", 4.6),)
+    assert tri.source_overlap is True
+    cpg_line = next(line for line in bill.lines if line.type_id == CPG)
+    assert cpg_line.source_overlap is False
+    # The trips carry their destinations: the ordered union of the
+    # lines' shares' — the Jita trip lands at both build sites.
+    jita = next(trip for trip in bill.trips if trip.hub == "Jita")
+    assert jita.destinations == ("Azbel A", "Sotiyo S")
+    rens = next(trip for trip in bill.trips if trip.hub == "Rens")
+    assert rens.destinations == ("Azbel A",)
+    # The mode verdict rides the short count: Jita fully covers
+    # (ask-walk), a short-lines trip reads buy-orders — the header's
+    # chip, computed by the template from short_lines.
+    assert jita.short_lines == 0
