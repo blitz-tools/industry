@@ -72,10 +72,12 @@
 {% if rows or archived_rows %}
 <!-- Bulk management: the workflow view (#538's follow-on, owner
      direction 2026-12-27) — every chip carries its source statuses
-     from BULK_ACTION_SOURCES and the page script enables only the
+     from BULK_ACTION_SOURCES and the page script offers only the
      transitions the SELECTION can actually take (the Jira-style
-     workflow panel); the server validates against the same map, so
-     the chips are the view and the map is the contract. Abandon,
+     workflow panel; the inapplicable chips carry [hidden], nothing
+     selected leaves the hint alone); the server validates against
+     the same map, so the chips are the view and the map is the
+     contract. Abandon,
      Complete, Finish, and Delete confirm through
      the dialogs below (their bar buttons carry data-confirm; the
      dialog confirms submit the same form without it, so the

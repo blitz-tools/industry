@@ -5359,18 +5359,25 @@ consistency sweep.
   (`BULK_ACTION_SOURCES`, each bulk action's source statuses) and
   the Plans list's bulk bar renders FROM the map — every row's
   checkbox carries its plan's status, every chip its source set,
-  and the page script enables only the transitions the selection
-  can actually take (nothing selected: everything disabled — the
-  workflow panel needs a context). The map is the contract: the
-  bulk route validates against it (the applicable-subset rule as
-  data, the if-chain's conditions no longer a parallel that can
-  drift), and the chips are only the view — with scripting off,
-  every chip submits and the server holds the rule. Unapprove and
-  Finish join the bar beside their detail twins (#518's manual
-  close-out gains its bulk form — the sold-out transition runs
-  exactly, the manual flag riding the notification), so every
-  defined transition is reachable from the list; Finish confirms
-  through its own dialog, the reversible transitions never confirm.
+  and the page script offers only the transitions the selection
+  can actually take, the inapplicable chips carrying [hidden]
+  (nothing selected: the hint stands alone — the workflow panel
+  needs a context). The map is the contract: the bulk route
+  validates against it (the applicable-subset rule as data, the
+  if-chain's conditions no longer a parallel that can drift), and
+  the chips are only the view — with scripting off, every chip
+  submits and the server holds the rule. The owner's first-pass
+  find rode the same lesson as #497: the global button styling
+  outranks both the UA stylesheet's hidden handling AND its
+  disabled grey-out, so the author rule (`.bulk-bar [hidden]
+  { display: none }`) must say the hiding itself — a disabled chip
+  wearing full custom colors read as "nothing changed".
+  Unapprove and Finish join the bar beside their detail twins
+  (#518's manual close-out gains its bulk form — the sold-out
+  transition runs exactly, the manual flag riding the
+  notification), so every defined transition is reachable from the
+  list; Finish confirms through its own dialog, the reversible
+  transitions never confirm.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

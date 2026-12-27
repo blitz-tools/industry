@@ -611,14 +611,15 @@ window.initPlansPage = () => {
   // Plans list: bulk management (the workflow view, #538's follow-on —
   // Approve / Activate / Unapprove / Deactivate / Complete / Finish /
   // Abandon / Archive / Delete over the checkbox selection). The
-  // chips enable ONLY for transitions the selection can actually
-  // take: each row's checkbox carries its plan's status, each chip
-  // its source statuses from BULK_ACTION_SOURCES, and every
-  // selection change re-syncs (nothing selected: everything disabled
-  // — the Jira-style workflow panel needs a context). The server
-  // validates against the same map, so the enabling is the view and
-  // the map is the contract; with scripting off every chip submits
-  // and the applicable-subset rule holds server-side. Abandon,
+  // bar offers ONLY the transitions the selection can actually take
+  // (the Jira-style panel): each row's checkbox carries its plan's
+  // status, each chip its source statuses from BULK_ACTION_SOURCES,
+  // and every selection change re-syncs — the inapplicable chips
+  // carry [hidden], nothing selected leaves the hint alone. The
+  // server validates against the same map, so the hiding is the view
+  // and the map is the contract; with scripting off every chip
+  // submits and the applicable-subset rule holds server-side.
+  // Abandon,
   // Complete, Finish, and Delete confirm through on-page dialogs
   // (the structures pattern); their bar buttons are real submits
   // carrying data-confirm, so the no-script path still works — and
@@ -634,8 +635,15 @@ window.initPlansPage = () => {
     delete: document.getElementById("bulk-delete-dialog"),
   };
 
-  // The workflow sync: a chip is enabled when some selected plan sits
-  // in one of its source statuses.
+  // The workflow sync: a chip is hidden unless some selected plan sits
+  // in one of its source statuses — the Jira-style panel, only the
+  // transitions the selection can actually take are offered (nothing
+  // selected: the bar reads its hint alone). The [hidden] attribute
+  // carries the state; the bulk-bar CSS enforces it (the global button
+  // rule outranks the UA stylesheet's hidden handling, so the CSS must
+  // say display: none itself). The server validates against the same
+  // map regardless — the applicable-subset rule holds with scripting
+  // off, every chip submitting.
   const chips = () =>
     Array.from(form.querySelectorAll('button[name="action"]'));
   const selectedStatuses = () =>
@@ -648,7 +656,7 @@ window.initPlansPage = () => {
     const statuses = selectedStatuses();
     chips().forEach((chip) => {
       const sources = (chip.dataset.sources || "").split(/\s+/).filter(Boolean);
-      chip.disabled = !sources.some((status) => statuses.has(status));
+      chip.hidden = !sources.some((status) => statuses.has(status));
     });
   };
 

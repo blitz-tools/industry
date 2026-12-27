@@ -3634,6 +3634,17 @@ dialog.app-dialog p {
   font-size: 0.8rem;
 }
 
+/* The workflow view's hiding (#538's follow-on): the bar's chips
+   carry [hidden] for transitions the selection cannot take — and the
+   author rule below is REQUIRED to make it bite, because the global
+   button styling (display: inline-flex) outranks the UA stylesheet's
+   [hidden] { display: none }, which would otherwise leave "hidden"
+   chips fully rendered (the owner's find: the bar never visibly
+   changed). */
+.bulk-bar [hidden] {
+  display: none;
+}
+
 .asset-table .bulk-col {
   width: 2rem;
 }
