@@ -3197,3 +3197,98 @@ async def test_market_panel_per_row_toggle_flips_one_node(client, chain_db):  # 
     )
     restored = await client.get(unmark.group(1).replace("&amp;", "&"))
     assert '<input type="hidden" name="buy"' not in restored.text
+
+
+def _fit(family: str, size: str, me: float, security: dict | None = None):
+    """A hand-built RigFit for the coverage tests."""
+    from app.facilities import RigFit
+
+    return RigFit(
+        type_id=0,
+        name=f"Standup {size}-Set Test",
+        family=family,
+        size=size,
+        tier="t2",
+        faction=False,
+        me_base=me,
+        te_base=0.0,
+        calibration=0,
+        security=security or {"highsec": 1.0, "lowsec": 1.0, "nullsec": 1.0},
+    )
+
+
+def _row(registration_id: int, name: str, structure_type: str, rigs):
+    """A hand-built RegistrationRow for the coverage tests."""
+    from app.facilities import RegistrationRow
+
+    return RegistrationRow(
+        registration_id=registration_id,
+        structure_id=registration_id,
+        activity="manufacturing",
+        structure_name=name,
+        structure_type=structure_type,
+        system_id=None,
+        system_name=None,
+        security_class="lowsec",
+        rigs=list(rigs),
+        tax_rate=None,
+        is_default=False,
+        supercapital_assembly=False,
+        fw_space=False,
+    )
+
+
+def test_coverage_gaps_name_the_best_alternative():
+    """#438 (the owner's idea from the #436 rounds): the per-family
+    coverage comparison — a covered family reads nothing; an
+    uncovered one names the best alternative among the activity's
+    other registrations (the strongest ME at its own security
+    class); the two uncovered states read differently — 'no rig
+    here' when a covering rig exists at the facility's size but is
+    not fitted, 'no rig exists at this size' when no rig of the
+    size class covers the family anywhere (the Sotiyo/drones
+    shape). Stations and no-selections never chip."""
+    from app.routes.planner import _coverage_gaps
+
+    chosen = _row(
+        1,
+        "The Sotiyo",
+        "sotiyo",
+        [_fit("ship", "XL", 4.2), _fit("structure-component", "XL", 4.2)],
+    )
+    azbel = _row(2, "The Azbel", "azbel", [_fit("drone", "L", 3.8)])
+    raitaru = _row(3, "The Raitaru", "raitaru", [_fit("drone", "M", 2.0)])
+    rows = [chosen, azbel, raitaru]
+    sizes = {
+        "drone": frozenset({"M", "L"}),
+        "component-advanced": frozenset({"XL", "L", "M"}),
+        "ship": frozenset({"XL", "L", "M"}),
+    }
+
+    # Covered families read nothing; drones on the Sotiyo is the
+    # structural case (no XL drone rig exists); the alternative names
+    # the strongest cover (the Azbel's 3.8 over the Raitaru's 2.0).
+    gaps = _coverage_gaps(
+        {"ship", "drone", "component-advanced"}, chosen, rows, sizes
+    )
+    assert [gap["family"] for gap in gaps] == ["drone"]
+    assert gaps[0]["label"] == "drones"
+    assert gaps[0]["structural"] is True
+    assert gaps[0]["alternative_name"] == "The Azbel"
+    assert gaps[0]["alternative_me"] == 3.8
+
+    # 'Not fitted' — the covering rig exists at the facility's size,
+    # just not here: a different state from the structural verdict.
+    plain = _row(4, "The Bare Azbel", "azbel", [])
+    gaps = _coverage_gaps({"drone"}, plain, [plain, azbel], sizes)
+    assert gaps[0]["structural"] is False
+    assert gaps[0]["alternative_name"] == "The Azbel"
+
+    # No alternative anywhere: the chip carries the state alone.
+    gaps = _coverage_gaps({"drone"}, plain, [plain], sizes)
+    assert gaps[0]["alternative_name"] is None
+
+    # Stations and no-selections never chip.
+    assert _coverage_gaps({"drone"}, None, rows, sizes) == []
+    station = _row(5, "A Station", "station", [])
+    assert _coverage_gaps({"drone"}, station, rows, sizes) == []

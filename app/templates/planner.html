@@ -336,6 +336,18 @@
         <span class="field-hint">{% if not registrations[activity] %}nothing registered for {{ activity_labels[activity] | lower }} — the plan runs at station baselines
           {%- elif chosen[activity] %}{% set facility = chosen[activity] %}{{ structure_types[facility.structure_type] }}{% if facility.security_class %} · {{ facility.security_class }}sec{% endif %}{% if facility.rigs or facility.tax_rate is not none or not facility.is_default %}<br>{% for rig in facility.rigs %}{{ rig.label }}{{ ' + ' if not loop.last }}{% endfor %}{{ ' · ' if facility.rigs and facility.tax_rate is not none }}{% if facility.tax_rate is not none %}tax {{ '{:.2f}'.format(facility.tax_rate * 100).rstrip('0').rstrip('.') }}%{% endif %}{{ ' — not the registry default' if not facility.is_default }}
           {%- endif %}{%- else %}—{% endif %}</span>
+        {# #438 (the owner's idea from the #436 rounds): the coverage
+           mismatch chips — when the selection leaves a chain family
+           uncovered, the selector says so at selection time, naming
+           the best alternative. Fixed labels + value slots; the two
+           uncovered states read differently (never composed prose). #}
+        {% if coverage.get(activity) %}
+        <div style="margin-top: 0.3rem;">
+          {% for gap in coverage[activity] %}
+          <span class="badge warn" title="{{ gap.label }}: {% if gap.structural %}no rig of this facility's size class exists anywhere — a different hull size is required, never a fitting{% else %}no covering rig fitted here — the named alternative bills it{% endif %}{% if gap.alternative_name %} · {{ gap.alternative_name }} bills −{{ '%.1f'|format(gap.alternative_me) }}% material at its security class{% endif %}.">{{ gap.label }} — {% if gap.structural %}no rig exists at this size{% else %}no rig here{% endif %}{% if gap.alternative_name %} · {{ gap.alternative_name }} −{{ '%.1f'|format(gap.alternative_me) }}%{% endif %}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
       </div>
       {% endfor %}
     </div>
