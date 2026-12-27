@@ -43,6 +43,8 @@ from ..industry import (
     parse_sort_params,
     skill_summaries,
 )
+from ..margins import blueprint_price_chips
+from ..markets import default_market_hub
 from ..models import Character
 from ..paging import pager_entries
 from ..sync_now import spawn_sync
@@ -117,8 +119,12 @@ async def character_blueprints_page(
         desc=sort_desc,
     )
     # #187's plan chips: the page's rows carry their planner deep-links
-    # (a BPC at its max target, a BPO at 1).
+    # (a BPC at its max target, a BPO at 1)...
     await blueprint_plan_chips(db, rows)
+    # ...and the price companion (the remainder, 2026-12-26): the
+    # default hub's per-unit sell and margin per chip, batched in one
+    # catalog_margins pass.
+    await blueprint_price_chips(db, rows, await default_market_hub(db))
     page_size = request.app.state.settings.assets_page_size
     notes, last = await character_sync_notes(
         db, KIND_CHAR_BLUEPRINTS, characters, owner_ids

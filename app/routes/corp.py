@@ -75,6 +75,8 @@ from ..loyalty import (
     loyalty_issuer_candidates,
     set_corp_loyalty_balance,
 )
+from ..margins import blueprint_price_chips
+from ..markets import default_market_hub
 from ..models import Character, DataSync, UniverseCorporation, WalletDivision
 from ..paging import pager_entries, pager_window
 from ..sync_now import spawn_sync
@@ -391,8 +393,12 @@ async def corp_blueprints_page(request: Request, db: DbDep, esi: EsiDep, page: i
         desc=sort_desc,
     )
     # #187's plan chips: the page's rows carry their planner deep-links
-    # (a BPC at its max target, a BPO at 1).
+    # (a BPC at its max target, a BPO at 1)...
     await blueprint_plan_chips(db, rows)
+    # ...and the price companion (the remainder, 2026-12-26): the
+    # default hub's per-unit sell and margin per chip, batched in one
+    # catalog_margins pass.
+    await blueprint_price_chips(db, rows, await default_market_hub(db))
     page_size = request.app.state.settings.assets_page_size
     pages = max(1, -(-total // page_size))
     sync = await _data_sync(db, KIND_CORP_BLUEPRINTS, corporation_id)

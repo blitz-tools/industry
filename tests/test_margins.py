@@ -424,3 +424,61 @@ async def test_margin_agrees_at_the_split_buy_market(chain_db):  # noqa: F811 (f
     # walk (the sell side is shared).
     single = await _margins(chain_db, [TYPHOON])
     assert margins[TYPHOON].margin_percent > single[TYPHOON].margin_percent
+
+
+async def test_blueprint_price_chips(chain_db):  # noqa: F811
+    """#187's price companion (the remainder, 2026-12-26): the plan
+    chips carry the default hub's estimated per-unit sell and the
+    margin against the cheapest-ask input walk — batched in one
+    catalog_margins pass over the page's chip products. The per-unit
+    divides the run's output; the unpriced degrade keeps the honest
+    absence; a hub of None skips the read entirely."""
+    from app.industry import BlueprintRow, blueprint_plan_chips
+    from app.margins import blueprint_price_chips
+
+    _seed_book(chain_db)
+    await chain_db.commit()
+    row = BlueprintRow(
+        item_id=1,
+        type_id=4101,
+        type_name="Test Fuel Block Blueprint",
+        icon_kind="bp",
+        material_efficiency=0,
+        time_efficiency=0,
+        runs=-1,
+        location_name="A Station",
+        location_flag="Hangar",
+        owner_name="Test Pilot",
+    )
+    await blueprint_plan_chips(chain_db, [row])
+    assert row.plan_chips
+    await blueprint_price_chips(chain_db, [row], _hub())
+    chip = row.plan_chips[0]
+    assert chip["product_id"] == FUEL
+    assert chip["price_hub"] == "The Forge"
+    # The run's output: 40 fuel blocks per run at the 2.0 ask — the
+    # per-unit is the ask itself.
+    assert chip["price_per"] == 2.0
+    assert chip["price_margin"] is not None  # this book's bill is deep
+    assert chip["price_stub"] is False
+    # The margin equals the batch's own outcome — the same read the
+    # Est. margin ranking uses.
+    outcomes = await _margins(chain_db, [FUEL])
+    assert chip["price_margin"] == outcomes[FUEL].margin_percent
+
+    # No hub: the companion skips, the chips keep their honest absence.
+    other = BlueprintRow(
+        item_id=2,
+        type_id=4101,
+        type_name="Test Fuel Block Blueprint",
+        icon_kind="bp",
+        material_efficiency=0,
+        time_efficiency=0,
+        runs=-1,
+        location_name="A Station",
+        location_flag="Hangar",
+        owner_name="Test Pilot",
+    )
+    await blueprint_plan_chips(chain_db, [other])
+    await blueprint_price_chips(chain_db, [other], None)
+    assert "price_per" not in other.plan_chips[0]

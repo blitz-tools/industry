@@ -221,6 +221,25 @@ async def hub_rows(db: AsyncSession) -> list[HubRow]:
     ]
 
 
+async def default_market_hub(db: AsyncSession) -> HubRow | None:
+    """The Opportunities default target, as a reusable read (#187's
+    price companion resolves it for the blueprint chips): the first
+    enabled player structure (the owner's Amamake registry), else the
+    liquidity-reference region, else the first enabled row. None when
+    nothing is enabled — the caller skips the price read, never
+    guesses a hub."""
+    rows = [row for row in await hub_rows(db) if row.enabled]
+    if not rows:
+        return None
+    return next(
+        (row for row in rows if row.kind == KIND_STRUCTURE),
+        next(
+            (row for row in rows if row.region_id == FORGE_REGION_ID),
+            rows[0],
+        ),
+    )
+
+
 async def enabled_regions(db: AsyncSession) -> set[int]:
     """The enabled region hubs' region ids — the reader the heavier sync
     families (contracts, orders, history) and the planner's sell-side

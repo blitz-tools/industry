@@ -46,6 +46,7 @@ ride).
 """
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +54,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .analysis import _quote_demands, chain_economics, ore_path_unit_costs
 from .facilities import default_facilities, family_factors
 from .industry import (
+    BlueprintRow,
     adjusted_prices,
     cost_index,
     owned_blueprints_for_types,
@@ -82,6 +84,7 @@ from .planner import (
     ChainCatalog,
     InstallCost,
     bpc_pool_runs,
+    build_chain_catalog,
     facility_material_multiplier,
     install_cost,
     resolve_chain,
@@ -100,13 +103,18 @@ class MarginOutcome:
     component never reads as "3% on one unit"), the margin percent
     (profit ÷ sell value), the unpriced-component count behind a None
     (the degrade convention's counter, ask included), and the
-    sell-side-only stub flag."""
+    sell-side-only stub flag. #187's price companion adds the absolute
+    halves — `sell_value` and `profit` in ISK over the run's output —
+    so a chip renders the estimate, not just a percent. Both None with
+    the margin (the same unpriced degrade)."""
 
     target_type_id: int
     output_count: int
     margin_percent: float | None
     unpriced: int
     stub: bool = False
+    sell_value: float | None = None
+    profit: float | None = None
 
 
 # The mirror's placeholder-bill shape: a producer row whose entire
@@ -136,6 +144,54 @@ async def _adjusted_prices_all(
     for chunk in _chunks(type_ids):
         prices.update(await adjusted_prices(db, chunk))
     return prices
+
+
+async def blueprint_price_chips(
+    db: AsyncSession,
+    rows: Sequence[BlueprintRow],
+    hub: HubRow | None,
+) -> None:
+    """#187's price companion (the remainder, 2026-12-26): fills each
+    row's plan chips with the estimated per-unit sell and the margin
+    at the DEFAULT hub — batched through catalog_margins over the
+    page's chip products in one pass (M12's engine: the same read
+    the Est. margin ranking uses, one run of each product's
+    blueprint). The per-unit divides the run's output; a None margin
+    reads the unpriced degrade (the chip keeps its honest absence,
+    never a guessed number), and stub bills carry their flag for the
+    tooltip. The hub: the caller resolves the Opportunities default
+    (the first enabled player structure, else the liquidity
+    reference); None skips the companion entirely."""
+    if hub is None or not rows:
+        return
+    products = sorted(
+        {
+            chip["product_id"]
+            for row in rows
+            for chip in row.plan_chips
+        }
+    )
+    if not products:
+        return
+    catalog = await build_chain_catalog(db, products)
+    if catalog is None:
+        return
+    outcomes = await catalog_margins(
+        db, catalog=catalog, product_ids=products, hub=hub
+    )
+    for row in rows:
+        for chip in row.plan_chips:
+            outcome = outcomes.get(chip["product_id"])
+            if outcome is None:
+                continue
+            chip["price_hub"] = hub.name
+            chip["price_per"] = (
+                outcome.sell_value / outcome.output_count
+                if outcome.sell_value is not None and outcome.output_count
+                else None
+            )
+            chip["price_margin"] = outcome.margin_percent
+            chip["price_stub"] = outcome.stub
 
 
 async def catalog_margins(
@@ -389,6 +445,8 @@ async def catalog_margins(
             margin_percent=margin,
             unpriced=unpriced,
             stub=target_bill_units <= _STUB_BILL_UNITS,
+            sell_value=economics.sell_value,
+            profit=economics.profit,
         )
     return outcomes
 

@@ -838,6 +838,7 @@ async def blueprint_plan_chips(db: AsyncSession, rows: Sequence[BlueprintRow]) -
             skill = _skill_state(row.type_id, activity_id)
             chips.append(
                 {
+                    "product_id": product_id,
                     "label": label,
                     "href": f"/planner?target={product_id}"
                     + (f"&qty={count}" if count != 1 else ""),
