@@ -25,17 +25,19 @@ plus the invention-input ceiling gaps (#411's haul target, moved
 lines excluded the same way).
 """
 
+import contextlib
 import json
+import logging
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .industry import jump_distances, jump_distances_multi, type_names
 from .markets import AUTO_KIND, HubRow, hub_ask_prices, hub_label
-from .models import BuildPlanMaterial, UniverseLocation
+from .models import BuildPlanMaterial, HaulingPickup, UniverseLocation
 from .plans import (
     MINERAL_IDS,
     MOVE_ACQUIRE,
@@ -47,6 +49,8 @@ from .plans import (
 )
 from .presence import plan_sold_counts
 from .sourcing import HubQuote, SourcedQuote, multi_hub_buy_quotes, sale_recommendation
+
+logger = logging.getLogger(__name__)
 
 # The session key under which the Overview remembers the market
 # selection (the remember_homes pattern): explicit `mkt` params write
@@ -297,6 +301,17 @@ class BillLine:
     # at, one chip per kind; a type split across facilities carries
     # both (the reaction-vs-manufacturing case).
     destinations: tuple[str, ...] = ()
+    # #540's picked-up count — the shopping state bridging the buy to
+    # the sync's measurement. The line's cost/m³ carry the REMAINING
+    # share (what you'll actually still buy); the need and the short
+    # badge stay the full-line facts. Clamped to the need at shaping.
+    picked: int = 0
+
+    @property
+    def remaining(self) -> int:
+        """The need net of the picked-up count — the actionable
+        remainder; zero reads struck-through on the bill."""
+        return self.need - self.picked
 
 
 @dataclass(frozen=True)
@@ -521,6 +536,7 @@ def shape_bill(
     hub_count: int,
     hub_jumps: Mapping[str, int | None] | None = None,
     overlaps: Mapping[int, bool] | None = None,
+    pickups: Mapping[int, int] | None = None,
 ) -> CombinedBill:
     """The pure shaping over the walk's outputs (the test surface —
     no DB in sight): every stacked type renders, priced where the
@@ -530,7 +546,12 @@ def shape_bill(
     gate jumps from the anchor, rendered on the trip headers; absent
     on the selected walk. ``overlaps`` (#498) marks the types whose
     plans' pinned stock sources collide — flagged, never
-    re-allocated."""
+    re-allocated. ``pickups`` (#540) keys the picked-up counts: each
+    line nets its cost/m³ to the REMAINING share and the totals
+    follow — the actionable bill — while the need and the short
+    badge stay the full-line facts. A fully-picked line (remaining
+    zero) still renders, struck through: the marking is the bridge
+    until the sync measures the arrivals."""
     order = sorted(stack, key=lambda t: (-stack[t], names.get(t, f"#{t}")))
     lines: list[BillLine] = []
     trips: dict[str, list[BillLine]] = {}
@@ -555,7 +576,9 @@ def shape_bill(
         need = stack[type_id]
         quote = sourced.get(type_id)
         volume = volumes.get(type_id)
-        line_m3 = volume * need if volume is not None else None
+        picked = min((pickups or {}).get(type_id, 0), need)
+        remaining = need - picked
+        line_m3 = volume * remaining if volume is not None else None
         overlap_flag = (overlaps or {}).get(type_id, False)
         if quote is None:
             unlisted.append(
@@ -572,15 +595,24 @@ def shape_bill(
                     destinations=line_destinations(type_id),
                     m3=line_m3,
                     source_overlap=overlap_flag,
+                    picked=picked,
                 )
             )
             continue
-        cost = quote.best.quote.total
+        # The netting (#540): an unmarked line keeps the walked total
+        # (volume-weighted over the full need); a marked line reads
+        # the remaining share at the walked unit price — what you'll
+        # actually still buy.
+        cost = (
+            quote.best.quote.total
+            if not picked
+            else quote.best.quote.unit_price * remaining
+        )
         isk_total += cost
         if line_m3 is not None:
             m3_total += line_m3
         short = quote.short
-        if short:
+        if short and remaining > 0:
             short_lines += 1
         line = BillLine(
             type_id=type_id,
@@ -602,6 +634,7 @@ def shape_bill(
                 if not candidate.quote.short
             ),
             source_overlap=overlap_flag,
+            picked=picked,
         )
         lines.append(line)
         trips.setdefault(line.hub, []).append(line)
@@ -622,7 +655,9 @@ def shape_bill(
                 lines=tuple(trip_lines),
                 isk=sum(line.cost or 0.0 for line in trip_lines),
                 m3=sum(line.m3 or 0.0 for line in trip_lines),
-                short_lines=sum(1 for line in trip_lines if line.short),
+                short_lines=sum(
+                    1 for line in trip_lines if line.short and line.remaining > 0
+                ),
                 plans=tuple(
                     sorted(trip_plans.values(), key=lambda s: -s.quantity)
                 ),
@@ -643,19 +678,51 @@ def shape_bill(
     )
 
 
+async def pickup_map(db: AsyncSession) -> dict[int, int]:
+    """The picked-up counts keyed by type (#540, the double-buy
+    bridge) — the shopping state the bill's lines net against."""
+    rows = (await db.execute(select(HaulingPickup))).scalars().all()
+    return {row.type_id: row.picked_qty for row in rows}
+
+
+async def prune_pickups(db: AsyncSession, stack_types: set[int]) -> None:
+    """The marking's own lifecycle: rows die when their type leaves
+    the bill — the gap resolved (the sync measured the arrivals) or
+    the plans moved on. One bounded DELETE; the marking is the
+    bridge, never the record (the wallet's purchase tracking owns
+    purchase history). Guarded like the seed-hub ensure: a failed
+    prune must never break the render."""
+    try:
+        if stack_types:
+            await db.execute(
+                delete(HaulingPickup).where(
+                    HaulingPickup.type_id.not_in(stack_types)
+                )
+            )
+        else:
+            await db.execute(delete(HaulingPickup))
+        await db.commit()
+    except Exception:
+        logger.warning("pickup prune failed", exc_info=True)
+        with contextlib.suppress(Exception):
+            await db.rollback()
+
+
 async def combined_bill_view(
     db: AsyncSession,
     demands: list[PlanDemand],
     hubs: list[HubRow],
     overlaps: Mapping[int, bool] | None = None,
+    pickups: Mapping[int, int] | None = None,
 ) -> CombinedBill | None:
     """The whole bill over the active plans' demands: one multi-hub
     walk over the stacked map (the engine's own reads — three
     filtered queries per hub in the caller's chosen subset — the
     travel-distance control narrows it, never anything else), names
-    and unit volumes beside, then the pure shaping. None when nothing
-    carries a gap — the page's empty state is a real state, never
-    invented work."""
+    and unit volumes beside, then the pure shaping. ``pickups`` (#540)
+    nets each line to its remaining share. None when nothing carries
+    a gap — the page's empty state is a real state, never invented
+    work."""
     if not demands:
         return None
     stack, shares = stack_demands(demands)
@@ -673,6 +740,7 @@ async def combined_bill_view(
         [demand.label for demand in demands],
         hub_count=len(hubs),
         overlaps=overlaps,
+        pickups=pickups,
     )
 
 
@@ -682,15 +750,17 @@ async def anchored_bill_view(
     all_enabled: list[HubRow],
     anchor: HubRow,
     overlaps: Mapping[int, bool] | None = None,
+    pickups: Mapping[int, int] | None = None,
 ) -> CombinedBill | None:
     """The closest-to-anchor comparison (#507, the trip-worthiness
     question): the same all-enabled walk the selected view runs, every
     line re-picked by DISTANCE from the anchor — the closest hub whose
     book covers the stacked need, expanding outward per line until one
-    does (the owner's coverage-required call). None when the anchor
-    carries no resolvable system (a custom region hub — the
-    comparison's own honest state, never a guessed jump count) or the
-    demands carry nothing."""
+    does (the owner's coverage-required call). ``pickups`` (#540) nets
+    the same way — the comparison prices what you'll actually still
+    buy. None when the anchor carries no resolvable system (a custom
+    region hub — the comparison's own honest state, never a guessed
+    jump count) or the demands carry nothing."""
     if not demands or not all_enabled:
         return None
     stack, shares = stack_demands(demands)
@@ -723,6 +793,7 @@ async def anchored_bill_view(
         hub_count=len(all_enabled),
         hub_jumps=jumps_by_label,
         overlaps=overlaps,
+        pickups=pickups,
     )
 
 

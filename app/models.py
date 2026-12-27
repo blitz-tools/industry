@@ -1798,3 +1798,20 @@ class WebhookDelivery(Base, TimestampMixin):
     delivered_at: Mapped[datetime | None] = mapped_column(
         DateTime(), nullable=True
     )
+
+
+class HaulingPickup(Base, TimestampMixin):
+    """One type's picked-up count against the Hauling pickup bill
+    (issue #540, the double-buy bridge): the shopping state between
+    buying an item and the sync measuring its arrival. Keyed by type
+    alone — the bill stacks every plan's gap into one line per type,
+    so the marking rides the same unit; single-corp by construction.
+    The remaining-to-buy reads gap − picked, clamped at zero, and the
+    row prunes when the type leaves the bill (the gap resolved or the
+    plans moved on) — the marking is the bridge, never the record:
+    the wallet's purchase tracking owns purchase history."""
+
+    __tablename__ = "hauling_pickups"
+
+    type_id: Mapped[int] = mapped_column(primary_key=True)
+    picked_qty: Mapped[int] = mapped_column(nullable=False)

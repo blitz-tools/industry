@@ -4684,6 +4684,46 @@ dialog.app-dialog p {
   height: 0.9rem;
 }
 
+/* --- The pickup markings (#540): the shopping state bridging the buy
+   to the sync's measurement. A fully-picked line (remaining zero)
+   reads struck through and muted — still in its trip, never hidden:
+   the trip keeps its shape and the in-flight quantity stays legible
+   until the gap resolves and the row prunes. The per-line marking
+   form sits beside the note, its input prefilling with the remaining
+   (one click marks the whole line bought). */
+.asset-table tr.picked-up td {
+  color: var(--muted);
+}
+
+.asset-table tr.picked-up td:first-child {
+  text-decoration: line-through;
+}
+
+.picked-form {
+  display: inline-flex;
+  gap: 0.3rem;
+  align-items: center;
+}
+
+.picked-form input[type="number"] {
+  width: 4.5rem;
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+}
+
+.picked-note {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
 /* --- The plan-of-plans Gantt (#198): every active campaign's waves and
    phases on one shared calendar axis — the wave bar's tones composed
    across rows (phase segments, hatched dead zones, the fill-to-line

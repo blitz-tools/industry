@@ -2191,7 +2191,7 @@ async def jobs_sync_tick(
             # Local imports: the cycle-break convention (the
             # bpo_ladder pattern).
             from ..plans import activate_claimed_drafts, refresh_job_claims
-            from ..scheduler import invalidate_plan_schedule
+            from ..scheduler import clear_derivations, invalidate_plan_schedule
 
             await refresh_job_claims(db)
             await db.commit()
@@ -2199,6 +2199,11 @@ async def jobs_sync_tick(
             await db.commit()
             for plan_id in activated:
                 invalidate_plan_schedule(plan_id)
+            # The claims rewrite feeds the consumed term (the demand
+            # walks' netting), and every plan's claims may have moved
+            # — the derivation cache dies wholesale; the schedules
+            # read none of it, so the generation stands.
+            clear_derivations()
     except Exception:
         logger.exception("jobs sync tick failed")
 

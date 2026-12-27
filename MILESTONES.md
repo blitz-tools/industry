@@ -5354,6 +5354,38 @@ consistency sweep.
   **Approve** (the owner's multi-select ask — drafts settle in one
   shot, the primary chip) beside its Activate, which lifts approved
   plans with drafts.
+- **The pickup markings (issue #540, 2026-12-27 — the double-buy
+  bridge)**: the Hauling bill's trip lines carry a picked-up count —
+  the shopping state between buying an item and the sync measuring
+  its arrival. The settle decisions live on the issue: a per-line
+  QUANTITY (the input prefills with the remaining — one click marks
+  the whole line, an edit covers the partial buys at short books),
+  struck-in-place rendering (the trip keeps its shape; the walked
+  ISK/m³ net to the remaining share, the mode verdict's short count
+  with them), and a server-side per-type table (`hauling_pickups`,
+  migration 0061) that prunes itself when the type leaves the bill —
+  the marking is the bridge, never the record. The marking POST
+  clamps to the line's current need and lands at the acted row
+  (#523's anchor lesson); the netting applies to the pickups, the
+  anchored comparison, and the Route tab's manifest alike.
+- **The per-plan derivation cache (#540's round-trip fix, #329's
+  pattern generalized)**: the owner's find — the marking round trip
+  took seconds. The profile: `_hauling_demands` (1.7s — the demands
+  walk: materials, consumed maps, ore recomposition, invention
+  inputs) ran TWICE per marking click (the POST's validation and the
+  redirect's render), and the page render paid it on every visit.
+  The fix generalizes the schedule cache's machinery into a
+  per-plan derivation cache in the scheduler (keyed (kind, plan,
+  generation), `cached_derivation`/`store_derivation`): the tick's
+  bump clears wholesale, a mutating route's
+  `invalidate_plan_schedule` drops the plan's derivations beside its
+  schedule, and the jobs sync's claims pass clears derivations alone
+  (`clear_derivations` — the claims feed the consumed term; the
+  schedules read none of it, so the generation stands). The ore
+  pin's route gained the invalidation it had been missing (a #503
+  pin recomposes the bill). The marking POST validates against the
+  cached walk (~4ms) and the landed page renders from it — the
+  round trip dropped from 4–8s to ~0.5s.
 - **The workflow view (2026-12-27, #538's follow-on — the owner's
   Jira-style ask)**: the plan lifecycle's transitions live as data
   (`BULK_ACTION_SOURCES`, each bulk action's source statuses) and

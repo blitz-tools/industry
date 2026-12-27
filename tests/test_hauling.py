@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import respx
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from app.db import utc_now
 from app.hauling import (
@@ -31,11 +31,13 @@ from app.markets import BuyQuote, HubRow, hub_rows
 from app.models import (
     BuildPlan,
     BuildPlanMaterial,
+    HaulingPickup,
     MarketOrder,
     SyncHub,
     UniverseLocation,
 )
 from app.plans import MOVE_ACQUIRE
+from app.scheduler import invalidate_plan_schedule
 from app.sourcing import HubQuote, SourcedQuote
 from tests.conftest import token_response
 from tests.test_planner_plan import MAIN, planner_db  # noqa: F401 (fixture)
@@ -1385,3 +1387,216 @@ def test_shape_bill_renders_alternatives_destinations_and_overlap():
     # (ask-walk), a short-lines trip reads buy-orders — the header's
     # chip, computed by the template from short_lines.
     assert jita.short_lines == 0
+
+
+# --- The pickup markings (#540 — the double-buy bridge) ----------------------------
+
+
+async def _reload_pickup(db, type_id):
+    """The marking row re-read past the session's identity map (the
+    marking route commits on its own session — the test's cached
+    instance reads stale)."""
+    return (
+        (
+            await db.execute(
+                select(HaulingPickup)
+                .where(HaulingPickup.type_id == type_id)
+                .execution_options(populate_existing=True)
+            )
+        )
+        .scalar_one_or_none()
+    )
+
+def test_shape_bill_nets_pickups_to_the_remaining_share():
+    """#540's pure shaping: each line nets its cost/m³ to the
+    REMAINING share (what you'll actually still buy) while the need
+    and the short badge stay the full-line facts; the totals follow,
+    a fully-picked line still renders (struck on the page, remaining
+    zero), a fully-picked short line leaves the actionable short
+    count, and the count clamps to the need."""
+    stack = {TRITANIUM: 600, CPG: 10}
+    shares = {
+        TRITANIUM: (PlanShare(1, "Plan 1", 600, destinations=("Azbel A",)),),
+        CPG: (PlanShare(1, "Plan 1", 10, destinations=("Azbel A",)),),
+    }
+    # Tritanium walks short: 400 of 600 covered.
+    sourced = {
+        TRITANIUM: _sourced(_hub(1, "Jita"), 4.0, 400, 600, short=True),
+        CPG: _sourced(_hub(1, "Jita"), 900.0, 10, 10),
+    }
+    names = {TRITANIUM: "Tritanium", CPG: "Capital Power Generator"}
+    volumes = {TRITANIUM: 0.01, CPG: 100.0}
+    pickups = {TRITANIUM: 400, CPG: 999}  # CPG clamps to its need
+
+    bill = shape_bill(
+        stack, shares, sourced, names, volumes, ["Plan 1"], 1,
+        pickups=pickups,
+    )
+    tri = bill.lines[0]
+    assert tri.picked == 400 and tri.remaining == 200
+    assert tri.need == 600  # the full-line fact stays
+    assert tri.short and tri.short_qty == 200
+    assert tri.cost == 4.0 * 200  # the remaining share at the unit price
+    assert tri.m3 == 0.01 * 200
+    cpg = bill.lines[1]
+    assert cpg.picked == 10 and cpg.remaining == 0  # clamped at the need
+    assert cpg.cost == 900.0 * 0  # fully picked nets to zero
+    assert cpg.m3 == 0.0
+    jita = bill.trips[0]
+    assert jita.isk == tri.cost and jita.m3 == tri.m3
+    assert jita.short_lines == 1  # the actionable short (trit, remaining > 0)
+
+    # No pickups at all: the walked totals read exactly as before.
+    bare = shape_bill(stack, shares, sourced, names, volumes, ["Plan 1"], 1)
+    assert bare.lines[0].picked == 0 and bare.lines[0].remaining == 600
+    assert bare.isk_total == 4.0 * 400 + 900.0 * 10  # the walked totals
+    assert bare.short_lines == 1
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_the_pickup_marking_round_trip(client, db_session):
+    """#540's route: marking a line nets the bill and lands back at
+    the acted line; the full mark strikes it; zero clears; the count
+    clamps to the need; a type off the bill is a no-op; and the
+    marking prunes itself when the gap resolves (the sync measured
+    the arrivals)."""
+    await _login(client)
+    plan = _plan("Plan A", "active")
+    db_session.add(plan)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan.id, TRITANIUM, "Tritanium", 600, 0),
+            _order(1, TRITANIUM, 4.0, 1000),
+        ]
+    )
+    await db_session.commit()
+
+    # A partial mark: 400 of the 600 need.
+    response = await client.post(
+        "/plans/hauling/pickup",
+        data={"type": str(TRITANIUM), "picked": "400"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == f"/plans/hauling#line-{TRITANIUM}"
+    row = await _reload_pickup(db_session, TRITANIUM)
+    assert row is not None and row.picked_qty == 400
+
+    page = (await client.get("/plans/hauling")).text
+    assert "picked 400" in page and "200 left" in page
+    assert 'value="200"' in page  # the input prefills with the remaining
+    assert f'id="line-{TRITANIUM}"' in page
+
+    # The count clamps to the need; the full mark strikes the line.
+    await client.post(
+        "/plans/hauling/pickup",
+        data={"type": str(TRITANIUM), "picked": "9999"},
+        follow_redirects=False,
+    )
+    row = await _reload_pickup(db_session, TRITANIUM)
+    assert row.picked_qty == 600
+    page = (await client.get("/plans/hauling")).text
+    assert 'class="picked-up"' in page
+    assert "picked 600 · done" in page
+
+    # Zero clears the marking.
+    await client.post(
+        "/plans/hauling/pickup",
+        data={"type": str(TRITANIUM), "picked": "0"},
+        follow_redirects=False,
+    )
+    assert await _reload_pickup(db_session, TRITANIUM) is None
+    page = (await client.get("/plans/hauling")).text
+    assert "picked 600" not in page
+
+    # A type off the bill (or garbage) is a no-op redirect.
+    for data in (
+        {"type": str(CPG), "picked": "5"},
+        {"type": "abc", "picked": "5"},
+        {"type": str(TRITANIUM)},
+    ):
+        response = await client.post(
+            "/plans/hauling/pickup", data=data, follow_redirects=False
+        )
+        assert response.status_code == 303
+        assert response.headers["location"] == "/plans/hauling"
+    assert await _reload_pickup(db_session, TRITANIUM) is None
+
+    # The lifecycle prune: mark, then resolve the gap (the sync
+    # measured the arrivals) — the next render prunes the row.
+    await client.post(
+        "/plans/hauling/pickup",
+        data={"type": str(TRITANIUM), "picked": "600"},
+        follow_redirects=False,
+    )
+    material = (
+        await db_session.execute(
+            select(BuildPlanMaterial).where(
+                BuildPlanMaterial.plan_id == plan.id,
+                BuildPlanMaterial.type_id == TRITANIUM,
+            )
+        )
+    ).scalar_one()
+    material.available_qty = 600
+    await db_session.commit()
+    # The direct write emulates the materialization tick's own —
+    # which drops the plan's caches as its last act (#329/#540's
+    # contract); the test honors it the same way.
+    invalidate_plan_schedule(plan.id)
+    page = (await client.get("/plans/hauling")).text
+    assert "none short against their measured stock" in page
+    assert await _reload_pickup(db_session, TRITANIUM) is None
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_the_demand_derivation_rides_the_tick_generation(client, db_session):
+    """#540's round-trip fix: the per-plan demand derivation caches
+    per tick generation (#329's pattern generalized) — the marking
+    POST's validation and the page render share one entry (the
+    round trip never re-pays the walk), a plan mutation through its
+    route drops the entry, and the tick's bump clears wholesale."""
+    from app import scheduler
+
+    await _login(client)
+    plan = _plan("Plan A", "active")
+    db_session.add(plan)
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(plan.id, TRITANIUM, "Tritanium", 100, 0),
+            _order(1, TRITANIUM, 4.0, 1000),
+        ]
+    )
+    await db_session.commit()
+
+    # The first render derives and stores; the marking POST validates
+    # against the SAME entry — identity proves it never re-derived.
+    assert (await client.get("/plans/hauling")).status_code == 200
+    entry = scheduler.cached_derivation("hauling-demands", plan.id)
+    assert entry is not scheduler.MISSING and entry is not None
+    response = await client.post(
+        "/plans/hauling/pickup",
+        data={"type": str(TRITANIUM), "picked": "50"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert scheduler.cached_derivation("hauling-demands", plan.id) is entry
+
+    # A plan mutation through its route drops the plan's derivation
+    # (the invalidation contract): the ore pin recomposes the bill.
+    response = await client.post(
+        f"/plans/{plan.id}/ore", data={"mode": "raw"}, follow_redirects=False
+    )
+    assert response.status_code == 303
+    assert scheduler.cached_derivation("hauling-demands", plan.id) is scheduler.MISSING
+
+    # The tick's bump clears wholesale.
+    assert (await client.get("/plans/hauling")).status_code == 200
+    assert scheduler.cached_derivation("hauling-demands", plan.id) is not (
+        scheduler.MISSING
+    )
+    scheduler.bump_schedule_generation()
+    assert scheduler.cached_derivation("hauling-demands", plan.id) is scheduler.MISSING

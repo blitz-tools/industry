@@ -79,7 +79,7 @@ domain; each issue holds its full context.
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
   — *current focus* — #284, #299, #411
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
-  — #413, #307, #310, #508
+  — #413, #307, #310, #508, #540
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
