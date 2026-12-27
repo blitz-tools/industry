@@ -17,7 +17,7 @@
    default) — the in-main swap fetches the tab, the session holds the
    chip selections. #}
 <nav class="plan-tabs" aria-label="Hauling panels">
-  <a class="plan-tab{{ ' selected' if tab != 'deliveries' and tab != 'route' }}" href="/plans/hauling" title="Every active campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
+  <a class="plan-tab{{ ' selected' if tab != 'deliveries' and tab != 'route' }}" href="/plans/hauling" title="The active campaigns' waves and phases on one calendar at the top, then every campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
   <a class="plan-tab{{ ' selected' if tab == 'deliveries' }}" href="/plans/hauling?tab=deliveries" title="The finished-product legs: where each commodity pays best and moves fastest, the live listings, and the campaigns still building.">Deliveries</a>
   <a class="plan-tab{{ ' selected' if tab == 'route' }}" href="/plans/hauling?tab=route" title="The most efficient route over the pickup trips and the sales-position delivery legs — the stop ordering from the build site.">Route</a>
 </nav>
@@ -165,7 +165,23 @@
 
 {% elif plan_count == 0 %}
 <p class="meta-line" style="margin: 0;">No active campaigns — activate a plan and its buy demand joins the bill. A real state, not an error.</p>
-{% elif enabled_count == 0 %}
+{% else %}
+
+{# The Gantt (#198, the plan-of-plans overview's timeline half): every
+   active campaign's waves and phases on one shared calendar, ABOVE the
+   bill — the page's two halves on one screen. It renders in every
+   market state the tab reads (the market walk governs the bill
+   beneath, never the timeline), and the container is the live
+   fragment's swap region: wave-live.js re-reads the observations every
+   30 seconds and redraws the grid in place, the page never reloading. #}
+{% if gantt %}
+<div id="gantt-live" data-src="/plans/hauling/gantt">
+{% include "_gantt.html" %}
+</div>
+<script src="/static/wave-live.js?v={{ static_version }}"></script>
+{% endif %}
+
+{% if enabled_count == 0 %}
 <p class="meta-line" style="margin: 0;">No markets enabled — enable one on the <a href="/markets">Markets</a> page. Without a market there is nothing to walk the stacked demand against.</p>
 {% else %}
 
@@ -351,6 +367,7 @@
 </div>
 {% endif %}
 
+{% endif %}
 {% endif %}
 </div>
 {% endif %}

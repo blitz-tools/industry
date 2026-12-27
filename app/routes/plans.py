@@ -26,6 +26,7 @@ from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
 from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
 from ..facilities import RIG_FAMILY_COVERAGE, default_refinery
+from ..gantt import gantt_view
 from ..hauling import (
     PlanDemand,
     anchor_chip_links,
@@ -618,8 +619,9 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     expanded to the ACTIVE campaigns still building (what's coming),
     not just the sales-era delivered stock. Station-to-station moves
     (phase/wave inputs between facilities) are the recorded follow-on
-    scope. #198's waves-and-phases Gantt joins the Pickups tab when it
-    lands."""
+    scope. #198's waves-and-phases Gantt rides the Pickups tab's top
+    (landed 2026-12-27): every active campaign's schedule on one
+    shared calendar, above the bill."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     active_tab = tab if tab in ("deliveries", "route") else "pickups"
@@ -737,6 +739,11 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
                 ),
             },
         )
+    # The Gantt (#198, the overview's timeline half): every active
+    # campaign's waves and phases on one shared calendar, above the
+    # bill — independent of the market walk beneath, so it renders in
+    # every market state the tab itself can read.
+    gantt = await gantt_view(db, active_plans)
     bill = await combined_bill_view(db, demands, hubs, overlaps)
     # The anchored comparison: the same all-enabled walk re-picked by
     # distance — None when no anchor is picked, or the anchor carries
@@ -768,6 +775,7 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
             "authenticated": True,
             "active": "hauling",
             "tab": active_tab,
+            "gantt": gantt,
             "bill": bill,
             "anchored_bill": anchored,
             "comparison": comparison,
@@ -779,6 +787,41 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
             "anchor_chips": anchor_chip_links(registered, anchor_id),
         },
     )
+
+
+@router.get("/plans/hauling/gantt")
+async def hauling_gantt_fragment(request: Request, db: DbDep):
+    """The Gantt's live fragment (the wave-live pattern, owner
+    direction 2026-12-16, generalized to the overview): ONLY the
+    Gantt's markup at the observation's current read — fetched on the
+    same 30-second timer by wave-live.js and swapped into the
+    container IN PLACE, so the page never reloads: the scroll never
+    moves and the bill beneath is untouched. The shared now-line is
+    the same observation clock every row rides, refreshed as one
+    point. The fetch-target contract (the bar fragment's rule): 401
+    HTML on auth failure, never a redirect the fetch would follow; 204
+    when no active plans ride — nothing to swap, the page's Gantt is
+    absent too."""
+    if not is_authenticated(request):
+        return HTMLResponse(
+            "<p class='warn'>Not authorized — reload the page to sign in.</p>",
+            status_code=401,
+        )
+    active_plans = (
+        (
+            await db.execute(
+                select(BuildPlan)
+                .where(BuildPlan.status == "active")
+                .order_by(BuildPlan.created_at.desc(), BuildPlan.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    gantt = await gantt_view(db, active_plans)
+    if gantt is None:
+        return Response(status_code=204)
+    return templates.TemplateResponse(request, "_gantt.html", {"gantt": gantt})
 
 
 async def _plan_destinations(db: AsyncSession, plan, nodes) -> dict[int, tuple[str, ...]]:

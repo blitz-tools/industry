@@ -19,6 +19,12 @@
 // its state remembered in localStorage (the corp-rows convention). A
 // failed fetch keeps the last bar and flags the chip stale, retrying
 // next tick.
+//
+// One timer, two surfaces (the #198 Gantt joined the pattern): the
+// container is whichever live region the page mounts — the plan
+// detail's bar (#wave-bar-live, fetched by plan id) or the overview's
+// Gantt (#gantt-live, whose data-src carries the fragment URL). They
+// never share a page, so the singleton stays a singleton.
 window.initWaveBarLive = () => {
   if (window.__waveBarLive) return;
   window.__waveBarLive = true;
@@ -38,7 +44,9 @@ window.initWaveBarLive = () => {
 
   // Fresh queries every time — the DOM under the container turns over
   // (every fragment swap, every marking action's main swap).
-  const container = () => document.getElementById("wave-bar-live");
+  const container = () =>
+    document.getElementById("wave-bar-live") ||
+    document.getElementById("gantt-live");
   const chip = () => container()?.querySelector(".wave-live");
 
   const paint = () => {
@@ -55,7 +63,11 @@ window.initWaveBarLive = () => {
     if (!el || fetching) return;
     fetching = true;
     try {
-      const response = await fetch(`/plans/${el.dataset.plan}/waves/bar`, {
+      // The surface's own fragment URL: the Gantt carries data-src,
+      // the plan bar derives its own from the plan id.
+      const url =
+        el.dataset.src || `/plans/${el.dataset.plan}/waves/bar`;
+      const response = await fetch(url, {
         headers: { "X-Requested-With": "fetch" },
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);

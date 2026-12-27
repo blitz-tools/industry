@@ -4672,6 +4672,132 @@ dialog.app-dialog p {
   height: 0.9rem;
 }
 
+/* --- The plan-of-plans Gantt (#198): every active campaign's waves and
+   phases on one shared calendar axis — the wave bar's tones composed
+   across rows (phase segments, hatched dead zones, the fill-to-line
+   read) with ONE shared now-line crossing them all. The segments reuse
+   .wave-seg's tones; the geometry here is the cross-plan part: a label
+   column whose row heights match the track rows beside it, absolutely
+   positioned segments (a row starts where its plan started — the blank
+   before and after is the honest calendar), the inner wave hairlines,
+   and the shared line spanning every row at the same point. The
+   settled design calls live on the issue's pickup comment
+   (2026-12-27): phase segments + wave ticks, calendar dates, the copy
+   tail clipped. */
+
+.gantt {
+  position: relative;
+  margin: 0 0 1.75rem;
+}
+
+.gantt-body {
+  display: flex;
+  align-items: flex-start;
+}
+
+.gantt-labels {
+  width: 17rem;
+  flex: none;
+}
+
+.gantt-label {
+  height: 2.7rem;
+  padding: 0.2rem 0.6rem 0 0;
+  overflow: hidden;
+}
+
+.gantt-label .chip-button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gantt-row-meta {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: help;
+}
+
+.gantt-tracks {
+  flex: 1;
+  min-width: 0;
+  position: relative; /* the shared now-line's span */
+}
+
+.gantt-row-track {
+  position: relative;
+  height: 2.7rem;
+}
+
+/* A row's segments position absolutely on the shared axis — the row's
+   own calendar placement (blank before its start is the plan not
+   existing yet, blank after its build end the clip). */
+.gantt-row-track .wave-seg {
+  position: absolute;
+  top: 0.55rem;
+  height: 1.4rem;
+  overflow: hidden; /* the inner label and hairlines clip to the segment */
+}
+
+/* The phase + wave numbers riding the segment (the issue's ask): the
+   bar's own title vocabulary rendered inside, clipped by width, whole
+   on the hover above. */
+.gantt .seg-label {
+  position: absolute;
+  left: 0.3rem;
+  top: 0;
+  bottom: 0;
+  line-height: 1.4rem;
+  color: var(--text);
+  font-size: 0.62rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The waves' install boundaries inside their phase — the inner tick
+   grid; the numbers ride the segment label and hover. */
+.gantt .wave-tickmark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid
+    color-mix(in srgb, var(--muted) 55%, transparent);
+}
+
+/* The shared line: one element spanning every row at the same calendar
+   point (the bar's own now-line geometry, rescoped — it stops at the
+   axis, where its caption reads). */
+.gantt .now-line {
+  top: -6px;
+  bottom: 2.4rem;
+}
+
+.gantt-axis {
+  position: relative;
+  height: 2.4rem;
+}
+
+.gantt-axis .axis-tick {
+  position: absolute;
+  top: 1.15rem;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.gantt-axis .now-caption {
+  top: 0;
+}
+
+
 /* The login-window chips (calculated page only — the plan detail pins
    the window at export): the mode-control precedent's chip row. */
 .win-chips {
