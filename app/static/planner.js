@@ -608,20 +608,48 @@ function guardUnsavedPlanLeave(destination, onLeave, onStay) {
 }
 
 window.initPlansPage = () => {
-  // Plans list: bulk management (Activate / Complete / Abandon /
-  // Archive / Delete over the checkbox selection). Abandon, Complete,
-  // and Delete confirm through on-page dialogs (the structures
-  // pattern); their bar buttons are real submits carrying
-  // data-confirm, so the no-script path still works — and the dialog
-  // confirms submit the same form WITHOUT data-confirm, which is how
-  // the interception lets them through (no loop). Archive and
-  // Unarchive are reversible and never confirm.
+  // Plans list: bulk management (the workflow view, #538's follow-on —
+  // Approve / Activate / Unapprove / Deactivate / Complete / Finish /
+  // Abandon / Archive / Delete over the checkbox selection). The
+  // chips enable ONLY for transitions the selection can actually
+  // take: each row's checkbox carries its plan's status, each chip
+  // its source statuses from BULK_ACTION_SOURCES, and every
+  // selection change re-syncs (nothing selected: everything disabled
+  // — the Jira-style workflow panel needs a context). The server
+  // validates against the same map, so the enabling is the view and
+  // the map is the contract; with scripting off every chip submits
+  // and the applicable-subset rule holds server-side. Abandon,
+  // Complete, Finish, and Delete confirm through on-page dialogs
+  // (the structures pattern); their bar buttons are real submits
+  // carrying data-confirm, so the no-script path still works — and
+  // the dialog confirms submit the same form WITHOUT data-confirm,
+  // which is how the interception lets them through (no loop). The
+  // reversible transitions never confirm.
   const form = document.getElementById("plans-bulk-form");
   if (!form) return;
   const dialogs = {
     abandon: document.getElementById("bulk-abandon-dialog"),
     complete: document.getElementById("bulk-complete-dialog"),
+    finish: document.getElementById("bulk-finish-dialog"),
     delete: document.getElementById("bulk-delete-dialog"),
+  };
+
+  // The workflow sync: a chip is enabled when some selected plan sits
+  // in one of its source statuses.
+  const chips = () =>
+    Array.from(form.querySelectorAll('button[name="action"]'));
+  const selectedStatuses = () =>
+    new Set(
+      Array.from(form.querySelectorAll('input[name="plan_id"]:checked')).map(
+        (box) => box.dataset.status
+      )
+    );
+  const syncChips = () => {
+    const statuses = selectedStatuses();
+    chips().forEach((chip) => {
+      const sources = (chip.dataset.sources || "").split(/\s+/).filter(Boolean);
+      chip.disabled = !sources.some((status) => statuses.has(status));
+    });
   };
 
   // Header checkbox: selects/deselects every row of ITS OWN table (the
@@ -644,12 +672,17 @@ window.initPlansPage = () => {
     selectAll.addEventListener("change", () => {
       rowBoxes().forEach((box) => { box.checked = selectAll.checked; });
       syncSelectAll();
+      syncChips();
     });
     form.addEventListener("change", (event) => {
-      if (event.target.name === "plan_id") syncSelectAll();
+      if (event.target.name === "plan_id") {
+        syncSelectAll();
+        syncChips();
+      }
     });
     syncSelectAll();
   }
+  syncChips();
   form.addEventListener("submit", (event) => {
     const kind = event.submitter?.dataset?.confirm;
     if (!kind || !dialogs[kind]) return;

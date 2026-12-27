@@ -100,6 +100,7 @@ from ..planner import (
     pinned_rig_fits,
 )
 from ..plans import (
+    BULK_ACTION_SOURCES,
     HOME_KIND_LABELS,
     HOME_KINDS,
     MOVE_ACQUIRE,
@@ -468,6 +469,11 @@ async def plans_page(request: Request, db: DbDep):
             "material_total": sum(row["materials"] for row in rows),
             "pool_badge": pool_badge,
             "status_badge": status_badge,
+            # The workflow map drives the bar's chip-level enabling
+            # (#538's follow-on): each chip renders its source statuses
+            # and the page script enables it only when the selection
+            # can take that transition.
+            "bulk_sources": BULK_ACTION_SOURCES,
         },
     )
 
@@ -3063,40 +3069,42 @@ async def plan_unarchive(request: Request, db: DbDep, plan_id: int):
 
 @router.post("/plans/bulk")
 async def plans_bulk(request: Request, db: DbDep):
-    """List-screen plan management: Activate, Deactivate, Complete,
-    Abandon, Archive, Unarchive, or Delete the selected plans. Each
-    action applies to the applicable subset of the selection —
-    Activate: drafts; Deactivate: active plans (the false-positive
-    escape hatch — the tick never re-activates a previously activated
-    plan); Complete: active plans only (#387's complete action — a
-    draft never built, its close-out is Abandon; the detail route's
-    lifecycle pass included); Abandon: drafts, active, and sales
-    plans (never finished — the tags release with the P&L snapshot
-    pinned, the claims drop); Archive: finished plans (the manual
-    retirement); Unarchive: archived plans (back to finished); Delete:
-    abandoned and archived plans, permanently (#409, owner decision
-    2026-12-25 — the retirement chain keeps exactly one destructive
-    exit, finished passing through archive first; the snapshot rows
-    and the plan's tagged wallet entries cascade with the row, the FK
-    rules; a superseded-by pointer to a deleted plan nulls out, never
-    dangles). One claims pass plus a synchronous refresh per
-    activation, matching the detail page's Activate; abandonment
-    clears claims immediately. Plans reject every action they don't
-    apply to, and the server never trusts form construction."""
+    """List-screen plan management: Approve, Activate, Unapprove,
+    Deactivate, Complete, Finish, Abandon, Archive, Unarchive, or
+    Delete the selected plans — every transition the workflow map
+    (BULK_ACTION_SOURCES) defines, each action applying to the
+    applicable subset of the selection:
+    Approve: drafts (#538 — the demand joins the pickup bill while
+    the clock stays unstamped); Activate: drafts and approved plans;
+    Unapprove: approved plans (the way back to draft); Deactivate:
+    active plans (the false-positive escape hatch — the tick never
+    re-activates a previously activated plan); Complete: active plans
+    only (#387's complete action — a draft never built, its close-out
+    is Abandon; the detail route's lifecycle pass included); Finish:
+    sales plans (#518's manual close-out, the bulk twin of the
+    detail's ✓ — the sold-out transition runs exactly, the manual
+    flag riding the notification); Abandon: drafts, approved, active,
+    and sales plans (never finished — the tags release with the P&L
+    snapshot pinned, the claims drop); Archive: finished plans (the
+    manual retirement); Unarchive: archived plans (back to finished);
+    Delete: abandoned and archived plans, permanently (#409, owner
+    decision 2026-12-25 — the retirement chain keeps exactly one
+    destructive exit, finished passing through archive first; the
+    snapshot rows and the plan's tagged wallet entries cascade with
+    the row, the FK rules; a superseded-by pointer to a deleted plan
+    nulls out, never dangles). One claims pass plus a synchronous
+    refresh per activation, matching the detail page's Activate;
+    abandonment clears claims immediately. Plans reject every action
+    they don't apply to — the map is the contract, the bar's
+    chip-level enabling only the view — and the server never trusts
+    form construction."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     form = await request.form()
     action = (form.get("action") or "").strip()
-    if action not in (
-        "activate",
-        "deactivate",
-        "complete",
-        "abandon",
-        "archive",
-        "unarchive",
-        "delete",
-    ):
+    if action not in BULK_ACTION_SOURCES:
         return RedirectResponse("/plans", status_code=303)
+    sources = BULK_ACTION_SOURCES[action]
     plan_ids = [
         int(value) for value in form.getlist("plan_id") if value.strip().isdigit()
     ]
@@ -3105,13 +3113,17 @@ async def plans_bulk(request: Request, db: DbDep):
         plan = await db.get(BuildPlan, plan_id)
         if plan is None:
             continue
-        if action == "activate" and plan.status in ("draft", "approved"):
+        if action == "approve" and plan.status in sources:
+            plan.status = "approved"
+        elif action == "activate" and plan.status in sources:
             plan.status = "active"
             plan.activated_at = utc_now()
             activated.append(plan)
-        elif action == "deactivate" and plan.status == "active":
+        elif action == "unapprove" and plan.status in sources:
             plan.status = "draft"
-        elif action == "complete" and plan.status == "active":
+        elif action == "deactivate" and plan.status in sources:
+            plan.status = "draft"
+        elif action == "complete" and plan.status in sources:
             prior_status = plan.status
             plan.status = "sales"
             plan.completed_at = utc_now()
@@ -3130,25 +3142,36 @@ async def plans_bulk(request: Request, db: DbDep):
             from ..lifecycle import lifecycle_pass
 
             await lifecycle_pass(db, plan=plan, prior_status=prior_status)
-        elif action == "abandon" and plan.status in (
-            "draft",
-            "approved",
-            "active",
-            "sales",
-        ):
+        elif action == "finish" and plan.status in sources:
+            # #518's manual close-out, the bulk twin of the detail's ✓:
+            # the tick's sold-out transition runs exactly (the manual
+            # flag riding the notification), so the record reads
+            # identically whichever path fired.
+            from ..lifecycle import finish_sales_plan
+            from ..presence import plan_sell_rate
+
+            rate = await plan_sell_rate(db, plan)
+            await finish_sales_plan(
+                db,
+                plan,
+                sold=rate.sold if rate is not None else 0,
+                proceeds=rate.proceeds if rate is not None else 0.0,
+                manual=True,
+            )
+        elif action == "abandon" and plan.status in sources:
             from ..wallet import release_plan_ledger
 
             await release_plan_ledger(db, plan)
             plan.status = "abandoned"
             plan.abandoned_at = utc_now()
             await db.execute(delete(BuildPlanJob).where(BuildPlanJob.plan_id == plan.id))
-        elif action == "archive" and plan.status == "finished":
+        elif action == "archive" and plan.status in sources:
             plan.status = "archived"
             plan.archived_at = utc_now()
-        elif action == "unarchive" and plan.status == "archived":
+        elif action == "unarchive" and plan.status in sources:
             plan.status = "finished"
             plan.archived_at = None
-        elif action == "delete" and plan.status in ("abandoned", "archived"):
+        elif action == "delete" and plan.status in sources:
             await db.delete(plan)
     if activated:
         await refresh_job_claims(db)

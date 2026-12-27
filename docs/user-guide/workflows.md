@@ -222,12 +222,21 @@ that.
 ## Work with saved plans
 
 **Industry → Plans** lists the working plans with their pool, status,
-and snapshot counts, and manages them in bulk: select any rows (the
+and snapshot counts, and manages them in bulk through the workflow
+view: the bar's actions enable only for the transitions the
+selection's states can actually take (the lifecycle map — approve →
+activate → complete → finish → archive, with each state's way back).
+Select any rows (the
 header checkbox selects all — the archived panel's rows select
-individually) and **Activate** the drafts and approved plans,
-**Deactivate** the active
+individually) and **Approve** the drafts (their demand joins the
+pickup bill while the clock stays unstamped),
+**Activate** the drafts and approved plans, **Unapprove** the
+approved plans back to draft, **Deactivate** the active
 plans, **Complete** the active plans (confirm dialog — the build is
-done; the plan moves to sales), **Abandon** the draft, approved,
+done; the plan moves to sales), **Finish** the sales plans'
+sell-down (confirm dialog — the manual close-out for sold work the
+attribution missed),
+**Abandon** the draft, approved,
 active, and
 sales plans (confirm dialog — the tagged ledger entries release with
 the P&L totals pinned on the record), **Archive** the finished plans,

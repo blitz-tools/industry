@@ -5350,8 +5350,27 @@ consistency sweep.
   every mutable gate and claim-visibility read keys on the new
   `WORKING_STATUSES` set (draft, approved, active); abandon applies
   from approved as from draft; the badge reads cyan (in motion,
-  gathering — distinct from active's green); the bulk bar's
-  Activate lifts approved plans with drafts.
+  gathering — distinct from active's green); the bulk bar carries
+  **Approve** (the owner's multi-select ask — drafts settle in one
+  shot, the primary chip) beside its Activate, which lifts approved
+  plans with drafts.
+- **The workflow view (2026-12-27, #538's follow-on — the owner's
+  Jira-style ask)**: the plan lifecycle's transitions live as data
+  (`BULK_ACTION_SOURCES`, each bulk action's source statuses) and
+  the Plans list's bulk bar renders FROM the map — every row's
+  checkbox carries its plan's status, every chip its source set,
+  and the page script enables only the transitions the selection
+  can actually take (nothing selected: everything disabled — the
+  workflow panel needs a context). The map is the contract: the
+  bulk route validates against it (the applicable-subset rule as
+  data, the if-chain's conditions no longer a parallel that can
+  drift), and the chips are only the view — with scripting off,
+  every chip submits and the server holds the rule. Unapprove and
+  Finish join the bar beside their detail twins (#518's manual
+  close-out gains its bulk form — the sold-out transition runs
+  exactly, the manual flag riding the notification), so every
+  defined transition is reachable from the list; Finish confirms
+  through its own dialog, the reversible transitions never confirm.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

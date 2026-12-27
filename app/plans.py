@@ -340,6 +340,29 @@ HOME_KIND_LABELS = {"manufacturing": "mfg", "reactions": "rxn", "invention": "in
 # and abandoned are its complement.
 WORKING_STATUSES = ("draft", "approved", "active")
 
+# The lifecycle's workflow map (#538's follow-on, owner direction
+# 2026-12-27): each bulk action's SOURCE statuses — the transitions
+# that actually exist, the Jira-style workflow. The Plans list's bulk
+# bar renders its chips from this (only the actions the selection can
+# take stay enabled; each row's checkbox carries its plan's status and
+# each chip its source set) and the bulk route validates against it
+# (the applicable-subset rule as data, never a parallel if-chain that
+# can drift). Unapprove and Finish ride the bar beside their detail
+# twins so the workflow view is complete: every defined transition is
+# reachable from the list.
+BULK_ACTION_SOURCES = {
+    "approve": ("draft",),
+    "activate": ("draft", "approved"),
+    "unapprove": ("approved",),
+    "deactivate": ("active",),
+    "complete": ("active",),
+    "finish": ("sales",),
+    "abandon": ("draft", "approved", "active", "sales"),
+    "archive": ("finished",),
+    "unarchive": ("archived",),
+    "delete": ("abandoned", "archived"),
+}
+
 
 def home_params(owned_containers: dict[str, int]) -> list[tuple[str, str]]:
     """The `home` params for a claims map — state_pairs' serialization
