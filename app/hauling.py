@@ -280,6 +280,17 @@ class BillLine:
     cost: float | None
     short: bool
     short_qty: int | None
+    destinations: tuple[str, ...] = ()
+    m3: float | None = None
+    # #498's where-else: the OTHER covering hubs the walk priced, (hub
+    # label, unit price) pairs, best-first — #490's data rendered
+    # beside the choice. Covering candidates only (a non-covering
+    # candidate is a depth warning, not a where-else choice).
+    alternatives: tuple[tuple[str, float], ...] = ()
+    # #498's overlap flag: two active plans count the same pinned
+    # stock source against this type — the stack may double-count
+    # availability. Flagged, never silently re-allocated.
+    source_overlap: bool = False
     m3: float | None
     # The line's final destinations (#510's manifest ask): the union
     # of its shares' — the structures the picked-up quantity stages
@@ -307,6 +318,10 @@ class HaulTrip:
     short_lines: int
     plans: tuple[PlanShare, ...]
     jumps: int | None = None
+    # #498's trip destinations: the ordered union of the trip lines'
+    # final destinations — the structures the freight lands at, where
+    # a shared home means one trip serves several plans.
+    destinations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -505,6 +520,7 @@ def shape_bill(
     plan_labels: Iterable[str],
     hub_count: int,
     hub_jumps: Mapping[str, int | None] | None = None,
+    overlaps: Mapping[int, bool] | None = None,
 ) -> CombinedBill:
     """The pure shaping over the walk's outputs (the test surface —
     no DB in sight): every stacked type renders, priced where the
@@ -512,7 +528,9 @@ def shape_bill(
     dropped. Trips group the priced lines by their chosen hub.
     ``hub_jumps`` (the anchored walk's context) keys hub label →
     gate jumps from the anchor, rendered on the trip headers; absent
-    on the selected walk."""
+    on the selected walk. ``overlaps`` (#498) marks the types whose
+    plans' pinned stock sources collide — flagged, never
+    re-allocated."""
     order = sorted(stack, key=lambda t: (-stack[t], names.get(t, f"#{t}")))
     lines: list[BillLine] = []
     trips: dict[str, list[BillLine]] = {}
@@ -538,6 +556,7 @@ def shape_bill(
         quote = sourced.get(type_id)
         volume = volumes.get(type_id)
         line_m3 = volume * need if volume is not None else None
+        overlap_flag = (overlaps or {}).get(type_id, False)
         if quote is None:
             unlisted.append(
                 BillLine(
@@ -552,6 +571,7 @@ def shape_bill(
                     short_qty=None,
                     destinations=line_destinations(type_id),
                     m3=line_m3,
+                    source_overlap=overlap_flag,
                 )
             )
             continue
@@ -574,6 +594,14 @@ def shape_bill(
             short_qty=(need - quote.best.quote.covered_volume) if short else None,
             destinations=line_destinations(type_id),
             m3=line_m3,
+            # #498's where-else: the other COVERING hubs beside the
+            # choice — the depth-warned candidates stay out.
+            alternatives=tuple(
+                (hub_label(candidate.hub), candidate.quote.unit_price)
+                for candidate in quote.alternatives
+                if not candidate.quote.short
+            ),
+            source_overlap=overlap_flag,
         )
         lines.append(line)
         trips.setdefault(line.hub, []).append(line)
@@ -581,9 +609,13 @@ def shape_bill(
     hauls: list[HaulTrip] = []
     for hub, trip_lines in trips.items():
         trip_plans: dict[int, PlanShare] = {}
+        trip_dests: list[str] = []
         for trip_line in trip_lines:
             for share in trip_line.shares:
                 trip_plans.setdefault(share.plan_id, share)
+            for dest in trip_line.destinations:
+                if dest not in trip_dests:
+                    trip_dests.append(dest)
         hauls.append(
             HaulTrip(
                 hub=hub,
@@ -595,6 +627,7 @@ def shape_bill(
                     sorted(trip_plans.values(), key=lambda s: -s.quantity)
                 ),
                 jumps=(hub_jumps or {}).get(hub),
+                destinations=tuple(trip_dests),
             )
         )
     hauls.sort(key=lambda trip: (-len(trip.lines), trip.hub))
@@ -614,6 +647,7 @@ async def combined_bill_view(
     db: AsyncSession,
     demands: list[PlanDemand],
     hubs: list[HubRow],
+    overlaps: Mapping[int, bool] | None = None,
 ) -> CombinedBill | None:
     """The whole bill over the active plans' demands: one multi-hub
     walk over the stacked map (the engine's own reads — three
@@ -638,6 +672,7 @@ async def combined_bill_view(
         volumes,
         [demand.label for demand in demands],
         hub_count=len(hubs),
+        overlaps=overlaps,
     )
 
 
@@ -646,6 +681,7 @@ async def anchored_bill_view(
     demands: list[PlanDemand],
     all_enabled: list[HubRow],
     anchor: HubRow,
+    overlaps: Mapping[int, bool] | None = None,
 ) -> CombinedBill | None:
     """The closest-to-anchor comparison (#507, the trip-worthiness
     question): the same all-enabled walk the selected view runs, every
@@ -686,6 +722,7 @@ async def anchored_bill_view(
         [demand.label for demand in demands],
         hub_count=len(all_enabled),
         hub_jumps=jumps_by_label,
+        overlaps=overlaps,
     )
 
 

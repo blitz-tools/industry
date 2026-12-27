@@ -5288,6 +5288,20 @@ consistency sweep.
   degrade keeps the honest absence; stub bills carry their flag on
   the tooltip. With the skill companion (PR #522), the issue's
   two-chip remainder is complete.
+- **The combined bill complete (issue #498, 2026-12-26 — the
+  multi-plan arc's buy side)**: the Hauling screen's Pickups tab
+  gains the issue's four named features — the where-else
+  alternatives (the other covering hubs beside each trip line,
+  depth warnings excluded), the trip destinations (the ordered
+  union of the lines' staging structures on the trip header), the
+  overlap flag (two active plans counting the same pinned source
+  against the same type read a `shared source` badge — flagged,
+  never re-allocated; unpinned plans never flag), and the mode
+  verdict (#307's ask-walk / buy-orders chip per trip, from the
+  short-line count). The stacked demand map, the sourced walk, the
+  per-plan split, and the trips themselves landed with PRs 509,
+  510, 507, and 504; the #216 consumed term rides the gaps. Issue
+  198's Gantt joins the Pickups tab when it lands.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

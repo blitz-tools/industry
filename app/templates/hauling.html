@@ -256,6 +256,8 @@
       <b>{{ format_isk(trip.isk) }}</b> walked ·
       {{ format_m3(trip.m3) }} m³
       {%- if trip.short_lines %} · <b>{{ trip.short_lines }} short</b>{% endif %}
+      {%- if trip.destinations %} · lands at {% for dest in trip.destinations %}{{ dest }}{{ ' · ' if not loop.last }}{% endfor %}{% endif %}
+      {%- if trip.short_lines %} <span class="badge warn" title="Buy orders — the hub's ask side cannot cover the stacked need ({{ trip.short_lines }} short line{{ 's' if trip.short_lines != 1 }}): file buy orders for the shortfall and shuttle the market alt; the ask walk alone will not fill this trip.">buy-orders</span>{% else %} <span class="badge owned" title="Ask-walk — every line fills at this hub's ask side: bring the hauler, buy the walked orders outright.">ask-walk</span>{% endif %}
       · serves
       {% for share in trip.plans %}<a class="chip-button" href="/plans/{{ share.plan_id }}" title="Open {{ share.label }} — its share of this trip's lines.">{{ share.label }}</a>{% if not loop.last %} {% endif %}
       {% endfor %}
@@ -270,6 +272,7 @@
         <th class="num">Unit</th>
         <th class="num">Cost</th>
         <th class="num">m³</th>
+        <th>Where else</th>
       </tr>
     </thead>
     <tbody>
@@ -278,7 +281,10 @@
         <td>
           <img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}
           {% if line.short %}
-          <span class="badge missing" title="No enabled market's book covers the stacked need — the cheapest hub covers {{ '{:,}'.format(line.need - line.short_qty) }} of {{ '{:,}'.format(line.need) }}. Fill the {{ line.short_qty }} shortfall at an alternate market (the plan page's where-else column) or a filed buy order.">short {{ '{:,}'.format(line.short_qty) }}</span>
+          <span class="badge missing" title="No enabled market's book covers the stacked need — the cheapest hub covers {{ '{:,}'.format(line.need - line.short_qty) }} of {{ '{:,}'.format(line.need) }}. Fill the {{ line.short_qty }} shortfall at an alternate market (the where-else column) or a filed buy order.">short {{ '{:,}'.format(line.short_qty) }}</span>
+          {% endif %}
+          {% if line.source_overlap %}
+          <span class="badge warn" title="Shared source — two active plans count the same pinned stock source against this type, so each plan's own gap may already be covered by the same on-hand units. The stack is never re-allocated; check the plans' sources before hauling.">shared source</span>
           {% endif %}
         </td>
         <td class="num" title="The stacked need across every plan's share.">{{ '{:,}'.format(line.need) }}</td>
@@ -290,6 +296,7 @@
         <td class="num" title="The volume-weighted unit price of walking this hub's sell orders against the stacked need.">{{ format_isk(line.unit_price) }}</td>
         <td class="num" title="The walked cost at this hub for the stacked need.">{{ format_isk(line.cost) }}</td>
         <td class="num" title="The line's freight volume from the SDE mirror.">{{ format_m3(line.m3) }}</td>
+        <td class="muted" style="font-size: 0.78rem;" title="The other enabled hubs whose books cover the stacked need, with their walked unit prices — #490's where-else data beside the choice.">{% for alt_hub, alt_price in line.alternatives %}<span>{{ alt_hub }} {{ format_isk_compact(alt_price) }}</span>{{ ' · ' if not loop.last }}{% else %}—{% endfor %}</td>
       </tr>
       {% endfor %}
     </tbody>
