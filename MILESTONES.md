@@ -89,7 +89,11 @@ walk and grouped into haul trips — stands up the plan-of-plans
 overview page, with #198 rescoped the same day to land the
 waves-and-phases Gantt into it; the owner's scope calls
 (active-plans-only, one overview page, stack-and-flag) live on the
-issues. **The buildability-read arc landed 2026-12-25 (PR #512,
+issues. **The arc's two halves are both landed (PR #535 the bill,
+PR #536 the Gantt, 2026-12-26/27)**: the Pickups tab carries the
+timeline at the top and the bill beneath — the per-character lane
+cut (#198's original framing) and the campaign entity (#277)
+remain the named follow-ons. **The buildability-read arc landed 2026-12-25 (PR #512,
 approved same-day)**: the Opportunities screen's blueprint slice
 (`bp=owned|missing` URL-state chips, an active slice implying the
 near-miss rows), the now-vs-ideal Plan chips (the BPC run shortfall
@@ -5300,8 +5304,34 @@ consistency sweep.
   verdict (#307's ask-walk / buy-orders chip per trip, from the
   short-line count). The stacked demand map, the sourced walk, the
   per-plan split, and the trips themselves landed with PRs 509,
-  510, 507, and 504; the #216 consumed term rides the gaps. Issue
-  198's Gantt joins the Pickups tab when it lands.
+  510, 507, and 504; the #216 consumed term rides the gaps. (The
+  overlap flag's pair intersection crashed on the first pinned
+  pair — `read_source_pin` hands back a list, the flag assumed a
+  set; fixed 2026-12-27 with the set form on both sides, PR #536.)
+- **The waves-and-phases Gantt (issue #198, 2026-12-27 — the
+  plan-of-plans overview's timeline half, PR #536)**: every ACTIVE
+  campaign's schedule on one shared calendar axis, at the top of the
+  Pickups tab — one row per plan, the wave bar's own shapes composed
+  across rows (phase segments in the bar's tones, hatched dead zones,
+  the wave installs as inner hairlines, phase + wave numbers riding
+  the segments), and ONE shared now-line crossing every row at the
+  same wall-clock point. The settle decisions live on the issue's
+  pickup comment: phase segments with wave ticks (the bar's own
+  granularity), CALENDAR dates as the shared zero (`activated_at`
+  anchors hour 0, each observed wave install re-anchors its point
+  through #325's per-wave re-anchoring — affine between knots, the
+  modeled rate beyond the last), and the copy-track tail clipped to
+  the build timeline (named on the row's hover, never blank axis). A
+  row's fill edge is its own observed line, so the gap between it
+  and the shared line is the plan's wait — visible at a glance, the
+  read the per-plan bar can only caption. The one-claim correlation
+  governs unchanged (each row reads its own pinned jobs through
+  `plan_observation`); the 30-second live fragment rides the
+  wave-live pattern (`wave-live.js` generalized to the container's
+  `data-src`), the fetch-target contract intact. `app/gantt.py` is
+  the shared-axis builder; the stacking scenario's projection
+  (four weekly iterations) is the tests' fixture shape, and the
+  first real row was plan 13 on the dev deployment.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

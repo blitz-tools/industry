@@ -1,0 +1,61 @@
+{# Issue #198 — the plan-of-plans Gantt: every active campaign's waves
+   and phases on one shared calendar axis, at the top of the Pickups
+   tab. This partial is also the live fragment's fetch target — the
+   same markup the page renders, swapped in place by wave-live.js (the
+   bar fragment's byte-compatible contract), so the 30-second refresh
+   never reloads the page or moves the bill beneath.
+
+   The settled design calls (2026-12-27, on the issue): phase segments
+   with the wave hairlines inside, calendar dates on the axis, the
+   copy-track tail clipped to the build timeline and named on the row
+   hover. The tones reuse the wave bar's own (.wave-seg classes); one
+   shared now-line crosses every row at the same calendar point, and a
+   row's fill edge is its own observed line — the gap between the two
+   is its wait. #}
+{% if gantt %}
+<div class="gantt">
+  <div class="wave-header">
+    <span class="wave-title">Waves &amp; phases — {{ gantt.rows | length }} campaign{{ 's' if gantt.rows | length != 1 }} on one calendar · the dashed line is now, one point crossing every row</span>
+    <button type="button" class="chip-button wave-live" data-live="true" title="Live — the Gantt re-reads every campaign's observation every 30 seconds and redraws itself in place: the page never reloads, your place never moves. Click to pause.">Live · 30s</button>
+  </div>
+  <div class="gantt-body">
+    <div class="gantt-labels">
+      {% for row in gantt.rows %}
+      <div class="gantt-label">
+        <a class="chip-button" href="/plans/{{ row.plan_id }}" title="Open {{ row.label }} — its own wave bar, install sheets, and acquisition tabs.">{{ row.label }}</a>
+        <span class="gantt-row-meta" title="{{ row.title }}">{{ row.meta }}</span>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="gantt-tracks">
+      {% for row in gantt.rows %}
+      <div class="gantt-row-track">
+        {% for seg in row.segments %}
+        <div class="wave-seg {{ seg.kind }}" style="left: {{ '%.2f'|format(seg.left) }}%; width: {{ '%.2f'|format(seg.width) }}%;" title="{{ seg.title }}">
+          {% if seg.fill is not none %}<div class="seg-fill" style="width: {{ '%.1f'|format(seg.fill) }}%;"></div>{% endif %}
+          {% if seg.label %}<span class="seg-label">{{ seg.label }}</span>{% endif %}
+          {% for tick in seg.ticks %}<span class="wave-tickmark" style="left: {{ '%.1f'|format(tick.left) }}%;"></span>{% endfor %}
+        </div>
+        {% endfor %}
+      </div>
+      {% endfor %}
+      <div class="now-line" style="left: {{ '%.2f'|format(gantt.now.left) }}%;" title="Now — one shared wall-clock point crossing every row; a row's gap between its fill edge and this line is its wait."></div>
+      <div class="gantt-axis">
+        <span class="now-caption" style="left: {{ '%.2f'|format(gantt.now.left) }}%;">now</span>
+        {% for tick in gantt.ticks %}
+        <span class="axis-tick" style="left: {{ '%.2f'|format(tick.left) }}%;">{{ tick.label }}</span>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+  <details class="wave-legend">
+    <summary class="legend-tab">legend ›</summary>
+    <div class="legend-title">Waves &amp; phases</div>
+    <div class="legend-row"><span class="swatch done"></span> phase delivered — solid to the plan's own observed line</div>
+    <div class="legend-row"><span class="swatch current"><span class="seg-fill" style="width: 50%"></span></span> current phase — filled to the observed line, the work executing now</div>
+    <div class="legend-row"><span class="swatch ahead"></span> phase ahead — the modeled span</div>
+    <div class="legend-row"><span class="swatch dead"></span> dead zone — the gap to the next window boundary</div>
+    <div class="legend-row"><span class="swatch now"></span> now — one shared point crossing every row; a row's gap between its fill edge and the line is its wait</div>
+  </details>
+</div>
+{% endif %}
