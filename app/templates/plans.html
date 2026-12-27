@@ -80,10 +80,10 @@
      row picked for revival (Unarchive) rides the same form. -->
 <div class="bulk-bar">
   <span class="bulk-hint">Select plans to activate, complete, abandon, archive, or delete them</span>
-  <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts. Plans also activate automatically when their first job is detected.">Activate</button>
+  <button type="submit" name="action" value="activate" class="primary" title="Activate the selected drafts and approved plans. Plans also activate automatically when their first job is detected.">Activate</button>
   <button type="submit" name="action" value="deactivate" title="Deactivate the selected active plans — back to draft.">Deactivate</button>
   <button type="submit" name="action" value="complete" data-confirm="complete" title="Complete the selected active plans — the complete action: the build is done, the plan moves to sales and tracks its sell-down on the Market tab. Keeps the record and its job tags; frees the plan's containers.">Complete</button>
-  <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft, active, and sales plans — terminal. The tagged ledger entries release (free for re-tagging) with the P&L totals pinned on the record; the job claims drop. Never from finished — that plan sold out; archive it instead.">Abandon</button>
+  <button type="submit" name="action" value="abandon" data-confirm="abandon" class="danger" title="Abandon the selected draft, approved, active, and sales plans — terminal. The tagged ledger entries release (free for re-tagging) with the P&L totals pinned on the record; the job claims drop. Never from finished — that plan sold out; archive it instead.">Abandon</button>
   <button type="submit" name="action" value="archive" title="Archive the selected finished plans — the ledger's retirement. The record stays; the plan leaves the list and the tag picker. Reversible (Unarchive).">Archive</button>
   <button type="submit" name="action" value="unarchive" title="Return the selected archived plans to finished — they rejoin the list and the tag picker for final tagging.">Unarchive</button>
   <button type="submit" name="action" value="delete" data-confirm="delete" class="danger" title="Delete the selected abandoned and archived plans — permanent.">Delete</button>

@@ -6,7 +6,9 @@
 </div>
 <p class="meta-line" style="margin: -0.5rem 0 1.25rem;">
   The operation's freight in two halves: what to PICK UP (the buy
-  demand every active campaign needs, stacked per type and resolved to
+  demand every approved and active campaign needs — approved plans
+  gather their materials while the clock stays unstamped, #538 —
+  stacked per type and resolved to
   haul trips) and what to DELIVER (the finished-product legs to market
   — what's listed, what recently sold through, and what the active
   campaigns are still building).
@@ -17,7 +19,7 @@
    default) — the in-main swap fetches the tab, the session holds the
    chip selections. #}
 <nav class="plan-tabs" aria-label="Hauling panels">
-  <a class="plan-tab{{ ' selected' if tab != 'deliveries' and tab != 'route' }}" href="/plans/hauling" title="The active campaigns' waves and phases on one calendar at the top, then every campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
+  <a class="plan-tab{{ ' selected' if tab != 'deliveries' and tab != 'route' }}" href="/plans/hauling" title="The active campaigns' waves and phases on one calendar at the top, then every approved and active campaign's buy demand on one bill — the stacked lines, the haul trips they group into, and the closest-market comparison.">Pickups</a>
   <a class="plan-tab{{ ' selected' if tab == 'deliveries' }}" href="/plans/hauling?tab=deliveries" title="The finished-product legs: where each commodity pays best and moves fastest, the live listings, and the campaigns still building.">Deliveries</a>
   <a class="plan-tab{{ ' selected' if tab == 'route' }}" href="/plans/hauling?tab=route" title="The most efficient route over the pickup trips and the sales-position delivery legs — the stop ordering from the build site.">Route</a>
 </nav>
@@ -165,7 +167,7 @@
 {% endif %}
 
 {% elif plan_count == 0 %}
-<p class="meta-line" style="margin: 0;">No active campaigns — activate a plan and its buy demand joins the bill. A real state, not an error.</p>
+<p class="meta-line" style="margin: 0;">No approved or active campaigns — approve a plan and its buy demand joins the bill. A real state, not an error.</p>
 {% else %}
 
 {# The Gantt (#198, the plan-of-plans overview's timeline half): every
@@ -213,7 +215,7 @@
 {% if selected_ids is not none and not selected_ids %}
 <p class="meta-line" style="margin: 0;">No markets selected — every hub is toggled off, so there is nothing to walk against. Pick at least one market above.</p>
 {% elif bill is none %}
-<p class="meta-line" style="margin: 0;">{{ plan_count }} active campaign{{ 's' if plan_count != 1 }}, none short against their measured stock — there is nothing to buy. Acquisition gaps appear here as the syncs refresh the plans.</p>
+<p class="meta-line" style="margin: 0;">{{ plan_count }} approved or active campaign{{ 's' if plan_count != 1 }}, none short against their measured stock — there is nothing to buy. Acquisition gaps appear here as the syncs refresh the plans.</p>
 {% else %}
 
 <!-- Summary tiles -->

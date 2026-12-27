@@ -107,6 +107,7 @@ from ..plans import (
     ORE_MINERALS_ORE,
     ORE_STATION,
     RAW_ACQUIRE,
+    WORKING_STATUSES,
     JobClaim,
     _plan_refs,
     apply_sourcing_math,
@@ -342,7 +343,7 @@ def _detail_tabs(
                 ),
             }
         )
-    if plan_status in ("draft", "active"):
+    if plan_status in WORKING_STATUSES:
         entries.append(
             {
                 "key": "blueprints",
@@ -610,18 +611,22 @@ async def plan_jobs_page(request: Request, db: DbDep):
 async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     """The Hauling screen (#498's surface, reshaped per owner
     direction 2026-12-24): the operation's freight in two tabs.
-    PICKUPS (the default) — every active campaign's buy demand stacked
-    per type, resolved through ONE sourced walk across the selected
-    markets, grouped into haul trips, with the anchored closest-market
-    comparison pricing whether the trip is worth the savings (#507).
-    DELIVERIES — the finished-product legs: the markets-to-target
-    comparison moved from the market Analytics page, its type scope
-    expanded to the ACTIVE campaigns still building (what's coming),
-    not just the sales-era delivered stock. Station-to-station moves
-    (phase/wave inputs between facilities) are the recorded follow-on
-    scope. #198's waves-and-phases Gantt rides the Pickups tab's top
-    (landed 2026-12-27): every active campaign's schedule on one
-    shared calendar, above the bill."""
+    PICKUPS (the default) — every approved and active campaign's buy
+    demand stacked per type (#538: approval is the visibility signal,
+    activation the clock — a plan gathering its materials rides the
+    bill beside the ones already building), resolved through ONE
+    sourced walk across the selected markets, grouped into haul
+    trips, with the anchored closest-market comparison pricing
+    whether the trip is worth the savings (#507). DELIVERIES — the
+    finished-product legs: the markets-to-target comparison moved
+    from the market Analytics page, its type scope expanded to the
+    ACTIVE campaigns still building (what's coming), not just the
+    sales-era delivered stock. Station-to-station moves (phase/wave
+    inputs between facilities) are the recorded follow-on scope.
+    #198's waves-and-phases Gantt rides the Pickups tab's top (landed
+    2026-12-27): every ACTIVE campaign's schedule on one shared
+    calendar, above the bill — approved plans carry no calendar
+    anchor (the clock unstamped) and stay off it."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=302)
     active_tab = tab if tab in ("deliveries", "route") else "pickups"
@@ -629,7 +634,7 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
         (
             await db.execute(
                 select(BuildPlan)
-                .where(BuildPlan.status == "active")
+                .where(BuildPlan.status.in_(("approved", "active")))
                 .order_by(BuildPlan.created_at.desc(), BuildPlan.id.desc())
             )
         )
@@ -746,8 +751,12 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     # The Gantt (#198, the overview's timeline half): every active
     # campaign's waves and phases on one shared calendar, above the
     # bill — independent of the market walk beneath, so it renders in
-    # every market state the tab itself can read.
-    gantt = await gantt_view(db, active_plans)
+    # every market state the tab itself can read. Active plans only
+    # (#538): an approved plan carries no calendar anchor — its row
+    # joins when the clock starts.
+    gantt = await gantt_view(
+        db, [plan for plan in active_plans if plan.status == "active"]
+    )
     bill = await combined_bill_view(db, demands, hubs, overlaps)
     # The anchored comparison: the same all-enabled walk re-picked by
     # distance — None when no anchor is picked, or the anchor carries
@@ -1274,7 +1283,7 @@ async def _plan_detail_response(
             for kind in homes
             if facility_structures.get(kind)
         ]
-        if plan.status in ("draft", "active")
+        if plan.status in WORKING_STATUSES
         else []
     )
     covered_count = sum(
@@ -2000,7 +2009,7 @@ async def _plan_detail_response(
                 if isinstance(row, dict) and isinstance(row.get("character_id"), int)
             ],
         )
-        if copy_lock_types and plan.status in ("draft", "active")
+        if copy_lock_types and plan.status in WORKING_STATUSES
         else {}
     )
     waves = await wave_surface_view(
@@ -2484,18 +2493,20 @@ async def plans_export(request: Request, db: DbDep):
 
 @router.post("/plans/{plan_id}/activate")
 async def plan_activate(request: Request, db: DbDep, plan_id: int):
-    """Activate: the owner forcing draft→active — the counterweight to
-    correlation misses (a plan whose jobs the heuristic didn't catch
-    still tracks). Runs one synchronous refresh so the redirect lands
-    with the plan's correlated jobs materialized. Non-draft plans are
-    a no-op redirect (the reverse is Deactivate; completion is
-    computed)."""
+    """Activate: the owner forcing a working plan to active — the
+    counterweight to correlation misses (a plan whose jobs the
+    heuristic didn't catch still tracks). Works from draft AND
+    approved (#538: approval is the preferred path, never a gate — a
+    draft keeps its direct activation). Runs one synchronous refresh
+    so the redirect lands with the plan's correlated jobs
+    materialized. Other statuses are a no-op redirect (the reverse is
+    Deactivate; completion is computed)."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status == "draft":
+    if plan.status in ("draft", "approved"):
         plan.status = "active"
         plan.activated_at = utc_now()
         await refresh_job_claims(db)
@@ -2507,6 +2518,45 @@ async def plan_activate(request: Request, db: DbDep, plan_id: int):
     # The DB row's id, never the raw path parameter — the url-redirection
     # hygiene every redirect follows (the param is int-coerced by FastAPI,
     # but the loaded row is provably server-side data).
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+@router.post("/plans/{plan_id}/approve")
+async def plan_approve(request: Request, db: DbDep, plan_id: int):
+    """Approve (#538): draft → approved — the plan is settled and its
+    input demand joins the Hauling pickup bill, while the clock stays
+    unstamped (the observation's zero anchor, the Gantt's calendar
+    position, the auto-activation's sticky marker all wait for
+    activation). The gathering state: buy and haul the materials to
+    their home locations; Activate when they arrive. Drafts only —
+    every other status is a no-op redirect (the reverse is
+    Unapprove)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status == "draft":
+        plan.status = "approved"
+        await db.commit()
+    return RedirectResponse(f"/plans/{plan.id}", status_code=303)
+
+
+@router.post("/plans/{plan_id}/unapprove")
+async def plan_unapprove(request: Request, db: DbDep, plan_id: int):
+    """Unapprove (#538): approved → draft — the way back. The demand
+    leaves the pickup bill (drafts join on approval), nothing else
+    moves: the clock was never stamped, the markings and pins stay,
+    and the plan can be approved again whenever. Approved only —
+    every other status is a no-op redirect."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    plan = await db.get(BuildPlan, plan_id)
+    if plan is None:
+        return RedirectResponse("/plans", status_code=303)
+    if plan.status == "approved":
+        plan.status = "draft"
+        await db.commit()
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
 
@@ -2541,10 +2591,10 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     session_factory = request.app.state.session_factory
     http = request.app.state.http
 
-    # Only a draft or active plan re-measures (the button's own gate;
-    # a completed plan's record is frozen — the owner's 2026-12-15
+    # Only a working plan re-measures (the button's own gate; a
+    # completed plan's record is frozen — the owner's 2026-12-15
     # completion-freeze call).
-    if plan.status in ("draft", "active"):
+    if plan.status in WORKING_STATUSES:
         async def work() -> str | None:
             sync_state: str | None = None
             async with session_factory() as sync_db:
@@ -2561,11 +2611,11 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
                 # The re-measure reads the plan warm on the pass's own
                 # session (the sweep's re-load recipe — the sync's
                 # fetches roll sessions back mid-pass, #226's hazard
-                # class). Only a draft or active plan re-measures — a
+                # class). Only a working plan re-measures — a
                 # completed plan's record is frozen (the owner's
                 # 2026-12-15 completion-freeze call).
                 fresh = await sync_db.get(BuildPlan, plan_id)
-                if fresh is not None and fresh.status in ("draft", "active"):
+                if fresh is not None and fresh.status in WORKING_STATUSES:
                     await refresh_plan(sync_db, fresh)
                 await sync_db.commit()
                 # The re-measure moved the plan's world (#329's
@@ -2581,7 +2631,7 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     view_pairs = cost_basis_pairs(basis)
     if tab is not None and tab != _detail_default_tab(plan):
         view_pairs.append(("tab", tab))
-    if plan.status in ("draft", "active"):
+    if plan.status in WORKING_STATUSES:
         view_pairs.append(("syncing", "1"))
     view_qs = urlencode(view_pairs)
     view_qs = f"?{view_qs}" if view_qs else ""
@@ -2730,7 +2780,7 @@ async def plan_abandon(request: Request, db: DbDep, plan_id: int):
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status in ("draft", "active", "sales"):
+    if plan.status in ("draft", "approved", "active", "sales"):
         from ..wallet import release_plan_ledger
 
         await release_plan_ledger(db, plan)
@@ -3055,7 +3105,7 @@ async def plans_bulk(request: Request, db: DbDep):
         plan = await db.get(BuildPlan, plan_id)
         if plan is None:
             continue
-        if action == "activate" and plan.status == "draft":
+        if action == "activate" and plan.status in ("draft", "approved"):
             plan.status = "active"
             plan.activated_at = utc_now()
             activated.append(plan)
@@ -3080,7 +3130,12 @@ async def plans_bulk(request: Request, db: DbDep):
             from ..lifecycle import lifecycle_pass
 
             await lifecycle_pass(db, plan=plan, prior_status=prior_status)
-        elif action == "abandon" and plan.status in ("draft", "active", "sales"):
+        elif action == "abandon" and plan.status in (
+            "draft",
+            "approved",
+            "active",
+            "sales",
+        ):
             from ..wallet import release_plan_ledger
 
             await release_plan_ledger(db, plan)
@@ -3208,14 +3263,14 @@ async def plan_ore_composition(request: Request, db: DbDep, plan_id: int):
     direction 2026-12-24; re-clicking a mode re-pins the context, the
     v1 write-through affordance). The Overview composes the plan's
     bill from the pin, so the purchase list matches the plan's own
-    buy export. Draft/active only, like the markings — a terminal
+    buy export. Working statuses only, like the markings — a terminal
     plan keeps its record."""
     if not is_authenticated(request):
         return RedirectResponse("/", status_code=303)
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status not in ("draft", "active"):
+    if plan.status not in WORKING_STATUSES:
         return RedirectResponse(f"/plans/{plan.id}", status_code=303)
     form = await request.form()
     mode = (form.get("mode") or "").strip()
@@ -3258,7 +3313,7 @@ async def plan_sourcing(request: Request, db: DbDep, plan_id: int):
     plan = await db.get(BuildPlan, plan_id)
     if plan is None:
         return RedirectResponse("/plans", status_code=303)
-    if plan.status not in ("draft", "active"):
+    if plan.status not in WORKING_STATUSES:
         return RedirectResponse(f"/plans/{plan.id}", status_code=303)
     form = await request.form()
     target = (form.get("sourcing") or "").strip()

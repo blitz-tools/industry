@@ -2734,6 +2734,10 @@ button.primary:hover,
    distinct from active's outline), finished purple (final tagging
    only), archived grey (the quiet record state). */
 .badge.plan-state { border-color: var(--yellow); color: var(--yellow); }
+.badge.plan-state.approved {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
 .badge.plan-state.active { border-color: var(--green); color: var(--green); }
 .badge.plan-state.sales {
   border-color: var(--green);

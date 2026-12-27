@@ -299,7 +299,7 @@ async def test_overview_empty_states_render_real_states(client, db_session):
     await _login(client)
     response = await client.get("/plans/hauling")
     assert response.status_code == 200
-    assert "No active campaigns" in response.text
+    assert "No approved or active campaigns" in response.text
     db_session.add(_plan("Plan A", "active"))
     await db_session.commit()
     response = await client.get("/plans/hauling")
@@ -404,6 +404,55 @@ async def test_overview_flags_shared_sources_on_pinned_pairs(client, db_session)
     assert page.count("shared source") == 1
     # The flagged plan split reads on the line.
     assert "Plan A · 100" in page and "Plan B · 200" in page
+
+
+@pytest.mark.usefixtures("planner_db")
+@respx.mock
+async def test_the_bill_rides_approved_plans_and_the_gantt_stays_active(
+    client, db_session,
+):
+    """#538: the pickup bill's scope — APPROVED plans join the active
+    ones (approval is the demand-visibility signal; the clock stays
+    unstamped), while the waves-and-phases Gantt at the tab's top
+    stays ACTIVE-only (an approved plan carries no calendar anchor).
+    Drafts join on approval — never before."""
+    await _login(client)
+    approved = _plan("Gatherer", "approved")
+    active = _plan("Builder", "active")
+    draft = _plan("Lurker", "draft")
+    db_session.add_all([approved, active, draft])
+    await db_session.flush()
+    db_session.add_all(
+        [
+            _material(approved.id, TRITANIUM, "Tritanium", 100, 0),
+            _material(active.id, TRITANIUM, "Tritanium", 200, 0),
+            _material(draft.id, CPG, "Capital Power Generator", 999, 0),
+            _order(1, TRITANIUM, 3.0, 400),
+            _order(2, CPG, 900.0, 5),
+        ]
+    )
+    await db_session.commit()
+
+    page = (await client.get("/plans/hauling")).text
+    # The bill: the approved and active plans stack (300 tritanium),
+    # the draft never rides.
+    assert "Gatherer · 100" in page
+    assert "Builder · 200" in page
+    assert "Lurker" not in page
+    # The stacked need reads the approved plan's share.
+    assert ">300</td>" in page
+    # The Gantt: the active plan's row rides, the approved plan's
+    # never does (no calendar anchor — the clock unstamped).
+    gantt = page.split('id="gantt-live"')[1].split("</script>")[0]
+    assert f'href="/plans/{active.id}"' in gantt
+    assert f'href="/plans/{approved.id}"' not in gantt
+
+    # Unapprove: the demand leaves the bill — drafts join on approval.
+    approved.status = "draft"
+    await db_session.commit()
+    page = (await client.get("/plans/hauling")).text
+    assert "Gatherer · 100" not in page
+    assert "Builder · 200" in page
 
 
 @pytest.mark.usefixtures("planner_db")

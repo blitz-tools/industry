@@ -5332,6 +5332,26 @@ consistency sweep.
   the shared-axis builder; the stacking scenario's projection
   (four weekly iterations) is the tests' fixture shape, and the
   first real row was plan 13 on the dev deployment.
+- **The approved plan state (issue #538, 2026-12-27 — the lifecycle
+  split: demand visibility decoupled from the clock)**: a new
+  `approved` state between draft and active. Activation had been
+  doing two jobs at once — the only "this plan is settled" signal
+  (the demand joins the pickup bill) AND the clock (`activated_at`,
+  the observation's zero anchor). The approved state splits them:
+  Approve (✓, the draft's preferred glyph with ▶ direct activation
+  still beside it — approval is never a gate) settles the plan, and
+  its input demand rides the Hauling pickup bill and the Route
+  tab's pickup half while the clock stays unstamped; Activate
+  (manual, or the claimed-install auto-flip — the never-activated
+  sticky rule widened to the state) stamps the clock when the
+  materials reach their home locations; Unapprove (↩) is the way
+  back to draft. The Gantt and the deliveries' still-building read
+  stay ACTIVE-only (an approved plan carries no calendar anchor);
+  every mutable gate and claim-visibility read keys on the new
+  `WORKING_STATUSES` set (draft, approved, active); abandon applies
+  from approved as from draft; the badge reads cyan (in motion,
+  gathering — distinct from active's green); the bulk bar's
+  Activate lifts approved plans with drafts.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

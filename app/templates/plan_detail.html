@@ -21,7 +21,7 @@
 <div class="page-header">
   <h1><img class="type-icon" style="width:32px;height:32px;" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""> {{ plan.name }}</h1>
   <div class="actions">
-    <span class="badge {{ status_badge }}" title="The plan's lifecycle: activates when its first job installs; the complete action (every job's timer done — delivery may still be pending — or the owner's manual close-out) moves it to sales, where the sell-down tracks against the target counts; sold out finishes it (final tagging only); archive is the manual retirement.">{{ plan.status | capitalize }}</span>
+    <span class="badge {{ status_badge }}" title="The plan's lifecycle: the approved state settles the plan — its demand joins the Hauling pickup bill while the clock stays unstamped, waiting for the materials to reach their home locations; activation stamps the clock (also automatic when the first job installs); the complete action (every job's timer done — delivery may still be pending — or the owner's manual close-out) moves it to sales, where the sell-down tracks against the target counts; sold out finishes it (final tagging only); archive is the manual retirement.">{{ plan.status | capitalize }}</span>
     <span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan or Copy.">{{ pool_badge }}</span>
     {# The staging-home claim is the container's item id, so renaming it
        in-game only changes the label; the claim holds while the plan is
@@ -40,27 +40,46 @@
     {% else %}
     <span class="badge" title="No market pinned — revenue and buy-side pricing read nothing. Pin one on the Market panel.">No market pinned</span>
     {% endif %}
-    {# The workflow state machine in ONE glyph (owner direction
-       2026-12-16; #387's chain): the detail shows the plan's current
-       state (the badges) and the PREFERRED NEXT workflow action in a
-       single slot that changes with the state — ▶ activates a draft,
-       ✓ completes an active plan (the complete ACTION: the build is
-       done, the sell-down tracking begins), ✓ finishes a sales plan
-       (#518, the plan-7 find: sold out still moves the plan to
-       finished automatically, but the attribution reads only market
-       transactions — the manual finish is the escape hatch when the
-       sell-through is done in reality and the join cannot see it),
-       ⇲ archives a finished one (the manual retirement). The word
-       buttons are gone: higher-level state
-       changes (deactivate, abandon, unarchive) live in the plans
-       list's bulk bar, and the glyph family carries the green-at-rest
-       "your next step" coloring (the assignment-toggle pattern, PR
-       #384's ✓ generalized) with the full statement in the tooltip.
-       The terminal actions confirm through the dialog below (the ✓'s
-       pattern). #}
+    {# The workflow state machine in action glyphs (owner direction
+       2026-12-16; #387's chain; #538's approved state): the detail
+       shows the plan's current state (the badges) and the state's
+       actions — ✓ approves a draft (the preferred next step: the
+       plan settles, its demand joins the pickup bill, the clock
+       stays unstamped) with ▶ Activate still beside it (approval is
+       never a gate — direct activation keeps working, and plans
+       activate automatically when their first job is detected);
+       approved shows ▶ Activate (the materials have arrived) with
+       ↩ Unapprove back to draft; ✓ completes an active plan (the
+       complete ACTION: the build is done, the sell-down tracking
+       begins), ✓ finishes a sales plan (#518, the plan-7 find: sold
+       out still moves the plan to finished automatically, but the
+       attribution reads only market transactions — the manual finish
+       is the escape hatch when the sell-through is done in reality
+       and the join cannot see it), ⇲ archives a finished one (the
+       manual retirement). The word buttons are gone: higher-level
+       state changes (deactivate, abandon, unarchive) live in the
+       plans list's bulk bar, and the glyph family carries the
+       green-at-rest "your next step" coloring on the PREFERRED
+       action (the assignment-toggle pattern, PR #384's ✓
+       generalized) with the full statement in the tooltip; the
+       secondary glyph stays neutral. The terminal actions confirm
+       through the dialog below (the ✓'s pattern). #}
     {% if plan.status == 'draft' %}
+    <form method="post" action="/plans/{{ plan.id }}/approve" class="inline-form">
+      <button type="submit" class="icon-button next" title="Approve — the plan is settled: its input demand joins the Hauling pickup bill while the clock stays unstamped. Buy and haul the materials to their home locations, then Activate. The plan also activates automatically when its first job is detected." aria-label="Approve">✓</button>
+    </form>
     <form method="post" action="/plans/{{ plan.id }}/activate" class="inline-form">
-      <button type="submit" class="icon-button next" title="Activate — the plan tracks its waves from the first install. Plans also activate automatically when their first job is detected." aria-label="Activate">▶</button>
+      <button type="submit" class="icon-button" title="Activate — skip the gathering state and start the clock now: the plan tracks its waves from the first install. Plans also activate automatically when their first job is detected." aria-label="Activate">▶</button>
+    </form>
+    {% elif plan.status == 'approved' %}
+    {# The gathering state (#538): the demand rides the pickup bill,
+       the clock unstamped — Activate when the materials reach their
+       home locations; Unapprove is the way back to draft. #}
+    <form method="post" action="/plans/{{ plan.id }}/activate" class="inline-form">
+      <button type="submit" class="icon-button next" title="Activate — the materials have reached their home locations: the clock starts and the plan tracks its waves from the first install. Plans also activate automatically when their first job is detected." aria-label="Activate">▶</button>
+    </form>
+    <form method="post" action="/plans/{{ plan.id }}/unapprove" class="inline-form">
+      <button type="submit" class="icon-button" title="Unapprove — back to draft. The demand leaves the pickup bill; the clock was never stamped, and the markings and pins stay." aria-label="Unapprove">↩</button>
     </form>
     {% elif plan.status == 'active' %}
     {# The complete action (owner direction 2026-12-16): the build's
