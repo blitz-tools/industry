@@ -1441,8 +1441,20 @@ async def wave_surface_view(
                         # The station renders once (the tile's
                         # facility); the from/to paths carry only the
                         # hangar·container tail.
+                        # #545 (the owner's plan-16 find): a blueprint
+                        # missing from the pool NAMES ITS DESTINATION —
+                        # the facility the job runs from — instead of
+                        # the bare "—", so "where do I put it" reads
+                        # off the tile itself.
                         "setup": {
                             "bp_path": raw_bp,
+                            # #545: the missing-blueprint degrade names
+                            # the destination — the facility the job
+                            # runs from (the tile's own station-aware
+                            # label).
+                            "bp_facility": (
+                                common_station or facility_labels.get(pool)
+                            ),
                             "in_path": raw_in,
                             "out_path": raw_out,
                             "copy_purpose": (

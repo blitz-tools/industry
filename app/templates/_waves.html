@@ -169,9 +169,9 @@
         {% elif tile.setup.bp_kind == 'pool' %}
         <span class="setup-field"><span class="setup-label">builds from</span>a {{ tile.setup.bpc_runs }}-run BPC — owned stock{% if tile.setup.bp_path %} · stored at {{ tile.setup.bp_path }}{% endif %}</span>
         {% elif tile.setup.bp_kind == 'bpo' %}
-        <span class="setup-field"><span class="setup-label">builds direct on the BPO · stored at</span>{{ tile.setup.bp_path or '—' }}</span>
+        <span class="setup-field"><span class="setup-label">builds direct on the BPO · stored at</span>{% if tile.setup.bp_path %}{{ tile.setup.bp_path }}{% elif tile.setup.bp_facility %}<span class="muted" title="The pool holds no original for this blueprint — move one into the facility the job installs from, then Refresh (the button syncs blueprints beside the assets).">not in the pool — stage it at {{ tile.setup.bp_facility }}</span>{% else %}—{% endif %}</span>
         {% else %}
-        <span class="setup-field"><span class="setup-label">stored at</span>{{ tile.setup.bp_path or '—' }}</span>
+        <span class="setup-field"><span class="setup-label">stored at</span>{% if tile.setup.bp_path %}{{ tile.setup.bp_path }}{% elif tile.setup.bp_facility %}<span class="muted" title="The pool holds no copy of this blueprint — move one into the facility the job installs from, then Refresh (the button syncs blueprints beside the assets).">not in the pool — stage it at {{ tile.setup.bp_facility }}</span>{% else %}—{% endif %}</span>
         {% endif %}
         <span class="setup-field"><span class="setup-label">input</span>{{ tile.setup.in_path or '—' }}</span>
         <span class="setup-field"><span class="setup-label">output</span>{{ tile.setup.out_path or '—' }}</span>

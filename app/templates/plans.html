@@ -40,7 +40,21 @@
       <td><img class="type-icon" src="{{ type_icon_url(plan.target_type_id, 32) }}" alt=""><a href="/plans/{{ plan.id }}">{{ plan.name }}</a>{% if plan.ladder_days_saved %} <a class="badge ladder" href="/capability/report/{{ plan.target_type_id }}" title="Ladder — one more {{ row.ladder_name or 'blueprint' }} saves ~{{ '%.1f'|format(plan.ladder_days_saved) }} days of wall time at this plan's count. The capability report carries the full obtainment ladder; the refresh keeps the flag honest against the current pool.">▲ {{ '%.1f'|format(plan.ladder_days_saved) }} d</a>{% endif %}</td>
       <td class="num">{{ '{:,}'.format(plan.units) }}</td>
       <td><span class="badge" title="The plan's material sources, pinned at export — pool is structural; changing it goes through Re-plan, Branch, or Copy.">{{ pool_badge(plan) }}</span></td>
-      <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span></td>
+      <td><span class="badge {{ status_badge(plan) }}">{{ plan.status | capitalize }}</span>
+        {# #544 (the owner's backlog ask, 2026-12-27): the readiness
+           read for the gathering and building states — every raw
+           line covered means the waves can schedule; the missing
+           count names what still blocks. Drafts aren't gathering
+           yet; post-build plans track their sell-down instead. #}
+        {% if readiness and plan.id in readiness %}
+        {% set read = readiness[plan.id] %}
+        {% if read.ready %}
+        <span class="badge owned" title="Ready to build — every raw input is measured-covered (no gaps to fill): the waves can schedule. The pickup bill's own gap read, at the last sync.">ready to build</span>
+        {% else %}
+        <span class="badge missing" title="Missing inputs — {{ read.missing }} raw type{{ 's' if read.missing != 1 }} still gap{{ 's' if read.missing != 1 }} against the measured stock, so the waves they feed cannot schedule. The pickup bill carries the lines to buy.">{{ read.missing }} missing</span>
+        {% endif %}
+        {% endif %}
+      </td>
       <td>
         {# #395 (owner direction 2026-12-17): post-build rows track the
            SELL-DOWN — units sold against the target, sold-out the

@@ -5428,6 +5428,30 @@ consistency sweep.
   campaign's buy → {name}** (the arrow naming the destination). The
   buy-match hints' own windows key on the approval floor the same
   way.
+- **The ready-to-build flag (issue #544, 2026-12-27 — the owner's
+  backlog ask)**: the plans list's rows carry the readiness read for
+  the gathering and building states — a green **ready to build**
+  badge when every raw line is measured-covered (no gaps: the waves
+  can schedule), a **N missing** badge naming the count when types
+  still gap. The read IS the hauling bill's own demand derivation
+  (the multibuy gap composition), shared through the per-tick
+  derivation cache — the badge and the pickup bill can never
+  disagree. Approved and active only; the wave-level granularity
+  (first-wave ready, the next-wave-blocked flag) is the named
+  follow-on on the issue.
+- **A missing blueprint names where it belongs (issue #545,
+  2026-12-27 — the owner's plan-16 find)**: the plan's target
+  blueprint (a faction BPC, no invention activity) read Missing with
+  a bare dash where its location belonged — and the owner's flow
+  exposed the Refresh gap: the button synced assets ALONE, so a
+  freshly-moved blueprint stayed invisible until the blueprints
+  sync's own tick. The roster's missing rows and the wave-setup
+  sheets now name the destination — **not in the pool — stage it at
+  {the facility the job installs from}** — and the Refresh syncs
+  the corp's and the main's blueprints beside the assets (the plan
+  page's live reads all read the pool). The live investigation
+  stands on the issue: the synced pool genuinely held no such
+  blueprint anywhere, corp or character — the gate read honestly.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

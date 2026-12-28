@@ -108,7 +108,7 @@
     {% if plan.status in ('draft', 'active') %}
     <form method="post" action="/plans/{{ plan.id }}/refresh" class="inline-form">
       {{ view_fields() }}
-      <button type="submit" class="icon-button" title="Refresh — sync the corporation's assets now and re-measure this plan's sources, without waiting for the background tick." aria-label="Refresh">↻</button>
+      <button type="submit" class="icon-button" title="Refresh — sync the corporation's assets and blueprints now and re-measure this plan's sources, without waiting for the background tick." aria-label="Refresh">↻</button>
     </form>
     {% endif %}
     <a class="icon-button copy" href="/plans/{{ plan.id }}/copy" title="Copy plan — the same chain back on the calculated page; adjust the material sources and save as a new, concurrent plan (this plan is untouched)" aria-label="Copy plan">⧉</a>
@@ -216,7 +216,7 @@
 </p>
 
 {% if sync_notice %}
-<p class="meta-line" style="margin: 0 0 1rem;">{% if sync_notice.ok %}<span class="badge owned">synced {{ sync_notice.time }}</span> Corporation asset sync ran — ESI's asset data can lag in-game moves; if a move isn't showing yet, wait a few minutes and refresh again.{% else %}<span class="badge missing">sync failed</span> Corporation asset sync did not run — {{ sync_notice.reason }}. The meters read the world as last synced.{% endif %}</p>
+<p class="meta-line" style="margin: 0 0 1rem;">{% if sync_notice.ok %}<span class="badge owned">synced {{ sync_notice.time }}</span> Corporation asset and blueprint sync ran — ESI's data can lag in-game moves; if a blueprint or stock isn't showing yet, wait a few minutes and refresh again.{% else %}<span class="badge missing">sync failed</span> Corporation asset and blueprint sync did not run — {{ sync_notice.reason }}. The meters read the world as last synced.{% endif %}</p>
 {% endif %}
 {% if claims_notice %}
 <p class="meta-line" style="margin: 0 0 1rem;"><span class="badge owned">claims saved</span> {{ claims_notice.count }} staging-home claim{{ 's' if claims_notice.count != 1 else '' }} persisted — the Home badges below name the containers.{% for kind_label, reason in claims_notice.drops %}<br><span class="badge missing">claim dropped</span> {{ kind_label }} — {{ reason }}.{% endfor %}</p>
@@ -947,7 +947,7 @@
       <td class="num">{{ '{:,}'.format(row.need) }}</td>
       <td>{% if row.status == 'original' %}<span class="badge owned">BPO</span>{% elif row.status == 'copies' %}<span class="badge bpc">BPC only</span>{% elif row.status == 'short' %}<span class="badge warn">Runs short</span>{% else %}<span class="badge missing">Missing</span>{% endif %}</td>
       <td class="muted">{{ row.best_owned }}</td>
-      <td class="muted">{% if row.location_path %}<span class="bp-path" title="Where the selected blueprint is stored — live read">{{ row.location_path }}</span>{% else %}—{% endif %}{% if row.status == 'original' and row.copy_path %}<br><span class="bp-path" title="Where the largest owned copy is stored — the sourced BPC the pool-backed builds run against, live read">BPC at {{ row.copy_path }}</span>{% endif %}</td>
+      <td class="muted">{% if row.location_path %}<span class="bp-path" title="Where the selected blueprint is stored — live read">{{ row.location_path }}</span>{% elif row.status == 'missing' and row.facility %}<span class="bp-path" title="The pool holds no copy of this blueprint — move one into the facility the job installs from, then Refresh (the button syncs blueprints beside the assets).">not in the pool — stage it at {{ row.facility }}</span>{% else %}—{% endif %}{% if row.status == 'original' and row.copy_path %}<br><span class="bp-path" title="Where the largest owned copy is stored — the sourced BPC the pool-backed builds run against, live read">BPC at {{ row.copy_path }}</span>{% endif %}</td>
       <td class="muted">{% if row.status in ('short', 'missing') %}{% set peek = row.peek %}{% if peek and peek.bpc_contracts %}{{ peek.bpc_contracts }} BPC contract{{ 's' if peek.bpc_contracts != 1 }} from {{ format_isk_compact(peek.lowest_price) }}{% if peek.bpo_contracts %} · {{ peek.bpo_contracts }} BPO{% endif %} ({{ peek.regions | join(', ') }}){% elif peek %}none in the scanned hubs{% else %}—{% endif %}{% else %}—{% endif %}</td>
     </tr>
     {% endfor %}
