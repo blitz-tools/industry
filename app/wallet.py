@@ -1901,21 +1901,38 @@ async def realized_ledger(
         pin = json.loads(plan.buy_market_json or "null") or json.loads(
             plan.market_json or "null"
         )
-        hub = None
-        if pin:
-            from .markets import hub_buy_quotes, hub_rows
+        # The pin resolves to its walk (#554, the owner's analytics
+        # gap find): the AUTO pin — every current plan's own shape —
+        # rides the multi-hub cheapest ask walk (#490's engine, the
+        # same walk the pickup bill and the economics run), a
+        # specific hub pins its own book. The zeroed degrade stands
+        # only when nothing resolves (no pin, no enabled hub, no
+        # book) — the honest floor, never a guessed price.
+        demands: dict[int, int] = {}
+        for row in move_rows:
+            demands[row.type_id] = demands.get(row.type_id, 0) + row.required_qty
+        quotes: dict[int, object] | None = None
+        from .markets import AUTO_KIND, hub_rows
+
+        if isinstance(pin, dict) and pin.get("kind") == AUTO_KIND:
+            from .sourcing import chosen_quotes, multi_hub_buy_quotes
+
+            enabled = [row for row in await hub_rows(db) if row.enabled]
+            if enabled:
+                sourced = await multi_hub_buy_quotes(db, enabled, demands)
+                quotes = chosen_quotes(sourced)
+        elif pin:
+            from .markets import hub_buy_quotes
 
             hub = next(
                 (row for row in await hub_rows(db) if row.id == pin.get("id")),
                 None,
             )
-        if hub is not None:
-            demands: dict[int, int] = {}
-            for row in move_rows:
-                demands[row.type_id] = demands.get(row.type_id, 0) + row.required_qty
-            quotes = await hub_buy_quotes(
-                db, hub.region_id, demands, location_id=hub.location_id
-            )
+            if hub is not None:
+                quotes = await hub_buy_quotes(
+                    db, hub.region_id, demands, location_id=hub.location_id
+                )
+        if quotes is not None:
             imputed_expense_total = sum(quote.total for quote in quotes.values())
     expenses = await _tagged_entries(db, plan.id, kind="expense")
     revenue = await _tagged_entries(db, plan.id, kind="revenue")

@@ -1746,3 +1746,62 @@ async def test_ore_composed_plans_impute_their_minerals(chain_db):  # noqa: F811
     assert move_only["imputed_expense_total"] == pytest.approx(
         trit.required_qty * 4.0
     )
+
+
+@respx.mock
+async def test_the_auto_pin_walks_the_imputed_line(chain_db):  # noqa: F811
+    """#554 (the owner's analytics gap find): the AUTO buy-market pin —
+    every current plan's own shape — resolves to the multi-hub
+    cheapest ask walk (#490's engine, the pickup bill's own walk), so
+    the imputed line carries the minerals' ask-walk bill instead of
+    degrading to zero. The specific-hub pin keeps its own book; no
+    enabled hub (or no pin) reads the zeroed honest floor."""
+    plan = await _export(chain_db)
+    # The ore composition (the export's default) imputes the minerals.
+    plan.market_json = json.dumps({"id": 0, "kind": "auto", "name": "Auto"})
+    # The Forge's book: tritanium at 2.5 — the walk's cheapest ask.
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=9301,
+                region_id=10000002,
+                type_id=34,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=2.5,
+                volume_remain=100_000_000,
+                volume_total=100_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    trit = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id,
+                    BuildPlanMaterial.type_id == 34,
+                )
+            )
+        )
+        .scalar_one()
+    )
+
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 2.5
+    )
