@@ -46,6 +46,7 @@ from app.wave_views import (
     WaveObserved,
     credit_wave_jobs,
     current_wave_index,
+    frontier_consumed_runs,
     parse_wave_page,
     wave_observation,
     wave_surface_view,
@@ -503,6 +504,88 @@ def test_credit_wave_jobs_counts_straddles_and_overinstalls():
     assert credited[1].credited == 1
     assert credited[2].credited == 1
     assert all(row.credited == 0 for index, row in credited.items() if index == 3)
+
+
+def test_frontier_consumed_runs_covers_the_installed_waves():
+    """The installed-wave floor (#559): the cumulative model runs
+    through the FRONTIER wave — the highest wave the credited jobs
+    reach — per node key, copy entries excluded, everything past the
+    frontier left alone, and nothing at all without credited work
+    (observation-anchored, never the model's clock)."""
+    start = datetime(2026, 12, 28, 12, 0)
+    schedule = SimpleNamespace(
+        waves=[
+            # W1: a copy rider (never counts) beside two build entries.
+            _obs_wave(
+                1,
+                0.0,
+                4.0,
+                [
+                    _obs_entry(101, 1, 5),
+                    _obs_entry(101, 1, 5),
+                    _obs_entry(303, 1, 10, activity_id=5),
+                ],
+            ),
+            _obs_wave(2, 6.0, 10.0, [_obs_entry(101, 1, 2)]),
+            _obs_wave(3, 12.0, 13.0, [_obs_entry(202, 2, 4)]),
+        ]
+    )
+
+    # No credited jobs anywhere: no floor, whatever the model clocks.
+    assert frontier_consumed_runs(schedule, {}) == {}
+
+    # The plan-17 shape: claimed jobs under-cover W1 (9 of 12 runs on
+    # the key) yet the wave installed — the floor carries the key's
+    # FULL obligation through the frontier, and W3's key (a later
+    # wave, no credited work) reads nothing.
+    floor = frontier_consumed_runs(
+        schedule,
+        {
+            (101, 1): [
+                _obs_job(
+                    5,
+                    "delivered",
+                    start,
+                    completed=start + timedelta(hours=2),
+                ),
+                _obs_job(
+                    4,
+                    "delivered",
+                    start + timedelta(minutes=1),
+                    completed=start + timedelta(hours=3),
+                ),
+            ]
+        },
+    )
+    assert floor == {(101, 1): 10}  # W1's two build entries; the copy stays out
+
+    # A credited job in W3 makes the frontier 3: everything through it
+    # — W1's and W2's obligations on 101, W3's on 202 — reads consumed.
+    floor = frontier_consumed_runs(
+        schedule,
+        {
+            (101, 1): [
+                _obs_job(
+                    5,
+                    "delivered",
+                    start,
+                    completed=start + timedelta(hours=2),
+                )
+            ],
+            (202, 2): [
+                _obs_job(
+                    4,
+                    "active",
+                    start + timedelta(hours=12),
+                    end=start + timedelta(hours=13),
+                )
+            ],
+        },
+    )
+    assert floor == {(101, 1): 12, (202, 2): 4}
+
+    # Nothing waves: nothing floors.
+    assert frontier_consumed_runs(SimpleNamespace(waves=[]), {}) == {}
 
 
 def test_wave_observation_line_rides_the_open_wave():

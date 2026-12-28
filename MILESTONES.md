@@ -5667,6 +5667,40 @@ fact, not a hedge. **Out-of-app installs stay invisible by design**
 (owner direction): an uncorrelated install surfaces only as a stock
 change — the honest read of an install the app did not recommend.
 
+**The installed-wave floor** (issue #559, owner direction
+2026-12-28 — the plan-17 find): the claims are the wrong sole basis
+for "this work already consumed its inputs". A pre-export install
+(a job starting seconds before the plan's export never clears the
+matcher's date gate) and a delivered job aged out of ESI's sync
+window both leave a permanent phantom gap — plan 17's live read:
+every mineral "not found" in stock with a quarter of the bill
+tracked for work that had already run. On an ACTIVE plan with
+identified jobs, the term now floors at the wave model's obligation
+through the **frontier wave** — the highest wave the credited jobs
+reach, placed by the same cumulative per-node bookkeeping
+`credit_wave_jobs` applies (observation-anchored, never the model's
+clock; no credited jobs, no floor). Waves install serially under
+the delivered-fact gate, so a credited job in wave N means
+everything through N installed and the game escrowed those inputs at
+install: completed waves and everything "used prior to the start of
+the current wave" consume, up to and including the current jobs —
+the whole demand through the frontier reads delivered and leaves
+every tracking surface (the acquisition table, the multibuy, the
+stacked bill, the readiness badge, the stock-gap meter). Copy
+entries never count (a copied run consumes nothing). The floor is
+claims-independent — a node whose wave installed around credited
+work consumes even when the matcher never claimed its jobs — and
+`max`es with the claims' share so early-started work beyond the
+frontier keeps its own consumption. The cancel carve-out holds
+the #216 rule beneath it: cancelled jobs matching the plan's build
+nodes (blueprint, reconciled activity, the export-date gate — no
+facility-location gate, the subtraction erring toward tracking)
+subtract their runs from the floor, so a redo's materials re-enter
+the missing set. Drafts and post-build plans keep the claims-only
+term — the floor is the active plan's execution read, and the
+sticky rule keeps a deactivated plan's tracking honest. No schema
+change; render-time only; the #325 obligation grid untouched.
+
 **Soak verdict of record** (owner, 2026-12-25): station containers
 are the proven working path (2–3 soaks, claims release on completion
 and abandonment); the locked-audit-log-container pin closed as moot;

@@ -141,7 +141,7 @@ from .refinery import (
     refine_rate,
     solve_ore_mix,
 )
-from .scheduler import WINDOW_HOURS, bump_schedule_generation
+from .scheduler import WINDOW_HOURS, bump_schedule_generation, schedule_plan
 from .schema_gate import schema_pending
 from .training import refining_training_rows
 from .wallet import capture_plan_fees, plan_install_actuals
@@ -3891,11 +3891,12 @@ class JobCandidate:
 @dataclass(frozen=True)
 class PlanConsumed:
     """The consumed term's derived read (#216 slice 4, the approved
-    shape — job-driven consumption accounting): the per-node input
-    shares (the stock-gap gating meter's input) and the type
-    aggregate (every material-level surface's gap term). Render-time
-    only — never persisted, never touching the #325 obligation grid
-    (redeal.py's stability rule holds by construction)."""
+    shape — job-driven consumption accounting, floored by #559's
+    installed-wave obligation): the per-node input shares (the
+    stock-gap gating meter's input) and the type aggregate (every
+    material-level surface's gap term). Render-time only — never
+    persisted, never touching the #325 obligation grid (redeal.py's
+    stability rule holds by construction)."""
 
     node_demands: dict[int, dict[int, int]]
     by_type: dict[int, int]
@@ -3904,6 +3905,8 @@ class PlanConsumed:
 def node_consumed_demands(
     nodes: Sequence[BuildPlanNode],
     jobs_by_node: Mapping[int, Sequence[IndustryJob]],
+    *,
+    frontier_runs: Mapping[tuple[int, int], int] | None = None,
 ) -> dict[int, dict[int, int]]:
     """The consumed term's per-node half (#216 slice 4): each claimed
     job's share of its node's input bill, runs-proportional — the
@@ -3919,7 +3922,17 @@ def node_consumed_demands(
     missing set, because the plan must re-acquire them to redo the
     work. Verified in-game (owner, 2026-12-25): a cancelled job does
     not return its materials — consumed at job start, the fact the
-    claim-status behavior models exactly. PURE."""
+    claim-status behavior models exactly.
+
+    `frontier_runs` (#559, the installed-wave floor) lifts a node's
+    consumed runs to the wave model's obligation through the frontier
+    wave — keyed (type_id, phase), the schedule's own unit, already
+    net of the cancelled carve-out. `max` against the claims' share,
+    so claims beyond the frontier (an early-started future wave)
+    keep their consumption; the lift is claims-INDEPENDENT: a node
+    whose wave installed around it consumes even when the matcher
+    never claimed its jobs (the pre-export install, the aged-out
+    sync window). PURE."""
     consumed: dict[int, dict[int, int]] = {}
     for node in nodes:
         jobs = [
@@ -3927,9 +3940,10 @@ def node_consumed_demands(
             for job in jobs_by_node.get(node.id, ())
             if job.status in CLAIMABLE_STATUSES
         ]
-        if not jobs or node.runs <= 0:
-            continue
-        claimed = min(sum(job.runs for job in jobs), node.runs)
+        claimed = min(sum(job.runs for job in jobs), node.runs) if jobs else 0
+        if node.runs > 0 and frontier_runs is not None:
+            floor = min(frontier_runs.get((node.type_id, node.phase), 0), node.runs)
+            claimed = max(claimed, floor)
         if claimed <= 0:
             continue
         try:
@@ -3948,6 +3962,52 @@ def node_consumed_demands(
         if node_share:
             consumed[node.id] = node_share
     return consumed
+
+
+def cancelled_node_runs(
+    nodes: Sequence[BuildPlanNode],
+    jobs: Sequence[IndustryJob],
+    plan_created_at: datetime,
+) -> dict[tuple[int, int], int]:
+    """The cancelled runs per node key (#559's carve-out, holding #216's
+    cancel-return rule against the installed-wave floor): a cancelled
+    job's materials genuinely re-enter the missing set — the plan must
+    re-acquire them to redo the work — so its runs subtract from the
+    floor before the floor lifts any consumption. The match mirrors
+    the claims walk's gates minus the claimable-status filter: a
+    cancelled job reads against the build nodes sharing its blueprint
+    type (first match phase-ascending, the matcher's own order) when
+    its reconciled activity equals the node's and it started at or
+    after the plan's export (pre-export cancels belong to a previous
+    effort). Deliberately NO facility-location gate: the matcher's
+    strictness exists to prevent false CLAIMS, while a false
+    subtraction only keeps a line tracked — the carve-out errs toward
+    tracking, never toward hiding a redo's materials. Cancellation is
+    terminal in ESI, so a job that reads cancelled stays cancelled —
+    the subtraction is stable across passes. PURE."""
+    by_blueprint: dict[int, list[BuildPlanNode]] = {}
+    for node in nodes:
+        if node.sourcing == "build":
+            by_blueprint.setdefault(node.blueprint_type_id, []).append(node)
+    if not by_blueprint:
+        return {}
+    runs: dict[tuple[int, int], int] = {}
+    for job in jobs:
+        if job.status != "cancelled" or job.start_date is None:
+            continue
+        if job.start_date < plan_created_at:
+            continue
+        candidates = sorted(
+            by_blueprint.get(job.blueprint_type_id, ()),
+            key=lambda node: (node.phase, node.id),
+        )
+        for node in candidates:
+            if ACTIVITY_RECONCILE.get(job.activity_id) != node.activity_id:
+                continue
+            key = (node.type_id, node.phase)
+            runs[key] = runs.get(key, 0) + (job.runs or 0)
+            break
+    return runs
 
 
 def consumed_by_type(
@@ -3972,7 +4032,21 @@ async def plan_consumed(db: AsyncSession, plan_id: int) -> PlanConsumed:
     the consumption fact; no schema change rides it. The claims join
     guarantees the job rows exist unless the sync window dropped
     them — a dropped job reads unclaimed and its consumption drops
-    with it (the honest degraded answer, never a stale carryover)."""
+    with it (the honest degraded answer, never a stale carryover).
+
+    #559's installed-wave floor rides the same read for ACTIVE plans
+    with identified jobs: the claims are the wrong sole basis for
+    "this work already consumed its inputs" (a pre-export install
+    never claims; a delivered job ages out of the sync window), so
+    the wave model's obligation through the frontier wave — the
+    highest wave the credited jobs reach — lifts the term (the
+    owner's 2026-12-28 direction: all materials required up to and
+    including the current jobs read delivered, no longer tracked).
+    The cancelled carve-out holds #216's cancel-return rule beneath
+    it. Drafts and post-build plans keep the claims-only term — the
+    floor is the ACTIVE plan's execution read, and the sticky rule
+    keeps a deactivated plan's tracking honest."""
+    plan = await db.get(BuildPlan, plan_id)
     claims = (
         (
             await db.execute(
@@ -3984,6 +4058,15 @@ async def plan_consumed(db: AsyncSession, plan_id: int) -> PlanConsumed:
     )
     if not claims:
         return PlanConsumed({}, {})
+    nodes = (
+        (
+            await db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     jobs = {
         (job.owner_type, job.owner_id, job.job_id): job
         for job in (
@@ -4001,21 +4084,57 @@ async def plan_consumed(db: AsyncSession, plan_id: int) -> PlanConsumed:
             )
         ).scalars()
     }
+    nodes_by_id = {node.id: node for node in nodes}
     jobs_by_node: dict[int, list[IndustryJob]] = {}
+    jobs_by_key: dict[tuple[int, int], list[IndustryJob]] = {}
     for claim in claims:
         job = jobs.get((claim.owner_type, claim.owner_id, claim.job_id))
-        if job is not None:
-            jobs_by_node.setdefault(claim.node_id, []).append(job)
-    nodes = (
-        (
-            await db.execute(
-                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan_id)
+        node = nodes_by_id.get(claim.node_id)
+        if job is None or node is None:
+            continue
+        jobs_by_node.setdefault(claim.node_id, []).append(job)
+        jobs_by_key.setdefault((node.type_id, node.phase), []).append(job)
+    frontier_runs: dict[tuple[int, int], int] = {}
+    if plan is not None and plan.status == "active":
+        # The cycle break (wave_views' crediting walk reads this
+        # module's day_label family), the bpo_ladder pattern: the
+        # floor's derivation is local to the one read that composes
+        # it. The schedule rides the scheduler's generation cache —
+        # one derivation per tick per plan, shared with the renders.
+        from .wave_views import frontier_consumed_runs
+
+        schedule = await schedule_plan(db, plan=plan)
+        frontier_runs = frontier_consumed_runs(schedule, jobs_by_key)
+        if frontier_runs:
+            blueprint_types = sorted(
+                {
+                    node.blueprint_type_id
+                    for node in nodes
+                    if node.sourcing == "build"
+                }
             )
-        )
-        .scalars()
-        .all()
+            cancelled_jobs = (
+                (
+                    await db.execute(
+                        select(IndustryJob).where(
+                            IndustryJob.status == "cancelled",
+                            IndustryJob.blueprint_type_id.in_(blueprint_types),
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if cancelled_jobs:
+                carved = cancelled_node_runs(nodes, cancelled_jobs, plan.created_at)
+                if carved:
+                    frontier_runs = {
+                        key: max(0, runs - carved.get(key, 0))
+                        for key, runs in frontier_runs.items()
+                    }
+    node_demands = node_consumed_demands(
+        nodes, jobs_by_node, frontier_runs=frontier_runs
     )
-    node_demands = node_consumed_demands(nodes, jobs_by_node)
     return PlanConsumed(node_demands, consumed_by_type(node_demands))
 
 

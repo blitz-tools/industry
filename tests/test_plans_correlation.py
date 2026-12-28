@@ -30,6 +30,7 @@ from app.plans import (
     PlanNodeRef,
     PlanRef,
     activate_claimed_drafts,
+    cancelled_node_runs,
     consumed_by_type,
     correlate_jobs,
     material_groups,
@@ -54,6 +55,8 @@ from tests.test_planner_plan import MAIN, planner_db  # noqa: F401  (fixture)
 CORP = 98000001
 FUEL_BP = 4101  # the fuel block's manufacturing blueprint
 REACTION_BP = 46207  # the carbide formula (SDE activity 11)
+TARGET_BP = 998  # the Typhoon Blueprint (the fixture's catalog id)
+CPG_BP = 20411  # the Capital Power Generator's BPC
 
 # Unique job ids per call — the industry_jobs key is owner × job_id.
 _job_seq = iter(range(1, 100_000))
@@ -618,6 +621,113 @@ def test_stock_gap_meters_count_consumed_as_progress():
     assert stock_gap_meters([node], [material], {21: {34: 400}}) == {21: 100}
 
 
+def test_the_floor_consumes_the_frontier_waves_unclaimed_share():
+    """The installed-wave floor (#559): a node whose wave installed
+    consumes its inputs even when no job ever claimed it — the claims
+    are one observation of the install, the wave model's obligation
+    through the frontier is the other. The floor caps at the node's
+    runs, lifts a claimed node to the bigger of the two reads, and
+    claims beyond the frontier (an early-started future wave) keep
+    their own consumption."""
+    node = _shell_node(31, runs=12, demands=[{"type_id": 34, "required_qty": 1200}])
+    key = (9031, 0)
+
+    # No claims at all: the floor alone consumes the wave's
+    # obligation — the plan-17 shape, where the matcher never saw a
+    # job but the wave installed around the credited work.
+    assert node_consumed_demands([node], {}, frontier_runs={key: 12}) == {
+        31: {34: 1200}
+    }
+
+    # A partial claim under a partial floor: the bigger read wins
+    # (4 claimed runs of 12; the wave obligated 6).
+    jobs = [_job(runs=4, status="delivered")]
+    assert node_consumed_demands(
+        [node], {31: jobs}, frontier_runs={key: 6}
+    ) == {31: {34: 600}}
+
+    # A floor past the node's own runs caps at the node's — an
+    # over-dealt model never consumes more than the bill.
+    assert node_consumed_demands(
+        [node], {31: jobs}, frontier_runs={key: 99}
+    ) == {31: {34: 1200}}
+
+    # Claims beyond the floor keep their consumption: an
+    # early-started future wave is real work, floor or no floor.
+    early = [_job(runs=12, status="delivered")]
+    assert node_consumed_demands(
+        [node], {31: early}, frontier_runs={key: 6}
+    ) == {31: {34: 1200}}
+
+    # A key the floor never reached stays claims-only.
+    assert node_consumed_demands(
+        [node], {31: jobs}, frontier_runs={(9999, 0): 12}
+    ) == {31: {34: 400}}
+
+
+def test_cancelled_node_runs_carve_the_floor_per_the_matchers_gates():
+    """The carve-out (#559, holding #216's cancel-return rule): a
+    cancelled job's runs subtract from the floor — its materials
+    genuinely re-enter the missing set, because the plan must
+    re-acquire them to redo the work. The match mirrors the claims
+    walk (blueprint, reconciled activity, the export-date floor,
+    first match phase-ascending) minus the claimable-status filter;
+    pre-export cancels belong to a previous effort, and purchase-marked
+    nodes never match."""
+    node = _shell_node(41, runs=10, demands=[{"type_id": 34, "required_qty": 500}])
+    node.activity_id = 1
+    node.blueprint_type_id = 4101
+    node.sourcing = "build"
+    purchased = _shell_node(42, runs=10, demands=[{"type_id": 34, "required_qty": 50}])
+    purchased.activity_id = 1
+    purchased.blueprint_type_id = 4101
+    purchased.sourcing = "purchase"
+    other = _shell_node(43, runs=10, demands=[{"type_id": 34, "required_qty": 50}])
+    other.activity_id = 1
+    other.blueprint_type_id = 4101
+    other.sourcing = "build"
+    exported = utc_now()
+
+    def cancelled_job(**fields):
+        defaults = dict(
+            runs=1,
+            status="cancelled",
+            blueprint_type_id=4101,
+            activity_id=1,
+            start_date=exported + timedelta(hours=1),
+        )
+        defaults.update(fields)
+        return _job(**defaults)
+
+    # A post-export cancel on the node's blueprint carves its runs.
+    assert cancelled_node_runs([node], [cancelled_job(runs=4)], exported) == {
+        (9041, 0): 4
+    }
+    # Pre-export cancels belong to a previous effort — no carve.
+    assert (
+        cancelled_node_runs(
+            [node],
+            [cancelled_job(runs=4, start_date=exported - timedelta(hours=1))],
+            exported,
+        )
+        == {}
+    )
+    # A mismatched activity never carves (9 reconciles to reactions).
+    assert (
+        cancelled_node_runs(
+            [node], [cancelled_job(runs=4, activity_id=9)], exported
+        )
+        == {}
+    )
+    # Purchase-marked nodes left the calendar — they never match.
+    assert cancelled_node_runs([purchased], [cancelled_job(runs=4)], exported) == {}
+    # Sums across jobs, first matching node phase-ascending.
+    assert cancelled_node_runs(
+        [other, node], [cancelled_job(runs=4), cancelled_job(runs=3)], exported
+    ) == {(9041, 0): 7}
+
+
+
 async def test_the_consumed_term_nets_installed_jobs_out_of_the_gap(chain_db):  # noqa: F811
     """The owner's mid-execution find (#216 slice 4): once jobs
     install, their consumed inputs must stop reading as missing. A
@@ -677,6 +787,157 @@ async def test_the_consumed_term_nets_installed_jobs_out_of_the_gap(chain_db):  
         if row["gap"] > 0 and row["row"].acquire_via != "Move from buffer"
     )
     assert offered == expected
+
+
+def _bill(node: BuildPlanNode) -> dict[int, int]:
+    """The node's own input bill as the consumed term's shape reads
+    it — the test's expectation basis, never a hard-coded number."""
+    return {
+        demand["type_id"]: demand["required_qty"]
+        for demand in json.loads(node.materials_json)
+    }
+
+
+async def test_the_installed_wave_floor_nets_installed_waves_out_of_the_gap(
+    chain_db,  # noqa: F811
+):
+    """The plan-17 find (#559, owner direction 2026-12-28): on an
+    ACTIVE plan with identified jobs, every wave at or below the
+    frontier — the highest wave the credited work reaches — consumes
+    its inputs, whether or not the claims cover them. One claimed run
+    on the TARGET (the chain's last wave) means every schedulable
+    wave installed before it: the unclaimed FUEL and CPG bills read
+    fully consumed, the CPG's own share lifts from the single claimed
+    run's to the wave's obligation, and the unschedulable carbide
+    (the fixture's skill gate — no wave, no claims) stays tracked."""
+    plan = await _export(chain_db, units=10)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    carbide = await _node(chain_db, plan.id, CARBIDE)
+    cpg = await _node(chain_db, plan.id, CPG)
+    target = await _node(chain_db, plan.id, TYPHOON)
+
+    # One run of the target's ten claims — an under-covering install
+    # on the chain's last wave (the copy rider in wave 1 never counts:
+    # a copied run consumes nothing). A DELIVERED job: the find's own
+    # shape — the work ran — and a delivered job holds no slot, so the
+    # deal the schedule reads stays the export's own.
+    chain_db.add(
+        _job(runs=1, status="delivered", blueprint_type_id=TARGET_BP)
+    )
+    await refresh_job_claims(chain_db)
+    await activate_claimed_drafts(chain_db)
+    await chain_db.commit()
+    assert plan.status == "active"
+
+    consumed = await plan_consumed(chain_db, plan.id)
+    # The unclaimed fuel and CPG nodes consume their whole bills —
+    # their waves installed around the credited target work.
+    assert consumed.node_demands[fuel.id] == _bill(fuel)
+    assert consumed.node_demands[cpg.id] == _bill(cpg)
+    # The target's own share lifts to its wave's obligation — all ten
+    # runs — never the single claimed run's.
+    assert consumed.node_demands[target.id] == _bill(target)
+    # The carbide never scheduled (the fixture's reaction gate) and
+    # never claimed: nothing consumes, its redo stays the tracker's.
+    assert carbide.id not in consumed.node_demands
+
+
+async def test_the_floor_never_reaches_past_the_frontier_wave(chain_db):  # noqa: F811
+    """A mid-chain claim floors only the waves it opens: one claimed
+    run on the CPG (its first wave obligates 11 of 158 runs) consumes
+    the unclaimed fuel bill and the CPG's eleven-run share, while the
+    CPG's wave-3 remainder and the target's whole bill stay tracked —
+    the floor is the installed work's boundary, never the model's
+    clock."""
+    plan = await _export(chain_db, units=10)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    cpg = await _node(chain_db, plan.id, CPG)
+    target = await _node(chain_db, plan.id, TYPHOON)
+
+    chain_db.add(_job(runs=1, status="delivered", blueprint_type_id=CPG_BP))
+    await refresh_job_claims(chain_db)
+    await activate_claimed_drafts(chain_db)
+    await chain_db.commit()
+
+    consumed = await plan_consumed(chain_db, plan.id)
+    # The fuel's wave installed (it precedes the CPG's): full bill.
+    assert consumed.node_demands[fuel.id] == _bill(fuel)
+    # The CPG consumes its first wave's obligation only — 11 of 158
+    # runs — the claims' single run lifted to the wave's share.
+    assert consumed.node_demands[cpg.id] == {
+        type_id: required * 11 // 158
+        for type_id, required in _bill(cpg).items()
+    }
+    # The target's wave never opened: nothing of it consumes.
+    assert target.id not in consumed.node_demands
+
+
+async def test_a_cancelled_job_carves_the_floor_so_the_redo_tracks(
+    chain_db,  # noqa: F811
+):
+    """#216's cancel-return rule holds beneath the #559 floor: a
+    cancelled job's materials genuinely re-enter the missing set —
+    the plan must re-acquire them to redo the work — so its runs
+    subtract from the floor while the waves around it stay consumed
+    (the cancelled work is not installed work, whatever wave the
+    model places it in)."""
+    plan = await _export(chain_db, units=10)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    target = await _node(chain_db, plan.id, TYPHOON)
+    exported = utc_now()
+
+    chain_db.add_all(
+        [
+            _job(runs=1, status="delivered", blueprint_type_id=TARGET_BP),
+            _job(
+                runs=10,
+                status="cancelled",
+                blueprint_type_id=TARGET_BP,
+                start_date=exported + timedelta(hours=1),
+            ),
+        ]
+    )
+    await refresh_job_claims(chain_db)
+    await activate_claimed_drafts(chain_db)
+    await chain_db.commit()
+
+    consumed = await plan_consumed(chain_db, plan.id)
+    # The target's floor carved back to the one claimed run: a tenth
+    # of its bill — the redo's materials, not a missing share of
+    # finished work.
+    assert consumed.node_demands[target.id] == {
+        type_id: required * 1 // 10
+        for type_id, required in _bill(target).items()
+    }
+    # The fuel's own consumption is untouched by the target's cancel
+    # — its wave installed and delivered.
+    assert consumed.node_demands[fuel.id] == _bill(fuel)
+
+
+async def test_the_floor_never_applies_off_active(chain_db):  # noqa: F811
+    """The floor is the ACTIVE plan's execution read (the owner's
+    scope: plans with identified running work). A draft with claims —
+    the pre-activation window the observation clock closes in seconds
+    — keeps the claims-only term: nothing wave-shaped has executed."""
+    plan = await _export(chain_db, units=10)
+    fuel = await _node(chain_db, plan.id, FUEL)
+    target = await _node(chain_db, plan.id, TYPHOON)
+
+    chain_db.add(_job(runs=1, status="delivered", blueprint_type_id=TARGET_BP))
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    assert plan.status == "draft"  # never activated: the claims stand
+
+    consumed = await plan_consumed(chain_db, plan.id)
+    # Claims-only: the single claimed run's share on the target, and
+    # the unclaimed fuel node consumes nothing.
+    assert consumed.node_demands[target.id] == {
+        type_id: required * 1 // 10
+        for type_id, required in _bill(target).items()
+    }
+    assert fuel.id not in consumed.node_demands
+
+
 
 
 async def _reload_active_plan(db, plan_id):
