@@ -281,6 +281,15 @@ a:hover {
   margin: 0 0 1.5rem;
 }
 
+/* The plan detail's summary row reads as a 2x4 grid (owner
+   direction 2026-12-28): the tiles had grown to eight and the
+   auto-fit's single row squished them; four columns give every tile
+   its width, the eighth (the post-build P&L) completing the square.
+   The generic auto-fit stands everywhere else. */
+.plan-summary {
+  grid-template-columns: repeat(4, 1fr);
+}
+
 /* The 2026-12-16 brevity pass (owner direction): the tiles tighten so
    a full summary row (the plan detail's seven) fits ONE line and the
    labels stay single-line — the detail the labels carried moved to
