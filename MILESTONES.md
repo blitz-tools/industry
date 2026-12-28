@@ -5482,7 +5482,11 @@ consistency sweep.
   grey panels); the main view locks its 84rem target width (narrower
   windows scroll); and the documentation screenshot pass was
   dropped — the user guide stays text-only, PR and issue evidence
-  reads as text updates (#197).
+  reads as text updates (#197). The plan detail's summary tiles
+  read as a **2×4 grid** (owner direction 2026-12-28): the row had
+  grown to eight tiles and the single line squished them — four
+  columns give every tile its width, the post-build P&L completing
+  the square; the generic auto-fit stands everywhere else.
 
 **Filed follow-on**: #406 — the scale sweep (bound and test every
 unbounded surface; the markets-to-target lesson generalized).

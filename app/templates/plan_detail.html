@@ -252,10 +252,12 @@
 {% endif %}
 
 <!-- Summary tiles (the 2026-12-16 brevity pass, owner direction):
-     one line per label, the whole row on one line — the qualifiers
-     the labels used to carry moved to the tile hover (title), the
-     numbers stay at a glance. -->
-<div class="stats">
+     one line per label, the qualifiers the labels used to carry
+     moved to the tile hover (title), the numbers stay at a glance.
+     The 2026-12-28 layout call (owner direction): the row reads as a
+     2x4 grid — the summary's tiles had grown to eight and the
+     single row squished; four columns give every tile its width. -->
+<div class="stats plan-summary">
   <div class="stat" title="Runs the chain's build nodes need · {{ totals.jobs }} jobs across the chain.">
     <p class="stat-value">{{ '{:,}'.format(totals.runs) }}</p>
     <p class="stat-label">Runs · {{ totals.jobs }} jobs</p>
