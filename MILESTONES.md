@@ -5410,6 +5410,24 @@ consistency sweep.
   notification), so every defined transition is reachable from the
   list; Finish confirms through its own dialog, the reversible
   transitions never confirm.
+- **The plan Market tab's tagging offers (issue #542, 2026-12-27 —
+  the window floor, pagination, and the partial tier)**: the offers
+  were a GLOBAL recent-10 — every plan's tab showed every campaign's
+  purchases, a wall of "matches X's bill" badges, a 10-row cliff,
+  and no guidance for mixed baskets. The settle decisions on the
+  issue: the offers start at the plan's **approved_at** stamp
+  (migration 0062 — the Approve actions stamp it, Unapprove clears
+  it, existing rows and direct-activated plans coalesce to
+  created_at), no ceiling (a completed plan still offers its
+  post-completion stragglers — the #520 hazard warnings live on
+  that panel); the window paginates (20 a page, the shared windowed
+  pager riding the tab state); a **partial tier** reads mixed
+  baskets ("N of M lines in this plan's bill", the cyan hint tone —
+  in-window only, never beside a full match or the post-completion
+  warning); and the destination badge rewords to **another
+  campaign's buy → {name}** (the arrow naming the destination). The
+  buy-match hints' own windows key on the approval floor the same
+  way.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

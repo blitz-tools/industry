@@ -95,6 +95,7 @@ from ..models import (
     Structure,
     UniverseLocation,
 )
+from ..paging import pager_entries
 from ..planner import (
     SDE_ACTIVITY_KEYS,
     chain_plan,
@@ -215,6 +216,14 @@ def _int_field(form, key: str) -> int | None:
     number (the server never trusts form construction)."""
     raw = (form.get(key) or "").strip()
     return int(raw) if raw.isdigit() else None
+
+
+def _tag_page(request: Request) -> int:
+    """The tagging offers' pager view param (`tag_page`, 1-based):
+    garbage and absence read page 1 — the offers are a view, never a
+    mutation."""
+    raw = (request.query_params.get("tag_page") or "").strip()
+    return int(raw) if raw.isdigit() and int(raw) >= 1 else 1
 
 
 # The detail page's first tab — Reverse chain, the loading default.
@@ -1892,15 +1901,41 @@ async def _plan_detail_response(
     # transactions sell this plan's target inside the campaign window
     # — guidance for the human associator, never a tag — and #520's
     # attribution hints: the buy-side bill match that flags where a
-    # purchase's evidence points (this plan, another plan, or after
-    # this plan's completion).
-    untagged, likely_offers, tag_hints = (
-        await recent_unassociated_entries(
-            db, plan.corporation_id, limit=10, plan=plan
+    # purchase's evidence points (this plan, another plan, a partial
+    # basket, or after this plan's completion).
+    # #542's scope: the offers ride the plan's OWN buy window (the
+    # approved_at stamp, coalescing to created_at → completion) —
+    # the tab reads as this plan's untagged buys, paginated, never
+    # the global recent pool's noise.
+    tag_page_size = 20
+    if plan.corporation_id is not None and plan.status not in (
+        "archived",
+        "abandoned",
+    ):
+        (
+            untagged,
+            likely_offers,
+            tag_hints,
+            untagged_total,
+        ) = await recent_unassociated_entries(
+            db,
+            plan.corporation_id,
+            limit=tag_page_size,
+            plan=plan,
+            page=_tag_page(request),
         )
-        if plan.corporation_id is not None
-        and plan.status not in ("archived", "abandoned")
-        else ([], set(), {})
+    else:
+        untagged, likely_offers, tag_hints, untagged_total = [], set(), {}, 0
+    tag_pages = max(
+        1, -(-untagged_total // tag_page_size)
+    )  # ceil — the pager's page count
+    tag_pager = pager_entries(
+        _tag_page(request),
+        tag_pages,
+        f"/plans/{plan.id}",
+        [("tab", "market")],
+        param="tag_page",
+        fragment="tag-offers",
     )
     # The panel backgrounds (#387 slice 4, owner direction
     # 2026-12-17): the over-time graphs live behind the panels they
@@ -2195,6 +2230,8 @@ async def _plan_detail_response(
             "contract_associated": contract_associated,
             "projection": projection,
             "untagged": untagged,
+            "untagged_total": untagged_total,
+            "tag_pager": tag_pager,
             "likely_offers": likely_offers,
             "tag_hints": tag_hints,
             "cost_basis": cost_basis,
@@ -2622,6 +2659,9 @@ async def plan_approve(request: Request, db: DbDep, plan_id: int):
         return RedirectResponse("/plans", status_code=303)
     if plan.status == "draft":
         plan.status = "approved"
+        # #542's stamp: the approval moment is the tagging window's
+        # floor — purchases before it are never offered.
+        plan.approved_at = utc_now()
         await db.commit()
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
@@ -2640,6 +2680,10 @@ async def plan_unapprove(request: Request, db: DbDep, plan_id: int):
         return RedirectResponse("/plans", status_code=303)
     if plan.status == "approved":
         plan.status = "draft"
+        # The stamp has no second job (unlike activated_at, the
+        # auto-activation's never-activated marker): an unapproved
+        # plan reads honestly unstamped, and a re-approval re-stamps.
+        plan.approved_at = None
         await db.commit()
     return RedirectResponse(f"/plans/{plan.id}", status_code=303)
 
@@ -3193,12 +3237,15 @@ async def plans_bulk(request: Request, db: DbDep):
             continue
         if action == "approve" and plan.status in sources:
             plan.status = "approved"
+            # #542's stamp: the bulk twin.
+            plan.approved_at = utc_now()
         elif action == "activate" and plan.status in sources:
             plan.status = "active"
             plan.activated_at = utc_now()
             activated.append(plan)
         elif action == "unapprove" and plan.status in sources:
             plan.status = "draft"
+            plan.approved_at = None
         elif action == "deactivate" and plan.status in sources:
             plan.status = "draft"
         elif action == "complete" and plan.status in sources:

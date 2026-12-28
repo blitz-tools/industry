@@ -2124,7 +2124,13 @@ async def _plan_bill_windows(
     for plan_id, type_id in rows:
         bills[plan_id].add(type_id)
     return [
-        (p.id, p.name, frozenset(bills[p.id]), p.created_at, p.completed_at)
+        (
+            p.id,
+            p.name,
+            frozenset(bills[p.id]),
+            p.approved_at or p.created_at,
+            p.completed_at,
+        )
         for p in plans
     ]
 
@@ -2144,7 +2150,9 @@ def buy_match_hint(
     "other" (they match another plan's — the offer flags where the
     evidence points, never silently; the incident's batch would have
     read plan 8's bill and window, not the panel it surfaced on), or
-    None.
+    None. #542 adds the PARTIAL tier: a mixed basket (some lines in
+    the viewing plan's bill, some not, matching no plan whole) reads
+    its overlap counts — in-window only, never beside a full match.
 
     The post-completion flag (the 2026-12-26 plan-8 find, scoped): it
     fires ONLY on the mis-tag hazard — a buy whose types sit in the
@@ -2152,8 +2160,8 @@ def buy_match_hint(
     like this plan's materials, and it is too late to be them). A
     buy matching another plan already names its destination (the
     flag is suppressed as redundant), and a buy unrelated to this
-    plan's bill never warns — the offers pool is global recent
-    untagged, so a completed plan's panel would otherwise badge every
+    plan's bill never warns — a completed plan's panel would
+    otherwise badge every
     other campaign's purchases. Fees and taxes — no transaction
     lines — never warn: they legitimately land post-completion on
     the sell side."""
@@ -2186,6 +2194,25 @@ def buy_match_hint(
         and any(type_id in this_bill for type_id, _qty, _price in lines)
     ):
         hint["post_completion"] = True
+        return hint
+    # #542's partial tier: a mixed basket — some lines in the viewing
+    # plan's bill, some not, matching no one plan whole — finally
+    # gets guidance. In-window only (a post-completion buy warned
+    # above; a pre-window buy is not this plan's business), and
+    # never beside a full match (the relation tiers own that read).
+    if not matched and this_bill:
+        this_window = next(
+            ((start, end) for pid, _n, _b, start, end in plan_facts if pid == plan.id),
+            (None, None),
+        )
+        start, end = this_window
+        in_window = start is not None and entry.date >= start and (
+            end is None or entry.date <= end
+        )
+        if in_window:
+            overlap = sum(1 for type_id, _q, _p in lines if type_id in this_bill)
+            if 0 < overlap < len(lines):
+                hint["partial"] = (overlap, len(lines))
     return hint or None
 
 
@@ -2193,13 +2220,25 @@ async def recent_unassociated_entries(
     db: AsyncSession,
     corporation_id: int | None,
     *,
-    limit: int = 10,
+    limit: int = 20,
     plan: BuildPlan | None = None,
-) -> tuple[list[JournalRow], set[int]]:
-    """The tagging offers: recent entries with no review row, from
+    page: int = 1,
+) -> tuple[list[JournalRow], set[int], dict[int, dict], int]:
+    """The tagging offers: entries with no review row, from
     reconcile-enabled divisions past their baseline, whose context_id
     joins no synced industry job (job fees associate automatically —
     tagging one would double-count). Newest first, bounded.
+
+    #542's scope call: with a plan in hand the offers ride the plan's
+    OWN buy window FLOOR — entries dated at or after its approval
+    stamp (coalescing to created_at: purchases before the plan
+    settled are never offered), no ceiling by design (a completed
+    plan still offers its post-completion stragglers — the #520
+    hazard warnings live on that panel) — paginated (`page`, `limit`
+    per page), the fourth return the window's total for the pager.
+    The plan's tab reads as THIS plan's untagged buys; a 15-item
+    shopping run shows all of them across pages. Without a plan the
+    pool stays the recent global one (page 1 only).
 
     With a plan (#387 slice 4, owner direction 2026-12-17), the
     second return is the LIKELY-RELATED set: offered entries whose
@@ -2208,55 +2247,92 @@ async def recent_unassociated_entries(
     reads (materials and incidental sales never match; sales before
     the export never match). Guidance, never a tag: the entries stay
     unassociated until a human tags them; the flag only marks where
-    the transactions point. Returns (rows, likely entry ids).
+    the transactions point.
 
     #520 (the plan-7/8 mis-tag incident) adds the third return: the
-    attribution hints, entry id → {relation: this|other, names,
+    attribution hints, entry id → {relation: this|partial,
     post_completion}. The BUY-side mirror of the likely-related set:
     an expense entry whose buy transactions match a plan's
     acquisition bill inside its buy window flags that plan — "this"
-    when it is the viewing plan, "other" with the matching plans'
-    names when it is not (the incident's direct guard: the offer
-    says where the evidence points, never silently), and
-    post_completion on buys dated after the viewing plan's
-    completion (they belong to a successor campaign). Guidance,
-    never a tag.
+    when it is the viewing plan, "partial" when a mixed basket
+    overlaps the viewing plan's bill without matching any one plan
+    whole (#542: inputs plus a non-bill item in one transaction
+    finally get guidance), and post_completion on buys dated after
+    the viewing plan's completion (they belong to a successor
+    campaign). #542's second scope call SUPERSEDES the "other"
+    relation's display: a row matching another campaign's bill whole
+    never offers on THIS plan's tab (it rides that campaign's own
+    offers), so the wrong-panel mis-tag surface dies structurally —
+    the hint still computes "other" (the filter reads it), but the
+    offers never carry it. Guidance, never a tag.
     """
     if corporation_id is None:
-        return [], set(), {}
+        return [], set(), {}, 0
+    # #542's window: with a plan, only entries dated after the plan's
+    # floor are offered — the approval stamp, coalescing to
+    # created_at: purchases before the plan settled are never
+    # offered. NO ceiling by design (the owner's scope call was the
+    # floor alone): a completed plan still offers its post-completion
+    # stragglers — the #520 hazard warnings live on that panel, and a
+    # hard close would starve them — and the buy-match hints carry
+    # the completion ceiling themselves. Paginated against the
+    # window's full count (the pager's total). Without a plan the
+    # pool stays the bounded recent global one — one page, the total
+    # its own length.
+    window = (
+        (plan.approved_at or plan.created_at) if plan is not None else None
+    )
     job_linked = select(IndustryJob.job_id)
+    base = (
+        select(WalletJournal)
+        .join(
+            WalletDivision,
+            (WalletDivision.owner_type == WalletJournal.owner_type)
+            & (WalletDivision.owner_id == WalletJournal.owner_id)
+            & (WalletDivision.division == WalletJournal.division),
+        )
+        .outerjoin(
+            WalletEntryTag,
+            (WalletEntryTag.owner_type == WalletJournal.owner_type)
+            & (WalletEntryTag.owner_id == WalletJournal.owner_id)
+            & (WalletEntryTag.division == WalletJournal.division)
+            & (WalletEntryTag.entry_id == WalletJournal.entry_id),
+        )
+        .where(
+            WalletJournal.owner_type == OWNER_CORPORATION,
+            WalletJournal.owner_id == corporation_id,
+            WalletDivision.reconcile.is_(True),
+            (WalletDivision.baseline_at.is_(None))
+            | (WalletJournal.date > WalletDivision.baseline_at),
+            WalletEntryTag.id.is_(None),
+            # NULL context (most entries) never matches an IN;
+            # the explicit is_(None) keeps them in the offer
+            # set — they are exactly the taggable ones.
+            WalletJournal.context_id.is_(None)
+            | ~WalletJournal.context_id.in_(job_linked),
+        )
+    )
+    if window is not None:
+        base = base.where(WalletJournal.date >= window)
+    offset = (page - 1) * limit if page > 1 else 0
+    # #542's second scope call (the owner's follow-up find): rows
+    # whose evidence points WHOLE at another campaign never show on
+    # this plan's tab — they ride THAT campaign's own offers (where
+    # they read "likely this plan's inputs"), and the wrong-panel
+    # mis-tag surface dies structurally (#520's guard, superseded:
+    # the row never offers here, never tags from here). The filter
+    # must run BEFORE the pagination slice, so the in-window rows
+    # fetch whole, the hints run over them, and the page slices the
+    # survivors — the pager's count is the plan's OWN pool. Without
+    # a plan the bounded recent pool stays (page 1 only).
     rows = (
         (
             await db.execute(
-                select(WalletJournal)
-                .join(
-                    WalletDivision,
-                    (WalletDivision.owner_type == WalletJournal.owner_type)
-                    & (WalletDivision.owner_id == WalletJournal.owner_id)
-                    & (WalletDivision.division == WalletJournal.division),
+                base.order_by(
+                    WalletJournal.date.desc(), WalletJournal.entry_id.desc()
                 )
-                .outerjoin(
-                    WalletEntryTag,
-                    (WalletEntryTag.owner_type == WalletJournal.owner_type)
-                    & (WalletEntryTag.owner_id == WalletJournal.owner_id)
-                    & (WalletEntryTag.division == WalletJournal.division)
-                    & (WalletEntryTag.entry_id == WalletJournal.entry_id),
-                )
-                .where(
-                    WalletJournal.owner_type == OWNER_CORPORATION,
-                    WalletJournal.owner_id == corporation_id,
-                    WalletDivision.reconcile.is_(True),
-                    (WalletDivision.baseline_at.is_(None))
-                    | (WalletJournal.date > WalletDivision.baseline_at),
-                    WalletEntryTag.id.is_(None),
-                    # NULL context (most entries) never matches an IN;
-                    # the explicit is_(None) keeps them in the offer
-                    # set — they are exactly the taggable ones.
-                    WalletJournal.context_id.is_(None)
-                    | ~WalletJournal.context_id.in_(job_linked),
-                )
-                .order_by(WalletJournal.date.desc(), WalletJournal.entry_id.desc())
-                .limit(limit)
+                .offset(offset if window is None else 0)
+                .limit(limit if window is None else None)
             )
         )
         .scalars()
@@ -2283,7 +2359,10 @@ async def recent_unassociated_entries(
             # incident's batch never had. It self-guards (buy-side
             # entries only) and runs BEFORE the viewing plan's window
             # skip: a buy predating this plan can still match
-            # ANOTHER plan's bill, and the offer should say so.
+            # ANOTHER plan's bill — and #542's filter drops it from
+            # THIS plan's offers whole (it rides the campaign whose
+            # bill it matches, where it reads "likely this plan's
+            # inputs").
             hint = buy_match_hint(entry, lines, plan, plan_facts)
             if hint is not None:
                 hints[entry_id] = hint
@@ -2297,6 +2376,28 @@ async def recent_unassociated_entries(
                 )
             ):
                 likely.add(entry_id)
+        # The other-campaign filter runs before the pagination slice:
+        # the survivors are this plan's own pool (neutral rows, this
+        # and partial matches, likely sales, the post-completion
+        # warnings), the pager's count and pages over them alone. A
+        # relation cannot be both "other" (buy-side) and a likely
+        # sale (sell-side) — the amount's sign owns that split.
+        other_only = {
+            entry_id
+            for entry_id, hint in hints.items()
+            if hint.get("relation") == "other"
+        }
+        if other_only:
+            rows = [row for row in rows if row.entry_id not in other_only]
+            hints = {
+                entry_id: hint
+                for entry_id, hint in hints.items()
+                if entry_id not in other_only
+            }
+        total = len(rows)
+        rows = rows[offset : offset + limit]
+    else:
+        total = offset + len(rows)
     tx_items = await _apply_tx_names(db, raw)
     # The division labels resolve through the same configs read the
     # journal browser uses (owner direction 2026-12-15: the corp's
@@ -2335,7 +2436,7 @@ async def recent_unassociated_entries(
         )
         for row in rows
     ]
-    return offered, likely, hints
+    return offered, likely, hints, total
 
 
 async def taggable_plans(db: AsyncSession) -> list[tuple[int, str, str]]:

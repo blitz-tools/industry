@@ -527,10 +527,16 @@ instantaneous count — solid history, a dashed projection at the
 realized rate, the fixed 100% line at the top (all the plan's
 tracked commodities resolved) — and the cost-recovery tile carries
 the proceeds curve against its break-even reference the same way.
-To help close the tagging gap, the tagging offers mark entries
+To help close the tagging gap, the tagging offers — scoped to this
+plan's own life (entries dated after its approval; 20 a page with the
+pager carrying the tab) — mark entries
 **likely related** — a quiet green tint and a badge on entries whose
 wallet transactions sell this plan's target inside the campaign
-window (the burn-down's own association). The mark is guidance
+window (the burn-down's own association) — **likely this plan's
+inputs** on buys matching the acquisition bill, and **N of M lines
+in this plan's bill** on a mixed basket (some lines in the bill,
+some not). Buys matching another campaign's bill whole ride that
+campaign's own tab, never this one. The marks are guidance
 only; nothing tags itself.
 
 ## Close the skill gaps

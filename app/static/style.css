@@ -2698,6 +2698,10 @@ button.primary:hover,
 }
 
 .badge.owned { border-color: var(--green); color: var(--green); }
+/* #542's partial tier: a mixed basket's muted hint — some lines in
+   the bill, some not. The cyan data tone (guidance weaker than the
+   green full-match, never the warn's mis-tag hazard). */
+.badge.partial-badge { border-color: var(--cyan); color: var(--cyan); }
 /* The plans list's ladder flag (#203): a discovered efficiency gain
    — green beside the plan name, the ▲ carrying the "more" reading. */
 .badge.ladder { border-color: var(--green); color: var(--green); }
