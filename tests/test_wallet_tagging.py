@@ -12,6 +12,7 @@ realized return."""
 import json
 from datetime import timedelta
 
+import pytest
 from sqlalchemy import select
 
 from app.db import utc_now
@@ -1655,4 +1656,93 @@ async def test_the_offers_ride_the_plans_window_floor(client, chain_db):  # noqa
     )
     assert (
         f'href="/plans/{plan_id}?tab=market&amp;tag_page=2#tag-offers"' in page2
+    )
+
+
+@respx.mock
+async def test_ore_composed_plans_impute_their_minerals(chain_db):  # noqa: F811
+    """#549 (the owner's ore-cost rule): an ore-composed plan's raw
+    minerals impute at the pinned buy market's ask walk — the shared
+    compressed-ore purchase can't tag per-plan (the stacked bill buys
+    it across campaigns) and the refined minerals carry no wallet
+    entry, so each plan's P&L carries the as-if-purchased line, the
+    buffer-move convention's twin. A raw-composed plan never imputes;
+    a move-marked row never double-counts."""
+    plan = await _export(chain_db)
+    # Pin The Forge and give it a book: tritanium at 4.0.
+    plan.market_json = json.dumps(
+        {"id": 1, "kind": "region", "name": "The Forge", "region_id": 10000002}
+    )
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=9201,
+                region_id=10000002,
+                type_id=34,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=4.0,
+                volume_remain=100_000_000,
+                volume_total=100_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    trit = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id,
+                    BuildPlanMaterial.type_id == 34,
+                )
+            )
+        )
+        .scalar_one()
+    )
+
+    # The raw composition: no imputed line for the minerals (the
+    # export pins ore as the default, so pin raw explicitly).
+    plan.ore_minerals = "raw"
+    await chain_db.commit()
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    assert ledger["imputed_expense_total"] == 0.0
+
+    # The ore composition: the plan's raw minerals impute at the ask
+    # walk — the full requirement, the owner's "assume all" call.
+    plan.ore_minerals = "ore"
+    await chain_db.commit()
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 4.0
+    )
+    # The net carries the line like the move rule's own.
+    assert (
+        ledger["net_realized"]
+        == ledger["tagged_revenue_total"]
+        - ledger["install_actual"]
+        - ledger["tagged_expense_total"]
+        - ledger["imputed_expense_total"]
+    )
+
+    # A move-marked mineral row stays the move walk's own — the ore
+    # rule never double-counts the explicit marking.
+    trit.acquire_via = MOVE_ACQUIRE
+    await chain_db.commit()
+    move_only = await realized_ledger(chain_db, plan, nodes)
+    assert move_only["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 4.0
     )

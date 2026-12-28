@@ -1838,27 +1838,65 @@ async def realized_ledger(
     # — a node's collapsed line, a raw terminator's flagged row, an
     # invention input's flagged row — lands as a MOVE_ACQUIRE row
     # (the export pin and the marking amend both guarantee it), so the
-    # ledger walks the rows, never a per-surface re-derivation. The
+    # ledger walks the rows, never a per-surface re-derivation.
+    # #549 extends the same convention to the ore-composed plan's raw
+    # minerals: the shared compressed-ore purchase can't tag per-plan,
+    # and the refined minerals carry no wallet entry — the plan
+    # imputes them at the same ask walk (the owner's 2026-12-28
+    # call: all raw minerals, as if coming from buffer). The
     # basis re-derives at render from the live books; unpriceable
     # moves read zero (the ledger's zeroed convention), the estimate
     # side's degrade carrying the missing-price signal.
     imputed_expense_total = 0.0
     # MOVE_ACQUIRE rides a local import — plans imports wallet at module
     # level, so the constant flows through the cycle-break pattern.
-    from .plans import MOVE_ACQUIRE  # noqa: PLC0415 (the cycle break)
+    from .industry import MINERAL_IDS
+    from .plans import (  # noqa: PLC0415 (the cycle break)
+        MOVE_ACQUIRE,
+        ORE_MINERALS_ORE,
+    )
 
-    move_rows = (
-        (
-            await db.execute(
-                select(BuildPlanMaterial).where(
-                    BuildPlanMaterial.plan_id == plan.id,
-                    BuildPlanMaterial.acquire_via == MOVE_ACQUIRE,
+    move_rows = list(
+        
+            (
+                await db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id == plan.id,
+                        BuildPlanMaterial.acquire_via == MOVE_ACQUIRE,
+                    )
                 )
             )
-        )
-        .scalars()
-        .all()
+            .scalars()
+            .all()
+        
     )
+    # #549 (the owner's ore-cost rule): an ore-composed plan's raw
+    # minerals carry the same as-if-purchased attribution. The shared
+    # compressed-ore purchase can't tag per-plan (the stacked bill
+    # buys it across campaigns, and the refined minerals return with
+    # no wallet entry of their own), so each plan's P&L imputes its
+    # minerals at the pinned buy market's ask walk — the buffer-move
+    # convention's twin, the full requirement by the owner's "assume
+    # all raw minerals" call. Move-marked rows stay the move walk's
+    # own (the explicit marking wins, never double-counted); a
+    # raw-composed plan never imputes — its minerals are ordinary
+    # purchases the tags account for.
+    if plan.ore_minerals == ORE_MINERALS_ORE:
+        move_rows.extend(
+            
+                (
+                    await db.execute(
+                        select(BuildPlanMaterial).where(
+                            BuildPlanMaterial.plan_id == plan.id,
+                            BuildPlanMaterial.type_id.in_(MINERAL_IDS),
+                            BuildPlanMaterial.acquire_via != MOVE_ACQUIRE,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            
+        )
     if move_rows:
         pin = json.loads(plan.buy_market_json or "null") or json.loads(
             plan.market_json or "null"
