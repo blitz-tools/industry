@@ -16,13 +16,14 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import respx
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from app.db import utc_now
 from app.esi.assets import OWNER_CHARACTER, OWNER_CORPORATION
 from app.markets import hub_rows
 from app.models import (
     Blueprint,
+    BuildPlanNode,
     MarketHistory,
     MarketOrder,
     Skill,
@@ -701,3 +702,100 @@ async def test_opportunities_t2_missing_source_is_a_blueprint_gap(client, chain_
 async def test_opportunities_page_requires_auth(client):  # noqa: F811
     response = await client.get("/markets/opportunities", follow_redirects=False)
     assert response.status_code == 302
+
+
+def test_net_claimed_runs_keeps_originals_and_surplus():
+    """#552's pure netting: an original always survives (never claimed);
+    a BPC type survives its surplus (runs beyond the spoken-for count);
+    a fully-claimed set reads unusable — the campaigns in flight are
+    building it, not a new-build opportunity. No claims reads the raw
+    set."""
+    from app.industry import net_claimed_runs
+
+    runs = {100: -1, 200: 30, 300: 5, 400: 0}
+    claims = {200: 30, 300: 6}
+    # Original 100 survives; 200 fully claimed drops; 300 short drops;
+    # 400 unclaimed but zero-run stays out (the caller's own filter).
+    assert net_claimed_runs(runs, claims) == {100}
+    # Partially claimed survives.
+    assert 200 in net_claimed_runs(runs, {200: 29})
+    # No claims: the raw set (originals and all).
+    assert net_claimed_runs(runs, None) == set(runs)
+
+
+@respx.mock
+async def test_claimed_blueprints_leave_the_opportunity_pool(chain_db):  # noqa: F811
+    """#552 (the owner's rule): the ACTIVE/APPROVED campaigns'
+    spoken-for BPC runs net off the opportunity pool — a fully-claimed
+    BPC set flips its candidate to a blueprint-gap near-miss (hidden
+    behind the toggle by default, the missing slice's own), while a
+    BPO-backed type stays producible (an original always builds
+    more). The claim releases the moment the plan leaves the working
+    statuses."""
+    from tests.test_plans_correlation import _export as _export_plan
+
+    hubs = await seed_world(chain_db)
+    target = next(row for row in hubs if row.kind == "structure")
+    # A campaign in flight over the golden chain: its export claims
+    # the fuel blueprint's whole demand.
+    plan = await _export_plan(chain_db)
+    plan.status = "active"
+    await chain_db.commit()
+    fuel_node = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(
+                    BuildPlanNode.plan_id == plan.id,
+                    BuildPlanNode.type_id == FUEL,
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    demand = fuel_node.bp_demand_runs or fuel_node.runs
+    # The fuel blueprint's pool: a BPC with EXACTLY the demanded runs
+    # (the BPO spent — the runs-short fixture's own swap shape).
+    await chain_db.execute(delete(Blueprint).where(Blueprint.type_id == FUEL_BP))
+    chain_db.add_all(
+        [
+            Blueprint(
+                owner_type=OWNER_CORPORATION,
+                owner_id=98000001,
+                item_id=3101,
+                type_id=FUEL_BP,
+                location_id=60003743,
+                location_flag="CorpSAG2",
+                quantity=1,
+                runs=demand,
+                material_efficiency=0,
+                time_efficiency=0,
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    from app.opportunities import claimed_blueprint_runs
+
+    claims = await claimed_blueprint_runs(chain_db)
+    assert claims.get(FUEL_BP) == demand  # the campaign's whole demand
+
+    # The scan: the Typhoon reads a blueprint gap — hidden behind the
+    # toggle by default.
+    scan = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    assert not [row for row in scan.rows if row.type_id == TYPHOON]
+    assert scan.near_misses_hidden >= 1
+    near = await opportunity_scan(
+        db=chain_db, target=target, buy_hubs=hubs, include_near_misses=True
+    )
+    typhoon = next(row for row in near.rows if row.type_id == TYPHOON)
+    assert typhoon.near_miss is True
+    assert typhoon.blueprint_gaps >= 1
+
+    # The plan leaves the working statuses: the claim releases, and
+    # the opportunity returns.
+    plan.status = "sales"
+    await chain_db.commit()
+    back = await opportunity_scan(db=chain_db, target=target, buy_hubs=hubs)
+    typhoon_back = next(row for row in back.rows if row.type_id == TYPHOON)
+    assert typhoon_back.near_miss is False
