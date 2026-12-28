@@ -84,7 +84,12 @@ table on the candidates that clear a bar. The **blueprint** chips
 (`any / owned / missing`) slice the table by whether the pool already
 holds every chain blueprint: an active slice shows the near-miss rows
 (the toggle reads *Shown*), and hiding the near-misses clears the
-slice with them, since its rows are the near-misses. Every column
+slice with them, since its rows are the near-misses. The pool the
+slice reads is **netted against the campaigns in flight**: the BPC
+runs an approved or active plan has claimed are spoken for (you are
+already building them), so a fully-claimed BPC set reads as a
+blueprint gap — while an original always stays an opportunity
+(a BPO builds more, never claimed). Every column
 header sorts, and the screen opens at markup descending.
 
 Every control re-runs the scan as an in-place swap: a **Rendering…**

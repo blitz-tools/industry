@@ -31,11 +31,11 @@ missing ask, or an absent candle reads as absence, and the row keeps
 its honest partial columns.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from time import monotonic
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import bindparam, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .analysis import _quote_demands, chain_economics
@@ -73,6 +73,7 @@ from .markets import (
     hub_order_book,
     walk_buy_quotes,
 )
+from .models import BuildPlan, BuildPlanNode
 from .planner import (
     SDE_ACTIVITY_KEYS,
     ChainAdjustments,
@@ -193,6 +194,61 @@ class OpportunityScan:
 # stay live reads in the sense that every window re-walks the books.
 _SCAN_CACHE: dict[tuple[int, bool], OpportunityScan] = {}
 _SCAN_CACHE_TTL_SECONDS = 300.0
+
+
+async def claimed_blueprint_runs(db: AsyncSession) -> dict[int, int]:
+    """#552 (the owner's rule): the ACTIVE/APPROVED campaigns'
+    spoken-for BPC runs — each in-flight plan's NECESSARY build
+    nodes' blueprint demand, summed per blueprint type (the roster's
+    own need rule: bp_demand_runs, else the node's runs). Drafts
+    haven't committed; post-build plans' builds are done; purchased
+    and dead nodes never claim. BPOs never claim by construction —
+    the netting helper's own rule (an original always builds more).
+    The invention-source claims (a plan's attempts consuming a
+    source BPC) are the one-claim rule's own machinery and stay the
+    named follow-on."""
+    from .plans import necessary_nodes  # noqa: PLC0415 (the cycle break)
+
+    plans = (
+        (
+            await db.execute(
+                select(BuildPlan).where(
+                    BuildPlan.status.in_(("approved", "active"))
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not plans:
+        return {}
+    claims: dict[int, int] = {}
+    for plan in plans:
+        nodes = (
+            (
+                await db.execute(
+                    select(BuildPlanNode).where(
+                        BuildPlanNode.plan_id == plan.id,
+                        BuildPlanNode.sourcing == "build",
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        needed = necessary_nodes(nodes)
+        for node in nodes:
+            if node.id not in needed:
+                continue
+            need = (
+                node.bp_demand_runs
+                if node.bp_demand_runs is not None
+                else node.runs
+            )
+            claims[node.blueprint_type_id] = (
+                claims.get(node.blueprint_type_id, 0) + need
+            )
+    return claims
 
 
 async def opportunity_scan_cached(
@@ -478,10 +534,20 @@ async def opportunity_scan(
         )
     candidates = sorted(traded)
 
+    # #552 (the owner's rule): the ACTIVE/APPROVED campaigns' claims
+    # net off the pool BEFORE the match — a fully-claimed BPC set is
+    # not a new-build opportunity (the campaigns in flight are
+    # building it), and an original always survives. The claims read
+    # runs once per scan; the 5-minute cache window is the claims'
+    # own freshness bound.
+    claims = await claimed_blueprint_runs(db)
     # The buildability match over the traded subset (seconds scale —
     # the full census is the capability snapshot's own pass).
     batch = await match_catalog(
-        db, participants=participants, product_ids=candidates
+        db,
+        participants=participants,
+        product_ids=candidates,
+        claimed_runs=claims,
     )
     if batch is None:
         return None
@@ -552,6 +618,31 @@ async def opportunity_scan(
                 db, bp_type_ids[start : start + _CHUNK]
             )
         )
+    # #552: the same netting over the row-level pool — the BPC runs
+    # the campaigns have spoken for leave the opportunity reads (the
+    # runs-short chip's pool, the selected ME), originals untouched.
+    if claims:
+        for type_id, rows in list(owned_map.items()):
+            if any(row.is_original for row in rows):
+                continue  # an original always stays
+            spoken = claims.get(type_id, 0)
+            if spoken <= 0:
+                continue
+            remaining: list = []
+            pool_runs = sum(row.runs or 0 for row in rows)
+            surplus = pool_runs - spoken
+            for row in sorted(
+                rows, key=lambda row: -(row.runs or 0)
+            ):
+                if surplus > 0 and (row.runs or 0) <= surplus:
+                    remaining.append(row)  # the copy survives whole
+                    surplus -= row.runs or 0
+                elif surplus > 0:
+                    remaining.append(
+                        replace(row, runs=surplus)
+                    )  # the largest copy carries the remainder
+                    surplus = 0
+            owned_map[type_id] = remaining
     selected_by_type = {
         type_id: select_blueprint(owned_map.get(header.blueprint_type_id, []))
         for type_id, header in catalog.headers.items()

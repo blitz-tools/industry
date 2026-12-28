@@ -5475,6 +5475,20 @@ consistency sweep.
   move-marked rows stay the move walk's (the explicit marking wins,
   never double-counted). The ore purchase itself stays untagged —
   the imputed lines are the attribution.
+- **Claimed BPC runs leave the Opportunities pool (issue #552,
+  2026-12-28 — the owner's rule)**: once a BPC set is fully
+  associated with an active or approved plan (or consumed), it is
+  not a new-build opportunity — the campaigns in flight are
+  building it. The scan nets the working-status plans' blueprint
+  demands off both its pool reads (the existence set through
+  match_catalog → build_pool_facts → usable_blueprint_types, and the
+  row-level owned_map — the runs-short chip's pool and the selected
+  ME), so a fully-claimed type reads a blueprint gap (a near-miss
+  behind the toggle, the missing slice's own). Originals never
+  claim (a BPO always builds more); drafts and post-build plans
+  never claim; the capability census stays unclaimed (its read is
+  what the corp is positioned to produce, campaigns or not); the
+  invention-source claims are the named follow-on.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

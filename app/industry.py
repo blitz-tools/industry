@@ -6,7 +6,7 @@ slot ceilings.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from urllib.parse import urlencode
@@ -1875,12 +1875,35 @@ async def owned_blueprints_for_types(
     return grouped
 
 
+def net_claimed_runs(
+    runs_by_type: Mapping[int, int],
+    claimed_runs: Mapping[int, int] | None,
+) -> set[int]:
+    """#552 (the owner's rule, pure): the blueprint types whose BPC
+    runs SURVIVE the active/approved campaigns' claims — a type keeps
+    a usable path when it holds an original (never claimed — an
+    original always builds more) or its copy runs exceed the
+    spoken-for count. Consumed BPC sets read unusable: the campaigns
+    in flight are building them, so a fully-claimed set is not a
+    new-build opportunity."""
+    if not claimed_runs:
+        return set(runs_by_type)
+    survivors: set[int] = set()
+    for type_id, runs in runs_by_type.items():
+        if runs is None or runs < 0:  # an original — never claimed
+            survivors.add(type_id)
+        elif runs - claimed_runs.get(type_id, 0) > 0:
+            survivors.add(type_id)
+    return survivors
+
+
 async def usable_blueprint_types(
     db: AsyncSession,
     blueprint_type_ids: list[int],
     *,
     corporation_id: int | None = None,
     participant_ids: list[int] | None = None,
+    claimed_runs: Mapping[int, int] | None = None,
 ) -> set[int]:
     """The existence-level blueprint overlay (M12 capability): which of
     these blueprint types the pool holds a usable path for — an original
@@ -1890,7 +1913,13 @@ async def usable_blueprint_types(
     capability match is pool-relative — an out-of-pool owner's blueprint
     is not a path); both None reads the whole synced pool, the
     owned_blueprints_for_types convention. Whether the pool's runs cover
-    a target count is plan-time, never this read's question."""
+    a target count is plan-time, never this read's question.
+
+    #552: `claimed_runs` nets the ACTIVE/APPROVED campaigns' spoken-for
+    BPC runs (the opportunities scan's pass — a fully-claimed BPC set
+    is not a new-build opportunity; an original always survives). The
+    capability census stays unclaimed (its own read is what the corp
+    is positioned to produce, campaigns or not)."""
     if not blueprint_type_ids:
         return set()
     conditions = [
@@ -1920,13 +1949,26 @@ async def usable_blueprint_types(
         # An explicitly-empty scope (no main corporation, no roster)
         # holds nothing — it must not degrade to the unscoped read.
         conditions.append(or_(*scope) if scope else false())
-    return set(
+    rows = (
         (
             await db.execute(
-                select(Blueprint.type_id).where(and_(*conditions))
+                select(Blueprint.type_id, Blueprint.runs).where(and_(*conditions))
             )
-        ).scalars()
+        )
+        .unique()
+        .all()
     )
+    if not claimed_runs:
+        return {type_id for type_id, _runs in rows}
+    # Aggregate the copy runs per type (originals read runs −1/null),
+    # then net the claims — the pure helper's own read.
+    runs_by_type: dict[int, int] = {}
+    for type_id, runs in rows:
+        if runs is None or runs < 0:
+            runs_by_type[type_id] = -1  # an original — the helper never claims it
+        else:
+            runs_by_type[type_id] = runs_by_type.get(type_id, 0) + runs
+    return net_claimed_runs(runs_by_type, claimed_runs)
 
 
 async def owned_original_counts(

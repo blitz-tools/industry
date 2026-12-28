@@ -43,6 +43,7 @@ to resolve_chain for exactly that.
 
 import asyncio
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, replace
 
 from sqlalchemy import and_, case, func, select
@@ -548,15 +549,22 @@ async def build_pool_facts(
     pool: Pool,
     bp_type_ids: list[int],
     node_type_ids: list[int],
+    *,
+    claimed_runs: Mapping[int, int] | None = None,
 ) -> PoolFacts:
     """The bulk-read pool facts over the given id sets — chain-scoped
     for match_target, catalog-wide for the batch pass. Every read is
-    set-at-a-time, so one shared call covers any number of targets."""
+    set-at-a-time, so one shared call covers any number of targets.
+    #552: `claimed_runs` nets the ACTIVE/APPROVED campaigns'
+    spoken-for BPC runs off the chain blueprints' existence read (the
+    opportunities scan's pass — the capability census stays
+    unclaimed)."""
     owned = await usable_blueprint_types(
         db,
         bp_type_ids,
         corporation_id=pool.corporation_id,
         participant_ids=pool.ids,
+        claimed_runs=claimed_runs,
     )
     levels = await active_skill_levels(db, pool.ids) if pool.ids else {}
     required_skills = await activity_skills(db, bp_type_ids)
@@ -752,13 +760,17 @@ async def match_catalog(
     *,
     participants: list[int] | None = None,
     product_ids: list[int] | None = None,
+    claimed_runs: Mapping[int, int] | None = None,
 ) -> CapabilityBatch | None:
     """Match the buildable catalog against the pool: one shared
     bulk-read catalog, one cyclic precompute, one pool-facts read, then
     the pure match per product. None when the catalog is empty.
     `product_ids` narrows the seed set (#495's liquidity pre-filter:
     the opportunities scan matches only the traded candidates at
-    seconds scale; None is the full census)."""
+    seconds scale; None is the full census). #552:
+    `claimed_runs` nets the ACTIVE/APPROVED campaigns' spoken-for
+    BPC runs (the opportunities pass — the capability census stays
+    unclaimed)."""
     seed_ids = (
         product_ids
         if product_ids is not None
@@ -778,7 +790,13 @@ async def match_catalog(
     bp_type_ids = sorted(
         {header.blueprint_type_id for header in catalog.headers.values()}
     )
-    facts = await build_pool_facts(db, pool, bp_type_ids, list(catalog.headers))
+    facts = await build_pool_facts(
+        db,
+        pool,
+        bp_type_ids,
+        list(catalog.headers),
+        claimed_runs=claimed_runs,
+    )
     targets = [type_id for type_id in seed_ids if type_id in catalog.headers]
     matches = [
         classify_target(
