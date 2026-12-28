@@ -2254,7 +2254,11 @@ async def recent_unassociated_entries(
     post_completion}. The BUY-side mirror of the likely-related set:
     an expense entry whose buy transactions match a plan's
     acquisition bill inside its buy window flags that plan — "this"
-    when it is the viewing plan, "partial" when a mixed basket
+    when it is the viewing plan (a render-side no-op since #542's
+    window scoping: the pool IS this plan's own buys, so the
+    full-match read is the panel's default and carries no badge —
+    the hint still computes it, the other-campaign filter reads it),
+    "partial" when a mixed basket
     overlaps the viewing plan's bill without matching any one plan
     whole (#542: inputs plus a non-bill item in one transaction
     finally get guidance), and post_completion on buys dated after
