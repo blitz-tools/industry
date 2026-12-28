@@ -862,8 +862,11 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     assert unrelated.entry_id not in hints
     assert tax.entry_id not in hints
 
-    # On the successor's own panel: likely this plan's inputs, no
-    # post-completion flag (the window is open).
+    # On the successor's own panel: the haul reads relation "this"
+    # (the API contract — the render drops the badge: the
+    # window-scoped pool makes the full match the default read, and
+    # the owner's repeated find killed the chip), no post-completion
+    # flag (the window is open).
     _offers, _likely, hints, _total = await recent_unassociated_entries(
         chain_db, CORP, plan=successor
     )
@@ -882,7 +885,10 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     own = (
         await client.get(f"/plans/{successor.id}", params={"tab": "market"})
     ).text
-    assert "likely this plan's inputs" in own
+    # The this-relation badge never renders (the window-scoped pool's
+    # default read — the owner's repeated find killed the chip); the
+    # hint still computes it at the API level above.
+    assert "likely this plan's inputs" not in own
     assert "Looks like this plan's materials" not in own
 async def _login_director(client) -> None:
     """Log in as the fixture main (1234) holding the roles scope —
