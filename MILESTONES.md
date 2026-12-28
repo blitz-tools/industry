@@ -5489,6 +5489,19 @@ consistency sweep.
   never claim; the capability census stays unclaimed (its read is
   what the corp is positioned to produce, campaigns or not); the
   invention-source claims are the named follow-on.
+- **The Auto pin resolves the imputed line (issue #555, 2026-12-28
+  — the owner's analytics gap find)**: the imputed cost line (#413's
+  buffer moves, #550's ore-composed minerals) read ZERO on every
+  current plan — all carry the AUTO buy-market pin, and the walk
+  only resolved a specific hub. The Auto pin now rides the
+  multi-hub cheapest ask walk (#490's engine, the pickup bill's
+  own), a specific hub keeps its book, and the zeroed floor stands
+  only when nothing resolves. The verified decomposition (live):
+  every campaign's realized fees + tagged + imputed ≈ the pin's
+  input+install estimate — the cost side of the analytics gap
+  closed; the remainder is the revenue side (the sell-down's
+  tagging proceeds). No double-count: the tagged entries are the
+  faction items, the minerals ride the imputed line.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
