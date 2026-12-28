@@ -22,7 +22,14 @@ from ..assignment import chain_assignment_nodes, mode_label, suggest_allocation
 from ..charts import projection_sparkline
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
-from ..esi.assets import KIND_CORP_ASSETS, OWNER_CORPORATION, sync_corporation
+from ..esi.assets import (
+    KIND_CHAR_BLUEPRINTS,
+    KIND_CORP_ASSETS,
+    KIND_CORP_BLUEPRINTS,
+    OWNER_CORPORATION,
+    sync_all_characters,
+    sync_corporation,
+)
 from ..esi.client import ESIClient
 from ..esi.universe import UniverseResolver
 from ..facilities import RIG_FAMILY_COVERAGE, default_refinery
@@ -474,6 +481,35 @@ async def plans_page(request: Request, db: DbDep):
         # never leaks into the branch).
         row.setdefault("sold", None)
     unread = await unread_notification_counts(db)
+    # #544 (the owner's backlog ask, 2026-12-27): the readiness read —
+    # every raw line covered means the waves can schedule. The read
+    # IS the hauling bill's own demand derivation (the multibuy gap
+    # composition: consumed-netted, move-excluded, ore-recomposed,
+    # invention-inputs included), shared through the per-tick
+    # derivation cache — the plans list and the pickup bill read one
+    # derivation per plan, so the badge can never disagree with the
+    # bill. A plan ABSENT from the demands carries no gaps (an empty
+    # derivation caches its emptiness); approved and active only —
+    # drafts aren't gathering, post-build plans track their
+    # sell-down.
+    working_rows = [
+        row
+        for row in rows
+        if row["plan"].status in ("approved", "active")
+    ]
+    demands = await _hauling_demands(db, [row["plan"] for row in working_rows])
+    gaps_by_plan = {demand.plan_id: demand.gaps for demand in demands}
+    readiness = {
+        row["plan"].id: (
+            {"ready": True, "missing": 0}
+            if row["plan"].id not in gaps_by_plan
+            else {
+                "ready": False,
+                "missing": len(gaps_by_plan[row["plan"].id]),
+            }
+        )
+        for row in working_rows
+    }
     return templates.TemplateResponse(
         request,
         "plans.html",
@@ -483,6 +519,7 @@ async def plans_page(request: Request, db: DbDep):
             "rows": rows,
             "archived_rows": archived_rows,
             "unread": unread,
+            "readiness": readiness,
             "drafts": sum(1 for row in rows if row["plan"].status == "draft"),
             "node_total": sum(row["nodes"] for row in rows),
             "material_total": sum(row["materials"] for row in rows),
@@ -1759,7 +1796,25 @@ async def _plan_detail_response(
     # 2026-12-08): every required blueprint with live status and full
     # location depth — the same owned read the fresh gate uses, plus
     # the missing types' contract peeks.
-    bp_roster = await blueprint_roster_view(db, nodes, owned, backfill)
+    bp_roster = await blueprint_roster_view(
+        db,
+        nodes,
+        owned,
+        backfill,
+        # #545: the roster's missing rows name their destination —
+        # the facility each activity's jobs install from (the map
+        # keys are SDE_ACTIVITY_KEYS' values: manufacturing,
+        # reactions).
+        facility_labels={
+            activity_key: (
+                json.loads(plan.facilities_json or "{}").get(activity_pin) or {}
+            ).get("structure_name")
+            for activity_key, activity_pin in (
+                ("manufacturing", "manufacturing"),
+                ("reactions", "reactions"),
+            )
+        },
+    )
     # The invention sources beside it (#513): the same live-status
     # readout the entry tier and the calculated plan carry — the
     # source is not a chain blueprint, so the roster never listed it,
@@ -2698,9 +2753,11 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
     redirect's `syncing` param, polls until the pass lands, then
     reloads once carrying the sync outcome — the detail's one-shot
     notice reads the same contract as before, a failed refresh never
-    reading the same as a successful one). The sync is the assets
-    kind ALONE (the measurement's only input; blueprints, jobs, and
-    wallets stay on their own cadence) and ETag-cached, so unchanged
+    reading the same as a successful one). The sync covers the
+    assets kind (the measurement's input) plus the corp's and the
+    main's BLUEPRINTS (#545: the plan page's live blueprint reads
+    surface on this button, never the blueprints sync's own tick);
+    jobs and wallets stay on their own cadence and ETag-cached, so unchanged
     pages revalidate as 304s — there is no per-container ESI endpoint
     to narrow further, and CCP's caching contract is respected either
     way. A sync that cannot run (no main selected, the role gate)
@@ -2728,9 +2785,33 @@ async def plan_refresh(request: Request, db: DbDep, esi: EsiDep, plan_id: int):
             async with session_factory() as sync_db:
                 sync_esi = ESIClient(http, settings, sync_db)
                 resolver = UniverseResolver(sync_db, sync_esi, settings=settings)
+                # #545 (the owner's plan-16 find): the Refresh syncs
+                # BLUEPRINTS beside the assets — the plan page's live
+                # reads (the fresh-blueprint gate, the roster, the
+                # setup sheets) all read the pool, so a freshly-moved
+                # blueprint must surface on the button that says
+                # "re-read this plan's world", never wait for the
+                # blueprints sync's own tick. The main character's
+                # blueprints ride the char pass (the pool reads both
+                # owner types).
                 outcomes = await sync_corporation(
-                    sync_db, sync_esi, resolver=resolver, kinds=(KIND_CORP_ASSETS,)
+                    sync_db,
+                    sync_esi,
+                    resolver=resolver,
+                    kinds=(KIND_CORP_ASSETS, KIND_CORP_BLUEPRINTS),
                 )
+                if outcomes is not None:
+                    main_row = (
+                        await sync_db.execute(select(Character).where(Character.is_main))
+                    ).scalar_one_or_none()
+                    if main_row is not None:
+                        await sync_all_characters(
+                            sync_db,
+                            sync_esi,
+                            [main_row],
+                            resolver=resolver,
+                            kinds=(KIND_CHAR_BLUEPRINTS,),
+                        )
                 sync_state = (
                     "no-main"
                     if outcomes is None

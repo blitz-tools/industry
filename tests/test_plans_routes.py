@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 import respx
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 
 from app.analysis import ore_path_unit_costs
 from app.esi.assets import OWNER_CHARACTER
@@ -42,6 +42,7 @@ from app.models import (
     UniverseLocation,
     UniverseType,
 )
+from app.scheduler import invalidate_plan_schedule
 from tests.conftest import make_access_token, token_response
 from tests.test_invention import TRIMARK_RECIPE, TRIMARK_T1_BP, TRIMARK_T2_BP
 from tests.test_planner_chain import (  # noqa: F401  (fixture)
@@ -171,6 +172,48 @@ async def test_plans_list_empty_state(client, chain_db):  # noqa: F811
     response = await client.get("/plans")
     assert response.status_code == 200
     assert "No plans yet" in response.text
+
+
+@respx.mock
+async def test_the_readiness_flag_rides_the_gaps(client, chain_db, db_session):  # noqa: F811
+    """#544 (the owner's backlog ask): the plans list's row carries the
+    readiness read for the gathering and building states — every raw
+    line measured-covered reads READY TO BUILD (the waves can
+    schedule); the gaps count reads as the missing flag. The read is
+    the hauling bill's own gap derivation, so the badge and the
+    pickup bill can never disagree. Drafts carry neither badge —
+    they aren't gathering yet."""
+    await _login(client)
+    plan_id = await _export(client)
+
+    # A draft carries no badge (not gathering yet).
+    page = (await client.get("/plans")).text
+    assert "ready to build</span>" not in page
+    assert " missing</span>" not in page
+
+    # Approve: the export's raw gaps read as the missing flag.
+    await client.post(f"/plans/{plan_id}/approve", follow_redirects=False)
+    page = (await client.get("/plans")).text
+    assert " missing</span>" in page
+    assert "ready to build</span>" not in page
+
+    # Cover the gap: the flag flips to ready.
+    await chain_db.execute(
+        update(BuildPlanMaterial)
+        .where(
+            BuildPlanMaterial.plan_id == plan_id,
+            BuildPlanMaterial.required_qty
+            > BuildPlanMaterial.available_qty,
+        )
+        .values(available_qty=BuildPlanMaterial.required_qty)
+    )
+    await chain_db.commit()
+    # The materialization tick's contract: a direct write drops the
+    # caches as its last act.
+    invalidate_plan_schedule(plan_id)
+    page = (await client.get("/plans")).text
+    assert "ready to build</span>" in page
+    assert " missing</span>" not in page
 
 
 @respx.mock
@@ -3687,8 +3730,8 @@ async def test_plan_refresh_syncs_assets_and_remeasures(app, client, chain_db): 
     assert followed.status_code == 200
     assert "Syncing — the world is being refreshed" in followed.text
     followed = await client.get(f"/plans/{plan_id}?tab=materials&sync=ok")
-    assert "Corporation asset sync ran" in followed.text
-    assert "ESI's asset data can lag in-game moves" in followed.text
+    assert "Corporation asset and blueprint sync ran" in followed.text
+    assert "ESI's data can lag in-game moves" in followed.text
     # A clean sync leaves no persistent header issue.
     assert "corp assets:" not in followed.text
 
@@ -3739,7 +3782,7 @@ async def test_plan_refresh_failure_notice(app, client, chain_db):  # noqa: F811
         f"/plans/{plan_id}?tab=materials&sync=no-roles"
     )
     assert followed.status_code == 200
-    assert "Corporation asset sync did not run" in followed.text
+    assert "Corporation asset and blueprint sync did not run" in followed.text
     assert "the main holds no Director/CEO role" in followed.text
 
 
@@ -5746,3 +5789,71 @@ async def test_contract_association_route(client, chain_db):  # noqa: F811
     )
     plan = await _reload_plan(chain_db, plan_id)
     assert plan.contract_id is None
+
+
+@respx.mock
+async def test_a_missing_blueprint_names_its_destination(client, chain_db):  # noqa: F811
+    """#545 (the owner's plan-16 find): a blueprint missing from the
+    pool NAMES WHERE IT BELONGS — the facility the job installs from —
+    instead of a bare dash. The roster's location column carries the
+    degrade; the pool read is honest (missing reads Missing), and the
+    guidance is the pinned structure, never a guessed container."""
+    from app.models import Blueprint
+    from tests.test_plans_correlation import FUEL_BP
+
+    await _login(client)
+    plan_id = await _export(client)
+    # The fixture's pool holds the fuel block's original — take it
+    # away, and the roster's fuel row reads Missing. The blueprint
+    # TYPE is the recipe's (4101), not the product's.
+    await chain_db.execute(delete(Blueprint).where(Blueprint.type_id == FUEL_BP))
+    await chain_db.commit()
+    # The pool read is live (not cached per tick): the render sees it.
+    page = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "blueprints"})
+    ).text
+    assert ">Missing</span>" in page
+    assert (
+        "not in the pool — stage it at Amamake - Test Azbel" in page
+    )
+
+
+@respx.mock
+async def test_plan_refresh_syncs_blueprints_beside_assets(
+    app, client, chain_db, monkeypatch  # noqa: F811
+):
+    """#545 (the owner's plan-16 find): the plan detail's Refresh syncs
+    BLUEPRINTS beside the assets — the plan page's live reads (the
+    fresh-blueprint gate, the roster, the setup sheets) all read the
+    pool, so a freshly-moved blueprint surfaces on the button that
+    says "re-read this plan's world", never waits for the blueprints
+    sync's own tick. The main character's blueprints ride the char
+    pass (the pool reads both owner types)."""
+    from types import SimpleNamespace
+
+    from app.routes import plans as plans_routes
+
+    await _login(client)
+    plan_id = await _export(client)
+    plan = await _reload_plan(chain_db, plan_id)
+    plan.status = "active"
+    await chain_db.commit()
+
+    calls: dict[str, tuple] = {}
+
+    async def fake_corp(db, esi, *, resolver, kinds):
+        calls["corp"] = tuple(sorted(kinds or ()))
+        return [SimpleNamespace(status="synced")]
+
+    async def fake_chars(db, esi, characters, *, resolver, kinds):
+        calls["chars"] = (len(characters), tuple(sorted(kinds or ())))
+
+    monkeypatch.setattr(plans_routes, "sync_corporation", fake_corp)
+    monkeypatch.setattr(plans_routes, "sync_all_characters", fake_chars)
+
+    response = await client.post(f"/plans/{plan_id}/refresh", follow_redirects=False)
+    assert response.status_code == 303
+    await asyncio.gather(*app.state.sync_tasks)
+    app.state.sync_tasks.clear()
+    assert calls["corp"] == ("corp-assets", "corp-blueprints")
+    assert calls["chars"] == (1, ("char-blueprints",))

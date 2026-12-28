@@ -4671,6 +4671,7 @@ async def blueprint_roster_view(
     nodes: list[BuildPlanNode],
     owned: dict[int, list[BlueprintRow]],
     backfill,
+    facility_labels: Mapping[str, str | None] | None = None,
 ) -> list[dict]:
     """Every blueprint the plan requires with its LIVE status and full
     location depth (the plan-display design session, 2026-12-08) — the
@@ -4765,6 +4766,11 @@ async def blueprint_roster_view(
                 "best_owned": best_owned,
                 "location_path": (
                     paths.get(str(choice.item_id)) if choice else None
+                ),
+                # #545: the destination a missing blueprint names —
+                # the facility the node's activity runs from.
+                "facility": (facility_labels or {}).get(
+                    SDE_ACTIVITY_KEYS.get(node.activity_id) or ""
                 ),
                 "copy_runs": copy_runs,
                 "copy_path": (
