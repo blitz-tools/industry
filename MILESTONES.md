@@ -5452,6 +5452,16 @@ consistency sweep.
   page's live reads all read the pool). The live investigation
   stands on the issue: the synced pool genuinely held no such
   blueprint anywhere, corp or character — the gate read honestly.
+- **The ledger items associated against a plan (issue #548,
+  2026-12-28 — the owner's plan-16 find)**: the auto-captured fees
+  itemize as the realized ledger's rows (kind "Install fee", the
+  entry's own facts, the job's id on the note cell, NO untag action —
+  the capture is the record) beside the curated tags, so an untagged
+  plan's automatic association reads as items instead of tile
+  totals alone; and the offers' full-match rows carry the quiet
+  green tint (the likely-related sales rows' own styling) — the
+  which-are-related signal back after #547's badge removal killed
+  the chips, row shading instead of repetition.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
