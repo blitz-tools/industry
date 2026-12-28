@@ -176,6 +176,12 @@ buffer into the input home:
   market's ask walk, the buffer rule's twin. A raw-composed plan
   never imputes (its minerals are ordinary purchases the tags
   account for), and a move-marked row stays the move rule's own.
+- **The realized overrides the estimate**: a tag naming a mineral
+  covers that type's quantity (the imputed demand nets per type);
+  a tag naming a compressed ore covers the minerals its refined
+  yield produces at the plan's own refining context. The imputation
+  steps aside for whatever the tags actually cover — never
+  double-counting, never a free input either.
 - The chip offers when the buffer covers the node's output; a partial
   buffer reads the held count without a chip. The marked state
   releases with a click, and the marking pins at Render like the

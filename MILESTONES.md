@@ -5502,6 +5502,16 @@ consistency sweep.
   closed; the remainder is the revenue side (the sell-down's
   tagging proceeds). No double-count: the tagged entries are the
   faction items, the minerals ride the imputed line.
+- **The realized overrides the estimate (issue #557, 2026-12-28 —
+  the owner's rule, riding #555's approval)**: a tag naming a mineral
+  covers that type's quantity (the imputed demand nets per type,
+  required − tagged, clamped at zero); a tag naming a compressed ore
+  covers the minerals its refined yield produces at the plan's own
+  pinned context (the Ore tab's own refiner/rig/security/implant
+  reads). The imputation steps aside for whatever the tags actually
+  cover — never double-counting, never a free input either. Tags
+  naming anything else cover nothing here (not the imputed line's
+  subject).
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

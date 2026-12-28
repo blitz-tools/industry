@@ -1780,6 +1780,79 @@ async def _tagged_entries(
     ]
 
 
+async def _tagged_mineral_coverage(
+    db: AsyncSession, plan: BuildPlan, expenses: list[TaggedEntryRow]
+) -> dict[int, int]:
+    """#555's follow-on (the owner's rule, 2026-12-28): the minerals
+    the plan's TAGGED expense entries cover — the realized OVERRIDING
+    the imputed estimate, per type, never double-counting. A tag
+    naming a mineral directly covers its own quantity; a tag naming a
+    compressed ore covers the minerals its refined yield produces at
+    the plan's own pinned context (the same refiner, rig, security,
+    and implant the Ore tab's bill reads). Tags naming anything else
+    (the faction items, fees, components) cover nothing here — they
+    are not the imputed line's subject."""
+    if not expenses:
+        return {}
+    from .industry import MINERAL_IDS  # noqa: PLC0415 (the cycle break)
+
+    lines_map = await _entry_transaction_lines(
+        db, OWNER_CORPORATION, plan.corporation_id, expenses
+    )
+    covered: dict[int, int] = {}
+    ore_lines: dict[int, int] = {}
+    for row in expenses:
+        for type_id, qty, _price in lines_map.get(
+            (row.division, row.entry_id), []
+        ):
+            if type_id in MINERAL_IDS:
+                covered[type_id] = covered.get(type_id, 0) + qty
+            else:
+                ore_lines[type_id] = ore_lines.get(type_id, 0) + qty
+    if not ore_lines:
+        return covered
+    # The ore tags' refined yield at the plan's own context.
+    from .industry import compressed_ore_catalog
+    from .plans import (  # noqa: PLC0415 (the cycle break)
+        _ore_refine_context,
+        pinned_ore_view,
+    )
+    from .refinery import (
+        SKILL_REPROCESSING,
+        SKILL_REPROCESSING_EFFICIENCY,
+        refine_rate,
+    )
+
+    catalog = {row.type_id: row for row in await compressed_ore_catalog(db)}
+    ores = {
+        type_id: catalog[type_id] for type_id in ore_lines if type_id in catalog
+    }
+    if not ores:
+        return covered
+    view = pinned_ore_view(plan)
+    context = await _ore_refine_context(db, plan, view)
+    levels = context["levels"]
+    for type_id, qty in ore_lines.items():
+        ore = ores.get(type_id)
+        if ore is None:
+            continue
+        rate = refine_rate(
+            reprocessing=levels.get(SKILL_REPROCESSING, 0),
+            efficiency=levels.get(SKILL_REPROCESSING_EFFICIENCY, 0),
+            ore_skill=levels.get(ore.skill_id, 0) if ore.skill_id else 0,
+            rig=context["rig"],
+            implant=view.implant,
+            security=context["security"],
+            structure_type=context["structure_type"],
+        )
+        for mineral, per_hundred in ore.yields.items():
+            if mineral in MINERAL_IDS:
+                covered[mineral] = covered.get(mineral, 0) + int(
+                    qty * per_hundred * rate / 100
+                )
+    return covered
+
+
 async def realized_ledger(
     db: AsyncSession, plan: BuildPlan, nodes: list[BuildPlanNode]
 ) -> dict:
@@ -1897,6 +1970,10 @@ async def realized_ledger(
                 .all()
             
         )
+    # #548/#555: the tagged expenses read ONCE, before the imputed
+    # walk — the walk's coverage netting and the totals below share
+    # the one query.
+    expenses = await _tagged_entries(db, plan.id, kind="expense")
     if move_rows:
         pin = json.loads(plan.buy_market_json or "null") or json.loads(
             plan.market_json or "null"
@@ -1908,9 +1985,18 @@ async def realized_ledger(
         # specific hub pins its own book. The zeroed degrade stands
         # only when nothing resolves (no pin, no enabled hub, no
         # book) — the honest floor, never a guessed price.
+        # #555's follow-on: the tagged ore/mineral purchases OVERRIDE
+        # the estimate for the minerals they cover — the demand nets
+        # per type, the realized replacing the imputed, never
+        # double-counting.
+        covered = await _tagged_mineral_coverage(db, plan, expenses)
         demands: dict[int, int] = {}
         for row in move_rows:
-            demands[row.type_id] = demands.get(row.type_id, 0) + row.required_qty
+            demand = row.required_qty
+            if covered:
+                demand = max(0, demand - covered.get(row.type_id, 0))
+            if demand > 0:
+                demands[row.type_id] = demands.get(row.type_id, 0) + demand
         quotes: dict[int, object] | None = None
         from .markets import AUTO_KIND, hub_rows
 
@@ -1934,7 +2020,6 @@ async def realized_ledger(
                 )
         if quotes is not None:
             imputed_expense_total = sum(quote.total for quote in quotes.values())
-    expenses = await _tagged_entries(db, plan.id, kind="expense")
     revenue = await _tagged_entries(db, plan.id, kind="revenue")
     # #548: the capture's own line items — the install actual's
     # itemization, rendered beside the curated tags.

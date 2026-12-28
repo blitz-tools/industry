@@ -1805,3 +1805,197 @@ async def test_the_auto_pin_walks_the_imputed_line(chain_db):  # noqa: F811
     assert ledger["imputed_expense_total"] == pytest.approx(
         trit.required_qty * 2.5
     )
+
+
+@respx.mock
+async def test_a_tagged_mineral_purchase_overrides_the_imputation(chain_db):  # noqa: F811
+    """#555's follow-on (the owner's rule): a tagged mineral purchase
+    REPLACES the imputed estimate for the type it covers — the demand
+    nets per type, the realized overriding, never double-counting. The
+    uncovered minerals keep their ask-walk imputation."""
+    plan = await _export(chain_db)  # ore-composed by default
+    plan.market_json = json.dumps(
+        {"id": 1, "kind": "region", "name": "The Forge", "region_id": 10000002}
+    )
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=9401,
+                region_id=10000002,
+                type_id=34,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=2.5,
+                volume_remain=100_000_000,
+                volume_total=100_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    trit = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id,
+                    BuildPlanMaterial.type_id == 34,
+                )
+            )
+        )
+        .scalar_one()
+    )
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # Before the tag: the tritanium imputes at the ask walk.
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 2.5
+    )
+    assert ledger["tagged_expense_total"] == 0.0
+
+    # The tagged tritanium purchase — the entry, its transaction line,
+    # and the tag covering the type's whole requirement.
+    entry = _row(
+        next(_entry_seq), -(trit.required_qty * 2.5), reason="Mineral buy"
+    )
+    chain_db.add_all(
+        [
+            entry,
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=9402,
+                journal_ref_id=entry.entry_id,
+                type_id=34,
+                is_buy=True,
+                quantity=trit.required_qty,
+                unit_price=2.5,
+                client_id=None,
+                date=entry.date,
+            ),
+            WalletEntryTag(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                entry_id=entry.entry_id,
+                plan_id=plan.id,
+                state="tagged",
+                kind="expense",
+                note="Mineral buy",
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    # The realized tag replaced the tritanium's imputation: the
+    # imputed line reads zero (the only booked mineral), the tagged
+    # expense carries the purchase.
+    assert ledger["imputed_expense_total"] == pytest.approx(0.0)
+    assert ledger["tagged_expense_total"] == pytest.approx(
+        trit.required_qty * 2.5
+    )
+
+
+@respx.mock
+async def test_a_tagged_ore_purchase_nets_the_refined_yield(chain_db):  # noqa: F811
+    """#555's follow-on, the ore half: a tag naming a COMPRESSED ORE
+    covers the minerals its refined yield produces at the plan's own
+    pinned context — the fixture's 62.10% NPC-station rate (Reprocessing
+    5, Simple-family 4, Efficiency absent) over Compressed Veldspar's
+    400 tritanium per 100 units. The covered share leaves the imputed
+    demand; the remainder keeps its ask-walk estimate."""
+    from tests.test_plans_routes import _seed_ore_world
+
+    plan = await _export(chain_db)
+    plan.market_json = json.dumps(
+        {"id": 1, "kind": "region", "name": "The Forge", "region_id": 10000002}
+    )
+    await _seed_ore_world(chain_db)
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=9501,
+                region_id=10000002,
+                type_id=34,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=2.5,
+                volume_remain=100_000_000,
+                volume_total=100_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    trit = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan.id,
+                    BuildPlanMaterial.type_id == 34,
+                )
+            )
+        )
+        .scalar_one()
+    )
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # A tagged 100-unit Compressed Veldspar purchase: the yield covers
+    # int(100 × 400 × 0.621 / 100) = 248 tritanium.
+    entry = _row(next(_entry_seq), -1_000_000.0, reason="Ore buy")
+    chain_db.add_all(
+        [
+            entry,
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=9502,
+                journal_ref_id=entry.entry_id,
+                type_id=62516,
+                is_buy=True,
+                quantity=100,
+                unit_price=10_000.0,
+                client_id=None,
+                date=entry.date,
+            ),
+            WalletEntryTag(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                entry_id=entry.entry_id,
+                plan_id=plan.id,
+                state="tagged",
+                kind="expense",
+                note="Ore buy",
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        (trit.required_qty - 248) * 2.5
+    )
