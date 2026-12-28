@@ -24,6 +24,7 @@ import respx
 
 from app.db import utc_now
 from app.models import (
+    BuildPlan,
     CorpMarketOrder,
     WalletDivision,
     WalletJournal,
@@ -506,6 +507,51 @@ async def test_capture_is_idempotent(chain_db):  # noqa: F811
         .all()
     )
     assert len(rows) == 2
+
+
+@respx.mock
+async def test_the_ledger_itemizes_the_captured_fees(client, chain_db):  # noqa: F811
+    """#548 (the owner's ledger-items find): the captured fees render
+    as the realized ledger's ITEMIZED install costs — the automatic
+    association beside the curated tags, the install-actual tile's own
+    line items, with no untag action (the capture is the record,
+    never a tag)."""
+    from tests.test_plans_routes import _export, _login
+
+    await _login(client)
+    plan_id = await _export(client)
+    fuel_job = _job(blueprint_type_id=FUEL_BP, activity_id=1)
+    chain_db.add(fuel_job)
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    await _seed_divisions(chain_db)
+    chain_db.add_all(
+        [
+            _fee(fuel_job.job_id, -100.0),
+            _fee(fuel_job.job_id, -10.0, ref_type="industry_job_tax"),
+        ]
+    )
+    await chain_db.commit()
+    await capture_plan_fees(chain_db)
+    await chain_db.commit()
+
+    from app.wallet import realized_ledger
+
+    plan = await chain_db.get(BuildPlan, plan_id)
+    read = await realized_ledger(chain_db, plan, [])
+    assert len(read["fees"]) == 2
+    assert all(
+        row["fee"] and row["job_id"] == fuel_job.job_id for row in read["fees"]
+    )
+    assert read["install_actual"] == 110.0  # the tile's own itemization
+
+    page = (
+        await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    ).text
+    assert page.count("<td>Install fee</td>") == 2
+    assert f"job {fuel_job.job_id}" in page
+    # The capture is the record: no untag action rides the fee rows.
+    assert page.count('title="Remove the tag"') == 0
 
 
 @respx.mock

@@ -887,8 +887,10 @@ async def test_offers_hint_where_a_buy_belongs(client, chain_db):  # noqa: F811
     ).text
     # The this-relation badge never renders (the window-scoped pool's
     # default read — the owner's repeated find killed the chip); the
-    # hint still computes it at the API level above.
+    # hint still computes it at the API level above. #548 brings the
+    # which-are-related signal back as the quiet tint.
     assert "likely this plan's inputs" not in own
+    assert 'class="likely"' in own
     assert "Looks like this plan's materials" not in own
 async def _login_director(client) -> None:
     """Log in as the fixture main (1234) holding the roles scope —

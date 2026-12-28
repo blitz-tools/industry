@@ -1637,6 +1637,68 @@ class TaggedEntryRow:
     tx_items: list[tuple[str, int, float]] | None = None
 
 
+async def _captured_fee_rows(
+    db: AsyncSession, plan: BuildPlan
+) -> list[dict]:
+    """#548 (the owner's ledger-items find): the captured fee rows as
+    the ledger's ITEMIZED install costs — the automatic association
+    rendered beside the curated tags, the tile totals' own line items
+    (the "N of M jobs' fees recorded" story made visible). The capture
+    is the record (#394), so the rows carry no untag action and never
+    re-associate; the journal join adds the entry's own facts (the
+    description, the counterparty, the reason)."""
+    rows = (
+        await db.execute(
+            select(BuildPlanFee, WalletJournal)
+            .join(
+                WalletJournal,
+                (WalletJournal.owner_type == BuildPlanFee.wallet_owner_type)
+                & (WalletJournal.owner_id == BuildPlanFee.wallet_owner_id)
+                & (WalletJournal.division == BuildPlanFee.division)
+                & (WalletJournal.entry_id == BuildPlanFee.entry_id),
+            )
+            .where(BuildPlanFee.plan_id == plan.id)
+            .order_by(WalletJournal.date.desc(), BuildPlanFee.entry_id)
+        )
+    ).all()
+    if not rows:
+        return []
+    corporation_id = plan.corporation_id
+    party_ids = set()
+    for _fee, journal in rows:
+        for party_id in (journal.first_party_id, journal.second_party_id):
+            if party_id is not None and party_id != corporation_id:
+                party_ids.add(party_id)
+    known = await _party_labels(db, party_ids)
+    division_labels = await _division_labels(db, OWNER_CORPORATION, corporation_id)
+    return [
+        {
+            "entry_id": journal.entry_id,
+            "division": journal.division,
+            "division_label": division_labels.get(
+                journal.division, division_label(journal.division, None)
+            ),
+            "date": journal.date,
+            "ref_type": journal.ref_type,
+            "description": journal.description,
+            "reason": journal.reason,
+            "amount": journal.amount,
+            "counterparty_label": _journal_counterparty(
+                journal.first_party_id,
+                journal.second_party_id,
+                corporation_id,
+                known,
+            ),
+            "note": None,
+            "node_id": fee.node_id,
+            "job_id": fee.job_id,
+            "tx_items": None,
+            "fee": True,
+        }
+        for fee, journal in rows
+    ]
+
+
 async def _tagged_entries(
     db: AsyncSession, plan_id: int, *, kind: str
 ) -> list[TaggedEntryRow]:
@@ -1750,6 +1812,7 @@ async def realized_ledger(
                 "install_estimated": snap.get("install_estimated", 0.0),
                 "fee_jobs": snap.get("fee_jobs", 0),
                 "claimed_jobs": snap.get("claimed_jobs", 0),
+                "fees": [],
                 "expenses": [],
                 "revenue": [],
                 "tagged_expense_total": snap.get("tagged_expense_total", 0.0),
@@ -1818,6 +1881,9 @@ async def realized_ledger(
             imputed_expense_total = sum(quote.total for quote in quotes.values())
     expenses = await _tagged_entries(db, plan.id, kind="expense")
     revenue = await _tagged_entries(db, plan.id, kind="revenue")
+    # #548: the capture's own line items — the install actual's
+    # itemization, rendered beside the curated tags.
+    fees = await _captured_fee_rows(db, plan)
     tagged_expense_total = -sum(row.amount for row in expenses)
     tagged_revenue_total = sum(row.amount for row in revenue)
     return {
@@ -1825,6 +1891,7 @@ async def realized_ledger(
         "install_estimated": install_estimated,
         "fee_jobs": actuals["fee_jobs"],
         "claimed_jobs": actuals["claimed_jobs"],
+        "fees": fees,
         "expenses": expenses,
         "revenue": revenue,
         "tagged_expense_total": tagged_expense_total,
