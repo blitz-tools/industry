@@ -5462,6 +5462,19 @@ consistency sweep.
   green tint (the likely-related sales rows' own styling) — the
   which-are-related signal back after #547's badge removal killed
   the chips, row shading instead of repetition.
+- **The ore-composed plan's minerals bill as-if-purchased (issue
+  #550, 2026-12-28 — the owner's rule)**: buying compressed ore for
+  the campaigns means the minerals return from refining — the shared
+  purchase can't tag per-plan (the stacked bill buys it across
+  campaigns) and the refined minerals carry no wallet entry of
+  their own. The per-plan attribution lands at the consumption side:
+  an ore-composed plan's raw-mineral rows join the realized ledger's
+  imputed walk (#413's buffer convention extended) — the full
+  requirement at the pinned buy market's ask walk. Raw-composed
+  plans never impute (ordinary purchases, the tags' own account);
+  move-marked rows stay the move walk's (the explicit marking wins,
+  never double-counted). The ore purchase itself stays untagged —
+  the imputed lines are the attribution.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

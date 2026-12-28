@@ -168,6 +168,14 @@ buffer into the input home:
   warehouse stock as free inputs. (The realized ledger's imputed line
   carries it; a future buffer ledger reconciles actual stock costs
   against it.)
+- An **ore-composed plan's** raw minerals bill the same
+  as-if-purchased line: the compressed-ore purchase is bought across
+  the campaigns (one stacked bill, never a per-plan tag), and the
+  refined minerals return with no wallet entry of their own — so each
+  plan's P&L imputes its full mineral requirement at the pinned buy
+  market's ask walk, the buffer rule's twin. A raw-composed plan
+  never imputes (its minerals are ordinary purchases the tags
+  account for), and a move-marked row stays the move rule's own.
 - The chip offers when the buffer covers the node's output; a partial
   buffer reads the held count without a chip. The marked state
   releases with a click, and the marking pins at Render like the
