@@ -1936,7 +1936,11 @@ async def _plan_detail_response(
             proceeds=presence["proceeds"],
             per_day=presence["per_day"],
             costs=(
-                realized["install_actual"] + realized["tagged_expense_total"]
+                # #565: the cost basis carries the raw-material
+                # accounting — tagged plus imputed — so the potential
+                # net and the break-even date count the materials the
+                # tags haven't covered (buffer pulls, refined ore).
+                realized["install_actual"] + realized["expense_total"]
             ),
             fallback_price=(
                 presence["relist"]["floor_ask"]
@@ -2004,7 +2008,9 @@ async def _plan_detail_response(
     # stay the tiles' own; the backgrounds are aria-hidden trend.
     if presence is not None:
         ledger_costs = (
-            realized["install_actual"] + realized["tagged_expense_total"]
+            # #565: the recovery reference counts the raw materials —
+            # tagged plus imputed — beside the install actual.
+            realized["install_actual"] + realized["expense_total"]
         )
         presence["sold_bg"] = Markup(
             projection_sparkline(

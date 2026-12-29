@@ -35,7 +35,7 @@
   </div>
   <div class="stat">
     <p class="stat-value isk" title="{{ format_isk(totals.expenses) }}">{{ format_isk_compact(totals.expenses) }}</p>
-    <p class="stat-label">Tagged expenses</p>
+    <p class="stat-label">Expenses{% if rows %} — tagged + raw materials imputed{% endif %}</p>
   </div>
 </div>
 {% endif %}
@@ -78,7 +78,7 @@
       {{ sort_th("units", "Units", "Sort by target units", num=True) }}
       {{ sort_th("returns", "Returns", "Sort by tagged returns", num=True) }}
       {{ sort_th("install", "Install", "Sort by install actual (of est.)", num=True) }}
-      {{ sort_th("expenses", "Expenses", "Sort by tagged expenses", num=True) }}
+      {{ sort_th("expenses", "Expenses", "Sort by expenses — tagged plus raw materials imputed at the ask walk", num=True) }}
       {{ sort_th("expected", "Expected", "Sort by expected net — the at-calculation estimate, refined by the observed market drag", num=True) }}
       {{ sort_th("net", "Net", "Sort by net realized", num=True) }}
       {{ sort_th("entries", "Entries", "Sort by tagged entries", num=True) }}
@@ -94,7 +94,11 @@
       <td class="num">{{ '{:,}'.format(plan.units) }}</td>
       <td class="num" title="{{ format_isk(row.tagged_revenue_total) }}">{{ format_isk_compact(row.tagged_revenue_total) }}</td>
       <td class="num" title="{{ format_isk(row.install_actual) }}">{{ format_isk_compact(row.install_actual) }} <span class="muted">({{ format_isk_compact(row.install_estimated) }})</span></td>
-      <td class="num" title="{{ format_isk(row.tagged_expense_total) }}">{{ format_isk_compact(row.tagged_expense_total) }}</td>
+      {# #565: the expenses read carries the raw-material accounting —
+         tagged plus imputed (the ask-walk as-if-purchased line for the
+         share the tags don't cover), the hover itemizing the halves so
+         the row adds up: returns − expenses − install = net. #}
+      <td class="num" title="Tagged {{ format_isk(row.tagged_expense_total) }}{% if row.imputed_expense_total %} + raw materials imputed {{ format_isk(row.imputed_expense_total) }} (the ask-walk bill for the share the tags don't cover — #565: raw materials account no matter what){% endif %} = {{ format_isk(row.expense_total) }}">{{ format_isk_compact(row.expense_total) }}{% if row.imputed_expense_total and not row.tagged_expense_total %} <span class="muted">est.</span>{% endif %}</td>
       {# The Expected column (owner direction 2026-12-23): the
          campaign's original estimate — the at-calculation pin,
          frozen at export — refined by the observed market drag the

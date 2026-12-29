@@ -1646,6 +1646,25 @@ def market_panel_view(
         "profit_per": (
             economics.profit / units if economics.profit is not None and units else None
         ),
+        # #565 (the owner's break-even ask): the sell price that covers
+        # the build — input total + install over the plan's units, the
+        # SAME estimated basis the profit reads (the from-zero bill,
+        # buffer pulls billed as-if-purchased at the hub's ask walk,
+        # #413's economics rule). None with the profit when prices
+        # degrade — never a guessed number.
+        "break_even_total": (
+            economics.input_total_cost + economics.install_cost
+            if economics.input_total_cost is not None
+            and economics.install_cost is not None
+            else None
+        ),
+        "break_even_per": (
+            (economics.input_total_cost + economics.install_cost) / units
+            if economics.input_total_cost is not None
+            and economics.install_cost is not None
+            and units
+            else None
+        ),
         "margin": economics.margin_percent,
         "profit_low": economics.profit_low,
         "profit_high": economics.profit_high,

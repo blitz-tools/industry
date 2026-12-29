@@ -5528,6 +5528,31 @@ consistency sweep.
   hides with its tab; the export composes the raw mode's netting —
   nothing). The `unmet` honest floors and degrade paths stand
   unchanged.
+- **Raw materials account everywhere (issue #565, 2026-12-28 — the
+  owner's no-matter-what rule)**: the analytics rows' expenses read
+  tagged-only, so plans whose materials were never tagged (refined
+  from the shared compressed-ore purchase, pulled from buffer) read
+  **0.00 ISK** while the imputed line sat beside them in the net —
+  the row didn't add up. The rule supersedes #550's carve-out
+  ("a raw-composed plan never imputes"): EVERY plan's raw rows
+  (non-move-marked, non-purchase-line) impute at the ask walk,
+  composition-independent — raw materials account no matter what,
+  the tags making it accurate (the realized overriding the estimate
+  per type, #557 generalized beyond minerals: a tag naming an
+  imputed type covers its quantity; a compressed-ore tag covers its
+  refined yield as before) and the ask-walk average standing in for
+  the share they don't. Move-marked rows keep their own walk (#413);
+  purchase lines stay the tags' account. The ledger gains
+  `expense_total` (tagged + imputed) and every expenses surface reads
+  it — the analytics rows and totals tile, the sort, the plan's
+  realized-ledger tile — and the sell-down projections (the
+  potential net, the break-even date, the recovery curve) carry the
+  same basis. **The plan names its break-even** (the owner's second
+  ask): the Market panel's summary tiles read the sell price per
+  unit that covers input total + install — the SAME estimated basis
+  the profit reads, buffer pulls billed as-if-purchased (#413's
+  economics rule), the total beside the per-unit, degrading to
+  "waiting on prices" exactly as the profit does.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

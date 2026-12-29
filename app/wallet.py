@@ -1780,18 +1780,20 @@ async def _tagged_entries(
     ]
 
 
-async def _tagged_mineral_coverage(
+async def _tagged_material_coverage(
     db: AsyncSession, plan: BuildPlan, expenses: list[TaggedEntryRow]
 ) -> dict[int, int]:
-    """#555's follow-on (the owner's rule, 2026-12-28): the minerals
-    the plan's TAGGED expense entries cover — the realized OVERRIDING
-    the imputed estimate, per type, never double-counting. A tag
-    naming a mineral directly covers its own quantity; a tag naming a
-    compressed ore covers the minerals its refined yield produces at
-    the plan's own pinned context (the same refiner, rig, security,
-    and implant the Ore tab's bill reads). Tags naming anything else
-    (the faction items, fees, components) cover nothing here — they
-    are not the imputed line's subject."""
+    """#555's follow-on (the owner's rule, 2026-12-28), generalized by
+    #565: the raw materials the plan's TAGGED expense entries cover —
+    the realized OVERRIDING the imputed estimate, per type, never
+    double-counting. A tag naming an imputed subject's type covers its
+    own quantity directly (minerals, ice, PI — every raw row the
+    imputation walks); a tag naming a compressed ore covers the
+    minerals its refined yield produces at the plan's own pinned
+    context (the same refiner, rig, security, and implant the Ore
+    tab's bill reads). Tags naming anything else cover nothing here —
+    they are not the imputed line's subject (a covered type the
+    imputation never walks is simply inert)."""
     if not expenses:
         return {}
     from .industry import MINERAL_IDS  # noqa: PLC0415 (the cycle break)
@@ -1800,7 +1802,7 @@ async def _tagged_mineral_coverage(
         db, OWNER_CORPORATION, plan.corporation_id, expenses
     )
     covered: dict[int, int] = {}
-    ore_lines: dict[int, int] = {}
+    other_lines: dict[int, int] = {}
     for row in expenses:
         for type_id, qty, _price in lines_map.get(
             (row.division, row.entry_id), []
@@ -1808,11 +1810,28 @@ async def _tagged_mineral_coverage(
             if type_id in MINERAL_IDS:
                 covered[type_id] = covered.get(type_id, 0) + qty
             else:
-                ore_lines[type_id] = ore_lines.get(type_id, 0) + qty
+                other_lines[type_id] = other_lines.get(type_id, 0) + qty
+    if not other_lines:
+        return covered
+    # The compressed ores among the tagged types feed the refined-yield
+    # walk below; every other type covers its own quantity directly
+    # (#565's generalization — the imputed line's subject is the plan's
+    # raw rows, whatever they are, and the realized overrides the
+    # estimate per type).
+    from .industry import compressed_ore_catalog
+
+    ore_catalog = {
+        row.type_id: row for row in await compressed_ore_catalog(db)
+    }
+    ore_lines: dict[int, int] = {}
+    for type_id, qty in other_lines.items():
+        if type_id in ore_catalog:
+            ore_lines[type_id] = qty
+        else:
+            covered[type_id] = covered.get(type_id, 0) + qty
     if not ore_lines:
         return covered
     # The ore tags' refined yield at the plan's own context.
-    from .industry import compressed_ore_catalog
     from .plans import (  # noqa: PLC0415 (the cycle break)
         _ore_refine_context,
         pinned_ore_view,
@@ -1823,9 +1842,8 @@ async def _tagged_mineral_coverage(
         refine_rate,
     )
 
-    catalog = {row.type_id: row for row in await compressed_ore_catalog(db)}
     ores = {
-        type_id: catalog[type_id] for type_id in ore_lines if type_id in catalog
+        type_id: ore_catalog[type_id] for type_id in ore_lines if type_id in ore_catalog
     }
     if not ores:
         return covered
@@ -1880,6 +1898,8 @@ async def realized_ledger(
         except ValueError:
             snap = None
         if snap is not None:
+            snap_tagged = snap.get("tagged_expense_total", 0.0)
+            snap_imputed = snap.get("imputed_expense_total", 0.0)
             return {
                 "install_actual": snap.get("install_actual", 0.0),
                 "install_estimated": snap.get("install_estimated", 0.0),
@@ -1888,9 +1908,14 @@ async def realized_ledger(
                 "fees": [],
                 "expenses": [],
                 "revenue": [],
-                "tagged_expense_total": snap.get("tagged_expense_total", 0.0),
+                "tagged_expense_total": snap_tagged,
                 "tagged_revenue_total": snap.get("tagged_revenue_total", 0.0),
-                "imputed_expense_total": snap.get("imputed_expense_total", 0.0),
+                "imputed_expense_total": snap_imputed,
+                # #565: pre-#565 snapshots carry the parts — the sum
+                # composes; new snapshots pin it (below).
+                "expense_total": snap.get(
+                    "expense_total", snap_tagged + snap_imputed
+                ),
                 "net_realized": snap.get("net_realized", 0.0),
                 "abandoned": True,
             }
@@ -1912,22 +1937,19 @@ async def realized_ledger(
     # invention input's flagged row — lands as a MOVE_ACQUIRE row
     # (the export pin and the marking amend both guarantee it), so the
     # ledger walks the rows, never a per-surface re-derivation.
-    # #549 extends the same convention to the ore-composed plan's raw
-    # minerals: the shared compressed-ore purchase can't tag per-plan,
-    # and the refined minerals carry no wallet entry — the plan
-    # imputes them at the same ask walk (the owner's 2026-12-28
-    # call: all raw minerals, as if coming from buffer). The
-    # basis re-derives at render from the live books; unpriceable
-    # moves read zero (the ledger's zeroed convention), the estimate
+    # #549 extended the same convention to the ore-composed plan's raw
+    # minerals (the owner's 2026-12-28 call: all raw minerals, as if
+    # coming from buffer); #565 removes the composition gate — EVERY
+    # plan's raw rows impute, raw materials accounting no matter what
+    # (the owner's rule), the tags' per-type coverage netting below so
+    # the realized overrides the estimate and nothing double-counts.
+    # The basis re-derives at render from the live books; unpriceable
+    # rows read zero (the ledger's zeroed convention), the estimate
     # side's degrade carrying the missing-price signal.
     imputed_expense_total = 0.0
     # MOVE_ACQUIRE rides a local import — plans imports wallet at module
     # level, so the constant flows through the cycle-break pattern.
-    from .industry import MINERAL_IDS
-    from .plans import (  # noqa: PLC0415 (the cycle break)
-        MOVE_ACQUIRE,
-        ORE_MINERALS_ORE,
-    )
+    from .plans import MOVE_ACQUIRE  # noqa: PLC0415 (the cycle break)
 
     move_rows = list(
         
@@ -1943,33 +1965,28 @@ async def realized_ledger(
             .all()
         
     )
-    # #549 (the owner's ore-cost rule): an ore-composed plan's raw
-    # minerals carry the same as-if-purchased attribution. The shared
-    # compressed-ore purchase can't tag per-plan (the stacked bill
-    # buys it across campaigns, and the refined minerals return with
-    # no wallet entry of their own), so each plan's P&L imputes its
-    # minerals at the pinned buy market's ask walk — the buffer-move
-    # convention's twin, the full requirement by the owner's "assume
-    # all raw minerals" call. Move-marked rows stay the move walk's
-    # own (the explicit marking wins, never double-counted); a
-    # raw-composed plan never imputes — its minerals are ordinary
-    # purchases the tags account for.
-    if plan.ore_minerals == ORE_MINERALS_ORE:
-        move_rows.extend(
-            
-                (
-                    await db.execute(
-                        select(BuildPlanMaterial).where(
-                            BuildPlanMaterial.plan_id == plan.id,
-                            BuildPlanMaterial.type_id.in_(MINERAL_IDS),
-                            BuildPlanMaterial.acquire_via != MOVE_ACQUIRE,
-                        )
+    # #565: every plan's raw rows — the acquisition table's raw
+    # terminators, minerals and everything else — join the imputation,
+    # composition-independent (raw materials account no matter what;
+    # the ask-walk average is the standing estimate when the tags
+    # don't cover them). Move-marked rows keep their own walk above
+    # (the explicit marking wins, never double-counted); purchase
+    # lines stay out — their wallet entries are the tags' own account.
+    move_rows.extend(
+        
+            (
+                await db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id == plan.id,
+                        BuildPlanMaterial.is_purchase_line.is_(False),
+                        BuildPlanMaterial.acquire_via != MOVE_ACQUIRE,
                     )
                 )
-                .scalars()
-                .all()
-            
-        )
+            )
+            .scalars()
+            .all()
+        
+    )
     # #548/#555: the tagged expenses read ONCE, before the imputed
     # walk — the walk's coverage netting and the totals below share
     # the one query.
@@ -1985,11 +2002,11 @@ async def realized_ledger(
         # specific hub pins its own book. The zeroed degrade stands
         # only when nothing resolves (no pin, no enabled hub, no
         # book) — the honest floor, never a guessed price.
-        # #555's follow-on: the tagged ore/mineral purchases OVERRIDE
-        # the estimate for the minerals they cover — the demand nets
+        # #555's follow-on: the tagged purchases OVERRIDE the
+        # estimate for the raw materials they cover — the demand nets
         # per type, the realized replacing the imputed, never
         # double-counting.
-        covered = await _tagged_mineral_coverage(db, plan, expenses)
+        covered = await _tagged_material_coverage(db, plan, expenses)
         demands: dict[int, int] = {}
         for row in move_rows:
             demand = row.required_qty
@@ -2038,8 +2055,15 @@ async def realized_ledger(
         "tagged_revenue_total": tagged_revenue_total,
         # #413: the moved stock's as-if-purchased bill — no wallet
         # entry tags a move, so the P&L carries the assumption
-        # explicitly, never as free inputs.
+        # explicitly, never as free inputs. #565 widens it to every
+        # plan's raw rows: raw materials account no matter what, the
+        # tags' coverage netted per type.
         "imputed_expense_total": imputed_expense_total,
+        # #565: the expenses read that carries the raw-material
+        # accounting — tagged plus imputed, the number every expenses
+        # surface reads so revenue − expenses − install adds up to the
+        # net.
+        "expense_total": tagged_expense_total + imputed_expense_total,
         "net_realized": (
             tagged_revenue_total
             - actuals["actual_total"]
@@ -2060,6 +2084,7 @@ _ABANDON_SNAPSHOT_KEYS = (
     "tagged_expense_total",
     "tagged_revenue_total",
     "imputed_expense_total",
+    "expense_total",
     "net_realized",
 )
 
@@ -2230,6 +2255,11 @@ async def realized_plans_overview(db: AsyncSession) -> list[dict]:
                 "fee_jobs": ledger["fee_jobs"],
                 "claimed_jobs": ledger["claimed_jobs"],
                 "tagged_expense_total": ledger["tagged_expense_total"],
+                "imputed_expense_total": ledger["imputed_expense_total"],
+                # #565: the expenses read that carries the raw-material
+                # accounting — tagged plus imputed, so the row adds up
+                # (revenue − expenses − install = net).
+                "expense_total": ledger["expense_total"],
                 "tagged_revenue_total": ledger["tagged_revenue_total"],
                 "net_realized": ledger["net_realized"],
                 "entries": len(ledger["expenses"]) + len(ledger["revenue"]),

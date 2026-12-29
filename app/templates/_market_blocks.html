@@ -30,8 +30,8 @@
       <p class="stat-label">Install actual <span class="muted">of {{ format_isk_compact(realized.install_estimated) }} est.</span></p>
     </div>
     <div class="stat">
-      <p class="stat-value isk" title="{{ format_isk(realized.tagged_expense_total) }}">{{ format_isk_compact(realized.tagged_expense_total) }}</p>
-      <p class="stat-label">Tagged expenses</p>
+      <p class="stat-value isk" title="Tagged {{ format_isk(realized.tagged_expense_total) }}{% if realized.imputed_expense_total %} + raw materials imputed {{ format_isk(realized.imputed_expense_total) }} (the ask-walk as-if-purchased bill for the share the tags don't cover — #565: raw materials account no matter what){% endif %} = {{ format_isk(realized.expense_total) }}">{{ format_isk_compact(realized.expense_total) }}</p>
+      <p class="stat-label">Expenses{% if realized.imputed_expense_total and not realized.tagged_expense_total %} <span class="muted">(imputed)</span>{% elif realized.imputed_expense_total %} <span class="muted">tagged + imputed</span>{% else %} <span class="muted">tagged</span>{% endif %}</p>
     </div>
   </div>
   <p class="meta-line" style="margin: 0 0 0.5rem;">{% if realized.abandoned %}Pinned at abandon — the tagged entries released back to the wallet (free for re-tagging against another plan); these totals stay as the record of total expenses vs realized gains.{% elif realized.fee_jobs %}Net counts what has landed — the sell estimate stands until revenue is tagged. {{ realized.fee_jobs }} of {{ realized.claimed_jobs }} jobs' fees recorded.{% elif not realized.expenses and not realized.revenue %}Net counts what has landed — the sell estimate stands until revenue is tagged. Nothing realized yet — job fees join automatically as installs land; tag an entry below to begin.{% else %}Net counts what has landed — the sell estimate stands until revenue is tagged.{% endif %}</p>

@@ -2593,6 +2593,111 @@ async def test_post_build_tab_state_survives_action_redirects(client, chain_db):
 
 
 @respx.mock
+async def test_the_market_panel_names_the_break_even(client, chain_db):  # noqa: F811
+    """#565 (the owner's break-even ask): the Market panel's summary
+    tiles name the break-even — the sell price per unit that covers
+    input total + install at the SAME estimated basis the profit
+    reads, buffer pulls billed as-if-purchased (the #413 economics
+    rule). The value derives from the walk the panel itself runs, so
+    the tile can never disagree with the estimate beside it."""
+    from datetime import datetime as _dt
+
+    from app.plans import _plan_economics
+    from app.templates import format_isk_compact
+
+    await _login(client)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=401, region_id=10000002, type_id=TRITANIUM,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=2.5, volume_remain=10_000_000,
+                volume_total=10_000_000, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=402, region_id=10000002, type_id=TRITANIUM,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=2.7, volume_remain=500_000_000,
+                volume_total=500_000_000, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=403, region_id=10000002, type_id=CPG,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=100.0, volume_remain=10_000,
+                volume_total=10_000, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=404, region_id=10000002, type_id=CARBIDE,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=20.0, volume_remain=1_000_000,
+                volume_total=1_000_000, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=405, region_id=10000002, type_id=FUEL,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=2.0, volume_remain=1_000_000,
+                volume_total=1_000_000, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=406, region_id=10000002, type_id=ICE,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=0.5, volume_remain=1_000_000,
+                volume_total=1_000_000, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+            MarketOrder(
+                order_id=407, region_id=10000002, type_id=644,
+                system_id=30000142, location_id=60003760,
+                is_buy_order=False, price=240_000_000, volume_remain=100,
+                volume_total=100, min_volume=1, range="region",
+                issued=_dt(2026, 12, 1), duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    page = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert page.status_code == 200
+    assert "Break-even per Typhoon" in page.text
+    assert (
+        "the sell price that covers the build; buffer pulls bill"
+        " as-if-purchased" in page.text
+    )
+    # The value is the estimate's own basis: input total + install
+    # over the plan's units — read from the same walk the panel runs.
+    plan = await chain_db.get(BuildPlan, plan_id)
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    materials = (
+        (
+            await chain_db.execute(
+                select(BuildPlanMaterial).where(
+                    BuildPlanMaterial.plan_id == plan_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    computed = await _plan_economics(chain_db, plan, list(nodes), list(materials))
+    _chain, economics, _hub, _buy = computed
+    expected = (economics.input_total_cost + economics.install_cost) / plan.units
+    assert format_isk_compact(expected) in page.text
+
+
+@respx.mock
 async def test_sales_plan_renders_the_realization_projection(client, chain_db):  # noqa: F811
     """#387 slice 4 (owner direction 2026-12-17): the sell-down's
     forward readout — the potential realized gain at full

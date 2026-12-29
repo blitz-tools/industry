@@ -684,7 +684,10 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
             relist["break_even"] = break_even_composition(
                 units=plan.units,
                 basis_total=(
-                    ledger["tagged_expense_total"]
+                    # #565: the break-even basis carries the
+                    # raw-material accounting — tagged plus imputed —
+                    # beside the install actual.
+                    ledger["expense_total"]
                     + (ledger["install_actual"] or ledger["install_estimated"])
                 ),
                 sale_rate=rates.sale_rate if rates else None,

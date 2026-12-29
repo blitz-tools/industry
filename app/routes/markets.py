@@ -100,7 +100,7 @@ _ANALYTICS_SORT_VALUE = {
     "units": lambda row: row["plan"].units,
     "returns": lambda row: row["tagged_revenue_total"],
     "install": lambda row: row["install_actual"],
-    "expenses": lambda row: row["tagged_expense_total"],
+    "expenses": lambda row: row["expense_total"],
     # Nones sort last in both directions (the -inf sentinel).
     "expected": lambda row: (
         row["expected"]["expected_net"] if row.get("expected") else float("-inf")
@@ -355,7 +355,9 @@ async def markets_analytics_page(request: Request, db: DbDep):
         "net": sum(row["net_realized"] for row in rows),
         "revenue": sum(row["tagged_revenue_total"] for row in rows),
         "install": sum(row["install_actual"] for row in rows),
-        "expenses": sum(row["tagged_expense_total"] for row in rows),
+        # #565: the expenses tile carries the raw-material accounting
+        # — tagged plus imputed — so the tiles add up against the net.
+        "expenses": sum(row["expense_total"] for row in rows),
         "plans": len(rows),
     }
     return templates.TemplateResponse(
