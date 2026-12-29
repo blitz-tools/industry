@@ -2355,7 +2355,21 @@ reality over time.*
   previous effort), cancelled/reverted excluded, and **one claim per
   job globally** (plans walk oldest-first — the concurrent-plan
   false-positive guard). False positives accepted by design; no
-  un-match UI in v1. **The refresh tick** — `refresh_plans_tick`
+  un-match UI in v1 — **superseded 2026-12-28, #561's PINNED
+  CLAIMS**: the jobs view's Link chip writes a manual claim the
+  diff-rewrite preserves and the matcher never re-decides (its fresh
+  claims drop any job a pin holds — the human outranks the
+  heuristic). The link overrides GATES, never identity: the node
+  must carry the job's blueprint and reconciled activity, the job
+  must be claimable, the plan working, the job unclaimed (moving a
+  live claim stays the matcher's). The unlink removes a pin only —
+  delivery is sticky, so an unlink un-claims without un-delivering.
+  Abandonment clears a plan's claims outright, pins included; a pin
+  survives completion as the durable association. The plan-17 find
+  drove it: a job starting 6.6 seconds before the plan's export
+  never clears the date gate, yet the work is that plan's — linked
+  by hand, the node reads delivered 12 of 12 and the wave lands.
+  **The refresh tick** — `refresh_plans_tick`
   materializes each non-abandoned plan in its own session (never
   raises; 5-minute background loop): availability re-measured against
   the pinned source set, delivery = min(qty, Σ successful_runs ×
