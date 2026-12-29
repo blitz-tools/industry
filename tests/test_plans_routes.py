@@ -2594,16 +2594,23 @@ async def test_post_build_tab_state_survives_action_redirects(client, chain_db):
 
 @respx.mock
 async def test_the_market_panel_names_the_break_even(client, chain_db):  # noqa: F811
-    """#565 (the owner's break-even ask): the Market panel's summary
-    tiles name the break-even — the sell price per unit that covers
-    input total + install at the SAME estimated basis the profit
-    reads, buffer pulls billed as-if-purchased (the #413 economics
-    rule). The value derives from the walk the panel itself runs, so
-    the tile can never disagree with the estimate beside it."""
+    """#567 (the owner's definition, refining #565's tile): what the
+    output can LIST FOR, at the station the campaign lists at, so the
+    build pays for itself with zero profit or loss once the station's
+    observed taxes are paid — the per-item floor sell rate. The basis
+    is the LEDGER's (install + tagged/inferred expenses, the raw
+    materials imputing at the ask walk); the taxes are the wallet's
+    own observed record (the sale levy + the listing levy), never
+    CCP's formulas."""
     from datetime import datetime as _dt
+    from datetime import timedelta as _td
 
-    from app.plans import _plan_economics
+    from app.db import utc_now
+    from app.models import SyncHub, WalletJournal
+    from app.presence import plan_break_even_floor
     from app.templates import format_isk_compact
+    from app.wallet import realized_ledger
+    from tests.test_market_presence import _listing, _sale
 
     await _login(client)
     plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
@@ -2660,17 +2667,75 @@ async def test_the_market_panel_names_the_break_even(client, chain_db):  # noqa:
             ),
         ]
     )
+    # The listing station: a structure market with OBSERVED drag — a
+    # located sale (10M proceeds) with its 5% tax pair, and an order
+    # (11M value) with its 1% placement-fee pair.
+    structure_id = 1022167642188
+    hub = SyncHub(
+        kind="structure",
+        name="Test Structure Market",
+        region_id=None,
+        location_id=structure_id,
+        enabled=True,
+        is_seed=False,
+    )
+    chain_db.add(hub)
+    await chain_db.flush()
+    plan = await chain_db.get(BuildPlan, plan_id)
+    plan.market_json = json.dumps({"id": hub.id, "kind": "structure"})
+    sale_date = utc_now() - _td(days=1)
+    issue_date = utc_now() - _td(days=2)
+    sale = _sale(644, 10, 1_000_000.0, sale_date)
+    sale.location_id = structure_id
+
+    def _entry(entry_id, ref_type: str, amount: float, date):
+        return WalletJournal(
+            owner_type="corporation",
+            owner_id=98000001,
+            division=1,
+            entry_id=entry_id,
+            date=date,
+            ref_type=ref_type,
+            description="fee",
+            reason=None,
+            amount=amount,
+            balance=0.0,
+            context_id=None,
+            first_party_id=98000001,
+            second_party_id=None,
+        )
+
+    chain_db.add_all(
+        [
+            sale,
+            _entry(710_001, "transaction_tax", -500_000.0, sale_date),
+            _listing(
+                7105,
+                price=1_100_000.0,
+                volume_remain=10,
+                volume_total=10,
+                location_id=structure_id,
+                issued=issue_date,
+            ),
+            _entry(710_002, "brokers_fee", -77_000.0, issue_date),
+            _entry(710_003, "market_provider_tax", -33_000.0, issue_date),
+        ]
+    )
     await chain_db.commit()
+
     page = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
     assert page.status_code == 200
-    assert "Break-even per Typhoon" in page.text
+    assert "Break-even per Typhoon at Test Structure Market" in page.text
     assert (
-        "the sell price that covers the build; buffer pulls bill"
-        " as-if-purchased" in page.text
+        "the station's observed drag 6% (sale 5% + listing 1%) included"
+        in page.text
     )
-    # The value is the estimate's own basis: input total + install
-    # over the plan's units — read from the same walk the panel runs.
-    plan = await chain_db.get(BuildPlan, plan_id)
+    assert "selling below this loses, above earns" in page.text
+
+    # The value: the ledger's basis — install (the pinned estimate;
+    # nothing claimed yet) + expenses (the raw rows' ask-walk
+    # imputation) — over the plan's units, grossed for the observed
+    # drag. Read from the same composition the panel runs.
     nodes = (
         (
             await chain_db.execute(
@@ -2680,21 +2745,28 @@ async def test_the_market_panel_names_the_break_even(client, chain_db):  # noqa:
         .scalars()
         .all()
     )
-    materials = (
-        (
-            await chain_db.execute(
-                select(BuildPlanMaterial).where(
-                    BuildPlanMaterial.plan_id == plan_id
-                )
-            )
-        )
-        .scalars()
-        .all()
+    ledger = await realized_ledger(chain_db, plan, list(nodes))
+    floor = await plan_break_even_floor(chain_db, plan, ledger)
+    assert floor["drag"] == pytest.approx(0.06)
+    assert floor["install_basis"] == pytest.approx(ledger["install_estimated"])
+    assert floor["expense_basis"] == pytest.approx(
+        ledger["expense_total"]
     )
-    computed = await _plan_economics(chain_db, plan, list(nodes), list(materials))
-    _chain, economics, _hub, _buy = computed
-    expected = (economics.input_total_cost + economics.install_cost) / plan.units
-    assert format_isk_compact(expected) in page.text
+    assert floor["break_even_per"] == pytest.approx(
+        (floor["install_basis"] + floor["expense_basis"])
+        / plan.units
+        / (1 - 0.06)
+    )
+    assert format_isk_compact(floor["break_even_per"]) in page.text
+
+    # A region listing (no located observations) reads the NET floor,
+    # the degrade named — never a guessed tax rate.
+    plan.market_json = json.dumps(
+        {"id": 1, "kind": "region", "name": "The Forge", "region_id": 10000002}
+    )
+    await chain_db.commit()
+    page = await client.get(f"/plans/{plan_id}", params={"tab": "market"})
+    assert "before the station's taxes (none observed there yet)" in page.text
 
 
 @respx.mock

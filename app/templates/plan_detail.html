@@ -1195,10 +1195,17 @@
     <p class="stat-value"{% if market_panel.profit is not none and market_panel.profit < 0 %} style="color: var(--pink);"{% elif market_panel.profit is not none %} style="color: var(--green);"{% endif %} title="{{ format_isk(market_panel.profit) }}">{% if market_panel.profit is not none and market_panel.profit >= 0 %}+{% endif %}{{ format_isk_compact(market_panel.profit) }}</p>
     <p class="stat-label">{% if market_panel.profit is not none %}Estimated profit ({{ format_isk(market_panel.profit_per) }} per) · {{ '%+.1f'|format(market_panel.margin) }}%{% if market_panel.profit_low is not none %} · range {{ format_isk_compact(market_panel.profit_low) }} … {{ format_isk_compact(market_panel.profit_high) }}{% endif %}{% if market_panel.drift and market_panel.drift.at_profit is not none %} · at calculation: {{ format_isk_compact(market_panel.drift.at_profit) }}{% endif %}{% if market_panel.drift and market_panel.drift.next_wave %} · next re-check: W{{ market_panel.drift.next_wave }} delivery ({{ market_panel.drift.next_day }}){% endif %}{% else %}Estimated profit — waiting on prices{% endif %}</p>
   </div>
+  {% if break_even_floor %}
   <div class="stat">
-    <p class="stat-value" title="{{ format_isk(market_panel.break_even_per) }} per unit · {{ format_isk(market_panel.break_even_total) }} total">{% if market_panel.break_even_per is not none %}{{ format_isk_compact(market_panel.break_even_per) }}{% else %}—{% endif %}</p>
-    <p class="stat-label">{% if market_panel.break_even_per is not none %}Break-even per {{ target_node.name }} ({{ format_isk_compact(market_panel.break_even_total) }} total) — input {{ format_isk_compact(market_panel.input_total_cost) }} + install {{ format_isk_compact(market_panel.install_cost) }} over {{ '{:,}'.format(plan.units) }} unit{{ 's' if plan.units != 1 }}{% if market_panel.input_missing_types or market_panel.install_missing_nodes %} · some components unpriced — the floor reads low{% endif %} · the sell price that covers the build; buffer pulls bill as-if-purchased{% else %}Break-even — waiting on prices{% endif %}</p>
+    <p class="stat-value" title="{{ format_isk(break_even_floor.break_even_per) }} per unit · {{ format_isk(break_even_floor.break_even_total) }} total">{{ format_isk_compact(break_even_floor.break_even_per) }}</p>
+    <p class="stat-label">Break-even per {{ target_node.name }}{% if break_even_floor.hub_label %} at {{ break_even_floor.hub_label }}{% endif %} ({{ format_isk_compact(break_even_floor.break_even_total) }} total) — install {{ format_isk_compact(break_even_floor.install_basis) }} + expenses {{ format_isk_compact(break_even_floor.expense_basis) }} (tagged + inferred) over {{ '{:,}'.format(plan.units) }} unit{{ 's' if plan.units != 1 }}{% if break_even_floor.drag is not none %} · the station's observed drag {{ '{:.2f}'.format(break_even_floor.drag * 100).rstrip('0').rstrip('.') }}% (sale {{ '{:.2f}'.format(break_even_floor.sale_rate * 100).rstrip('0').rstrip('.') }}% + listing {{ '{:.2f}'.format(break_even_floor.listing_rate * 100).rstrip('0').rstrip('.') }}%) included — selling below this loses, above earns{% else %} · before the station's taxes (none observed there yet){% endif %}</p>
   </div>
+  {% else %}
+  <div class="stat">
+    <p class="stat-value">—</p>
+    <p class="stat-label">Break-even — waiting on the ledger's basis</p>
+  </div>
+  {% endif %}
 </div>
 
 {% if market_panel.target_flag %}

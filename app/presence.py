@@ -570,6 +570,102 @@ async def plan_sold_counts(db: AsyncSession, plans: list[BuildPlan]) -> dict[int
     }
 
 
+async def listing_hub(db: AsyncSession, plan: BuildPlan) -> "HubRow | None":
+    """The station the campaign lists at (#567, extracted from the
+    relist flow's own resolution): the pinned sell market — an AUTO
+    pin (or an unpinned plan) has no single book, so it resolves to
+    the RECOMMENDED sale location, the same walk the Market tab's
+    sale block renders, and falls back to the default region hub when
+    nothing lists the target. None when nothing resolves."""
+    hub = await resolve_pinned_market(db, plan.market_json)
+    if hub is not None and hub.kind == AUTO_KIND:
+        # #490: an auto pin (or the auto default for an unpinned
+        # plan) has no single book — the pricing facts read at the
+        # RECOMMENDED sale location, the same walk the Market
+        # tab's sale block renders.
+        hubs = [row for row in await hub_rows(db) if row.enabled]
+        rec = await sale_recommendation(
+            db, hubs, plan.target_type_id, plan.units or 1
+        )
+        if rec.recommended is not None:
+            hub = rec.recommended.hub
+        else:
+            # No enabled hub lists the target — the pricing facts
+            # read at the default region hub (the liquidity
+            # reference), rendering their absence as the pinned
+            # path always did.
+            _rows, chosen, _default = await market_state(
+                db, {}, auto_default=False
+            )
+            hub = chosen
+    return hub
+
+
+async def plan_break_even_floor(
+    db: AsyncSession, plan: BuildPlan, ledger: dict
+) -> dict | None:
+    """#567 (the owner's definition, refining #565's tile): what the
+    plan's output can LIST FOR — at the station the campaign lists
+    at, that station's observed taxes included — so the build pays
+    for itself with zero profit or loss: the per-item floor sell
+    rate.
+
+    - **The basis** is the ledger's own accounting: install (the
+      captured fees, the pinned estimate before any land) + expenses
+      (tagged + inferred — #565's raw-material rule, the realized
+      overriding the estimate per type). A pre-build plan composes
+      from its estimate halves; a finished one from what the tags,
+      the imputation, and the captured fees say it cost.
+    - **The taxes** are the station's OBSERVED rates — the wallet's
+      own record (the sale levy + the listing levy, never CCP's
+      formulas) — read where the listing hub is a structure with
+      located sales/orders of the target type. A region hub, or an
+      unobserved book, reads the NET floor (before taxes) with the
+      degrade named: never a guessed rate.
+    - **The floor** is basis ÷ units over (1 − drag) — the ask whose
+      full sell-through nets the basis exactly.
+
+    None when nothing composes (no units, no basis, no hub)."""
+    if not plan.units or plan.corporation_id is None:
+        return None
+    install = ledger["install_actual"] or ledger["install_estimated"]
+    expenses = ledger["expense_total"]
+    basis = install + expenses
+    if not basis:
+        return None
+    hub = await listing_hub(db, plan)
+    if hub is None:
+        return None
+    sale_rate = None
+    listing_rate = None
+    if hub.kind == "structure":
+        rates = await observed_market_rates(
+            db, plan.corporation_id, hub.location_id, plan.target_type_id
+        )
+        if rates.sale_rate is not None and rates.listing_rate is not None:
+            sale_rate = rates.sale_rate
+            listing_rate = rates.listing_rate
+    drag = (
+        sale_rate + listing_rate
+        if sale_rate is not None and listing_rate is not None
+        else None
+    )
+    gross = drag is not None and drag < 1
+    per_unit = basis / plan.units
+    return {
+        "hub_label": hub_label(hub),
+        "install_basis": install,
+        "expense_basis": expenses,
+        "basis_total": basis,
+        "sale_rate": sale_rate,
+        "listing_rate": listing_rate,
+        "drag": drag if gross else None,
+        "break_even_per": per_unit / (1 - drag) if gross else per_unit,
+        "break_even_total": basis / (1 - drag) if gross else basis,
+        "gross": gross,
+    }
+
+
 async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None:
     """The Market tab's burn-down block (#365, the 2026-12-23 rework):
     what the plan's own campaign did on the market — sold, proceeds,
@@ -598,27 +694,10 @@ async def market_presence_view(db: AsyncSession, plan: BuildPlan) -> dict | None
     rate = await plan_sell_rate(db, plan)
     relist = None
     if plan.status in POST_BUILD_STATUSES:
-        hub = await resolve_pinned_market(db, plan.market_json)
-        if hub is not None and hub.kind == AUTO_KIND:
-            # #490: an auto pin (or the auto default for an unpinned
-            # plan) has no single book — the pricing facts read at the
-            # RECOMMENDED sale location, the same walk the Market
-            # tab's sale block renders.
-            hubs = [row for row in await hub_rows(db) if row.enabled]
-            rec = await sale_recommendation(
-                db, hubs, plan.target_type_id, plan.units or 1
-            )
-            if rec.recommended is not None:
-                hub = rec.recommended.hub
-            else:
-                # No enabled hub lists the target — the pricing facts
-                # read at the default region hub (the liquidity
-                # reference), rendering their absence as the pinned
-                # path always did.
-                _rows, chosen, _default = await market_state(
-                    db, {}, auto_default=False
-                )
-                hub = chosen
+        # The listing station (#567's extraction): the pinned sell
+        # market, the Auto pin resolving to the recommended sale
+        # location, the default region hub as the fallback.
+        hub = await listing_hub(db, plan)
         if hub is not None:
             if hub.kind == "structure":
                 floor_ask = (

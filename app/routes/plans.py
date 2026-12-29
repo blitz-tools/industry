@@ -188,6 +188,7 @@ from ..presence import (
     POST_BUILD_STATUSES,
     market_presence_view,
     markets_to_target_types,
+    plan_break_even_floor,
     plan_sold_counts,
     sales_projection,
 )
@@ -1913,6 +1914,11 @@ async def _plan_detail_response(
     # the plan's corporation (the Market panel's realized-ledger
     # block — one-click tagging with the plan fixed).
     realized = await realized_ledger(db, plan, nodes)
+    # #567 (the owner's break-even definition): the per-item floor
+    # sell rate — the station's observed taxes included, the ledger's
+    # basis (install + tagged/inferred expenses) — what the output can
+    # list for so the build pays for itself.
+    break_even_floor = await plan_break_even_floor(db, plan, realized)
     # The plan's market presence (#365): the listings + burn-down block
     # beside the ledger — what the output actually did on the market.
     presence = await market_presence_view(db, plan)
@@ -2288,6 +2294,7 @@ async def _plan_detail_response(
             "phase_views": views,
             "market_panel": market_panel,
             "realized": realized,
+            "break_even_floor": break_even_floor,
             "presence": presence,
             "contract_candidates": contract_candidates,
             "contract_associated": contract_associated,

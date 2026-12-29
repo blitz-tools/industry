@@ -5548,11 +5548,20 @@ consistency sweep.
   realized-ledger tile — and the sell-down projections (the
   potential net, the break-even date, the recovery curve) carry the
   same basis. **The plan names its break-even** (the owner's second
-  ask): the Market panel's summary tiles read the sell price per
-  unit that covers input total + install — the SAME estimated basis
-  the profit reads, buffer pulls billed as-if-purchased (#413's
-  economics rule), the total beside the per-unit, degrading to
-  "waiting on prices" exactly as the profit does.
+  ask, refined 2026-12-28 by the definition of record): the Market
+  panel's summary tiles read the per-item **floor sell rate** — what
+  the output can LIST FOR, at the station the campaign lists at
+  (the pinned sell market; an Auto pin resolves to the recommended
+  sale location), so the build pays for itself with zero profit or
+  loss once that station's taxes are paid. The basis is the
+  LEDGER's own accounting — install (the captured fees, the pinned
+  estimate before any land) + expenses (tagged + inferred); the
+  taxes are the station's OBSERVED rates (the wallet's record:
+  sale levy + listing levy, never CCP's formulas), and the floor is
+  basis ÷ units over (1 − drag). A region hub or an unobserved book
+  reads the NET floor with the degrade named; buffer pulls bill
+  as-if-purchased (#413), and the tile degrades to "waiting on the
+  ledger's basis" only when nothing composes.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
