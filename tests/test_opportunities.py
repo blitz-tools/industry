@@ -132,12 +132,13 @@ async def seed_world(db, *, typhoon_ask=True, grant_reaction=True):
         order(901, type_id=TRITANIUM, price=2.5, volume=1_000_000_000),
         order(902, type_id=FUEL, price=2.0, volume=1_000_000),
         order(903, type_id=ICE, price=0.5, volume=1_000_000),
-        # The Typhoon's flow at the target's region: three candles
-        # of 50 at 240M — the liquidity, the average, and the
-        # pace the Plan chip sizes from.
+        # The Typhoon's flow at the target's region: a candle every
+        # day of the window's 30 days — 50/day at 240M — the
+        # liquidity, the average, and the pace the Plan chip sizes
+        # from.
         *[
             candle(TYPHOON, today - timedelta(days=i), 50, average=240_000_000)
-            for i in range(3)
+            for i in range(30)
         ],
         # The Forge region trades the Typhoon too (its own candle)
         # — a region target scans its own flow, never the
@@ -190,11 +191,12 @@ async def seed_world(db, *, typhoon_ask=True, grant_reaction=True):
 async def _fuel_bpo_for_copies(db):
     """The runs-short scenario's fixture swap: the fuel block's BPO
     becomes a spent copy plus a single 1-run copy, and the fuel block
-    itself trades 400/day at the target — a clean single-node chain
-    where the arithmetic is exact (1 of the 30 runs ×1,200 needs; 40 —
-    the pool's runs × products per run — achievable right now). The
-    1-run pool also shorts the Typhoon's deeper chain (2 fuel runs
-    needed there) beside CPG — the two-short-blueprint-types case."""
+    itself trades 400/day at the target (a candle every day of the
+    window) — a clean single-node chain where the arithmetic is exact
+    (1 of the 30 runs ×1,200 needs; 40 — the pool's runs × products
+    per run — achievable right now). The 1-run pool also shorts the
+    Typhoon's deeper chain (2 fuel runs needed there) beside CPG —
+    the two-short-blueprint-types case."""
     await db.execute(delete(Blueprint).where(Blueprint.type_id == FUEL_BP))
     db.add_all(
         [
@@ -224,7 +226,7 @@ async def _fuel_bpo_for_copies(db):
             ),
             *[
                 candle(FUEL, utc_now().date() - timedelta(days=i), 400, average=200.0)
-                for i in range(3)
+                for i in range(30)
             ],
         ]
     )
@@ -259,9 +261,9 @@ async def test_scan_prices_the_markup_and_liquidity(chain_db):  # noqa: F811
         typhoon.profit_per / typhoon.build_cost_per * 100
     )
     assert typhoon.markup > 100
-    # The liquidity columns: 3 candles × 50 units at 240M average.
-    assert typhoon.volume_units == 150
-    assert typhoon.volume_isk == pytest.approx(150 * 240_000_000)
+    # The liquidity columns: 30 candles × 50 units at 240M average.
+    assert typhoon.volume_units == 1500
+    assert typhoon.volume_isk == pytest.approx(1500 * 240_000_000)
     assert typhoon.avg_price == pytest.approx(240_000_000)
     assert typhoon.per_day == pytest.approx(50.0)
     # The saturation: 10 units of book depth over the 50/day pace.

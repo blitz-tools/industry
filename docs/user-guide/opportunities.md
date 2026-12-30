@@ -44,7 +44,10 @@ Each visit runs a fresh scan against the selected **target market**:
   history covers a player structure's flow — history is region-keyed)
   give the turnover, the daily pace, and the **days of supply**: how
   long the current book takes to clear at that pace. A thin, fast book
-  absorbs a new listing; a deep, slow one does not.
+  absorbs a new listing; a deep, slow one does not. The pace is the
+  window's total volume over its width — a no-trade day has no row
+  and still counts its zero, the same average the in-game 30-day read
+  takes (so a 1-trade month reads 0.03/day, never 1/day).
 
 ## The columns
 

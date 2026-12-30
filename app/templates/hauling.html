@@ -36,7 +36,7 @@
 {% if not deliveries %}
 <p class="meta-line" style="margin: 0;">No deliveries in scope — nothing listed, nothing delivered in the last 30 days, nothing building. A real state, not an error.</p>
 {% else %}
-<p class="meta-line" style="margin: 0 0 0.75rem;">{{ deliveries | length }} commodit{{ 'y' if deliveries | length == 1 else 'ies' }} positioned to sell — live listings, recent deliveries, and the campaigns still building, each compared across every enabled market. Floor ask is what a listing prices against · traded/day is the 30-day candle average · book clears in divides the outstanding sell volume by that pace. Hubs with no ask on the book read last — a listing there sets the price.</p>
+<p class="meta-line" style="margin: 0 0 0.75rem;">{{ deliveries | length }} commodit{{ 'y' if deliveries | length == 1 else 'ies' }} positioned to sell — live listings, recent deliveries, and the campaigns still building, each compared across every enabled market. Floor ask is what a listing prices against · traded/day is the 30-day window average (no-trade days count their zero) · book clears in divides the outstanding sell volume by that pace. Hubs with no ask on the book read last — a listing there sets the price.</p>
 {% for entry in deliveries %}
 <div style="margin-bottom: 1.25rem;">
   <h3 style="margin-bottom: 0.35rem;"><img class="type-icon" src="{{ type_icon_url(entry.type_id, 32) }}" alt="">{{ entry.name }}
@@ -67,7 +67,7 @@
       <td>{{ row.hub_label }}</td>
       <td class="num" title="{{ format_isk(row.floor_ask) }}">{% if row.floor_ask is not none %}{{ format_isk(row.floor_ask) }}{% else %}<span class="muted" title="No sell order on the book — a listing here sets the price.">no ask</span>{% endif %}</td>
       <td class="num">{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }}{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td class="num">{% if row.market_per_day is not none %}{{ '{:,.0f}'.format(row.market_per_day) }}{% elif row.is_structure %}<span class="muted" title="Player markets' books read; their candle history can't — history is region-keyed.">—</span>{% else %}<span class="muted" title="No trades in the window's candles.">—</span>{% endif %}</td>
+      <td class="num">{% if row.market_per_day is not none %}{{ format_rate(row.market_per_day) }}{% elif row.is_structure %}<span class="muted" title="Player markets' books read; their candle history can't — history is region-keyed.">—</span>{% else %}<span class="muted" title="No trades in the window's candles.">—</span>{% endif %}</td>
       <td class="num">{% if row.book_days is not none %}{{ '%.1f'|format(row.book_days) }} d{% else %}<span class="muted">—</span>{% endif %}</td>
       <td class="num muted">{% if row.range_low is not none %}{{ format_isk_compact(row.range_low) }} … {{ format_isk_compact(row.range_high) }}{% else %}—{% endif %}</td>
     </tr>

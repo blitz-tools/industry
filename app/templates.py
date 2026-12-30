@@ -122,6 +122,20 @@ def format_m3(value: float | None) -> str:
     return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
+def format_rate(value: float | None) -> str:
+    """The per-day pace form for the velocity columns: whole above 10,
+    exact below (the 2026-12-30 Rens find — window-averaged honestly,
+    a 1-trade month reads 0.03/day, and a zero-decimal form would
+    have rounded it to "0/day" — no market; the old candle-average
+    form inflated it to "1/day"). None renders the placeholder, the
+    no-fabricated-numbers rule."""
+    if value is None:
+        return "—"
+    if value >= 10:
+        return f"{value:,.0f}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
+
+
 def format_age(then: datetime | None) -> str:
     """A timestamp → the freshness form ("8 min ago") — sync and refresh
     stamps on the plans surfaces. None renders "never"."""
@@ -143,6 +157,7 @@ templates.env.globals["format_isk"] = format_isk
 templates.env.globals["format_isk_compact"] = format_isk_compact
 templates.env.globals["format_qty"] = format_qty
 templates.env.globals["format_m3"] = format_m3
+templates.env.globals["format_rate"] = format_rate
 templates.env.globals["format_age"] = format_age
 
 

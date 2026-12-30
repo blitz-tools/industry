@@ -770,14 +770,20 @@ async def hub_velocity(
     *,
     window_days: int = 30,
 ) -> dict[int, tuple[float | None, int]]:
-    """The types' daily traded volume at a region, averaged over the
-    window's CANDLES (candle count, not window width — a no-trade day
-    has no row): {type: (per_day, candles)}, (None, 0) for types with
-    no candles in the window. The batched velocity read behind the
+    """The types' daily traded volume at a region: the window's total
+    volume over the WINDOW WIDTH in calendar days — a no-trade day
+    has no row and still counts its zero, the same average the
+    in-game market's 30-day figure takes (dividing by the candle
+    count instead overstated sparse markets — a 1-trade month read
+    "1/day", the 2026-12-30 Rens find):
+    {type: (per_day, trading_days)}, (None, 0) for types with no
+    candles in the window. The trading-day count is the sparseness
+    context, never the divisor. The batched velocity read behind the
     sell-through suggestion, the markets-to-target comparison, and
-    #490's sale recommendation — one query per region for a whole type
-    set. Region-keyed (history's shape): a player structure's book
-    reads but its candles can't, so callers pass region ids only."""
+    #490's sale recommendation — one query per region for a whole
+    type set. Region-keyed (history's shape): a player structure's
+    book reads but its candles can't, so callers pass region ids
+    only."""
     if not type_ids:
         return {}
     rows = (
@@ -790,8 +796,12 @@ async def hub_velocity(
             .where(
                 MarketHistory.region_id == region_id,
                 MarketHistory.type_id.in_(type_ids),
+                # The window EXCLUDES the cutoff day: the last
+                # `window_days` calendar dates including today — the
+                # in-game 30-day read's exact span, so the divisor
+                # below never covers a 31st day.
                 MarketHistory.date
-                >= (utc_now() - timedelta(days=window_days)).date(),
+                > (utc_now() - timedelta(days=window_days)).date(),
             )
             .group_by(MarketHistory.type_id)
         )
@@ -799,9 +809,12 @@ async def hub_velocity(
     out: dict[int, tuple[float | None, int]] = {
         type_id: (None, 0) for type_id in type_ids
     }
-    for type_id, candle_days, volume in rows:
-        days = int(candle_days or 0)
-        out[type_id] = ((float(volume or 0) / days) if days else None, days)
+    for type_id, trading_days, volume in rows:
+        days = int(trading_days or 0)
+        out[type_id] = (
+            (float(volume or 0) / window_days) if days else None,
+            days,
+        )
     return out
 
 
