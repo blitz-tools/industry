@@ -4976,6 +4976,75 @@ async def test_multibuy_export_replaces_minerals_with_ore(client, chain_db):  # 
 
 
 @respx.mock
+async def test_the_ore_bill_nets_the_consumed_term(client, chain_db):  # noqa: F811
+    """#563 (the plan-18 find): the ore composition nets the installed
+    jobs' share — the compressed-ore bill solves for the REMAINING
+    mineral need, never the share already sitting in jobs, and a
+    fully-consumed plan reads no ore at all (the panel hides with its
+    tab; the composed export carries the raw mode's netting —
+    nothing)."""
+    from app.plans import plan_consumed, refresh_job_claims
+    from tests.test_plans_correlation import _job
+
+    await _login(client)
+    await _seed_ore_world(chain_db)
+    plan_id = await _export(client, bmkt=await _forge_hub_id(chain_db))
+    trit = await _reload_material(chain_db, plan_id, TRITANIUM)
+    pre_units = -(-(trit.required_qty - trit.available_qty) // 248) * 100
+
+    # Partial: the fuel's one run claims (delivered) — its Tritanium
+    # bill consumes, and the ore bill re-solves for the remainder.
+    fuel = await _reload_node(chain_db, plan_id, FUEL)
+    chain_db.add(
+        _job(runs=fuel.runs, successful_runs=fuel.runs, status="delivered")
+    )
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    consumed = await plan_consumed(chain_db, plan_id)
+    remaining = (
+        trit.required_qty
+        - consumed.by_type.get(TRITANIUM, 0)
+        - trit.available_qty
+    )
+    units = -(-remaining // 248) * 100
+    body = (await client.get(f"/plans/{plan_id}/multibuy")).text
+    assert f"Compressed Veldspar\t{units}\n" in body
+    assert units < pre_units
+
+    # Full: the target and the carbide claim too — every Tritanium
+    # terminator consumed, the ore panel reads no mineral gap (the
+    # tab hides), and the composed export carries nothing.
+    target = await _reload_node(chain_db, plan_id, TYPHOON)
+    carbide = await _reload_node(chain_db, plan_id, CARBIDE)
+    chain_db.add_all(
+        [
+            _job(
+                runs=target.runs,
+                successful_runs=target.runs,
+                status="delivered",
+                blueprint_type_id=998,  # the fixture's Typhoon Blueprint
+            ),
+            _job(
+                runs=carbide.runs,
+                successful_runs=carbide.runs,
+                status="delivered",
+                blueprint_type_id=46207,  # the carbide formula (ESI activity 9)
+                activity_id=9,
+            ),
+        ]
+    )
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+
+    body = (await client.get(f"/plans/{plan_id}/multibuy")).text
+    assert body == ""
+    page = (await client.get(f"/plans/{plan_id}")).text
+    assert "Compressed Veldspar" not in page
+    assert ">Ore</a>" not in page  # the tab hides: no mineral gap remains
+
+
+@respx.mock
 async def test_ore_panel_rare_class_exclusion(client, chain_db):  # noqa: F811
     """The rare low-market-volume class (the 2026-12-10 owner direction,
     curated after Triff.tools' compressed-ore planner — EXCLUDED BY

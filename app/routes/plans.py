@@ -1713,7 +1713,9 @@ async def _plan_detail_response(
     # tab means hidden. ore_view parses once above — the fifth basis's
     # ore side composes at the same context: one URL, one truth.
     ore_base_pairs = [("tab", "ore")] + cost_basis_pairs(cost_basis)
-    ore_panel = await ore_panel_view(db, plan, materials, ore_view, ore_base_pairs)
+    ore_panel = await ore_panel_view(
+        db, plan, materials, ore_view, ore_base_pairs, consumed_map
+    )
     # The buy export at the page's ore-minerals mode: replacement mode
     # composes the ore panel's bill over the covered minerals
     # (plan_multibuy_lines — the 2026-12-10 owner direction), and the
@@ -3805,14 +3807,21 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
     # stays a per-visit override.
     if "orem" not in request.query_params:
         ore_view = replace(ore_view, ore_minerals=plan.ore_minerals)
+    # #216 slice 4: the consumed term nets the installed attempts'
+    # share out of both the raw rows and the ad hoc invention lines —
+    # and, since the #563 fix, out of the ore panel's own basis: the
+    # bill solves for the REMAINING need, so the replacement mode and
+    # the raw mode finally agree on a mid-execution plan.
+    inv_consumed_map = await invention_consumed(db, plan)
+    consumed_map = {
+        **(await plan_consumed(db, plan.id)).by_type,
+        **inv_consumed_map,
+    }
     ore_panel = None
     if ore_view.ore_minerals == ORE_MINERALS_ORE:
         ore_panel = await ore_panel_view(
-            db, plan, materials, ore_view, [("tab", "ore")]
+            db, plan, materials, ore_view, [("tab", "ore")], consumed_map
         )
-    # #216 slice 4: the consumed term nets the installed attempts'
-    # share out of both the raw rows and the ad hoc invention lines.
-    inv_consumed_map = await invention_consumed(db, plan)
     invention_inputs = await _invention_input_rows(
         db, plan, materials, inv_consumed_map
     )
@@ -3820,10 +3829,6 @@ async def plan_multibuy(request: Request, db: DbDep, plan_id: int):
     # ceiling — the ad hoc composition never re-adds a type the rows
     # already bill (legacy plans keep it).
     material_type_ids = {row.type_id for row in materials}
-    consumed_map = {
-        **(await plan_consumed(db, plan.id)).by_type,
-        **inv_consumed_map,
-    }
     return Response(
         plan_multibuy_body(
             materials,

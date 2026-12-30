@@ -2055,6 +2055,7 @@ async def ore_panel_view(
     materials: list[BuildPlanMaterial],
     view: OreView,
     base_pairs,
+    consumed: Mapping[int, int] | None = None,
 ) -> dict | None:
     """The Ore panel's view model: the mineral gaps re-solved as a
     compressed-ore bill, grouped by ore family with the refiner's live
@@ -2070,11 +2071,26 @@ async def ore_panel_view(
     scheduling). None when the plan has no mineral gap (the tab
     hides — the conditional-panels rule); the needs-only degrade
     dictionary when the mirror or the market cannot serve a bill (the
-    degrade convention: facts go missing, the panel stays honest)."""
+    degrade convention: facts go missing, the panel stays honest).
+
+    `consumed` (#216 slice 4, the #563 fix) nets the installed jobs'
+    share out of the gap basis — `required − consumed − available`,
+    the same term every raw composition reads — so the ore bill
+    solves for the REMAINING mineral need, never the share already
+    sitting in running jobs. Every caller passes it (the Ore tab, the
+    buy export's replacement mode, the combined bill's recomposition
+    — the panel is the one source), and with everything consumed the
+    panel reads None exactly as a no-gap plan does: nothing left to
+    buy, the tab hides, the bill carries no ore lines."""
     gaps: dict[int, int] = {}
+    consumed_map = consumed or {}
     for row in materials:
         if row.type_id in MINERAL_IDS:
-            gap = (row.required_qty or 0) - (row.available_qty or 0)
+            gap = (
+                (row.required_qty or 0)
+                - consumed_map.get(row.type_id, 0)
+                - (row.available_qty or 0)
+            )
             if gap > 0:
                 gaps[row.type_id] = gap
     if not gaps:

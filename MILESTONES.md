@@ -5512,6 +5512,22 @@ consistency sweep.
   cover — never double-counting, never a free input either. Tags
   naming anything else cover nothing here (not the imputed line's
   subject).
+- **The ore composition nets the consumed term (issue #563, 2026-12-28
+  — the plan-18 find)**: every raw composition reads `gap = required
+  − consumed − available` (#216 slice 4), but the ORE composition
+  never got the term — `ore_panel_view`'s basis solved `required −
+  available`, so an ore-composed mid-execution plan read a PHANTOM
+  ore bill on three surfaces (the Ore tab, the buy export's
+  replacement mode, the combined bill's per-plan stack — the
+  plans-list readiness badge and the Pickups tab) while its minerals
+  read covered: plan 18's chip said "4 missing" with all jobs matched
+  and nothing short anywhere else. The term now threads into the
+  panel's own gap basis and all three callers pass it — the panel is
+  the one source — so the ore bill solves for the REMAINING mineral
+  need, and a fully-consumed plan reads no ore at all (the panel
+  hides with its tab; the export composes the raw mode's netting —
+  nothing). The `unmet` honest floors and degrade paths stand
+  unchanged.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The

@@ -465,14 +465,17 @@ async def ore_recomposed_gaps(
     the bill's ore rows joining, the unmet minerals staying raw (the
     honest floor — the `plan_multibuy_lines` replacement mode, keyed
     by type for the stack). `consumed` (#216 slice 4) nets the
-    installed jobs' share out of the raw rows first. Returns the gap
-    map and the ORE BILL'S TYPE IDS (the lines whose final destination
-    is the refining facility, not a consuming kind). None when the
-    panel cannot serve a bill — the raw composition stands, never a
-    guessed ore line."""
+    installed jobs' share out of the raw rows first — and, since the
+    #563 fix, out of the panel's own basis, so the ore rows solve for
+    the REMAINING need and a fully-consumed plan recomposes to no
+    bill at all (the panel reads None; the raw composition's zero
+    gaps carry the demand). Returns the gap map and the ORE BILL'S
+    TYPE IDS (the lines whose final destination is the refining
+    facility, not a consuming kind). None when the panel cannot serve
+    a bill — the raw composition stands, never a guessed ore line."""
     view = pinned_ore_view(plan)
     view = replace(view, ore_minerals=ORE_MINERALS_ORE)
-    panel = await ore_panel_view(db, plan, materials, view, [])
+    panel = await ore_panel_view(db, plan, materials, view, [], consumed=consumed)
     if not panel or not panel.get("export_replaces"):
         return None
     unmet = set(panel.get("unmet_type_ids") or ())
