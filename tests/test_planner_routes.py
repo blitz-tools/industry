@@ -1547,7 +1547,7 @@ async def test_plan_page_auto_walk_prices_each_line_at_its_cheapest(client, chai
     assert "at <b>Delve</b> — the best return across the enabled markets" in page
     assert "(260,000,000.00 Ƶ per Typhoon)" in page
     assert "recommended</span> Delve" in page
-    assert "50/day" in page  # the Forge's velocity context
+    assert "5/day" in page  # the Forge's velocity context (150 over the window)
     # The buy side: Tritanium sources at the Forge (cheaper), never
     # Delve's 4.0; the where rides the raw row.
     market = page.split("market is the floor", 1)[1]
@@ -3045,7 +3045,7 @@ async def test_plan_detail_renders_the_sale_location_block(client, chain_db):  #
     assert "recommended</span> Delve" in detail.text
     assert "(260,000,000.00 Ƶ per Typhoon)" in detail.text
     assert ">thin</span>" in detail.text  # 5 units of depth against 10
-    assert "50/day" in detail.text  # the Forge's velocity context
+    assert "5/day" in detail.text  # the Forge's velocity context (150 over the window)
     # The sell tile names the recommended hub.
     assert (
         "at <b>Delve</b> — the best return across the enabled markets" in detail.text

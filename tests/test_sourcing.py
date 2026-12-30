@@ -295,8 +295,8 @@ async def test_sale_recommendation_picks_the_best_ask_with_context(db_session):
     forge = next(row for row in rec.rows if row.hub.id == 1)
     assert forge.ask == 35.0
     assert forge.covers is True
-    assert forge.per_day == pytest.approx(30.0)
-    assert forge.velocity_days == 3
+    assert forge.per_day == pytest.approx(3.0)  # 90 units over the 30-day window
+    assert forge.velocity_days == 3  # the trading-day context, never the divisor
     structure = next(row for row in rec.rows if row.hub.id == 3)
     assert structure.ask is None
     assert structure.per_day is None
@@ -315,10 +315,13 @@ async def test_sale_recommendation_reads_absence(db_session):
 # --- The shared velocity read ------------------------------------------------------
 
 
-async def test_hub_velocity_averages_candles_not_days(db_session):
-    """The velocity averages the window's CANDLES (candle count, not
-    window width — a no-trade day has no row); the type set keys
-    (None, 0) where the window holds nothing."""
+async def test_hub_velocity_averages_the_window_not_the_candles(db_session):
+    """The velocity divides the window's total volume by the WINDOW
+    WIDTH in calendar days — a no-trade day has no row and still
+    counts its zero (the in-game 30-day read's average; a 1-trade
+    month reads 1/30, never 1/day); the type set keys (None, 0)
+    where the window holds nothing, and the trading-day count rides
+    as context."""
     today = utc_now().date()
     db_session.add_all(
         [
@@ -332,6 +335,6 @@ async def test_hub_velocity_averages_candles_not_days(db_session):
     await db_session.commit()
     velocity = await hub_velocity(db_session, FORGE, [TYPE, 987_654], window_days=30)
     per_day, days = velocity[TYPE]
-    assert per_day == pytest.approx(30.0)
+    assert per_day == pytest.approx(3.0)  # 90 units over 30 calendar days
     assert days == 3
     assert velocity[987_654] == (None, 0)

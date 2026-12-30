@@ -1047,11 +1047,14 @@ async def current_orders_view(
 async def _candle_velocity(
     db: AsyncSession, region_id: int, type_id: int, *, window_days: int
 ) -> tuple[float | None, int]:
-    """The type's daily traded volume at a region, averaged over the
-    window's candles (candle count, not window width — a no-trade day
-    has no row). (None, 0) when the window holds nothing. The shared
-    velocity read behind #190's sell-through suggestion and #362's
-    markets-to-target comparison — hub_velocity's single-type shape."""
+    """The type's daily traded volume at a region: the window's total
+    volume over the window width in calendar days (a no-trade day has
+    no row and still counts its zero — the in-game 30-day read's
+    average; the trading-day count rides as sparseness context,
+    never the divisor). (None, 0) when the window holds nothing. The
+    shared velocity read behind #190's sell-through suggestion and
+    #362's markets-to-target comparison — hub_velocity's
+    single-type shape."""
     velocity = await hub_velocity(
         db, region_id, [type_id], window_days=window_days
     )
@@ -1076,9 +1079,10 @@ async def sell_through_view(
     The suggestion follows the owner's worked example exactly: 20 sold
     in 5 hours → 4/hour → a 3-day target is 24 × 3 × 4 = 288 — the
     realized rate when the corporation has sales history, the market's
-    full-pace ceiling when it doesn't (a rate the reader can discount,
-    never a fabricated middle). None when neither signal holds
-    anything (no sales, no candles, no book at an unchosen market)."""
+    window-averaged pace when it doesn't (a rate the reader can
+    discount, never a fabricated middle). None when neither signal
+    holds anything (no sales, no candles, no book at an unchosen
+    market)."""
     # The realized half: the corporation's own sales of the type over
     # the recent window (a year-old burst is not the current pace).
     realized = await sell_rate(
@@ -1088,10 +1092,11 @@ async def sell_through_view(
         since=utc_now() - timedelta(days=window_days),
     )
     # The market half: the type's daily traded volume at the selected
-    # hub, averaged over the window's candles (candle count, not
-    # window width — a no-trade day has no row), plus the sell book's
-    # outstanding volume as the saturation context. History is
-    # region-keyed: a player market's book reads, its candles can't.
+    # hub over the window width in calendar days (a no-trade day has
+    # no row and still counts its zero — the in-game 30-day read's
+    # average), plus the sell book's outstanding volume as the
+    # saturation context. History is region-keyed: a player market's
+    # book reads, its candles can't.
     market_per_day = None
     market_days = 0
     book_qty = None

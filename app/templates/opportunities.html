@@ -79,7 +79,7 @@
       {{ sort_th("markup", "Markup", "Sort by markup — profit over the input bill (cost-up), the trap-check is the 30-day volume beside it", num=True) }}
       {{ sort_th("volume_isk", "30-day volume", "Sort by the 30-day traded value (ISK) — the market's actual turnover", num=True) }}
       {{ sort_th("volume_units", "Units", "Sort by the 30-day traded units", num=True) }}
-      {{ sort_th("per_day", "Units/day", "Sort by the daily traded pace (the window's candles)", num=True) }}
+      {{ sort_th("per_day", "Units/day", "Sort by the daily traded pace (the 30-day window's average)", num=True) }}
       {{ sort_th("supply", "Days of supply", "Sort by the book's saturation — the target's ask-side depth over the daily pace; the least-saturated books first", num=True) }}
       <th>Plan</th>
     </tr>
@@ -109,8 +109,8 @@
       <td class="num"{% if row.markup is not none and row.markup < 0 %} style="color: var(--pink);"{% elif row.markup is not none %} style="color: var(--green);"{% endif %}>{{ '%+.1f'|format(row.markup) ~ '%' if row.markup is not none else '—' }}</td>
       <td class="num" title="{{ '{:,.0f}'.format(row.volume_units) }} units traded over the window.">{{ format_isk_compact(row.volume_isk) }}</td>
       <td class="num">{{ '{:,}'.format(row.volume_units) }}</td>
-      <td class="num">{{ '{:,.1f}'.format(row.per_day) if row.per_day is not none else '—' }}</td>
-      <td class="num" title="{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }} units on the target's ask side{% if row.days_of_supply is not none %} — about {{ '%.1f'|format(row.days_of_supply) }} days at the market's pace{% endif %}{% else %}Nothing listed at the target — an empty book{% if row.per_day is not none %} with the market still trading {{ '{:,.1f}'.format(row.per_day) }}/day: a listing gap{% endif %}{% endif %}.">{{ '%.1f'|format(row.days_of_supply) if row.days_of_supply is not none else '—' }}</td>
+      <td class="num">{{ format_rate(row.per_day) }}</td>
+      <td class="num" title="{% if row.book_qty %}{{ '{:,}'.format(row.book_qty) }} units on the target's ask side{% if row.days_of_supply is not none %} — about {{ '%.1f'|format(row.days_of_supply) }} days at the market's pace{% endif %}{% else %}Nothing listed at the target — an empty book{% if row.per_day is not none %} with the market still trading {{ format_rate(row.per_day) }}/day: a listing gap{% endif %}{% endif %}.">{{ '%.1f'|format(row.days_of_supply) if row.days_of_supply is not none else '—' }}</td>
       <td>
         {# The Plan chips (#187's pattern): the market's own pace
            always loads — the entry page's sell-through suggestion

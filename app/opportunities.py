@@ -103,19 +103,21 @@ class TradedFact:
     """One type's 30-day shape at the target region: the traded units,
     their ISK value (Σ daily average × daily volume — the honest
     turnover, not avg × count), the average price (the empty-book
-    fallback's sell basis), and the candle count behind the velocity
-    (candle count, not window width — a no-trade day has no row)."""
+    fallback's sell basis), and the trading-day count (a no-trade day
+    has no row — the per-day pace divides the window width, never the
+    candle count; the in-game 30-day read averages the same zeros)."""
 
     units: int
     isk: float
     avg_price: float | None
     days: int
+    window_days: int = 30
 
     @property
     def per_day(self) -> float | None:
         if not self.days:
             return None
-        return self.units / self.days
+        return self.units / self.window_days
 
 
 @dataclass(frozen=True)
@@ -342,7 +344,7 @@ async def _traded_facts(
                     " COUNT(date)"
                     " FROM market_history"
                     " WHERE region_id = :region_id"
-                    " AND date >= :cutoff"
+                    " AND date > :cutoff"
                     " AND type_id IN :type_ids"
                     " GROUP BY type_id"
                 ).bindparams(bindparam("type_ids", expanding=True)),
@@ -359,6 +361,7 @@ async def _traded_facts(
                 isk=float(isk or 0.0),
                 avg_price=float(avg) if avg is not None else None,
                 days=int(days or 0),
+                window_days=window_days,
             )
     return facts
 

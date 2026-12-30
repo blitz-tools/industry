@@ -858,13 +858,14 @@ async def test_sell_through_market_pace_without_sales(chain_db):  # noqa: F811
 
     assert view is not None
     assert view["at_market_pace"] is True
-    assert view["market_per_day"] == 100.0
+    # 10 candles × 100 over the window.
+    assert view["market_per_day"] == pytest.approx(1000 / 30)
     assert view["market_days"] == 10
     assert view["book_qty"] == 400
-    # The book clears in 4 days at the market's pace.
-    assert view["book_days"] == 4.0
-    # 3-day horizon at the market's full pace: 300.
-    assert view["suggested"] == 300
+    # The book clears in 12 days at the market's window-averaged pace.
+    assert view["book_days"] == pytest.approx(12.0)
+    # 3-day horizon at the market's pace: 1000/30 × 3 → 100.
+    assert view["suggested"] == 100
 
 
 async def test_sell_through_realized_wins_over_market(chain_db):  # noqa: F811
@@ -891,7 +892,7 @@ async def test_sell_through_realized_wins_over_market(chain_db):  # noqa: F811
     assert view["at_market_pace"] is False
     assert view["per_day"] == 96.0  # 20 over the 5-hour span → 4/hour
     assert view["suggested"] == 288  # the owner's worked example
-    assert view["market_per_day"] == 100.0  # context stays
+    assert view["market_per_day"] == pytest.approx(1000 / 30)  # context stays
 
 
 async def test_sell_through_nothing_holds(chain_db):  # noqa: F811
@@ -923,10 +924,11 @@ async def test_planner_target_stepper_carries_the_suggestion(
 
     assert page.status_code == 200
     assert "Sell-through" in page.text
-    assert "market trades 100/day at The Forge — Jita" in page.text
+    assert "market trades 33/day at The Forge — Jita" in page.text
+    assert "traded 10 of the last 30 days" in page.text
     assert "book 400 on the sell side" in page.text
-    # The suggestion: the market's full-pace ceiling, flagged as such.
-    assert "<b>300</b> — the 3-day horizon at the market's full pace" in page.text
+    # The suggestion: the market's window-averaged pace, flagged as such.
+    assert "<b>100</b> — the 3-day horizon at the market's 30-day pace" in page.text
     assert "Advisory only" in page.text
     # The stepper's count stays the owner's: 10, not 300.
     assert 'value="10"' in page.text
@@ -981,7 +983,7 @@ async def test_planner_target_stepper_carries_the_suggestion(
 
     page = await client.get("/planner", params={"target": 644, "qty": 10})
 
-    assert "realized 96.0/day (20 sold in 5 h)" in page.text
+    assert "realized 96/day (20 sold in 5 h)" in page.text
     assert "<b>288</b> — the 3-day horizon at your realized rate" in page.text
 
 
@@ -1072,10 +1074,10 @@ async def test_markets_to_target_compares_hubs(chain_db, monkeypatch):  # noqa: 
     priced = {row["hub_label"]: row for row in rows}
     assert priced["Domain"]["floor_ask"] == 80_000_000.0
     assert priced["Domain"]["book_qty"] == 10
-    assert priced["Domain"]["market_per_day"] == 20.0
-    assert priced["Domain"]["book_days"] == 0.5
-    assert priced["The Forge"]["market_per_day"] == 100.0
-    assert priced["The Forge"]["book_days"] == 1.0
+    assert priced["Domain"]["market_per_day"] == pytest.approx(200 / 30)
+    assert priced["Domain"]["book_days"] == pytest.approx(1.5)
+    assert priced["The Forge"]["market_per_day"] == pytest.approx(1000 / 30)
+    assert priced["The Forge"]["book_days"] == pytest.approx(3.0)
     assert priced["The Forge"]["range_low"] == 70_000_000.0
     # The structure hub: book reads, candles can't.
     assert priced["Amamake - Test"]["floor_ask"] is None

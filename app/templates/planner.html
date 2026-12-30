@@ -70,12 +70,12 @@
       <p class="meta-line" style="margin: 0 0 0.35rem;">
         <b>Sell-through</b> —
         {% if sell_through.per_day is not none %}
-        realized {{ '{:,.1f}'.format(sell_through.per_day) }}/day ({{ sell_through.realized.sold }} sold in {{ format_duration((sell_through.realized.span_hours * 3600)|int) }})
+        realized {{ format_rate(sell_through.per_day) }}/day ({{ sell_through.realized.sold }} sold in {{ format_duration((sell_through.realized.span_hours * 3600)|int) }})
         {% else %}
         no sales history for {{ target.name }} in the last {{ sell_through.window_days }} days
         {% endif %}
         {% if sell_through.market_per_day is not none %}
-        · market trades {{ '{:,.0f}'.format(sell_through.market_per_day) }}/day at {{ suggestion_hub_label or market_chosen.label }} ({{ sell_through.market_days }}-day avg)
+        · market trades {{ format_rate(sell_through.market_per_day) }}/day at {{ suggestion_hub_label or market_chosen.label }} (traded {{ sell_through.market_days }} of the last {{ sell_through.window_days }} days)
         {% elif market_chosen %}
         · no candle history for {{ target.name }} at {{ market_chosen.label }}
         {% else %}
@@ -87,7 +87,7 @@
       </p>
       <p class="meta-line" style="margin: 0;">
         {% if sell_through.suggested is not none %}
-        <b>{{ '{:,}'.format(sell_through.suggested) }}</b> — the {{ sell_through.horizon_days }}-day horizon at {% if sell_through.at_market_pace %}the market's full pace (a ceiling to discount, not your share — no sales history yet){% else %}your realized rate{% endif %}
+        <b>{{ '{:,}'.format(sell_through.suggested) }}</b> — the {{ sell_through.horizon_days }}-day horizon at {% if sell_through.at_market_pace %}the market's {{ sell_through.window_days }}-day pace (a ceiling to discount, not your share — no sales history yet){% else %}your realized rate{% endif %}
         {% else %}
         No suggestion yet — neither a realized rate nor market candles for this type.
         {% endif %}
