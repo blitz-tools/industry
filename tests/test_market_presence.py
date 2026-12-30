@@ -858,7 +858,8 @@ async def test_sell_through_market_pace_without_sales(chain_db):  # noqa: F811
 
     assert view is not None
     assert view["at_market_pace"] is True
-    assert view["market_per_day"] == pytest.approx(1000 / 30)  # 10 candles × 100 over the window
+    # 10 candles × 100 over the window.
+    assert view["market_per_day"] == pytest.approx(1000 / 30)
     assert view["market_days"] == 10
     assert view["book_qty"] == 400
     # The book clears in 12 days at the market's window-averaged pace.
