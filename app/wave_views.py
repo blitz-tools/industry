@@ -39,6 +39,15 @@ bullet superseded 2026-12-14 by #325):
   (view-only URL state) defaults to the observation's open wave — the
   first unlanded — for active plans, the time-anchored current wave
   for projections.
+- The installed-wave floor rides the SAME crediting bookkeeping
+  (issue #559, owner direction 2026-12-28):
+  `frontier_consumed_runs` feeds the consumed term (#216) the wave
+  model's obligation through the frontier wave — the highest wave the
+  credited jobs reach — so an active plan's already-installed work
+  consumes its inputs whether or not a claim survived (a pre-export
+  install, a job aged out of the sync window). Observation-anchored
+  like everything else here: no credited jobs, no floor — the model's
+  clock never advances consumption on its own.
 
 The bar's invariant: the current segment's fill edge and the now-line
 are the same point — both derive from one now value against one
@@ -310,6 +319,50 @@ def credit_wave_jobs(
         )
         for index, slot in counts.items()
     }
+
+
+def frontier_consumed_runs(
+    schedule: WaveSchedule,
+    jobs_by_key: Mapping[tuple[int, int], Sequence],
+) -> dict[tuple[int, int], int]:
+    """The wave model's installed obligation per node key (#559, the
+    consumed term's floor): the cumulative model runs through the
+    FRONTIER wave — the highest wave the plan's identified jobs credit
+    to, placed by the same cumulative per-node bookkeeping
+    `credit_wave_jobs` applies (observation-anchored, never the
+    model's clock — the #325 settle decision holds: no credited jobs,
+    no floor). Waves install serially under the delivered-fact gate
+    (the app's own install guidance opens a wave's sheet only after
+    its predecessor lands), so a credited job anywhere in wave N means
+    everything through N installed — and the game escrowed those
+    inputs at install (verified in-game 2026-12-25: consumed at job
+    start, nothing returned). The returned runs are the FLOOR, not the
+    consumption itself: the caller nets cancelled work out of it and
+    lifts each node's consumed term up to it, so materials the
+    already-installed waves required stop reading as a false missing
+    — the plan-17 find (a pre-export job unclaimable by the matcher's
+    date gate left a quarter of the bill tracked forever). Copy
+    entries (activity 5) never count — the `cumulative_runs`
+    convention: a copied run is a BPC coming into existence, not a
+    build run consuming inputs. Empty when nothing waves or no
+    credited work reaches any wave. PURE."""
+    credited = credit_wave_jobs(schedule, jobs_by_key)
+    frontier = max(
+        (index for index, observed in credited.items() if observed.credited > 0),
+        default=0,
+    )
+    if frontier <= 0:
+        return {}
+    runs: dict[tuple[int, int], int] = {}
+    for wave in schedule.waves:
+        if wave.index > frontier:
+            break
+        for entry in wave.jobs:
+            if entry.activity_id == 5:
+                continue
+            key = (entry.type_id, entry.phase)
+            runs[key] = runs.get(key, 0) + entry.runs
+    return runs
 
 
 def _latest_end(
