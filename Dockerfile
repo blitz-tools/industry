@@ -21,7 +21,13 @@ RUN uv sync --frozen
 # No USER switch: under rootless podman, container root maps to the invoking
 # user, so files written into the mount (caches, the dev DB) keep host
 # ownership. pytest/ruff/alembic/uvicorn are on PATH directly.
-CMD ["uvicorn", "app.main:app", "--reload", "--host", "0.0.0.0", "--port", "8000"]
+# The reloader watches ONLY the Python package (#567, the locked-assets
+# find): templates and static assets serve from disk per request (Jinja
+# auto-reload, StaticFiles), so nothing else needs a process restart —
+# and the whole-tree watch bounced the app on every scratch write
+# (gitignored .local/ included; WatchFiles ignores nothing), stranding
+# the swap standard's inert lock under a live browser.
+CMD ["uvicorn", "app.main:app", "--reload", "--reload-dir", "app", "--host", "0.0.0.0", "--port", "8000"]
 
 # --- Production image (default target) --------------------------------------
 FROM base AS production
