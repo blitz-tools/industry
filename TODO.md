@@ -90,13 +90,14 @@ domain; each issue holds its full context.
 
 **The 2026-12-30 queue reset (owner direction):** the soak holds —
 open items with no further development requirements — are closed:
-#299's walkthrough complete as the owner's validation of record,
-#411 closed per its own completion record (the pinned-decryptor
-hold satisfied), and #410 the context sweep closed (the owner
-returns to it with another sweep if necessary). Anything further
-the runs identify gets its own issue. The 2026-12-27/30 landing
-wave also closed the nine board items the 2026-12-27 update still
-carried (#538–#557); each issue holds its own landing record.
+the #299 walkthrough is complete as the owner's validation of
+record, #411 closed per its own completion record (the
+pinned-decryptor hold satisfied), and the #410 context sweep
+closed (the owner returns to it with another sweep if necessary).
+Anything further the runs identify gets its own issue. The
+2026-12-27/30 landing wave also closed the nine board items the
+2026-12-27 update still carried (#538–#557); each issue holds its
+own landing record.
 
 ### Waves & installs
 
