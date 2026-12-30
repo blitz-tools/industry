@@ -93,11 +93,14 @@ async def test_markets_analytics_composes_the_plans(client, chain_db):  # noqa: 
     # The migrated flow chart renders (the seeded journal buckets).
     assert "data-wallet-chart" in page.text
 
-    # The plan's own Market tab carries the realized tiles.
+    # The plan's own Market tab carries the realized tiles — #565: the
+    # expenses tile reads tagged plus imputed (the raw-material
+    # accounting), never the tagged share alone.
     detail = await client.get(f"/plans/{plan.id}", params={"tab": "market"})
     assert "Net realized" in detail.text
     assert "Returns tagged" in detail.text
-    assert "Tagged expenses" in detail.text
+    assert "Expenses" in detail.text
+    assert "Tagged expenses" not in detail.text
 
     # The wallets page carries the total-movement lens (owner
     # direction 2026-12-17) — its only home since the analytics move.

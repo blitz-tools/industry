@@ -1661,13 +1661,14 @@ async def test_the_offers_ride_the_plans_window_floor(client, chain_db):  # noqa
 
 @respx.mock
 async def test_ore_composed_plans_impute_their_minerals(chain_db):  # noqa: F811
-    """#549 (the owner's ore-cost rule): an ore-composed plan's raw
-    minerals impute at the pinned buy market's ask walk — the shared
-    compressed-ore purchase can't tag per-plan (the stacked bill buys
-    it across campaigns) and the refined minerals carry no wallet
-    entry, so each plan's P&L carries the as-if-purchased line, the
-    buffer-move convention's twin. A raw-composed plan never imputes;
-    a move-marked row never double-counts."""
+    """#549 (the owner's ore-cost rule) → #565 (raw materials account
+    no matter what): every plan's raw rows impute at the pinned buy
+    market's ask walk — composition-independent. The shared
+    compressed-ore purchase can't tag per-plan and the refined
+    minerals carry no wallet entry, and a raw-composed plan's
+    untagged purchases read the same way: the as-if-purchased line is
+    the standing estimate, the tags' coverage netting per type. A
+    move-marked row never double-counts."""
     plan = await _export(chain_db)
     # Pin The Forge and give it a book: tritanium at 4.0.
     plan.market_json = json.dumps(
@@ -1714,20 +1715,25 @@ async def test_ore_composed_plans_impute_their_minerals(chain_db):  # noqa: F811
         .scalar_one()
     )
 
-    # The raw composition: no imputed line for the minerals (the
-    # export pins ore as the default, so pin raw explicitly).
+    # The raw composition: the minerals impute exactly as the ore
+    # composition's — composition-independent, the owner's "no matter
+    # what" rule (#565 supersedes #550's carve-out).
     plan.ore_minerals = "raw"
     await chain_db.commit()
     ledger = await realized_ledger(chain_db, plan, nodes)
-    assert ledger["imputed_expense_total"] == 0.0
-
-    # The ore composition: the plan's raw minerals impute at the ask
-    # walk — the full requirement, the owner's "assume all" call.
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 4.0
+    )
+    # The ore composition reads the same line — and the expense_total
+    # carries it beside the tagged share.
     plan.ore_minerals = "ore"
     await chain_db.commit()
     ledger = await realized_ledger(chain_db, plan, nodes)
     assert ledger["imputed_expense_total"] == pytest.approx(
         trit.required_qty * 4.0
+    )
+    assert ledger["expense_total"] == pytest.approx(
+        ledger["tagged_expense_total"] + ledger["imputed_expense_total"]
     )
     # The net carries the line like the move rule's own.
     assert (
@@ -1738,8 +1744,8 @@ async def test_ore_composed_plans_impute_their_minerals(chain_db):  # noqa: F811
         - ledger["imputed_expense_total"]
     )
 
-    # A move-marked mineral row stays the move walk's own — the ore
-    # rule never double-counts the explicit marking.
+    # A move-marked mineral row stays the move walk's own — the
+    # imputation never double-counts the explicit marking.
     trit.acquire_via = MOVE_ACQUIRE
     await chain_db.commit()
     move_only = await realized_ledger(chain_db, plan, nodes)
@@ -1905,6 +1911,134 @@ async def test_a_tagged_mineral_purchase_overrides_the_imputation(chain_db):  # 
     assert ledger["imputed_expense_total"] == pytest.approx(0.0)
     assert ledger["tagged_expense_total"] == pytest.approx(
         trit.required_qty * 2.5
+    )
+
+
+@respx.mock
+async def test_a_tagged_raw_purchase_covers_its_type(chain_db):  # noqa: F811
+    """#565's generalization: the coverage netting is TYPE-general —
+    the imputed line's subject is the plan's raw rows, minerals and
+    everything else (the ice product here), so a tag naming a
+    non-mineral raw covers its quantity exactly as a mineral tag does,
+    and the raw row itself imputes at the ask walk when nothing covers
+    it (composition-independent, the owner's no-matter-what rule)."""
+    plan = await _export(chain_db)
+    plan.market_json = json.dumps(
+        {"id": 1, "kind": "region", "name": "The Forge", "region_id": 10000002}
+    )
+    chain_db.add_all(
+        [
+            MarketOrder(
+                order_id=9501,
+                region_id=10000002,
+                type_id=34,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=2.5,
+                volume_remain=100_000_000,
+                volume_total=100_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=9502,
+                region_id=10000002,
+                type_id=4102,
+                system_id=30000142,
+                location_id=60003760,
+                is_buy_order=False,
+                price=0.5,
+                volume_remain=1_000_000,
+                volume_total=1_000_000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    await chain_db.commit()
+    rows = {
+        row.type_id: row
+        for row in (
+            (
+                await chain_db.execute(
+                    select(BuildPlanMaterial).where(
+                        BuildPlanMaterial.plan_id == plan.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    }
+    trit = rows[34]
+    ice = rows[4102]
+    nodes = (
+        (
+            await chain_db.execute(
+                select(BuildPlanNode).where(BuildPlanNode.plan_id == plan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    # Before the tag: both raw rows impute — the ice included, the
+    # ask-walk average standing in for the untagged share.
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 2.5 + ice.required_qty * 0.5
+    )
+
+    # A tagged ice purchase — the entry, its transaction line, and the
+    # tag naming the type.
+    entry = _row(next(_entry_seq), -(ice.required_qty * 0.5), reason="Ice buy")
+    chain_db.add_all(
+        [
+            entry,
+            WalletTransaction(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                transaction_id=9503,
+                journal_ref_id=entry.entry_id,
+                type_id=4102,
+                is_buy=True,
+                quantity=ice.required_qty,
+                unit_price=0.5,
+                client_id=None,
+                date=entry.date,
+            ),
+            WalletEntryTag(
+                owner_type="corporation",
+                owner_id=CORP,
+                division=1,
+                entry_id=entry.entry_id,
+                plan_id=plan.id,
+                state="tagged",
+                kind="expense",
+                note="Ice buy",
+            ),
+        ]
+    )
+    await chain_db.commit()
+
+    ledger = await realized_ledger(chain_db, plan, nodes)
+    # The ice's realized tag replaced its imputation; the tritanium
+    # keeps its ask-walk estimate; the expense_total carries both
+    # halves.
+    assert ledger["imputed_expense_total"] == pytest.approx(
+        trit.required_qty * 2.5
+    )
+    assert ledger["tagged_expense_total"] == pytest.approx(
+        ice.required_qty * 0.5
+    )
+    assert ledger["expense_total"] == pytest.approx(
+        ledger["tagged_expense_total"] + ledger["imputed_expense_total"]
     )
 
 

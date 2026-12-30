@@ -5528,6 +5528,40 @@ consistency sweep.
   hides with its tab; the export composes the raw mode's netting —
   nothing). The `unmet` honest floors and degrade paths stand
   unchanged.
+- **Raw materials account everywhere (issue #565, 2026-12-28 — the
+  owner's no-matter-what rule)**: the analytics rows' expenses read
+  tagged-only, so plans whose materials were never tagged (refined
+  from the shared compressed-ore purchase, pulled from buffer) read
+  **0.00 ISK** while the imputed line sat beside them in the net —
+  the row didn't add up. The rule supersedes #550's carve-out
+  ("a raw-composed plan never imputes"): EVERY plan's raw rows
+  (non-move-marked, non-purchase-line) impute at the ask walk,
+  composition-independent — raw materials account no matter what,
+  the tags making it accurate (the realized overriding the estimate
+  per type, #557 generalized beyond minerals: a tag naming an
+  imputed type covers its quantity; a compressed-ore tag covers its
+  refined yield as before) and the ask-walk average standing in for
+  the share they don't. Move-marked rows keep their own walk (#413);
+  purchase lines stay the tags' account. The ledger gains
+  `expense_total` (tagged + imputed) and every expenses surface reads
+  it — the analytics rows and totals tile, the sort, the plan's
+  realized-ledger tile — and the sell-down projections (the
+  potential net, the break-even date, the recovery curve) carry the
+  same basis. **The plan names its break-even** (the owner's second
+  ask, refined 2026-12-28 by the definition of record): the Market
+  panel's summary tiles read the per-item **floor sell rate** — what
+  the output can LIST FOR, at the station the campaign lists at
+  (the pinned sell market; an Auto pin resolves to the recommended
+  sale location), so the build pays for itself with zero profit or
+  loss once that station's taxes are paid. The basis is the
+  LEDGER's own accounting — install (the captured fees, the pinned
+  estimate before any land) + expenses (tagged + inferred); the
+  taxes are the station's OBSERVED rates (the wallet's record:
+  sale levy + listing levy, never CCP's formulas), and the floor is
+  basis ÷ units over (1 − drag). A region hub or an unobserved book
+  reads the NET floor with the degrade named; buffer pulls bill
+  as-if-purchased (#413), and the tile degrades to "waiting on the
+  ledger's basis" only when nothing composes.
 - **The fee association is a durable capture** (`build_plan_fees`,
   issue #394): M16 2b's claim-join invariance — fees follow claim
   rewrites automatically, nothing stored — is superseded. The
