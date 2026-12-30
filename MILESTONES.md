@@ -76,17 +76,17 @@ paid contracts), or **pick a better target**.
 | Plan-display revisit | ✅ **Complete — 2026-12-08, PRs #228–#233** (the #216-soak follow-up + issue #225: hangar division names synced, the location-path resolver, the Blueprints-tab full roster with live status, per-division source selection with default-measure-nothing, source chips + stacked stock lines, and the wave/invention setup sheets — the decisions of record live in the plan-display revisit section) |
 | M17 — realized P&L analytics & the plan record lifecycle | ✅ **Complete — 2026-12-16** (the lifecycle — manual Mark complete, the archived retirement, the wallet glyph/dialog consistency fix — plus the full analytics program: the dashboard's shell, totals tiles, per-plan realized rows with drill-down and server-side sorting, the plan-attributed P&L over-time chart, the one-implementation journal rows, the corp-orders sync kind with the Market tab's listings & burn-down block (#365), the sell-rate → target-quantity suggestion on the planner entry (#190), per-item profitability with the owner-settled attribution rule (#363), and the dashboard's current-orders table + relist suggestion (#362's remainders — the markets-to-target suggestion stays the named remainder on the issue); PRs #364/#366–#373) |
 
-**Pick up at**: **the queue reset (owner direction 2026-12-30): all
-soaks are approved and completed** — the live-run arc closed with
-it: #299's plan-7 walkthrough is complete as the owner's validation
-of record (findings already live as their own issues; anything
-further gets its own), #411 closed per its completion record with
-the pinned-decryptor hold satisfied, and the non-development holds
-(#410 the context sweep, #196 licensing & legal notices) are
-closed rather than kept open — anything identified is addressed
-separately. #216 closed 2026-12-25 — the consumed term (PR #515)
-with the cancel-return verify confirmed: consumed at job start,
-nothing returned. **The multi-plan arc opened 2026-12-24** (the session
+**Pick up at**: **the queue reset (owner direction 2026-12-30): the
+soak holds — open items with no further development requirements —
+are closed** — the live-run arc closed with it: #299's plan-7
+walkthrough is complete as the owner's validation of record
+(findings already live as their own issues; anything further gets
+its own), #411 closed per its completion record with the
+pinned-decryptor hold satisfied, and #410 the context sweep closed
+(the owner returns to it with another sweep if necessary).
+Anything identified is addressed separately. #216 closed
+2026-12-25 — the consumed term (PR #515) with the cancel-return
+verify confirmed: consumed at job start, nothing returned. **The multi-plan arc opened 2026-12-24** (the session
 after the Opportunities screen landed): #498 — the combined bill,
 stacked demand across every active plan resolved by one sourced
 walk and grouped into haul trips — stands up the plan-of-plans

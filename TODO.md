@@ -81,23 +81,22 @@ domain; each issue holds its full context.
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
   — #413, #307, #310, #508
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
-  — #186, #193, #194, #195, #311, #342
+  — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
   — #277 (#198's Gantt landed 2026-12-27, PR #536; the per-character
   lane cut stays the named follow-on)
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520
 
-**The 2026-12-30 queue reset (owner direction):** all soaks are
-approved and completed — the live-run arc closed with it (#299's
-walkthrough complete as the owner's validation of record; #411
-closed per its own completion record, the pinned-decryptor hold
-satisfied), and the non-development holds are closed rather than
-kept open (#410 the context sweep, #196 licensing & legal notices —
-addressed separately if ever wanted). Anything further the runs
-identify gets its own issue. The 2026-12-27/30 landing wave also
-closed the nine board items the 2026-12-27 update still carried
-(#538–#557); each issue holds its own landing record.
+**The 2026-12-30 queue reset (owner direction):** the soak holds —
+open items with no further development requirements — are closed:
+#299's walkthrough complete as the owner's validation of record,
+#411 closed per its own completion record (the pinned-decryptor
+hold satisfied), and #410 the context sweep closed (the owner
+returns to it with another sweep if necessary). Anything further
+the runs identify gets its own issue. The 2026-12-27/30 landing
+wave also closed the nine board items the 2026-12-27 update still
+carried (#538–#557); each issue holds its own landing record.
 
 ### Waves & installs
 
@@ -123,6 +122,8 @@ both issues carry their completion records.)*
   place
 - [#195](https://github.com/blitz-tools/industry/issues/195) —
   Local user accounts + admin menu — *the M14 unblock*
+- [#196](https://github.com/blitz-tools/industry/issues/196) —
+  Licensing & legal notices — CCP + open source
 - [#311](https://github.com/blitz-tools/industry/issues/311) —
   Blue/green dev deployment (open, backlog, size XL — the rendered
   app always runs landed code while the working branch stages in
