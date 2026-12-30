@@ -74,46 +74,41 @@ together, not what's next — the owner's queue order stays the priority
 signal, and the size labels say what fits the window. Labels carry the
 domain; each issue holds its full context.
 
-### The board (updated 2026-12-27)
+### The board (updated 2026-12-30)
 
 - [Waves & installs](https://github.com/blitz-tools/industry/milestone/1)
-  — *current focus* — #284, #299, #411
+  — #284
 - [Buy-side & haul logistics](https://github.com/blitz-tools/industry/milestone/7)
-  — #413, #307, #310, #508, #540, #544, #545, #548, #550, #552, #555, #557
+  — #413, #307, #310, #508
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
-  — #186, #193, #194, #195, #196, #311, #342
+  — #186, #193, #194, #195, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #277, #538 (#198 landed 2026-12-27, PR #536 — the Gantt atop the
-  Pickups tab; the per-character lane cut stays the named follow-on)
+  — #277 (#198's Gantt landed 2026-12-27, PR #536; the per-character
+  lane cut stays the named follow-on)
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520
-- Unassigned — [#410](https://github.com/blitz-tools/industry/issues/410)
-  (the context sweep; the TODO record consumed 2026-12-20 — the
-  MILESTONES distillation remains its open half),
-  analytics campaign-where: per-campaign where-bought / where-sold
-  from the wallet transactions' locations — #490's named follow-on,
-  filed 2026-12-24; the milestone call stays the owner's)
 
-### Waves & installs (current focus)
+**The 2026-12-30 queue reset (owner direction):** all soaks are
+approved and completed — the live-run arc closed with it (#299's
+walkthrough complete as the owner's validation of record; #411
+closed per its own completion record, the pinned-decryptor hold
+satisfied), and the non-development holds are closed rather than
+kept open (#410 the context sweep, #196 licensing & legal notices —
+addressed separately if ever wanted). Anything further the runs
+identify gets its own issue. The 2026-12-27/30 landing wave also
+closed the nine board items the 2026-12-27 update still carried
+(#538–#557); each issue holds its own landing record.
+
+### Waves & installs
 
 - [#284](https://github.com/blitz-tools/industry/issues/284) —
   The pipelining design call: cross-phase slot fill, per-edge
   eligibility (open, design-first — #266's F3/F4 findings and data;
   constrained by #325's landed delivered-fact gate)
-- [#299](https://github.com/blitz-tools/industry/issues/299) —
-  The live pipeline walk-through (open, size L — the M16 owner
-  validation: a real plan in game through the wallet ledger, buys
-  in Hek and sells in Rens under a ~40m outlay cap. The ×40
-  Hammerhead II scenario, the scaled stage table, the pre-flight
-  checklist, and the plan-3 findings record all live on the issue
-  — the run is in flight: plan 7 active, the 5/5/5 invention attempt
-  split installed, the copy-wave legibility and the batch alignment
-  landed beneath it, PRs #472/#473)
-- [#411](https://github.com/blitz-tools/industry/issues/411) —
-  Invention inputs bill the worst case (open by owner choice — the
-  completion record on the issue: all four scope items landed and
-  live-verified; the toggle waits on a pinned-decryptor scenario's
-  live verification)
+
+*(The live-run holds closed 2026-12-30 per the soak-approval
+direction — #299 the walkthrough, #411 the pinned-decryptor hold;
+both issues carry their completion records.)*
 
 ### Buy-side & haul logistics
 
@@ -128,8 +123,6 @@ domain; each issue holds its full context.
   place
 - [#195](https://github.com/blitz-tools/industry/issues/195) —
   Local user accounts + admin menu — *the M14 unblock*
-- [#196](https://github.com/blitz-tools/industry/issues/196) —
-  Licensing & legal notices — CCP + open source
 - [#311](https://github.com/blitz-tools/industry/issues/311) —
   Blue/green dev deployment (open, backlog, size XL — the rendered
   app always runs landed code while the working branch stages in
@@ -163,9 +156,10 @@ domain; each issue holds its full context.
   landed: the buy-side bill-match hints on the tag offers — an
   offered buy matching another plan's acquisition bill inside its
   window flags that plan by name, with the post-completion guard;
-  the plan-7/8 mis-tag incident's direct guard. Remaining: slice 2,
-  design-gated — auto-attribution of unambiguous matches,
-  gated on slice 1 proving out in the live run)
+  the plan-7/8 mis-tag incident's direct guard. Remaining: slice 2
+  — auto-attribution of unambiguous matches; its design gate
+  (slice 1 proving out in the live run) was satisfied by the
+  2026-12-30 soak-approval direction, so the slice is unblocked)
 
 ### Landed / closed
 
