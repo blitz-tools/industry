@@ -22,6 +22,7 @@
   <a class="button" href="/corp/jobs{% if not show_all %}?all=1{% endif %}">
     {{ 'Show active only' if show_all else 'Show full history' }}
   </a>
+  <a class="button" href="/plans/jobs" title="The jobs-across-plans view: every synced job with its claimed plan and the gates that kept the rest — where a gate the correlation applies can be overridden with a pinned link.">Plan correlation →</a>
 </div>
 
 {% if not rows %}

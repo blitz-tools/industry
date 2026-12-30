@@ -39,6 +39,7 @@ from app.plans import (
     plan_consumed,
     plan_job_views,
     refresh_job_claims,
+    refresh_plan,
     snapshot_plan,
     stock_gap_meters,
 )
@@ -998,3 +999,75 @@ async def test_activate_claimed_drafts_flips_approved_plans(chain_db):  # noqa: 
     assert await activate_claimed_drafts(chain_db) == [plan.id]
     plan = await _reload_active_plan(chain_db, plan.id)
     assert plan.status == "active" and plan.activated_at is not None
+
+
+async def test_a_pinned_claim_carries_the_pre_export_work(chain_db):  # noqa: F811
+    """#561 (the plan-17 find): a job starting before the plan's export
+    never clears the date gate — by design. Linked by hand (the pinned
+    claim), it flows everywhere a claim flows: the node's delivered
+    count and stage re-derive through the refresh, and the correlation
+    pass's own rewrite preserves the pin (the matcher never re-decides
+    the job while it stands)."""
+    plan = await _export(chain_db, units=10)
+    target = await _node(chain_db, plan.id, TYPHOON)
+
+    # The claimed half: one post-export delivered job — 6 of the
+    # target's 10 runs.
+    chain_db.add(
+        _job(
+            runs=6,
+            successful_runs=6,
+            status="delivered",
+            blueprint_type_id=TARGET_BP,
+        )
+    )
+    await refresh_job_claims(chain_db)
+    await activate_claimed_drafts(chain_db)
+    await chain_db.commit()
+    await refresh_plan(chain_db, plan)
+    await chain_db.commit()
+    target = await _node(chain_db, plan.id, TYPHOON)
+    assert target.delivered_qty == 6 and target.state != "complete"
+
+    # The pre-export job: started before the export, delivered
+    # in-game — the date gate rejects it, the pin claims it.
+    pre_export = _job(
+        runs=4,
+        successful_runs=4,
+        status="delivered",
+        blueprint_type_id=TARGET_BP,
+        start_date=plan.created_at - timedelta(minutes=1),
+    )
+    chain_db.add(pre_export)
+    chain_db.add(
+        BuildPlanJob(
+            plan_id=plan.id,
+            node_id=target.id,
+            owner_type="corporation",
+            owner_id=CORP,
+            job_id=pre_export.job_id,
+            pinned=True,
+        )
+    )
+    claims = await refresh_job_claims(chain_db)
+    await refresh_plan(chain_db, plan)
+    await chain_db.commit()
+
+    # The pass's return carries the pin as a claim; the rewrite kept
+    # it (and dropped nothing of the matcher's).
+    assert (plan.id, target.id, pre_export.job_id) in {
+        (claim.plan_id, claim.node_id, claim.job_id) for claim in claims
+    }
+    target = await _node(chain_db, plan.id, TYPHOON)
+    assert target.delivered_qty == target.qty == 10
+    assert target.state == "complete"
+
+    # The next pass keeps the pin standing.
+    await refresh_job_claims(chain_db)
+    await chain_db.commit()
+    pinned = (
+        await chain_db.execute(
+            select(BuildPlanJob).where(BuildPlanJob.job_id == pre_export.job_id)
+        )
+    ).scalar_one()
+    assert pinned.pinned and pinned.plan_id == plan.id

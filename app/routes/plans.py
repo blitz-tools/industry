@@ -26,6 +26,7 @@ from ..esi.assets import (
     KIND_CHAR_BLUEPRINTS,
     KIND_CORP_ASSETS,
     KIND_CORP_BLUEPRINTS,
+    OWNER_CHARACTER,
     OWNER_CORPORATION,
     sync_all_characters,
     sync_corporation,
@@ -112,7 +113,9 @@ from ..planner import (
     pinned_rig_fits,
 )
 from ..plans import (
+    ACTIVITY_RECONCILE,
     BULK_ACTION_SOURCES,
+    CLAIMABLE_STATUSES,
     HOME_KIND_LABELS,
     HOME_KINDS,
     MOVE_ACQUIRE,
@@ -557,18 +560,23 @@ async def plan_jobs_page(request: Request, db: DbDep):
         .scalars()
         .all()
     )
-    stored_claims = {
-        (row.owner_type, row.owner_id, row.job_id): JobClaim(
+    stored_claims = {}
+    stored_rows = {
+        (row.owner_type, row.owner_id, row.job_id): row
+        for row in (
+            await db.execute(select(BuildPlanJob))
+        ).scalars()
+    }
+    for row in stored_rows.values():
+        stored_claims[
+            (row.owner_type, row.owner_id, row.job_id)
+        ] = JobClaim(
             plan_id=row.plan_id,
             node_id=row.node_id,
             owner_type=row.owner_type,
             owner_id=row.owner_id,
             job_id=row.job_id,
         )
-        for row in (
-            await db.execute(select(BuildPlanJob))
-        ).scalars()
-    }
     sync_rows = {
         (row.owner_type, row.owner_id, row.job_id): row
         for row in job_sync_rows(refs, jobs, stored_claims)
@@ -637,6 +645,13 @@ async def plan_jobs_page(request: Request, db: DbDep):
                 "activity": ACTIVITY_LABELS.get(job.activity_id, f"#{job.activity_id}"),
                 "status_class": JOB_STATUS_CLASSES.get(job.status, "warn"),
                 "claim": sync.claim,
+                # #561: the pinned marker rides the stored row — the
+                # manual link reads as manual, with its unlink.
+                "claim_pinned": (
+                    stored_rows[(job.owner_type, job.owner_id, job.job_id)].pinned
+                    if sync.claim is not None
+                    else False
+                ),
                 "claim_plan": (
                     plan_names.get(sync.claim.plan_id, ("", "")) if sync.claim else None
                 ),
@@ -645,6 +660,8 @@ async def plan_jobs_page(request: Request, db: DbDep):
                 ),
                 "candidates": [
                     {
+                        "plan_id": candidate.plan_id,
+                        "node_id": candidate.node_id,
                         "plan_name": plan_names.get(
                             candidate.plan_id, ("", "")
                         )[0]
@@ -666,8 +683,144 @@ async def plan_jobs_page(request: Request, db: DbDep):
             "authenticated": True,
             "active": "plan-jobs",
             "rows": rows,
+            "linked": request.query_params.get("linked") == "1",
+            "unlinked": request.query_params.get("unlinked") == "1",
         },
     )
+
+
+def _job_key_form(form) -> tuple[str, int, int] | None:
+    """The link posts' industry-jobs key from the form: the owner kind
+    plus the two ids, integers parsed server-side (the server never
+    trusts form construction — a stale or hand-built form reads as a
+    miss and redirects, never an error)."""
+    owner_type = (form.get("owner_type") or "").strip()
+    if owner_type not in (OWNER_CORPORATION, OWNER_CHARACTER):
+        return None
+    try:
+        return (
+            owner_type,
+            int(form.get("owner_id") or ""),
+            int(form.get("job_id") or ""),
+        )
+    except ValueError:
+        return None
+
+
+@router.post("/plans/jobs/link")
+async def plan_job_link(request: Request, db: DbDep):
+    """#561's manual link — the ledger-style tag for job correlation
+    (owner direction 2026-12-28): a pinned claim the diff-rewrite
+    preserves, the human override of the matcher's gates (the plan-17
+    find — a job starting seconds before the plan's export never
+    clears the date gate, by design, yet the work is this plan's).
+    The link overrides GATES, never identity: the node must carry the
+    job's blueprint type and reconciled activity (the same structural
+    match the candidates view walks), the job must be claimable
+    (cancelled jobs never link — their materials re-enter the missing
+    set, #216's rule), the plan must be working (terminal plans drop
+    claims by their own rules), and the job must be unclaimed (moving
+    a live claim is out of v1 — the one-claim rule stays the
+    matcher's). The plan refreshes synchronously (the activate
+    pattern): the delivery counts, stage states, wave crediting, and
+    the consumed term read the pin immediately."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    key = _job_key_form(form)
+    try:
+        plan_id = int(form.get("plan_id") or "")
+        node_id = int(form.get("node_id") or "")
+    except ValueError:
+        key = None
+        plan_id = node_id = 0
+    if key is None:
+        return RedirectResponse("/plans/jobs", status_code=303)
+    owner_type, owner_id, job_id = key
+    job = (
+        await db.execute(
+            select(IndustryJob).where(
+                IndustryJob.owner_type == owner_type,
+                IndustryJob.owner_id == owner_id,
+                IndustryJob.job_id == job_id,
+            )
+        )
+    ).scalar_one_or_none()
+    plan = await db.get(BuildPlan, plan_id)
+    node = await db.get(BuildPlanNode, node_id)
+    existing = (
+        await db.execute(
+            select(BuildPlanJob).where(
+                BuildPlanJob.owner_type == owner_type,
+                BuildPlanJob.owner_id == owner_id,
+                BuildPlanJob.job_id == job_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if (
+        job is None
+        or job.status not in CLAIMABLE_STATUSES
+        or plan is None
+        or plan.status not in WORKING_STATUSES
+        or node is None
+        or node.plan_id != plan.id
+        or node.blueprint_type_id != job.blueprint_type_id
+        or ACTIVITY_RECONCILE.get(job.activity_id) != node.activity_id
+        or existing is not None
+    ):
+        return RedirectResponse("/plans/jobs", status_code=303)
+    db.add(
+        BuildPlanJob(
+            plan_id=plan.id,
+            node_id=node.id,
+            owner_type=owner_type,
+            owner_id=owner_id,
+            job_id=job_id,
+            pinned=True,
+        )
+    )
+    await refresh_plan(db, plan)
+    await db.commit()
+    invalidate_plan_schedule(plan.id)
+    return RedirectResponse("/plans/jobs?linked=1", status_code=303)
+
+
+@router.post("/plans/jobs/unlink")
+async def plan_job_unlink(request: Request, db: DbDep):
+    """The pin's reverse (#561): removes a PINNED claim — the
+    matcher's own claims are not un-linkable (the next pass re-claims
+    them; moving or removing those is the matcher's job, never the
+    owner's). Delivery is STICKY (recomputed, never lowered), so an
+    unlink un-claims without un-delivering — the recorded rule holds,
+    and a mis-link's correction still reads the delivered high-water
+    mark until the work itself says otherwise. The plan refreshes
+    synchronously, same as the link."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=303)
+    form = await request.form()
+    key = _job_key_form(form)
+    if key is None:
+        return RedirectResponse("/plans/jobs", status_code=303)
+    owner_type, owner_id, job_id = key
+    row = (
+        await db.execute(
+            select(BuildPlanJob).where(
+                BuildPlanJob.owner_type == owner_type,
+                BuildPlanJob.owner_id == owner_id,
+                BuildPlanJob.job_id == job_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None or not row.pinned:
+        return RedirectResponse("/plans/jobs", status_code=303)
+    plan = await db.get(BuildPlan, row.plan_id)
+    await db.delete(row)
+    if plan is not None:
+        await refresh_plan(db, plan)
+    await db.commit()
+    if plan is not None:
+        invalidate_plan_schedule(plan.id)
+    return RedirectResponse("/plans/jobs?unlinked=1", status_code=303)
 
 
 @router.get("/plans/hauling")

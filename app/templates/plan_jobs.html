@@ -10,8 +10,18 @@
   nodes could have taken it, each with the gate that kept the claim
   (predating the plan's export, running at a different facility, or the
   one-claim rule handing it to the oldest plan). The what-goes-with-what
-  read across simultaneous plans.
+  read across simultaneous plans. A gate the correlation applies is a
+  gate you can override: Link pins the job to that plan's node — the
+  manual claim survives every correlation pass, and the plan's delivery
+  and waves re-derive on the spot.
 </p>
+
+{% if linked %}
+<div class="notify"><p class="ok">Linked — the plan's delivery counts, stage states, and waves re-derived against the new claim.</p></div>
+{% endif %}
+{% if unlinked %}
+<div class="notify"><p class="ok">Unlinked — the pinned claim removed. Delivery is sticky: what landed stays delivered.</p></div>
+{% endif %}
 
 {% if not rows %}
 <p class="meta-line" style="margin: 0;">No claimable jobs synced — install work and the syncs carry it here. A real state, not an error.</p>
@@ -42,6 +52,14 @@
         {% if row.claim %}
         <a class="chip-button" href="/plans/{{ row.claim.plan_id }}" title="The plan this job is claimed by — the correlation's one-claim match.">{{ row.claim_plan[0] }}</a>
         <span class="muted" style="font-size: 0.85rem;">→ {{ row.claim_node[0] }} (phase {{ row.claim_node[1] }})</span>
+        {% if row.claim_pinned %}
+        <form method="post" action="/plans/jobs/unlink" class="inline-form">
+          <input type="hidden" name="owner_type" value="{{ row.job.owner_type }}">
+          <input type="hidden" name="owner_id" value="{{ row.job.owner_id }}">
+          <input type="hidden" name="job_id" value="{{ row.job.job_id }}">
+          <button type="submit" class="chip-button selected" title="Pinned — a manual link (#561) that survives every correlation pass; the matcher never re-decides this job while it stands. Click to unlink: the claim drops, the plan re-derives, and delivery stays sticky (what landed stays delivered).">pinned · unlink</button>
+        </form>
+        {% endif %}
         {% elif not row.candidates %}
         <span class="muted" title="No plan builds this blueprint at this activity — stock work, or an effort outside the plans entirely.">No plan builds this</span>
         {% endif %}
@@ -49,13 +67,40 @@
         {% if candidate.gate == 'terminal' %}
         <div class="meta-line" style="margin: 0.15rem 0 0;"><a class="badge owned" href="/plans/{{ candidate.plan_id }}" title="This completed effort built this — its claims dropped at completion by the correlation's own rule; the snapshot names whose work it was.">{{ candidate.plan_name }} — built by this campaign ({{ candidate.plan_status }})</a> <span class="muted" style="font-size: 0.8rem;">({{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span></div>
         {% elif candidate.gate == 'date' %}
-        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — predates its export</span> <span class="muted" style="font-size: 0.8rem;">(job {{ row.job.start_date.strftime('%m-%d %H:%M') if row.job.start_date else '—' }} · plan {{ candidate.exported_at.strftime('%m-%d %H:%M') }})</span></div>
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — predates its export</span> <span class="muted" style="font-size: 0.8rem;">(job {{ row.job.start_date.strftime('%m-%d %H:%M') if row.job.start_date else '—' }} · plan {{ candidate.exported_at.strftime('%m-%d %H:%M') }})</span>
+          <form method="post" action="/plans/jobs/link" class="inline-form">
+            <input type="hidden" name="owner_type" value="{{ row.job.owner_type }}">
+            <input type="hidden" name="owner_id" value="{{ row.job.owner_id }}">
+            <input type="hidden" name="job_id" value="{{ row.job.job_id }}">
+            <input type="hidden" name="plan_id" value="{{ candidate.plan_id }}">
+            <input type="hidden" name="node_id" value="{{ candidate.node_id }}">
+            <button type="submit" class="chip-button" title="Pin this job to {{ candidate.plan_name }}'s {{ candidate.node[0] }} (phase {{ candidate.node[1] }}) — the export-date gate says the install predates the plan, but you know whose work it is. The claim survives every correlation pass; the plan's delivery and waves re-derive on the spot.">Link</button>
+          </form>
+        </div>
         {% elif candidate.gate == 'location' %}
-        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — different facility</span> <span class="muted" style="font-size: 0.8rem;">({{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span></div>
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — different facility</span> <span class="muted" style="font-size: 0.8rem;">({{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span>
+          <form method="post" action="/plans/jobs/link" class="inline-form">
+            <input type="hidden" name="owner_type" value="{{ row.job.owner_type }}">
+            <input type="hidden" name="owner_id" value="{{ row.job.owner_id }}">
+            <input type="hidden" name="job_id" value="{{ row.job.job_id }}">
+            <input type="hidden" name="plan_id" value="{{ candidate.plan_id }}">
+            <input type="hidden" name="node_id" value="{{ candidate.node_id }}">
+            <button type="submit" class="chip-button" title="Pin this job to {{ candidate.plan_name }}'s {{ candidate.node[0] }} (phase {{ candidate.node[1] }}) — the facility gate says it runs elsewhere, but you know whose work it is. The claim survives every correlation pass; the plan's delivery and waves re-derive on the spot.">Link</button>
+          </form>
+        </div>
         {% elif candidate.gate == 'claimed' %}
         <div class="meta-line" style="margin: 0.15rem 0 0;"><span class="muted">{{ candidate.plan_name }} — also matches; claimed by an older plan</span> <span class="muted" style="font-size: 0.8rem;">(the one-claim rule, {{ candidate.node[0] }}, phase {{ candidate.node[1] }})</span></div>
         {% else %}
-        <div class="meta-line" style="margin: 0.15rem 0 0;"><a class="badge owned" href="/plans/{{ candidate.plan_id }}" title="Every gate passes yet no claim exists — the correlation's invariant flag. Investigate: this is a matcher miss, never an expected state.">{{ candidate.plan_name }} — every gate passes yet unclaimed</a></div>
+        <div class="meta-line" style="margin: 0.15rem 0 0;"><a class="badge owned" href="/plans/{{ candidate.plan_id }}" title="Every gate passes yet no claim exists — the correlation's invariant flag. Investigate: this is a matcher miss, never an expected state.">{{ candidate.plan_name }} — every gate passes yet unclaimed</a>
+          <form method="post" action="/plans/jobs/link" class="inline-form">
+            <input type="hidden" name="owner_type" value="{{ row.job.owner_type }}">
+            <input type="hidden" name="owner_id" value="{{ row.job.owner_id }}">
+            <input type="hidden" name="job_id" value="{{ row.job.job_id }}">
+            <input type="hidden" name="plan_id" value="{{ candidate.plan_id }}">
+            <input type="hidden" name="node_id" value="{{ candidate.node_id }}">
+            <button type="submit" class="chip-button" title="Pin this job to {{ candidate.plan_name }}'s {{ candidate.node[0] }} (phase {{ candidate.node[1] }}) — every gate passes yet no claim landed; pin it and the correlation stops re-deciding it. The plan's delivery and waves re-derive on the spot.">Link</button>
+          </form>
+        </div>
         {% endif %}
         {% endfor %}
       </td>

@@ -1151,7 +1151,12 @@ class BuildPlanJob(Base, TimestampMixin):
     location; the endpoint carries no plan reference). Rewritten
     wholesale per tick. The unique constraint on the industry_jobs key
     is global — one job claims into at most one plan across all plans
-    (the concurrent-plan false-positive guard)."""
+    (the concurrent-plan false-positive guard). `pinned` (#561, the
+    ledger-style manual link): a claim the diff-rewrite PRESERVES and
+    the matcher never re-decides — the human override of the gates
+    (the pre-export install the date gate rejects by design); the
+    matcher's fresh claims drop any job a pin holds, so the pin is
+    authoritative for as long as it stands."""
 
     __tablename__ = "build_plan_jobs"
     __table_args__ = (
@@ -1168,6 +1173,7 @@ class BuildPlanJob(Base, TimestampMixin):
     owner_type: Mapped[str] = mapped_column(String(16), nullable=False)
     owner_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     job_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    pinned: Mapped[bool] = mapped_column(default=False, nullable=False)
 
 
 class BuildPlanFee(Base, TimestampMixin):

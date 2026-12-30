@@ -3842,8 +3842,11 @@ def correlate_jobs(plans: list[PlanRef], jobs: list[IndustryJob]) -> list[JobCla
     sighting location — it runs at that location. One claim per job
     GLOBALLY: plans walk oldest-first and nodes phase-ascending (build
     order), so a job matching several nodes lands on the oldest plan's
-    earliest phase. False positives are accepted by design; there is no
-    un-match UI in v1."""
+    earliest phase. False positives are accepted by design; the escape
+    hatch is #561's PINNED claim (the jobs view's Link chip) — a manual
+    claim the rewrite preserves and this matcher never re-decides, so
+    the human's call outranks the heuristic for as long as the pin
+    stands."""
     candidates = {
         blueprint_id: [] for blueprint_id in (job.blueprint_type_id for job in jobs)
     }
@@ -4380,7 +4383,11 @@ async def refresh_job_claims(db: AsyncSession) -> list[JobClaim]:
     wholesale delete+reinsert churned the WAL every 5 minutes
     regardless of change). The pass is global so the one-claim rule
     holds across concurrent plans. The refresh tick (M6 PR 7) owns the
-    cadence; nothing here mutates plans or nodes. The caller commits.
+    cadence; nothing here mutates plans or nodes. #561's PINNED claims
+    ride through untouched: the rewrite preserves them and the
+    matcher's fresh claims drop their jobs, so a manual link is
+    authoritative for as long as it stands (abandonment clears a
+    plan's claims outright, pins included). The caller commits.
 
     #394's fee capture rides the pass (its last step): every fee entry
     that joins a fresh claim lands as the plan's durable expense
@@ -4539,12 +4546,30 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
             await db.execute(select(BuildPlanJob))
         ).scalars()
     }
+    # The pins (#561, the ledger-style manual link): the human's
+    # claims survive the rewrite, and the matcher never re-decides a
+    # pinned job — its fresh claims for those keys drop BEFORE the
+    # diff, so the pin is authoritative wherever the two disagree.
+    # Abandonment clears a plan's claims outright (pins included — a
+    # retired effort releases its work); a pin whose job left the sync
+    # window stays (the durable record, inert while the join reads
+    # nothing).
+    pinned_rows = [row for row in existing.values() if row.pinned]
+    pinned_job_keys = {
+        (row.owner_type, row.owner_id, row.job_id) for row in pinned_rows
+    }
+    if pinned_job_keys:
+        claims = [
+            claim
+            for claim in claims
+            if (claim.owner_type, claim.owner_id, claim.job_id) not in pinned_job_keys
+        ]
     fresh = {
         (claim.plan_id, claim.node_id, claim.owner_type, claim.owner_id, claim.job_id)
         for claim in claims
     }
     for key, row in existing.items():
-        if key not in fresh:
+        if key not in fresh and not row.pinned:
             await db.delete(row)
     # The deletes land BEFORE the inserts (the one-claim rule can MOVE
     # a job between plans in one pass — the old row must be gone
@@ -4568,7 +4593,22 @@ async def _rewrite_job_claims(db: AsyncSession) -> list[JobClaim]:
                     job_id=claim.job_id,
                 )
             )
-    return claims
+    # The effective claims the surfaces read: the matcher's fresh set
+    # plus the pins (the pass's return value feeds the activation
+    # reads and the tests — a pinned claim is a claim).
+    return [
+        *claims,
+        *(
+            JobClaim(
+                plan_id=row.plan_id,
+                node_id=row.node_id,
+                owner_type=row.owner_type,
+                owner_id=row.owner_id,
+                job_id=row.job_id,
+            )
+            for row in pinned_rows
+        ),
+    ]
 
 
 # --- Progress refresh (M6 PR 7: the materialization tick + state machine) --------
