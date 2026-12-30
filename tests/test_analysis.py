@@ -5,7 +5,7 @@ hand-computed against seeded books; the economics goldens derive from
 the chain fixture's pinned demands (test_planner_chain's goldens) at
 hand-seeded prices."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -120,7 +120,11 @@ async def test_hub_ask_prices_read_the_floor(chain_db):  # noqa: F811 (fixture)
 async def test_history_percentile_range_interpolates(chain_db):  # noqa: F811 (fixture)
     """Four daily candles (10, 20, 30, 40): the 5th percentile lands
     at position 0.15 (11.5) and the 95th at 2.85 (38.5) — the profit
-    bracket's linear interpolation."""
+    bracket's linear interpolation. The candles seed RELATIVE TO TODAY
+    (#569, the time-bombed test): the read windows on
+    `date.today() − 30`, and hard-coded dates fell out of the window
+    when the wall clock passed them — every CI run failing on any
+    branch."""
     chain_db.add_all(
         [
             MarketHistory(
@@ -134,8 +138,10 @@ async def test_history_percentile_range_interpolates(chain_db):  # noqa: F811 (f
                 volume=100,
             )
             for day, value in zip(
-                (date(2026, 11, 29), date(2026, 11, 30),
-                 date(2026, 12, 1), date(2026, 12, 2)),
+                (date.today() - timedelta(days=3),
+                 date.today() - timedelta(days=2),
+                 date.today() - timedelta(days=1),
+                 date.today()),
                 (10.0, 20.0, 30.0, 40.0),
                 strict=True,
             )
