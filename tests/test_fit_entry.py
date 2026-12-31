@@ -1,0 +1,217 @@
+"""The fit plan's surface tests (#277 slice 3, part one): the
+fit-import entry mode's auth gates, the parse-error degrade (never a
+500 — the message renders beside the paste box), the decomposition
+review's grouping and classification rendering, the Calculate flow's
+skip/count semantics (unchecked Build boxes are absent from the form —
+HTML's own skip semantics), and the fit page's member rollup and
+acquisition set."""
+
+from urllib.parse import parse_qs, urlparse
+
+import respx
+from sqlalchemy import select, text
+
+from app.models import BuildPlan, FitPlan, LpOffer
+from tests.conftest import token_response
+from tests.test_fitplans import EXTRA_ROWS, FIT_TEXT  # noqa: F401
+from tests.test_planner_plan import planner_db  # noqa: F401 (fixture)
+
+SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
+
+THRASHER = 11082
+GUNS = 8083
+QUAKE = 3306
+
+
+async def _login(client):
+    respx.post(SSO_TOKEN_URL).respond(json=token_response())
+    response = await client.get("/auth/eve/login", follow_redirects=False)
+    state = parse_qs(urlparse(response.headers["location"]).query)["state"][0]
+    await client.get("/auth/eve/callback", params={"code": "abc", "state": state})
+
+
+async def _fit_db(planner_db):  # noqa: F811
+    """The planner fixture's world plus the fit slice (the same rows
+    tests/test_fitplans.py seeds)."""
+    for table, rows in EXTRA_ROWS.items():
+        columns = range(len(rows[0]))
+        marks = ", ".join(f":c{i}" for i in columns)
+        await planner_db.execute(
+            text(f"INSERT INTO {table} VALUES ({marks})"),
+            [{f"c{i}": value for i, value in enumerate(row)} for row in rows],
+        )
+    planner_db.add(
+        LpOffer(
+            offer_id=1,
+            corporation_id=1000046,
+            type_id=21898,
+            quantity=5000,
+            lp_cost=1200,
+            ak_cost=0,
+            isk_cost=1_200_000,
+        )
+    )
+    await planner_db.commit()
+
+
+async def test_fit_entry_requires_auth(client):
+    response = await client.get("/planner/fit", follow_redirects=False)
+    assert response.status_code == 302
+
+
+async def test_fit_page_requires_auth(client, planner_db):  # noqa: F811
+    response = await client.get("/fits/1", follow_redirects=False)
+    assert response.status_code == 302
+
+
+@respx.mock
+async def test_fit_entry_renders_the_paste_box(client, planner_db):  # noqa: F811
+    await _login(client)
+    response = await client.get("/planner/fit")
+    assert response.status_code == 200
+    body = response.text
+    assert 'name="fit"' in body
+    assert "Paste a fit and Import to review" in body
+
+
+@respx.mock
+async def test_fit_review_renders_the_decomposition(client, planner_db):  # noqa: F811
+    await _fit_db(planner_db)
+    await _login(client)
+    response = await client.post(
+        "/planner/fit",
+        data={"fit": FIT_TEXT, "fit_count": "10"},
+    )
+    assert response.status_code == 200
+    body = response.text
+    # Grouped, classified, counted: the hull, the guns at 3 per fit
+    # × 10, the LP-store chip on the RF EMP rounds, and the Build
+    # checkboxes riding the same form as the plan setup.
+    assert "buildable member" in body
+    assert f'name="build_{THRASHER}"' in body
+    assert f'name="build_{GUNS}"' in body
+    assert 'value="30"' in body
+    assert "LP store" in body
+    assert "Republic Fleet EMP S" in body
+    assert "Not A Real Module" in body
+    assert 'name="manufacturing"' in body
+    assert 'formaction="/planner/fit/export"' in body
+
+
+@respx.mock
+async def test_fit_review_parse_error_never_500s(client, planner_db):  # noqa: F811
+    await _login(client)
+    response = await client.post(
+        "/planner/fit",
+        data={"fit": "Damage Control II\nno header", "fit_count": "1"},
+    )
+    assert response.status_code == 200
+    assert "must be the [Ship, Fit Name] header" in response.text
+
+
+@respx.mock
+async def test_fit_export_creates_the_group_and_members(client, planner_db):  # noqa: F811
+    await _fit_db(planner_db)
+    await _login(client)
+    # The review's semantics: unchecked Build boxes are ABSENT — the
+    # market-only rows carry no boxes at all, and the guns' count
+    # overrides to 100 (beating the per-fit 3 × 10 = 30).
+    form = {
+        "fit": FIT_TEXT,
+        "fit_count": "10",
+        f"build_{THRASHER}": "on",
+        f"build_{GUNS}": "on",
+        f"build_{QUAKE}": "on",
+        f"count_{GUNS}": "100",
+    }
+    response = await client.post(
+        "/planner/fit/export", data=form, follow_redirects=False
+    )
+    assert response.status_code == 303
+    location = response.headers["location"]
+    assert location.startswith("/fits/")
+
+    group = (await planner_db.execute(select(FitPlan))).scalars().one()
+    assert group.id == int(location.rsplit("/", 1)[1])
+    assert group.name == "Thrasher — Hermetic [Test] Fit ×10 fits"
+    assert group.skip_ship is False
+    assert group.fit_count == 10
+
+    members = (
+        (
+            await planner_db.execute(
+                select(BuildPlan)
+                .where(BuildPlan.fit_plan_id == group.id)
+                .order_by(BuildPlan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(members) == 3
+    by_target = {m.target_type_id: m for m in members}
+    assert by_target[THRASHER].units == 10
+    assert by_target[GUNS].units == 100  # the count override beat ×30
+    assert by_target[QUAKE].units == 15000
+
+    # The export lands on the fit page: the rollup, the acquisition
+    # set, and the LP line's synced economics.
+    page = await client.get(location)
+    assert page.status_code == 200
+    assert "Member plans" in page.text
+    assert "acquisition set" in page.text
+    assert "Republic Fleet EMP S" in page.text
+    assert "1,200 LP" in page.text
+
+
+@respx.mock
+async def test_fit_export_skip_moves_the_hull_to_the_acquisition_set(
+    client, planner_db  # noqa: F811
+):
+    """The skip semantics: an unchecked Build box creates no member and
+    the item pins into the group's skipped set — the fit page renders
+    it with its count intact and skip_ship records the hull's state."""
+    await _fit_db(planner_db)
+    await _login(client)
+    form = {
+        "fit": FIT_TEXT,
+        "fit_count": "10",
+        # The hull skips (no build box); the rest plan.
+        f"build_{GUNS}": "on",
+        f"build_{QUAKE}": "on",
+    }
+    response = await client.post(
+        "/planner/fit/export", data=form, follow_redirects=False
+    )
+    assert response.status_code == 303
+    group = (await planner_db.execute(select(FitPlan))).scalars().one()
+    assert group.skip_ship is True
+
+    members = (
+        (
+            await planner_db.execute(
+                select(BuildPlan).where(BuildPlan.fit_plan_id == group.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert all(m.target_type_id != THRASHER for m in members)
+    assert len(members) == 2
+
+    page = await client.get(f"/fits/{group.id}")
+    assert "skipped" in page.text
+    assert "Thrasher" in page.text  # the hull renders in the acquisition set
+
+
+@respx.mock
+async def test_fit_export_with_nothing_planned_bounces(client, planner_db):  # noqa: F811
+    await _fit_db(planner_db)
+    await _login(client)
+    response = await client.post(
+        "/planner/fit/export",
+        data={"fit": FIT_TEXT, "fit_count": "1"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/planner/fit"

@@ -1,0 +1,280 @@
+"""#277 — the fit plan's surfaces, part one: the planner's fit-import
+entry mode and the fit page's first half.
+
+The entry flow is one form, no JS (the two submits ride `formaction`;
+the plan-setup controls are native form fields under the same names
+the single-target planner parses — `p`, the activity keys,
+`mkt`/`bmkt` — so the fit mode and the URL grammar stay one
+vocabulary):
+
+- GET /planner/fit — the paste box + the shared plan setup at the
+  registry defaults.
+- POST /planner/fit — Import fit: parse + decompose, render the
+  review (Build checkboxes, count overrides, market-only rows flagged
+  Market / LP store). A parse error re-renders the entry with the
+  message — never a 500.
+- POST /planner/fit/export — Calculate: the review's choices reshape
+  the decomposition (`apply_review_choices` — unchecked Build boxes
+  are ABSENT from the form, HTML's own skip semantics) and the batch
+  export creates the group + members, landing on the fit page.
+
+The fit page (GET /fits/{id}) carries the pinned origin, the member
+rollup (ordinary plans with their own status), and the acquisition
+set — the not-built completion story: skipped buildables plus
+market-only rows, the LP lines carrying their synced offer economics.
+The stacked bill (the hub walk + haul trips) and the merged waves join
+with the bill half and slice 4.
+"""
+
+import json
+
+from fastapi import APIRouter, Request
+from fastapi.responses import RedirectResponse
+from sqlalchemy import select
+
+from ..deps import DbDep, is_authenticated
+from ..eft import EftParseError, decompose_fit, parse_eft
+from ..facilities import ACTIVITIES, ACTIVITY_LABELS, STRUCTURE_TYPES
+from ..fitplans import apply_review_choices, export_fit_plan
+from ..markets import buy_market_state, hub_label, market_state
+from ..models import BuildPlan, Character, FitPlan, LpOffer, UniverseCorporation
+from ..plans import planner_state, status_badge
+from ..templates import templates
+
+router = APIRouter()
+
+
+def _count_field(form, key: str) -> int:
+    raw = str(form.get(key, "") or "").strip()
+    return max(1, int(raw)) if raw.isdigit() else 1
+
+
+async def _entry_context(db: DbDep, params) -> dict:
+    """The plan-setup reads the entry and review pages share — the
+    roster, the facility selectors, and the market picks, parsed from
+    the same names either surface sends."""
+    characters = (
+        (await db.execute(select(Character).order_by(Character.name))).scalars().all()
+    )
+    main = next((c for c in characters if c.is_main), None)
+    corp_id = main.corporation_id if main else None
+    corp_name = None
+    if corp_id is not None:
+        corp_name = (
+            await db.execute(
+                select(UniverseCorporation.name).where(
+                    UniverseCorporation.corporation_id == corp_id
+                )
+            )
+        ).scalar_one_or_none()
+    participants, registrations, chosen, defaults = await planner_state(db, params)
+    market_hubs, market_chosen, market_default = await market_state(db, params)
+    buy_market_chosen = await buy_market_state(db, params, market_chosen)
+    return {
+        "main": main,
+        "corp_id": corp_id,
+        "corp_name": corp_name,
+        "corp_members": [c for c in characters if c.corporation_id == corp_id],
+        "other_characters": [c for c in characters if c.corporation_id != corp_id],
+        "participants": participants,
+        "registrations": registrations,
+        "chosen": chosen,
+        "defaults": defaults,
+        "market_hubs": [
+            {"id": hub.id, "label": hub_label(hub)} for hub in market_hubs
+        ],
+        "market_chosen": (
+            {"id": market_chosen.id, "label": hub_label(market_chosen, sell=True)}
+            if market_chosen
+            else None
+        ),
+        "buy_market_chosen": (
+            {"id": buy_market_chosen.id, "label": hub_label(buy_market_chosen)}
+            if buy_market_chosen
+            else None
+        ),
+        "activities": ACTIVITIES,
+        "activity_labels": ACTIVITY_LABELS,
+        "structure_types": STRUCTURE_TYPES,
+    }
+
+
+def _parse_or_none(fit_text: str):
+    """Parse the fit, None + None when the text is empty. Raises
+    EftParseError to the caller's handler — the paste box's feedback."""
+    return parse_eft(fit_text) if fit_text else None
+
+
+@router.get("/planner/fit")
+async def fit_entry_page(request: Request, db: DbDep):
+    """The fit-import entry: the paste box + the shared plan setup at
+    the registry defaults. Import fit parses and decomposes in place —
+    the single-target entry stays one link away."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    context = await _entry_context(db, request.query_params)
+    context.update(
+        authenticated=True,
+        active="planner",
+        fit_text="",
+        fit_count=1,
+        decomposition=None,
+        error=None,
+    )
+    return templates.TemplateResponse(request, "planner_fit.html", context)
+
+
+@router.post("/planner/fit")
+async def fit_review_page(request: Request, db: DbDep):
+    """Import fit: parse + decompose, render the review. A parse error
+    re-renders the entry with the message beside the paste box (the
+    form's other state survives — nothing typed is lost)."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    context = await _entry_context(db, form)
+    fit_text = str(form.get("fit", "") or "")
+    fit_count = _count_field(form, "fit_count")
+    decomposition = None
+    error = None
+    if fit_text.strip():
+        try:
+            decomposition = await decompose_fit(
+                db, _parse_or_none(fit_text), fit_count=fit_count
+            )
+        except EftParseError as exc:
+            error = str(exc)
+    context.update(
+        authenticated=True,
+        active="planner",
+        fit_text=fit_text,
+        fit_count=fit_count,
+        decomposition=decomposition,
+        error=error,
+    )
+    return templates.TemplateResponse(request, "planner_fit.html", context)
+
+
+@router.post("/planner/fit/export")
+async def fit_export(request: Request, db: DbDep):
+    """Calculate: the review's Build checkboxes (absent = skipped,
+    HTML's own semantics) and count overrides reshape the
+    decomposition, and the batch export creates the group plus one
+    member plan per planned target — one transaction, landing on the
+    fit page. A parse error or a fit with nothing planned bounces back
+    to the entry."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    form = await request.form()
+    fit_text = str(form.get("fit", "") or "")
+    fit_count = _count_field(form, "fit_count")
+    try:
+        fit = _parse_or_none(fit_text)
+    except EftParseError:
+        return RedirectResponse("/planner/fit", status_code=303)
+    if fit is None:
+        return RedirectResponse("/planner/fit", status_code=303)
+    decomposition = await decompose_fit(db, fit, fit_count=fit_count)
+    planned = set()
+    counts: dict[int, int] = {}
+    for key in form:
+        if key.startswith("build_") and key.removeprefix("build_").isdigit():
+            planned.add(int(key.removeprefix("build_")))
+        elif key.startswith("count_") and key.removeprefix("count_").isdigit():
+            raw = str(form.get(key) or "").strip()
+            if raw.isdigit():
+                counts[int(key.removeprefix("count_"))] = max(1, int(raw))
+    apply_review_choices(decomposition, planned, counts)
+    participants, _registrations, chosen, defaults = await planner_state(db, form)
+    _hubs, market_chosen, market_default = await market_state(db, form)
+    buy_market_chosen = await buy_market_state(db, form, market_chosen)
+    result = await export_fit_plan(
+        db,
+        fit_text=fit_text,
+        decomposition=decomposition,
+        participants=participants,
+        chosen=chosen,
+        defaults=defaults,
+        market=market_chosen,
+        market_default=market_default,
+        buy_market=buy_market_chosen,
+    )
+    if result is None:
+        return RedirectResponse("/planner/fit", status_code=303)
+    await db.commit()
+    return RedirectResponse(f"/fits/{result.group.id}", status_code=303)
+
+
+async def _lp_costs(db: DbDep, type_ids: list[int]) -> dict[int, LpOffer]:
+    """The cheapest-by-LP offer per type — the acquisition set's LP
+    lines read the synced catalog's real economics."""
+    if not type_ids:
+        return {}
+    rows = (
+        (
+            await db.execute(
+                select(LpOffer).where(LpOffer.type_id.in_(type_ids))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    best: dict[int, LpOffer] = {}
+    for offer in rows:
+        current = best.get(offer.type_id)
+        if current is None or offer.lp_cost < current.lp_cost:
+            best[offer.type_id] = offer
+    return best
+
+
+@router.get("/fits/{fit_plan_id}")
+async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
+    """The fit page, part one: the pinned origin (the decomposition of
+    record — never re-decomposed), the member rollup (ordinary plans,
+    their own status), and the acquisition set (skipped + market-only
+    rows, the LP lines with their synced offer economics). The stacked
+    bill and the merged waves join with the bill half and slice 4."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    group = await db.get(FitPlan, fit_plan_id)
+    if group is None:
+        return RedirectResponse("/plans", status_code=303)
+    members = (
+        (
+            await db.execute(
+                select(BuildPlan)
+                .where(BuildPlan.fit_plan_id == group.id)
+                .order_by(BuildPlan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    pinned = json.loads(group.decomposition_json)
+    lp_types = [
+        row["type_id"]
+        for row in pinned["skipped"] + pinned["market_only"]
+        if row.get("acquire_via") == "LP store"
+    ]
+    lp_costs = await _lp_costs(db, lp_types)
+    status_counts: dict[str, int] = {}
+    for member in members:
+        status_counts[member.status] = status_counts.get(member.status, 0) + 1
+    acquisition = pinned["skipped"] + pinned["market_only"]
+    return templates.TemplateResponse(
+        request,
+        "fit.html",
+        {
+            "authenticated": True,
+            "active": "plans",
+            "group": group,
+            "pinned": pinned,
+            "members": [
+                {"plan": member, "badge": status_badge(member)}
+                for member in members
+            ],
+            "status_counts": status_counts,
+            "acquisition": acquisition,
+            "lp_costs": lp_costs,
+        },
+    )

@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}soliton — fit plan{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1><img class="type-icon" style="width:32px;height:32px;"
+           src="{{ type_icon_url(group.ship_type_id, 32) if group.ship_type_id else '' }}" alt="">
+    Fit Plan — {{ group.ship_name }}{% if group.fit_name %} — {{ group.fit_name }}{% endif %}
+    ×{{ '{:,}'.format(group.fit_count) }} fits</h1>
+  <div class="actions">
+    <span class="badge {{ 'plan-state active' if status_counts.get('active') else 'plan-state' }}">
+      {{ members | length }} member{{ 's' if members | length != 1 }} —
+      {% for status, count in status_counts | dictsort %}{{ count }} {{ status }}{{ ' · ' if not loop.last }}{% endfor %}
+    </span>
+    <a class="icon-button" href="/plans" title="The plans list">▤</a>
+  </div>
+</div>
+
+<p class="meta-line" style="margin: 0 0 1rem;">
+  One member plan per buildable target — each an ordinary plan with its own lifecycle, waves, and
+  tracking. The stacked bill and the merged waves land with the bill half.
+</p>
+
+<!-- Fit origin -->
+<details class="phase-row" style="margin-bottom: 1rem;">
+  <summary>
+    <span class="phase-title">Fit origin — pasted EFT</span>
+    <span class="phase-count">{{ pinned.targets | length }} planned{% if pinned.skipped %} · {{ pinned.skipped | length }} skipped{% endif %} · {{ pinned.market_only | length }} market-only{% if pinned.unknown %} · {{ pinned.unknown | length }} unresolved{% endif %}</span>
+    <span class="summary-right"><span class="muted">pinned at export</span></span>
+  </summary>
+  <div class="phase-body">
+    <pre class="fit-origin-box">{{ group.fit_text }}</pre>
+  </div>
+</details>
+
+<!-- Summary tiles -->
+<div class="stats">
+  <div class="stat">
+    <p class="stat-value"><span class="var">{{ members | length }}</span></p>
+    <p class="stat-label">Member plans{% if status_counts.get('active') %} — {{ status_counts.get('active') }} active{% endif %}{% if status_counts.get('draft') %} · {{ status_counts.get('draft') }} draft{% endif %}</p>
+  </div>
+  <div class="stat">
+    <p class="stat-value"><span class="var">{{ acquisition | length }}</span></p>
+    <p class="stat-label">Acquisition set — not built ({{ pinned.skipped | length }} skipped · {{ pinned.market_only | length }} market-only)</p>
+  </div>
+</div>
+
+<!-- Member plans -->
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Member plans</h2>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Member plan</th>
+      <th class="num">Units</th>
+      <th>Status</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for member in members %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(member.plan.target_type_id, 32) }}" alt="">{{ member.plan.name }}</td>
+      <td class="num qty">{{ '{:,}'.format(member.plan.units) }}</td>
+      <td><span class="badge {{ member.badge }}">{{ member.plan.status }}</span></td>
+      <td class="muted"><a href="/plans/{{ member.plan.id }}">Open →</a></td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">No member plans — a fit with nothing buildable never creates a group.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<!-- Not built — the acquisition set -->
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Not built — the acquisition set</h2>
+<p class="meta-line" style="margin: 0 0 0.75rem;">
+  The items the fit still needs to be complete, tracked for buying and hauling rather than
+  building — skipped buildables plus the market-only rows. Untracked from an inputs perspective:
+  no chain, no build bill.
+</p>
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Item</th>
+      <th class="num">Count</th>
+      <th>Acquire via</th>
+      <th>Cost</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in acquisition %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.type_id, 32) }}" alt="">{{ row.name }}
+        {% if row in pinned.skipped %}<span class="badge missing">skipped</span>{% endif %}</td>
+      <td class="num qty">{{ '{:,}'.format(row.count) }}</td>
+      <td>{% if row.acquire_via == 'LP store' %}<span class="badge bpc">LP store</span>{% else %}<span class="badge missing">Market</span>{% endif %}</td>
+      <td class="muted">
+        {% set offer = lp_costs.get(row.type_id) %}
+        {% if offer %}
+        {{ '{:,}'.format(offer.lp_cost) }} LP + {{ format_isk(offer.isk_cost) }} per {{ '{:,}'.format(offer.quantity) }}
+        {% else %}
+        market — priced at the hub walk (the bill half)
+        {% endif %}
+      </td>
+    </tr>
+    {% else %}
+    <tr><td colspan="4" class="muted">Everything buildable is planned — the acquisition set is empty.</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}
+{% block page_scripts %}
+<style>
+  .fit-origin-box {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    white-space: pre-wrap;
+    overflow: auto;
+    margin: 0;
+  }
+</style>
+{% endblock %}
