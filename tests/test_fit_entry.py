@@ -109,6 +109,46 @@ async def test_fit_review_parse_error_never_500s(client, planner_db):  # noqa: F
     assert "must be the [Ship, Fit Name] header" in response.text
 
 
+async def test_fit_index_requires_auth(client):
+    response = await client.get("/fits", follow_redirects=False)
+    assert response.status_code == 302
+
+
+@respx.mock
+async def test_fit_index_lists_groups(client, planner_db):  # noqa: F811
+    await _fit_db(planner_db)
+    await _login(client)
+    # The empty state first: the import entry is the call to action.
+    empty = await client.get("/fits")
+    assert empty.status_code == 200
+    assert "No fit plans yet" in empty.text
+    assert 'href="/planner/fit"' in empty.text
+
+    form = {
+        "fit": FIT_TEXT,
+        "fit_count": "10",
+        f"build_{THRASHER}": "on",
+        f"build_{GUNS}": "on",
+        f"build_{QUAKE}": "on",
+    }
+    export = await client.post(
+        "/planner/fit/export", data=form, follow_redirects=False
+    )
+    assert export.status_code == 303
+    group_id = int(export.headers["location"].rsplit("/", 1)[1])
+
+    # The nav's Fits lists the group with its rollup, and the fit page
+    # carries the active nav highlight.
+    index = await client.get("/fits")
+    assert index.status_code == 200
+    assert "Thrasher — Hermetic [Test] Fit ×10 fits" in index.text
+    assert f'href="/fits/{group_id}"' in index.text
+    assert "3 draft" in index.text  # the member rollup
+
+    page = await client.get(f"/fits/{group_id}")
+    assert 'class="active" aria-current="page"' in page.text
+
+
 @respx.mock
 async def test_fit_export_creates_the_group_and_members(client, planner_db):  # noqa: F811
     await _fit_db(planner_db)
