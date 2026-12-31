@@ -20,8 +20,10 @@ everything else is self-contained.
 | File | Shows |
 |---|---|
 | `planner.html` | Search + autocomplete (with icons, Owned badges), target count stepper, inputs overview, Match From Inventory, Plan participants, Plan facilities + sell-side market (2026-11-22), owned-copies overlay (BPO/BPC · location · ME/TE), Calculate |
+| `planner-fit.html` | The fit-import entry mode (#277): the EFT paste box, the decomposition review (grouped targets with per-row count steppers, the Build hull skip-ship chip, market-only rows flagged Market / LP store and excluded), the shared plan-inputs summary, Calculate creating the member plans |
 | `build-plan.html` | Freshly calculated plan: wave-progress bar, reverse chain (phase strip + expandable tree, Purchase ⇄ Build chips, stage states), required blueprints, copy plan, raw-material meters, Market panel (build-vs-buy verdicts + estimated profit), wave-paged job allocation (Wave 1 current) |
 | `build-plan-active.html` | The same plan mid-flight (day 1.6 of 9.5): wave-progress bar at 17%, stage states advanced, running jobs with time-to-delivery, next-up queues, ready-to-deliver slots, copy progress, running Market readout with open verdicts, wave-paged job allocation (Wave 2 current + the paged Wave-3 future view with early-start states) |
+| `fit-plan.html` | The fit page (#277): the merged surfaces of a fit group mid-flight — the pinned origin, the group wave bar (one wave system for the sum of the member plans), the member rollup (status, its slice of the merged waves), the stacked bill with per-member splits and the shared-source overlap flag, haul trips, the not-planned market-only rows, and the /plans group-row presentation |
 
 `mockups.css` holds the shared styles — design tokens and component shapes
 copied from `app/static/style.css` (the styling source of truth), plus the
@@ -48,6 +50,19 @@ Everything is real, pulled 2026-11-17 from the live dev database:
   future source. The wave-progress bar's schedule decomposition (wave
   boundaries, durations, dead zones) is illustrative too — the real
   waves are the M9 scheduler's output.
+- The fit pages (`planner-fit.html`, `fit-plan.html`) use the
+  **[NVY] Arty Thrasher** fit — #277's standing case, pasted verbatim
+  from the in-game export. The decomposition (11 buildable / 6
+  market-only, Nanite Repair Paste and RF Depleted Uranium S
+  buildable, the RF EMP/Fusion pair LP-store) is the live mirror +
+  synced offer catalog's real classification, pulled 2026-12-30; the
+  per-fit quantities and counts are the fit's own. The merged
+  schedule, member progress states, stacked-bill figures, and haul
+  trips are illustrative — the same convention as the chain pages:
+  the bill's real shape is #498's engine scoped to the group, the
+  waves' real shape is the group scheduler's output (slice 4). The LP
+  store's cost line (1,200 LP + 1.2M Ƶ per 5,000 rounds) is the
+  synced offer catalog's real data.
 
 ## Iteration
 
@@ -67,3 +82,5 @@ open is flagged in `.anno` boxes on the pages and tracked in
 | Copy plan | M9 copy & BPC planning |
 | Job allocation, slots, next-up | M9 job orchestration (+ M6 job correlation) |
 | Plan states (Draft / Active) | M6 build plans |
+| Fit-import entry, decomposition review | #277 fit plan — slice 3 (entry surfaces) |
+| Fit page: merged waves, stacked bill, member rollup, group row | #277 fit plan — slices 3–5 |

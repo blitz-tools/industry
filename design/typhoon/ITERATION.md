@@ -113,7 +113,73 @@ Also fixed while in there: the fresh plan's "25 types" stat tile — the
 `reference/chains/TYPHOON-CHAIN.md` terminator table has 29 types (7 minerals + 4 moon +
 10 PI (Planetary Industry) + 8 ice), so the tile now reads 29.
 
+## Fit-plan pass (2026-12-30, #277 slice 0b)
+
+Proposed against the reference set: `planner-fit.html` (the entry
+mode) and `fit-plan.html` (the fit page), using the standing case
+(the [NVY] Arty Thrasher fit ×10) with the live mirror's real
+classification. Everything composes the established component
+vocabulary — no new CSS classes beyond a monospace paste-box style.
+
+Applied to the pages (proposals, awaiting the owner's review —
+graduate to MILESTONES.md on sign-off):
+
+- **The entry is a mode on the planner page**: the paste box replaces
+  the search box, the decomposition review replaces the single
+  target card, and the plan inputs (participants, facilities,
+  market) are the SAME form applied group-wide — mocked collapsed to
+  summary rows to say so explicitly. Per-member staging-home claims
+  are deliberately NOT offered at entry (members are drafts; claims
+  live on each member's detail page as today).
+- **The decomposition review's shape**: one row per distinct item
+  (7 gun lines = one target of 7), columns Target / Producer
+  (commodity-first sub-line) / Per fit / Count (a stepper — editable
+  overrides pre-filled at per-fit × N) / classification chip. The
+  hull row carries the **Build hull** chip (skip-ship, on by
+  default — deselect drops the hull entirely, no plan, no bill
+  line). Market-only rows group beneath with **Market** / **LP
+  store** chips and no steppers — flagged, excluded, still visible
+  for the completeness story.
+- **The fit page owns the merged view; member pages keep their own**:
+  the fit page composes the group wave bar (one wave system for the
+  sum — member-tagged jobs, shared slots and locks, each member's
+  phases its own dependency distances), the member rollup (status +
+  its slice of the merged waves), the stacked bill (#498's engine
+  scoped to the group: one stacked need per type, the per-member
+  split beside the total, the **shared source** overlap badge,
+  invention ceiling lines composed across the five invented
+  members), haul trips with mode chips, and the not-planned
+  market-only rows with the LP store's real offer costs. Member
+  detail pages are unchanged — no forked per-member read of the
+  merged schedule, the slice column is the only place the two views
+  meet.
+- **The plans-list group row**: members nest under their fit with
+  the group line carrying the rollup and the group bulk actions
+  (Approve / Activate / Complete all — #538's machinery scoped to
+  the membership); plain plans interleave unchanged; per-plan row
+  actions survive.
+
 ## Open
 
-Nothing open — every decision from the 2026-11-17 review is settled and
-graduated. New findings from the next design pass start here.
+Fit-plan pass, awaiting the owner's review (2026-12-30):
+
+- **Entry placement** — mocked as a mode on `/planner`; a dedicated
+  route is the alternative. The mockup's shape works either way.
+- **Per-row count overrides** — steppers on every buildable row;
+  simpler alternatives (fit-count only, or overrides only on the
+  ship/ammo rows) trade flexibility for a shorter table.
+- **Build hull default** — on (the hull is a member); confirm.
+- **The fit page's economics** — deliberately omitted: per-member
+  estimated sell/profit stay on each member's Market panel; the fit
+  page's readouts are operational (bill, trips, waves, rollup). A
+  composed economics summary is the follow-on if wanted.
+- **The group wave bar's dead zones** — the merged bar keeps the
+  per-plan bar's hatched vocabulary; the merged dead zones
+  (invention retry windows gating later members) read on hover.
+  Whether the group bar also carries per-member lane ticks (the
+  #198 Gantt's row vocabulary) is a composition question for slice 4's
+  surfaces.
+- **Group deletion / abandonment semantics** — members outlive their
+  group (the no-FK pin); whether an explicit "disband group" action
+  exists or groups retire when their last member finishes is
+  unsettled. The plans-list mockup proposes no disband action.

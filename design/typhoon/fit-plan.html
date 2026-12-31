@@ -1,0 +1,451 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fit Plan — Thrasher — [NVY] Arty Thrasher ×10 fits — day 2.1 — wireframe</title>
+  <link rel="stylesheet" href="../shared/mockups.css">
+</head>
+<body>
+
+<aside class="sidebar">
+  <a class="brand" href="#">soliton</a>
+  <nav>
+    <a href="#">Dashboard</a>
+    <div class="nav-group">
+      <span class="nav-group-label">Industry</span>
+      <a href="#">Structures</a>
+      <a class="active" href="#">Planner</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">Character</span>
+      <a href="#">Blueprints</a>
+      <a href="#">Skills</a>
+      <a href="#">Jobs</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">Corporation</span>
+      <a href="#">Assets</a>
+      <a href="#">Blueprints</a>
+      <a href="#">Jobs</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">Admin</span>
+      <a href="#">SDE Data</a>
+    </div>
+  </nav>
+  <div class="sidebar-footer">static wireframe<br>design/typhoon/fit-plan.html</div>
+</aside>
+
+<main class="content">
+  <div class="page-header">
+    <h1><img class="type-icon" style="width:32px;height:32px;" src="https://images.evetech.net/types/16242/icon?size=32" alt=""> Fit Plan — Thrasher — <span class="var">[NVY] Arty Thrasher</span> ×10 fits</h1>
+    <div class="actions">
+      <span class="badge plan-state active">Active — 11 / 11 members</span>
+      <button class="icon-button" type="button" title="Re-run planner" aria-label="Re-run planner">⟳</button>
+      <button class="icon-button" type="button" title="Export bill" aria-label="Export bill">⭳</button>
+    </div>
+  </div>
+
+  <p class="meta-line" style="margin: 0 0 1rem;">Day <span class="var">2.1</span> of the <span class="var">14.8 d</span> merged chain · assets synced <span class="var">12 min ago</span> · every member is an ordinary plan — <a href="planner-fit.html">planner-fit.html</a> is the entry that created them</p>
+
+  <details class="phase-row" style="margin-bottom: 1rem;">
+    <summary>
+      <span class="phase-title">Fit origin — pasted EFT</span>
+      <span class="phase-count">17 distinct items · 6 market-only · 0 unresolved</span>
+      <span class="summary-right"><span class="muted">pinned at export</span></span>
+    </summary>
+    <div class="phase-body">
+      <div class="meta-line">The decomposition of record rides the pinned origin: targets, market-only rows, and unresolved names as the review showed them — the fit page never re-decomposes against a moved SDE.</div>
+    </div>
+  </details>
+
+  <!-- Summary tiles -->
+  <div class="stats">
+    <div class="stat">
+      <p class="stat-value"><span class="var">2.1 d</span></p>
+      <p class="stat-label">Elapsed of 14.8 d merged chain</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value" style="color: var(--cyan);"><span class="var">23 jobs</span></p>
+      <p class="stat-label">Running across members (14 invention · 6 mfg · 3 copy)</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value"><span class="var">2 members</span></p>
+      <p class="stat-label">Delivered — hulls and bulkheads</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value"><span class="var">18.9M Ƶ</span></p>
+      <p class="stat-label">Stacked bill, 2 haul trips (12,400 m³)</p>
+    </div>
+    <div class="stat">
+      <p class="stat-value" style="color: var(--muted);"><span class="var">6 rows</span></p>
+      <p class="stat-label">Market-only — flagged, not planned</p>
+    </div>
+  </div>
+
+  <!-- Wave progress — the merged timeline -->
+  <div class="wave-bar">
+    <div class="wave-header">
+      <span class="wave-title">Wave progress — the sum of 11 member plans — <span class="var">day 2.1 of 14.8 · 14%</span></span>
+      <button class="legend-tab" type="button">legend ›</button>
+    </div>
+    <div class="wave-track">
+      <div class="wave-seg done" style="width: 8.1%;" title="W1 — invention attempts (×5 members) + source-BPC copies + first buys install · day 0–1.2 · delivered"></div>
+      <div class="wave-seg current" style="width: 21.6%;" title="W2 — hulls + scripts + paste builds across members · day 1.2–3.6 · 23 jobs running">
+        <div class="seg-fill" style="width: 42%;"></div>
+      </div>
+      <div class="wave-seg dead" style="width: 6.1%;" title="Dead 0.9 d — invention retry window (guns · DC · Gyro)"></div>
+      <div class="wave-seg ahead" style="width: 17.6%;" title="W3 — T2 components + module builds (delivered BPCs feed) · day 4.5–7.1"></div>
+      <div class="wave-seg dead" style="width: 28.4%;" title="Dead 4.2 d — the guns' invented-BPC pool gates the later phases"></div>
+      <div class="wave-seg ahead" style="width: 12.2%;" title="W4 — guns + ammo + rig builds · day 11.3–13.9"></div>
+      <div class="wave-seg ahead" style="width: 6.0%;" title="W5 — final deliveries · day 13.9–14.8"></div>
+      <div class="now-line" style="left: 14.2%;"></div>
+      <div class="now-caption" style="left: 14.2%;">now · day 2.1</div>
+    </div>
+    <div class="wave-ticks">
+      <span class="tick" style="width: 8.1%;">W1</span>
+      <span class="tick" style="width: 21.6%;">W2</span>
+      <span class="tick" style="width: 6.1%;"></span>
+      <span class="tick" style="width: 17.6%;">W3</span>
+      <span class="tick" style="width: 28.4%;"></span>
+      <span class="tick" style="width: 12.2%;">W4</span>
+      <span class="tick tick-end" style="width: 6.0%;"><span>W5 · fits</span><span>100%</span></span>
+    </div>
+
+    <div class="anno" style="margin-top: 1.75rem;">
+      <span class="anno-label">wireframe</span>
+      The one genuinely new engine's surface: <b>one wave system for
+      the sum</b>. Jobs from every member install against the shared
+      slot pool and the shared blueprint locks — the guns' jobs and
+      the DC's jobs queue on the same characters' slots, and two
+      members drawing the same source BPC pool serialize through it.
+      Each member's phases stay its own dependency distances (the
+      hulls finished in W2 — they never waited on the guns' reaction
+      stack); coupling is bounded to same-phase-number waits, and
+      pipelining (#284) stays the lever for the dead zones. Hover a
+      segment for the wave detail; the install lists page per wave
+      exactly like a plan's, each job tagged with its member.
+    </div>
+  </div>
+
+  <!-- Member plans — the rollup -->
+  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Member plans</h2>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">One ordinary single-target plan per buildable target — its own lifecycle, waves, tracking, and detail page. Status rolls up from the members; group actions apply the bulk machinery to all of them.</p>
+
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Member plan</th>
+        <th class="num">Units</th>
+        <th>Status</th>
+        <th style="min-width: 10rem;">Progress</th>
+        <th>Schedule — its slice of the merged waves</th>
+        <th></th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/16242/icon?size=32" alt="">Thrasher</td>
+        <td class="num qty">10</td>
+        <td><span class="stage-state complete">✓ Stage complete</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 100%"></div></div><span class="meter-pct">100%</span></div></td>
+        <td class="muted">W1–W2 · delivered day 1.9</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/33890/icon?size=32" alt="">Small Transverse Bulkhead I</td>
+        <td class="num qty">20</td>
+        <td><span class="stage-state complete">✓ Stage complete</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 100%"></div></div><span class="meter-pct">100%</span></div></td>
+        <td class="muted">W2 · delivered day 2.0</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/29011/icon?size=32" alt="">Scan Resolution Script</td>
+        <td class="num qty">10</td>
+        <td><span class="stage-state running">In progress</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 60%"></div></div><span class="meter-pct">60% · 0.8 d to delivery</span></div></td>
+        <td class="muted">W2 · 3 jobs running</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/28668/icon?size=32" alt="">Nanite Repair Paste</td>
+        <td class="num qty">250</td>
+        <td><span class="stage-state ready">Ready to build</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 0%"></div></div><span class="meter-pct">inputs on hand · W3</span></div></td>
+        <td class="muted">W3 · installs day 4.6</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/31358/icon?size=32" alt="">Small Ancillary Current Router I</td>
+        <td class="num qty">10</td>
+        <td><span class="stage-state running">In progress</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 72%"></div></div><span class="meter-pct">72% · salvage gap closes W3</span></div></td>
+        <td class="muted">W2–W3 · 2 jobs running</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/2048/icon?size=32" alt="">Damage Control II</td>
+        <td class="num qty">10</td>
+        <td><span class="stage-state running">In progress · invention</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill warn" style="width: 44%"></div></div><span class="meter-pct">44% · 7 / 10 BPCs minted</span></div></td>
+        <td class="muted">W1 invention · W3 builds</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/519/icon?size=32" alt="">Gyrostabilizer II</td>
+        <td class="num qty">10</td>
+        <td><span class="stage-state running">In progress · invention</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill warn" style="width: 51%"></div></div><span class="meter-pct">51% · 8 / 10 BPCs minted</span></div></td>
+        <td class="muted">W1 invention · W3 builds</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/12631/icon?size=32" alt="">Quake S</td>
+        <td class="num qty">15,000</td>
+        <td><span class="stage-state running">In progress · invention</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill warn" style="width: 38%"></div></div><span class="meter-pct">38% · 6 / 15 ten-run BPCs</span></div></td>
+        <td class="muted">W1 invention · W4 builds</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/12633/icon?size=32" alt="">Tremor S</td>
+        <td class="num qty">15,000</td>
+        <td><span class="stage-state missing">Missing inputs · invention</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 17%"></div></div><span class="meter-pct">17% · 3 / 15 ten-run BPCs</span></div></td>
+        <td class="muted">W1 invention · retry window · W4 builds</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/2977/icon?size=32" alt="">280mm Howitzer Artillery II</td>
+        <td class="num qty">70</td>
+        <td><span class="stage-state missing">Missing inputs · invention</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 22%"></div></div><span class="meter-pct">22% · 9 / 70 BPCs · shared source pool</span></div></td>
+        <td class="muted">W1 invention · dead zone · W4 builds</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/28336/icon?size=32" alt="">Republic Fleet Depleted Uranium S</td>
+        <td class="num qty">10,000</td>
+        <td><span class="stage-state missing">BPCs — LP front</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 0%"></div></div><span class="meter-pct">0% · LP-store BPC pending</span></div></td>
+        <td class="muted">gated — no BPC held · W4 builds</td>
+        <td class="muted"><a href="#">Open →</a></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="anno">
+    <span class="anno-label">wireframe</span>
+    Members are ordinary plans: their detail pages are unchanged
+    (their <b>own</b> wave bar and chain tree, per-plan Purchase ⇄
+    Build, sell-down, job correlation). The fit page owns the merged
+    view and never forks those surfaces — the "its slice" column reads
+    the member's jobs inside the <b>group</b> schedule, so the two
+    reads never disagree about when work happens. The RF Depleted
+    Uranium member gates exactly the way a single-target LP-fronted
+    plan does today — the fit adds no new gate vocabulary.
+  </div>
+
+  <!-- Raw materials — the merged bill -->
+  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Raw materials — the merged bill</h2>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">One stacked need per type across every member — the buy lines net of stock, the per-member split riding beside the total so attribution survives the stacking. Where two members claim the same stock source, the line flags it — never silently re-allocates.</p>
+
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Material</th>
+        <th class="num">Stacked need</th>
+        <th>Per-member split</th>
+        <th style="min-width: 10rem;">Coverage</th>
+        <th>Chosen hub</th>
+        <th>Acquire via</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/34/icon?size=32" alt="">Tritanium</td>
+        <td class="num qty">3,420,000</td>
+        <td class="muted">hulls 1.10M · bulkheads 0.92M · routers 0.36M · paste 1.04M</td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 41%"></div></div><span class="meter-pct">41%</span></div></td>
+        <td class="muted">The Forge — Jita</td>
+        <td class="muted">Mining / reprocessing / market</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/35/icon?size=32" alt="">Pyerite</td>
+        <td class="num qty">1,280,000</td>
+        <td class="muted">hulls 620k · guns 410k · ammo 250k</td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill warn" style="width: 58%"></div></div><span class="meter-pct">58%</span></div></td>
+        <td class="muted">The Forge — Jita</td>
+        <td class="muted">Mining / reprocessing / market</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/37/icon?size=32" alt="">Isogen</td>
+        <td class="num qty">214,000</td>
+        <td class="muted">guns 122k · hulls 48k · rigs 44k</td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 33%"></div></div><span class="meter-pct">33%</span></div></td>
+        <td class="muted">The Forge — Jita</td>
+        <td class="muted">Mining / reprocessing / market</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/11688/icon?size=32" alt="">Particle Accelerator Unit</td>
+        <td class="num qty">700</td>
+        <td class="muted">guns 700 · purchase-marked on the guns member</td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 12%"></div></div><span class="meter-pct">12%</span></div></td>
+        <td class="muted">The Forge — Jita</td>
+        <td class="muted">Purchase-marked · market</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/20172/icon?size=32" alt="">Datacore — Minmatar Starship Engineering</td>
+        <td class="num qty">180</td>
+        <td class="muted">guns 72 · DC 36 · Gyro 36 · Quake 18 · Tremor 18 <span class="badge bpc">shared source</span></td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill warn" style="width: 64%"></div></div><span class="meter-pct">64% · invention ceiling bill</span></div></td>
+        <td class="muted">The Forge — Jita</td>
+        <td class="muted">Market</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/25618/icon?size=32" alt="">Armor Plates</td>
+        <td class="num qty">240</td>
+        <td class="muted">routers 120 · bulkheads 120</td>
+        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 96%"></div></div><span class="meter-pct">96%</span></div></td>
+        <td class="muted">Heimatar — Rens</td>
+        <td class="muted">Wreck salvaging / market</td>
+      </tr>
+      <tr>
+        <td class="muted" colspan="6">+ 28 more types — Show all 34</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="anno">
+    <span class="anno-label">wireframe</span>
+    The stacked bill is #498's engine scoped to the group: each
+    member's net-of-stock buy lines summed into one demand per type,
+    resolved to its cheapest covering hub, grouped into haul trips
+    below. The <b>shared source</b> badge is the overlap flag — two
+    members counting the same stock or the same source-BPC pool
+    against their demands; flagged, never re-allocated. The
+    datacores line bills the invention <b>ceiling</b> (the retry
+    loop's worst case) composed across the five invented members.
+    Per-member Purchase ⇄ Build markings change that member's lines
+    only — the guns member marking its components Purchase shows
+    here as the stacked Particle Accelerator line.
+  </div>
+
+  <!-- Haul trips -->
+  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Haul trips</h2>
+  <table class="asset-table">
+    <tbody>
+      <tr class="group-row"><td colspan="5">Trip 1 — The Forge (Jita) → Amamake — 5 Times Nearly Winners · 29 lines · 18.2M Ƶ · 12,300 m³ · <span class="badge bpc">ask-walk</span></td></tr>
+      <tr>
+        <td colspan="5" class="muted">Tritanium · Pyerite · Isogen · Particle Accelerator Unit · datacores (×2) · decryptor · 22 more lines — where-else alternatives render per line on the bill</td>
+      </tr>
+      <tr class="group-row"><td colspan="5">Trip 2 — Heimatar (Rens) → Amamake — 5 Times Nearly Winners · 5 lines · 0.7M Ƶ · 180 m³ · <span class="badge missing">buy orders</span></td></tr>
+      <tr>
+        <td colspan="5" class="muted">Armor Plates · 4 salvage lines — the short-line count decides the mode chip, same as any plan's bill</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Not planned — market-only -->
+  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Not planned — market-only items</h2>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">Flagged at decomposition, excluded from the export (the owner's call: the plan covers only what's built). The rows stay visible for the fit's completeness story — the fit is not complete without them.</p>
+
+  <table class="asset-table">
+    <thead>
+      <tr>
+        <th>Item</th>
+        <th class="num">Count</th>
+        <th>Acquire via</th>
+        <th>Cost</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/35658/icon?size=32" alt="">5MN Quad LiF Restrained Microwarpdrive</td>
+        <td class="num qty">10</td>
+        <td><span class="badge missing">Market</span></td>
+        <td class="muted">Illustrative until M15's price sync</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/4027/icon?size=32" alt="">Fleeting Compact Stasis Webifier</td>
+        <td class="num qty">20</td>
+        <td><span class="badge missing">Market</span></td>
+        <td class="muted">Illustrative until M15's price sync</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/6159/icon?size=32" alt="">Alumel-Wired Enduring Sensor Booster</td>
+        <td class="num qty">10</td>
+        <td><span class="badge missing">Market</span></td>
+        <td class="muted">Illustrative until M15's price sync</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/5405/icon?size=32" alt="">Initiated Compact Warp Disruptor</td>
+        <td class="num qty">10</td>
+        <td><span class="badge missing">Market</span></td>
+        <td class="muted">Illustrative until M15's price sync</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/21898/icon?size=32" alt="">Republic Fleet EMP S</td>
+        <td class="num qty">10,000</td>
+        <td><span class="badge bpc">LP store</span></td>
+        <td class="muted">1,200 LP + 1.2M Ƶ per 5,000 rounds · 2 offers</td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/21906/icon?size=32" alt="">Republic Fleet Fusion S</td>
+        <td class="num qty">10,000</td>
+        <td><span class="badge bpc">LP store</span></td>
+        <td class="muted">1,200 LP + 1.2M Ƶ per 5,000 rounds · 2 offers</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Plans list — group presentation -->
+  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Plans list — group presentation</h2>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">The /plans surface's group row: members nest under their fit, the group carries its own rollup and bulk actions, and a member remains a member — every per-plan row action still applies.</p>
+
+  <table class="asset-table">
+    <tbody>
+      <tr class="group-row">
+        <td colspan="5">
+          <span class="badge plan-state active">Active</span> <b class="var">Thrasher — [NVY] Arty Thrasher ×10 fits</b> — 11 members · 2 delivered · 9 in flight · day 2.1 of 14.8
+          <span style="float: right;"><button class="chip-button" type="button">Approve all</button> <button class="chip-button" type="button">Activate all</button> <button class="chip-button" type="button">Complete all</button></span>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding-left: 2rem;"><img class="type-icon" src="https://images.evetech.net/types/16242/icon?size=32" alt="">Thrasher ×10</td>
+        <td class="num qty">100%</td>
+        <td><span class="stage-state complete">✓ Stage complete</span></td>
+        <td class="muted">W2 · delivered day 1.9</td>
+        <td class="muted">⟳ · ✓ · ▤</td>
+      </tr>
+      <tr>
+        <td style="padding-left: 2rem;"><img class="type-icon" src="https://images.evetech.net/types/2977/icon?size=32" alt="">280mm Howitzer Artillery II ×70</td>
+        <td class="num qty">22%</td>
+        <td><span class="stage-state missing">Missing inputs · invention</span></td>
+        <td class="muted">W4 builds · dead zone</td>
+        <td class="muted">⟳ · ✓ · ▤</td>
+      </tr>
+      <tr>
+        <td class="muted" style="padding-left: 2rem;" colspan="5">+ 9 more members — the rows keep every per-plan action and chip; the group row's bulk actions scope the existing workflow machinery to the membership</td>
+      </tr>
+      <tr class="group-row">
+        <td colspan="5"><b>Typhoon ×10</b> — a plain plan, no group — groups and plain plans interleave by their own recency</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="anno" style="margin-bottom: 2rem;">
+    <span class="anno-label">wireframe</span>
+    Group rows are a presentation over member rows, not a new entity
+    surface: the group line carries the rollup (status, delivery
+    count, the merged chain read) and the group bulk actions
+    (Approve / Activate / Complete all — #538's workflow machinery
+    scoped to the membership); members keep their per-plan actions
+    and render indented. Plain plans interleave unchanged.
+  </div>
+</main>
+
+</body>
+</html>

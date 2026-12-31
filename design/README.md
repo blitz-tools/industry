@@ -7,7 +7,7 @@ document it visualizes. Shared styles and components live in
 
 | Directory | Set |
 |---|---|
-| `typhoon/` | planner → build plan → active plan — the **reference standard** |
+| `typhoon/` | planner → build plan → active plan, plus the fit-plan surfaces (`planner-fit.html`, `fit-plan.html`, #277) — the **reference standard** |
 | `charon/` | planner → build plan → active plan (capital stress test) |
 | `panther/` | planner + scoped variant → build plan → active plan (invention set) |
 | `jackdaw/` | planner → build plan → active plan (T3 relic-invention set) |
