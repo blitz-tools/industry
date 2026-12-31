@@ -24,8 +24,11 @@ of eight RF ammo variants (EMP, Fusion included) carry no blueprint
 type anywhere, and the synced LP-offer catalog sells the finished
 ammo directly (5,000-round lots; zero ammo-BPC offers). Their
 acquisition path therefore pins "LP store" on the market-only rows,
-the meta modules pin "Market" — the offer-catalog read is live data,
-so a store change moves the pins only through it.
+the meta modules pin "Market" — the offer-catalog read is live data
+(M15's sync family, not SDE), so a database without the synced store
+set degrades the read honestly to "Market" and the LP-pin test skips
+(the classification itself stays unconditional — the SDE facts it
+rests on are the streamed mirror's own).
 """
 
 import os
@@ -33,7 +36,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import inspect
+from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db import Base
@@ -95,9 +98,9 @@ async def db():
 async def test_standing_case_classification(db):
     """The [NVY] Arty Thrasher fit splits exactly as the mirror
     says: eleven buildable targets (ship first), six market-only
-    rows — the RF ammo pair reading LP store, the meta modules
-    Market — and every exported name resolving: the parse's
-    name-fidelity proof against live data."""
+    rows, and every exported name resolving — the parse's
+    name-fidelity proof against live data. The acquisition paths
+    ride their own test (the LP read is synced data, not SDE)."""
     dec = await decompose_fit(db, parse_eft(STANDING_FIT), fit_count=1)
     assert dec.ship is not None
     assert dec.ship.name == "Thrasher"
@@ -106,9 +109,30 @@ async def test_standing_case_classification(db):
     assert {t.name: t.per_fit_qty for t in dec.targets} == BUILDABLE
     assert all(t.acquire_via is None for t in dec.targets)
     assert [
+        (t.name, t.per_fit_qty) for t in dec.market_only
+    ] == [(name, qty) for name, qty, _acquire_via in MARKET_ONLY]
+    assert dec.unknown == []
+
+
+async def test_standing_case_acquisition_paths(db):
+    """The market-only rows' acquisition paths: the RF ammo pair
+    reads LP store (21 TLF-store corporations each in the synced
+    catalog), the meta modules Market. Skips when the database
+    carries no synced offers — a fresh SDE mirror (the catalog-proof
+    environment) holds no lp_offers rows, and the read degrades
+    honestly to Market there; the dev deployment's synced set
+    exercises the pins."""
+    offers = (
+        await db.execute(text("SELECT count(*) FROM lp_offers"))
+    ).scalar_one()
+    if not offers:
+        pytest.skip(
+            "lp_offers is empty — the LP-offer sync hasn't populated this database"
+        )
+    dec = await decompose_fit(db, parse_eft(STANDING_FIT), fit_count=1)
+    assert [
         (t.name, t.per_fit_qty, t.acquire_via) for t in dec.market_only
     ] == MARKET_ONLY
-    assert dec.unknown == []
 
 
 async def test_standing_case_counts_scale_with_fit_count(db):
