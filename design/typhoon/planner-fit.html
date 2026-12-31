@@ -1,0 +1,461 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Build Planner — fit import — wireframe</title>
+  <link rel="stylesheet" href="../shared/mockups.css">
+  <style>
+    .fit-paste {
+      width: 100%;
+      min-height: 11rem;
+      font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.85rem;
+      line-height: 1.5;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      color: var(--ink);
+      padding: 0.75rem 1rem;
+      white-space: pre;
+      overflow: auto;
+      margin: 0;
+    }
+    /* The Build checkbox column (the M3 surface's .form-check input
+       sizing, applied to a bare table-cell input). */
+    .check-cell input {
+      width: 1rem;
+      height: 1rem;
+      accent-color: var(--green);
+    }
+  </style>
+</head>
+<body>
+
+<aside class="sidebar">
+  <a class="brand" href="#">soliton</a>
+  <nav>
+    <a href="#">Dashboard</a>
+    <div class="nav-group">
+      <span class="nav-group-label">Industry</span>
+      <a href="#">Structures</a>
+      <a class="active" href="#">Planner</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">Character</span>
+      <a href="#">Blueprints</a>
+      <a href="#">Skills</a>
+      <a href="#">Jobs</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">Corporation</span>
+      <a href="#">Assets</a>
+      <a href="#">Blueprints</a>
+      <a href="#">Jobs</a>
+    </div>
+    <div class="nav-group">
+      <span class="nav-group-label">Admin</span>
+      <a href="#">SDE Data</a>
+    </div>
+  </nav>
+  <div class="sidebar-footer">static wireframe<br>design/typhoon/planner-fit.html</div>
+</aside>
+
+<main class="content">
+  <h1>Build Planner — fit import</h1>
+
+  <div class="anno">
+    <span class="anno-label">wireframe</span>
+    The fit-import mode beside the single-target search (<a href="planner.html">planner.html</a>
+    is unchanged) — a paste box replaces the search box and the
+    decomposition review replaces the single target card; everything
+    below (participants, facilities, market) is the SAME form, applied
+    group-wide to every member plan. Shown in the parsed state — the
+    paste box starts empty with the same placeholder scaffolding.
+  </div>
+
+  <!-- 1 · Paste a fit -->
+  <section class="card" style="margin-top: 1.25rem;">
+    <div class="card-body">
+      <h2>1 · Paste a fit</h2>
+      <p class="card-sub">EFT format — the in-game fitting window's Copy to Clipboard. The fit decomposes into its items: hull, modules, drones, ammo, cargo.</p>
+
+      <pre class="fit-paste">[Thrasher, [NVY] Arty Thrasher]
+
+Damage Control II
+Gyrostabilizer II
+
+5MN Quad LiF Restrained Microwarpdrive
+Fleeting Compact Stasis Webifier
+Fleeting Compact Stasis Webifier
+
+280mm Howitzer Artillery II
+280mm Howitzer Artillery II
+280mm Howitzer Artillery II
+280mm Howitzer Artillery II
+280mm Howitzer Artillery II
+280mm Howitzer Artillery II
+280mm Howitzer Artillery II
+[Empty High slot]
+
+Small Ancillary Current Router I
+Small Transverse Bulkhead I
+Small Transverse Bulkhead I
+
+
+Quake S x1500
+Tremor S x1500
+Nanite Repair Paste x25
+Republic Fleet Depleted Uranium S x1000
+Republic Fleet EMP S x1000
+Republic Fleet Fusion S x1000
+Scan Resolution Script x1
+Alumel-Wired Enduring Sensor Booster x1
+Initiated Compact Warp Disruptor x1</pre>
+
+      <div style="display: flex; gap: 0.75rem; align-items: center; margin-top: 0.75rem;">
+        <button class="primary" type="button">Import fit</button>
+        <span class="meta-line">Fit names may carry brackets — the ship name ends at the first comma. Empty-slot markers and /offline suffixes are read, not targeted.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 · Decomposition -->
+  <section class="card">
+    <div class="card-body">
+      <h2>2 · Decomposition</h2>
+      <p class="card-sub">One row per distinct item, grouped from the fit's lines — the review of what the fit plan will build. Identical lines stack (7 guns are one target of 7); counts scale with the fit count and stay editable per row. The Build checkbox skips an item: no plan, no build inputs — the item stays in the fit's completion set with its cheapest-market read for hauling.</p>
+
+      <div style="display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem;">
+        <img class="type-icon-lg" src="https://images.evetech.net/types/16242/icon?size=64" alt="Thrasher">
+        <div>
+          <div><b class="var">Thrasher</b> <span class="var">— [NVY] Arty Thrasher</span> <span class="badge bpc">fit ×1</span></div>
+          <div class="meta-line">The hull is a member target like any other — unchecking Build hull skips it: no member plan, no build inputs, still counted in the fit's completion set.</div>
+        </div>
+        <div style="margin-left: auto; display: flex; gap: 1.5rem; align-items: center;">
+          <div style="display: flex; gap: 0.75rem; align-items: center;">
+            <span class="meta-line">Complete fits</span>
+            <div class="stepper">
+              <button type="button" aria-label="Decrease">−</button>
+              <span class="stepper-value">10</span>
+              <button type="button" aria-label="Increase">+</button>
+            </div>
+          </div>
+          <label class="form-check"><input type="checkbox" checked> Build hull</label>
+        </div>
+      </div>
+
+      <table class="asset-table">
+        <thead>
+          <tr>
+            <th class="check-cell">Build</th>
+            <th>Target</th>
+            <th>Producer</th>
+            <th class="num">Per fit</th>
+            <th class="num">Count</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="group-row"><td colspan="6">Buildable — 11 targets · 9 planned · 2 skipped</td></tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Thrasher"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/16242/icon?size=32" alt="">Thrasher <span class="badge bpc">hull</span></td>
+            <td class="muted">Thrasher Blueprint — 1/run</td>
+            <td class="num qty">1</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">10</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build 280mm Howitzer Artillery II"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/2977/icon?size=32" alt="">280mm Howitzer Artillery II</td>
+            <td class="muted">280mm Howitzer Artillery II Blueprint — 1/run · invented BPCs</td>
+            <td class="num qty">7</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">70</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Damage Control II"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/2048/icon?size=32" alt="">Damage Control II</td>
+            <td class="muted">Damage Control II Blueprint — 1/run · invented BPCs</td>
+            <td class="num qty">1</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">10</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Gyrostabilizer II"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/519/icon?size=32" alt="">Gyrostabilizer II</td>
+            <td class="muted">Gyrostabilizer II Blueprint — 1/run · invented BPCs</td>
+            <td class="num qty">1</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">10</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Quake S"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/12631/icon?size=32" alt="">Quake S</td>
+            <td class="muted">Quake S Blueprint — 100/run · invented 10-run BPCs</td>
+            <td class="num qty">1,500</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">15,000</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Tremor S"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/12633/icon?size=32" alt="">Tremor S</td>
+            <td class="muted">Tremor S Blueprint — 100/run · invented 10-run BPCs</td>
+            <td class="num qty">1,500</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">15,000</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" aria-label="Build Nanite Repair Paste"></td>
+            <td class="muted"><img class="type-icon" src="https://images.evetech.net/types/28668/icon?size=32" alt="">Nanite Repair Paste <span class="badge missing">skipped</span></td>
+            <td class="muted">Nanite Repair Paste Blueprint — 10/run · buildable but not worth it here</td>
+            <td class="num qty">25</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">250</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" aria-label="Build Republic Fleet Depleted Uranium S"></td>
+            <td class="muted"><img class="type-icon" src="https://images.evetech.net/types/28336/icon?size=32" alt="">Republic Fleet Depleted Uranium S <span class="badge missing">skipped</span></td>
+            <td class="muted">Republic Fleet Depleted Uranium S Blueprint — 100/run · LP-store BPC — the LP front isn't worth it here</td>
+            <td class="num qty">1,000</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">10,000</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Scan Resolution Script"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/29011/icon?size=32" alt="">Scan Resolution Script</td>
+            <td class="muted">Scan Resolution Script Blueprint — 1/run</td>
+            <td class="num qty">1</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">10</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Small Ancillary Current Router I"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/31358/icon?size=32" alt="">Small Ancillary Current Router I</td>
+            <td class="muted">Small Ancillary Current Router I Blueprint — 1/run</td>
+            <td class="num qty">1</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">10</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+          <tr>
+            <td class="check-cell"><input type="checkbox" checked aria-label="Build Small Transverse Bulkhead I"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/33890/icon?size=32" alt="">Small Transverse Bulkhead I</td>
+            <td class="muted">Small Transverse Bulkhead I Blueprint — 1/run</td>
+            <td class="num qty">2</td>
+            <td class="num">
+              <div class="stepper">
+                <button type="button" aria-label="Decrease">−</button>
+                <span class="stepper-value">20</span>
+                <button type="button" aria-label="Increase">+</button>
+              </div>
+            </td>
+            <td></td>
+          </tr>
+
+          <tr class="group-row"><td colspan="6">Market-only — 6 items · never buildable · joined to the acquisition set</td></tr>
+          <tr>
+            <td class="check-cell"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/35658/icon?size=32" alt="">5MN Quad LiF Restrained Microwarpdrive</td>
+            <td class="muted">no producing blueprint — not buildable</td>
+            <td class="num qty">1</td>
+            <td class="num qty">10</td>
+            <td><span class="badge missing">Market</span></td>
+          </tr>
+          <tr>
+            <td class="check-cell"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/4027/icon?size=32" alt="">Fleeting Compact Stasis Webifier</td>
+            <td class="muted">no producing blueprint — not buildable</td>
+            <td class="num qty">2</td>
+            <td class="num qty">20</td>
+            <td><span class="badge missing">Market</span></td>
+          </tr>
+          <tr>
+            <td class="check-cell"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/6159/icon?size=32" alt="">Alumel-Wired Enduring Sensor Booster</td>
+            <td class="muted">no producing blueprint — not buildable</td>
+            <td class="num qty">1</td>
+            <td class="num qty">10</td>
+            <td><span class="badge missing">Market</span></td>
+          </tr>
+          <tr>
+            <td class="check-cell"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/5405/icon?size=32" alt="">Initiated Compact Warp Disruptor</td>
+            <td class="muted">no producing blueprint — not buildable</td>
+            <td class="num qty">1</td>
+            <td class="num qty">10</td>
+            <td><span class="badge missing">Market</span></td>
+          </tr>
+          <tr>
+            <td class="check-cell"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/21898/icon?size=32" alt="">Republic Fleet EMP S</td>
+            <td class="muted">no producing blueprint anywhere — the LP stores sell the rounds directly</td>
+            <td class="num qty">1,000</td>
+            <td class="num qty">10,000</td>
+            <td><span class="badge bpc">LP store</span></td>
+          </tr>
+          <tr>
+            <td class="check-cell"></td>
+            <td><img class="type-icon" src="https://images.evetech.net/types/21906/icon?size=32" alt="">Republic Fleet Fusion S</td>
+            <td class="muted">no producing blueprint anywhere — the LP stores sell the rounds directly</td>
+            <td class="num qty">1,000</td>
+            <td class="num qty">10,000</td>
+            <td><span class="badge bpc">LP store</span></td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="anno" style="margin-top: 0.75rem;">
+        <span class="anno-label">wireframe</span>
+        <b>Classification is the catalog's own absence signal</b> — a
+        row with no producing blueprint (activities 1/11) reads
+        market-only, and joins the acquisition set on the fit page (the
+        owner's 2026-12-30 review: flagged, never built, still part of
+        the fit's completion story). The acquisition-path chip names
+        where the item really comes from: <b>LP store</b> when the
+        synced offer catalog carries the type (the Republic Fleet
+        rounds — 1,200 LP + 1.2M Ƶ per 5,000), <b>Market</b>
+        otherwise. Surprises surface honestly: Nanite Repair Paste and
+        RF Depleted Uranium S <b>do</b> carry blueprints and could
+        build — the paste from its own blueprint, the faction round
+        from an LP-store BPC. An unresolvable name (a typo, a mutated
+        item) flags its own row the same way — never dropped silently.
+        Counts pre-fill at per-fit × N and stay editable: 10 fits × 7
+        guns = 70, override to 100 if the fleet doctrine says so; the
+        export pins what the review shows.
+      </div>
+
+      <div class="anno">
+        <span class="anno-label">wireframe</span>
+        <b>The Build checkbox is the skip control</b> (the owner's
+        2026-12-30 review) — on every buildable row including the hull
+        (the header's Build hull checkbox is the same control, hoisted
+        where the fit is named). Unchecked, the item is <b>skipped</b>:
+        no member plan, no chain, no build-bill lines — untracked from
+        an inputs perspective. It stays in the fit's completion set:
+        the count persists, the row flags <b>skipped</b>, and the item
+        joins the fit page's acquisition set with its
+        cheapest-market read for the hauling lookup. Two rows are
+        shown skipped here to demo the state (the paste — cheap to
+        buy; the RF round — the LP front not worth it) — a skip is an
+        owner choice at entry, re-settable until Calculate pins it.
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 · Shared plan inputs -->
+  <section class="card">
+    <div class="card-body">
+      <h2>3 · Plan inputs — shared by every member</h2>
+      <p class="card-sub">One pool, one facility set, one market pin for the whole fit — every member plan resolves against these, exactly as the single-target planner would pin them. Set before Calculate: eligibility, allocation, and stock meters resolve against this pool.</p>
+
+      <table class="asset-table">
+        <tbody>
+          <tr class="group-row"><td colspan="3">Plan participants</td></tr>
+          <tr>
+            <td colspan="3" class="muted">Corporation: <b class="var">blitz and blitz holdings</b> — from the main character <span class="var">schlepzrage</span> (<span class="var">Director</span>) · corp members all included, out-of-corp characters per plan — same section as <a href="planner.html">the single-target planner</a>, scoped group-wide</td>
+          </tr>
+          <tr class="group-row"><td colspan="3">Plan facilities</td></tr>
+          <tr>
+            <td colspan="3" class="muted">Manufacturing <b class="var">Amamake - Police Weapons Facility</b> · Copying <b class="var">Amamake - Police Weapons Facility</b> · Invention <b class="var">Amamake - Police Weapons Facility</b> · Reactions <b class="var">Amamake - Reactions &amp; Reprocessing</b> — registry defaults pre-selected, plan-scoped overrides</td>
+          </tr>
+          <tr class="group-row"><td colspan="3">Sell-side market</td></tr>
+          <tr>
+            <td colspan="3" class="muted"><b class="var">The Forge — Jita IV Moon 4 (trade hub)</b> — sets each member's estimated sell and the fit page's composed readout; buy-side verdicts read the same market's prices</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="anno" style="margin-top: 0.75rem;">
+        <span class="anno-label">wireframe</span>
+        Deliberately collapsed to summary rows: these three sections
+        are the <b>established planner form, unchanged</b> — the fit
+        mode only widens their scope from one plan to the group. The
+        per-member staging-home claims are NOT offered at entry (V1):
+        members are drafts, and claims live on each member's plan
+        detail the same way they do today — the cross-plan exclusivity
+        guard applies unchanged (an earlier member's flushed claim
+        blocks a later member's identical one, surfaced at export).
+      </div>
+    </div>
+  </section>
+
+  <!-- Calculate bar -->
+  <section class="card">
+    <div class="card-body" style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+      <div class="meta-line">
+        <span class="var">Thrasher — [NVY] Arty Thrasher ×10 fits</span> · 9 buildable members · 2 skipped · 6 market-only · 0 unresolved names — Calculate creates the member plans
+      </div>
+      <button class="primary" type="button">Calculate</button>
+    </div>
+  </section>
+
+  <p class="meta-line" style="margin-top: 1rem;">
+    Calculate batch-exports one member plan per buildable target and opens
+    the fit page → <a href="fit-plan.html">fit-plan.html</a> (mid-flight) ·
+    the single-target entry stays at <a href="planner.html">planner.html</a>
+  </p>
+</main>
+
+</body>
+</html>
