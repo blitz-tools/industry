@@ -862,6 +862,45 @@ class MarketHistorySync(Base, TimestampMixin):
     )
 
 
+class FitPlan(Base, TimestampMixin):
+    """The fit plan group (#277): one pasted EFT fit's decomposition as
+    a durable entity — the campaign this issue originally proposed,
+    now thin and load-bearing. The group pins the origin (the EFT
+    text, the fit count, skip-ship) and the decomposition of record at
+    export (targets, market-only rows, unknown names — the review
+    snapshot), and owns nothing else: members are ordinary
+    single-target build plans (`BuildPlan.fit_plan_id`) keeping their
+    own lifecycle, waves, and tracking; the group's surfaces (the
+    merged bill, the group waves, the member rollup) compose across
+    the membership. `ship_type_id` is null when the header's ship name
+    never resolved (the hull rides `unknown` in the pinned
+    decomposition)."""
+
+    __tablename__ = "fit_plans"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # "Thrasher — [NVY] Arty Thrasher ×10 fits" (the default shape;
+    # the owner names at export like any plan).
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    # The EFT header's fit name (may be empty).
+    fit_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    ship_type_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Denormalized so list surfaces render without SDE joins.
+    ship_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    fit_count: Mapped[int] = mapped_column(nullable=False)
+    skip_ship: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # The pinned EFT origin — Re-run's source of truth (the
+    # decomposition of record beside it pins what actually exported).
+    fit_text: Mapped[str] = mapped_column(Text, nullable=False)
+    # The main's corporation at export — the pool key (BuildPlan's).
+    corporation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The decomposition of record at export: {"targets": [...],
+    # "market_only": [...], "unknown": [...]} — app/fitplans.py owns
+    # the shape. The fit surfaces read this, never a re-decomposition
+    # against a moved SDE.
+    decomposition_json: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class BuildPlan(Base, TimestampMixin):
     """One exported build plan (M6): a resolved chain snapshotted as the
     plan of record. Re-running the planner makes a NEW plan — snapshot
@@ -961,6 +1000,12 @@ class BuildPlan(Base, TimestampMixin):
     superseded_by_plan_id: Mapped[int | None] = mapped_column(
         ForeignKey("build_plans.id", ondelete="SET NULL"), nullable=True
     )
+    # #277: the fit group this plan is a member of. NO FK by design
+    # (the 0039/0060 house pattern for post-create build_plans columns
+    # — SQLite batch mode, and the reference is a pin, not an edge):
+    # a member outlives its group, and a dangling id reads as "no
+    # group" at every join.
+    fit_plan_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The assignment engine's distribution posture at export (M9 9b,
     # #378's three positions): "throughput" | "balanced" |
     # "efficiency" (the slider's Throughput/Balanced/Profit names) —
