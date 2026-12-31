@@ -83,8 +83,10 @@ domain; each issue holds its full context.
 - [Platform & operations](https://github.com/blitz-tools/industry/milestone/4)
   — #186, #193, #194, #195, #196, #311, #342
 - [Planning surfaces](https://github.com/blitz-tools/industry/milestone/6)
-  — #277 (#198's Gantt landed 2026-12-27, PR #536; the per-character
-  lane cut stays the named follow-on)
+  — #277 (reworked 2026-12-30 into the fit plan: multi-plan storage +
+  a fit group + query-layer composition — the merged bill and the
+  waves-for-the-sum; #198's Gantt landed 2026-12-27, PR #536, and the
+  per-character lane cut stays the named follow-on)
 - [Ledger & reconciliation](https://github.com/blitz-tools/industry/milestone/5)
   — #318, #520
 
