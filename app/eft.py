@@ -40,7 +40,7 @@ the same names the game exports.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,7 +95,11 @@ class FitDecomposition:
     """The decomposition read's answer: buildable targets (the member
     plans), market-only rows (flagged, excluded — never plans), and
     unresolvable names (flagged, never dropped). The ship is a target
-    like any other unless skip-ship dropped it."""
+    like any other unless skip-ship dropped it. `skipped` holds the
+    review's Build-checkbox skips (reshaped by
+    `fitplans.apply_review_choices`): buildable targets unchecked at
+    entry — untracked from an inputs perspective, still part of the
+    fit's completion set."""
 
     ship_type_name: str
     fit_name: str
@@ -105,6 +109,7 @@ class FitDecomposition:
     targets: list[FitTarget]
     market_only: list[FitTarget]
     unknown: list[str]
+    skipped: list[FitTarget] = field(default_factory=list)
 
 
 _EMPTY_SLOT = re.compile(r"^\[Empty\b.*\]$")

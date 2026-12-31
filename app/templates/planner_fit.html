@@ -1,0 +1,234 @@
+{% extends "base.html" %}
+{% block title %}soliton — planner — fit import{% endblock %}
+{% import "_workflow_bar.html" as workflow %}
+{% block content %}
+<h1>Build Planner — fit import</h1>
+
+{{ workflow.bar(1, "paste a fit, review its decomposition, set the plan setup") }}
+
+<p class="meta-line" style="margin-top: 0.75rem;">
+  The single-target entry stays at <a href="/planner">the planner</a> — this mode
+  decomposes an EFT fit into one member plan per buildable target.
+</p>
+
+<form method="post" action="/planner/fit" id="fit-form">
+  <!-- 1 · Paste a fit -->
+  <section class="card" style="margin-top: 1rem;">
+    <div class="card-body">
+      <h2>1 · Paste a fit</h2>
+      <p class="card-sub">EFT format — the in-game fitting window's Copy to Clipboard. The fit decomposes into its items: hull, modules, drones, ammo, cargo.</p>
+
+      {% if error %}
+      <p class="meta-line" style="color: var(--pink); margin: 0 0 0.5rem;">{{ error }}</p>
+      {% endif %}
+
+      <textarea class="form-input fit-paste-box" name="fit" rows="10" aria-label="EFT fit"
+                placeholder="[Ship, Fit Name]&#10;module lines&#10;…">{{ fit_text }}</textarea>
+
+      <div style="display: flex; gap: 1.5rem; align-items: center; flex-wrap: wrap; margin-top: 0.75rem;">
+        <label class="field-label" for="fit-count" style="margin: 0;">Complete fits</label>
+        <input class="form-input" style="width: 6rem;" type="text" inputmode="numeric"
+               id="fit-count" name="fit_count" value="{{ '{:,}'.format(fit_count) }}"
+               title="How many complete fits — counts scale per-fit quantities × N">
+        <div style="margin-left: auto;">
+          <button type="submit" formaction="/planner/fit">Import fit</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  {% if decomposition %}
+  <!-- 2 · Decomposition -->
+  <section class="card">
+    <div class="card-body">
+      <h2>2 · Decomposition</h2>
+      <p class="card-sub">One row per distinct item, grouped from the fit's lines — the review of what the fit plan will build. Identical lines stack; counts scale with the fit count and stay editable per row. Uncheck Build to skip an item: no plan, no build inputs — the item stays in the fit's completion set with its cheapest-market read for hauling.</p>
+
+      <table class="asset-table">
+        <thead>
+          <tr>
+            <th>Build</th>
+            <th>Target</th>
+            <th>Producer</th>
+            <th class="num">Per fit</th>
+            <th class="num">Count</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="group-row">
+            <td colspan="6">Buildable — {{ decomposition.targets | length }} target{{ 's' if decomposition.targets | length != 1 }} · each becomes one member plan</td>
+          </tr>
+          {% for target in decomposition.targets %}
+          <tr>
+            <td><input type="checkbox" name="build_{{ target.type_id }}" checked
+                       aria-label="Build {{ target.name }}"></td>
+            <td><img class="type-icon" src="{{ type_icon_url(target.type_id, 32) }}" alt="">{% if target.is_ship %}<b>{{ target.name }}</b> <span class="badge bpc">hull</span>{% else %}{{ target.name }}{% endif %}</td>
+            <td class="muted">{{ target.blueprint_name or '—' }}</td>
+            <td class="num qty">{{ '{:,}'.format(target.per_fit_qty) }}</td>
+            <td class="num"><input class="form-input count-input" type="text" inputmode="numeric"
+                      name="count_{{ target.type_id }}" value="{{ '{:,}'.format(target.count) }}"
+                      aria-label="{{ target.name }} count"></td>
+            <td></td>
+          </tr>
+          {% endfor %}
+
+          {% if decomposition.market_only %}
+          <tr class="group-row">
+            <td colspan="6">Market-only — {{ decomposition.market_only | length }} item{{ 's' if decomposition.market_only | length != 1 }} · never buildable · joins the acquisition set</td>
+          </tr>
+          {% for target in decomposition.market_only %}
+          <tr>
+            <td></td>
+            <td><img class="type-icon" src="{{ type_icon_url(target.type_id, 32) }}" alt="">{{ target.name }}</td>
+            <td class="muted">no producing blueprint — not buildable</td>
+            <td class="num qty">{{ '{:,}'.format(target.per_fit_qty) }}</td>
+            <td class="num qty">{{ '{:,}'.format(target.count) }}</td>
+            <td>{% if target.acquire_via == 'LP store' %}<span class="badge bpc">LP store</span>{% else %}<span class="badge missing">Market</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+          {% endif %}
+
+          {% if decomposition.unknown %}
+          <tr class="group-row">
+            <td colspan="6">Unresolved — {{ decomposition.unknown | length }} name{{ 's' if decomposition.unknown | length != 1 }} · never dropped silently</td>
+          </tr>
+          <tr>
+            <td colspan="6" class="muted">{{ decomposition.unknown | join(' · ') }}</td>
+          </tr>
+          {% endif %}
+        </tbody>
+      </table>
+
+      <p class="meta-line" style="margin: 0.75rem 0 0;">
+        The classification is the catalog's own absence signal: a row with no producing
+        blueprint reads market-only. The LP store chip means the synced offer catalog
+        carries the type — the acquisition set reads its real economics.
+      </p>
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- 3 · Plan setup -->
+  <section class="card overflow-visible">
+    <div class="card-body">
+      <h2>3 · Plan setup — shared by every member</h2>
+      <p class="card-sub">One pool, one facility set, one market pin for the whole fit — every member plan resolves against these, exactly as the single-target planner pins them.</p>
+
+      <h2>Plan participants</h2>
+      <p class="card-sub">Who the member plans may assign work to. Corp members default to included; characters in other corporations need a distribution step before their jobs can install.</p>
+      <p class="meta-line">Corporation: <b>{{ corp_name or corp_id or '—' }}</b> — from the main character {{ main.name if main else '—' }}{% if main %} (Director){% endif %}.</p>
+
+      <table class="asset-table">
+        <tbody>
+          <tr class="group-row"><td colspan="3">Corp members — {{ corp_name or 'the main' }} · all included by default</td></tr>
+          {% for member in corp_members %}
+          <tr>
+            <td><img class="type-icon" src="{{ portrait_url(member.character_id, 32) }}" alt="">{{ member.name }}
+              {% if member.is_main %}<span class="badge owned" style="margin-left: 0.4rem;">main · Director</span>{% endif %}</td>
+            <td class="muted">{% if participants is none or member.character_id in participants %}included{% else %}excluded{% endif %}</td>
+            <td><input type="checkbox" name="p" value="{{ member.character_id }}"
+                       aria-label="Include {{ member.name }}"
+                       {% if participants is none or member.character_id in participants %}checked{% endif %}></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" class="muted">No corp members — set a main character on the Roster.</td></tr>
+          {% endfor %}
+          <tr class="group-row"><td colspan="3">Other corporations — included per plan</td></tr>
+          {% for member in other_characters %}
+          <tr>
+            <td><img class="type-icon" src="{{ portrait_url(member.character_id, 32) }}" alt="">{{ member.name }}</td>
+            <td class="muted">another corporation — jobs need a distribution step</td>
+            <td><input type="checkbox" name="p" value="{{ member.character_id }}"
+                       aria-label="Include {{ member.name }}"
+                       {% if participants is not none and member.character_id in participants %}checked{% endif %}></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="3" class="muted">Every rostered character is in the corporation.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+
+      <hr class="divider">
+
+      <h2>Plan facilities</h2>
+      <p class="card-sub">Where each activity runs — defaults from the Structures registry; overrides are plan-scoped.</p>
+
+      <div class="form-grid even">
+        {% for activity in activities %}
+        <div class="field">
+          <span class="field-label">{{ activity_labels[activity] }}</span>
+          <select class="form-select" name="{{ activity }}" aria-label="{{ activity_labels[activity] }}">
+            {% for row in registrations[activity] %}
+            <option value="{{ row.registration_id }}"{% if chosen[activity] and chosen[activity].registration_id == row.registration_id %} selected{% endif %}>{{ row.structure_name }}</option>
+            {% endfor %}
+          </select>
+          <span class="field-hint">{% if not registrations[activity] %}nothing registered — station baselines{% elif chosen[activity] %}{{ structure_types[chosen[activity].structure_type] }}{% if chosen[activity].is_default %} — registry default{% else %} — override{% endif %}{% else %}—{% endif %}</span>
+        </div>
+        {% endfor %}
+      </div>
+
+      <hr class="divider">
+
+      <h2>Markets</h2>
+      <p class="card-sub">Where materials are bought and where the products sell — pinned at export for every member.</p>
+
+      {% if market_hubs %}
+      <div class="form-grid even">
+        <div class="field">
+          <span class="field-label">Buy at</span>
+          <select class="form-select" name="bmkt" aria-label="Buy-side market">
+            <option value="0"{% if not buy_market_chosen or buy_market_chosen.id == 0 %} selected{% endif %}>Auto — cheapest covering hub</option>
+            {% for hub in market_hubs %}
+            <option value="{{ hub.id }}"{% if buy_market_chosen and buy_market_chosen.id == hub.id %} selected{% endif %}>{{ hub.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <span class="field-label">Sell at</span>
+          <select class="form-select" name="mkt" aria-label="Sell-side market">
+            <option value="0"{% if not market_chosen or market_chosen.id == 0 %} selected{% endif %}>Auto — best return</option>
+            {% for hub in market_hubs %}
+            <option value="{{ hub.id }}"{% if market_chosen and market_chosen.id == hub.id %} selected{% endif %}>{{ hub.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      {% else %}
+      <p class="meta-line" style="margin: 0;">No markets enabled — enable one on the Markets page.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- Calculate bar -->
+  <section class="card">
+    <div class="card-body" style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+      {% if decomposition %}
+      <div class="meta-line" style="margin: 0;">
+        {{ decomposition.targets | length }} buildable member{{ 's' if decomposition.targets | length != 1 }}{% if decomposition.market_only %} · {{ decomposition.market_only | length }} market-only{% endif %}{% if decomposition.unknown %} · {{ decomposition.unknown | length }} unresolved{% endif %} — Calculate creates the member plans
+      </div>
+      {% if decomposition.targets %}
+      <button type="submit" formaction="/planner/fit/export" class="primary">Calculate</button>
+      {% else %}
+      <span class="meta-line">no buildable targets — nothing to plan</span>
+      {% endif %}
+      {% else %}
+      <div class="meta-line" style="margin: 0;">Paste a fit and Import to review its decomposition.</div>
+      {% endif %}
+    </div>
+  </section>
+</form>
+{% endblock %}
+{% block page_scripts %}
+<style>
+  .fit-paste-box {
+    font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    white-space: pre;
+    min-height: 11rem;
+    width: 100%;
+  }
+  .count-input { width: 7rem; }
+</style>
+{% endblock %}

@@ -67,9 +67,32 @@ def decomposition_payload(dec: FitDecomposition) -> dict:
         "fit_count": dec.fit_count,
         "skip_ship": dec.skip_ship,
         "targets": [_target_payload(t) for t in dec.targets],
+        "skipped": [_target_payload(t) for t in dec.skipped],
         "market_only": [_target_payload(t) for t in dec.market_only],
         "unknown": list(dec.unknown),
     }
+
+
+def apply_review_choices(
+    dec: FitDecomposition, planned: set[int], counts: dict[int, int]
+) -> FitDecomposition:
+    """The review's Build checkboxes and count overrides applied to a
+    fresh decomposition, in place: unchecked targets move to `skipped`
+    (the hull's checkbox is the skip-ship control — same semantics,
+    hoisted placement), counts override the per-fit × N pre-fill, and
+    the hull's skip state records on `skip_ship`. The reshaped
+    decomposition is what the export pins — `targets` create member
+    plans, `skipped` and `market_only` join the acquisition set."""
+    targets: list[FitTarget] = []
+    skipped: list[FitTarget] = []
+    for target in dec.targets:
+        target.count = max(1, counts.get(target.type_id, target.count))
+        (targets if target.type_id in planned else skipped).append(target)
+    dec.targets = targets
+    dec.skipped = skipped
+    dec.skip_ship = any(t.is_ship for t in skipped)
+    dec.ship = next((t for t in targets + skipped if t.is_ship), None)
+    return dec
 
 
 @dataclass
