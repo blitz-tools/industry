@@ -97,7 +97,16 @@ issues. **The arc's two halves are both landed (PR #535 the bill,
 PR #536 the Gantt, 2026-12-26/27)**: the Pickups tab carries the
 timeline at the top and the bill beneath — the per-character lane
 cut (#198's original framing) and the campaign entity (#277)
-remain the named follow-ons. **The buildability-read arc landed 2026-12-25 (PR #512,
+remain the named follow-ons. **The fit plan arc opened 2026-12-30**
+(the session after the queue reset): #277 reworked from its
+one-plan-per-part campaign shape to **multi-plan storage + a fit
+group + query-layer composition** — the EFT fit input decomposes
+to one member plan per buildable item, and the fit page delivers
+the merged bill (the #498 engine scoped to the group) and the
+group scheduler's waves-for-the-sum; the owner's scope calls (one
+fit × N, market-only flagged and excluded, skip-ship dropped
+entirely, design-first) live on the issue, and the campaign entity
+above is its backbone rather than a follow-on. **The buildability-read arc landed 2026-12-25 (PR #512,
 approved same-day)**: the Opportunities screen's blueprint slice
 (`bp=owned|missing` URL-state chips, an active slice implying the
 near-miss rows), the now-vs-ideal Plan chips (the BPC run shortfall
