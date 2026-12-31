@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 from sqlalchemy import and_, bindparam, func, inspect, or_, select, text, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from .analysis import ChainEconomics, economics_at_hub
+from .analysis import ChainEconomics, chain_plan_economics, economics_at_hub
 from .assignment import (
     ASSIGNMENT_MODES,
     ChainAllocation,
@@ -124,7 +124,9 @@ from .planner import (
     active_node_state,
     apply_sourcing_amendments,
     bpc_pool_runs,
+    chain_plan,
     fresh_node_state,
+    job_split_overrides,
     select_blueprint,
 )
 from .refinery import (
@@ -143,6 +145,12 @@ from .refinery import (
 )
 from .scheduler import WINDOW_HOURS, bump_schedule_generation, schedule_plan
 from .schema_gate import schema_pending
+from .shapes import (
+    CONVERGE_MAX_PASSES,
+    allocation_shapes,
+    billed_shapes_match,
+    build_shape_inputs,
+)
 from .training import refining_training_rows
 from .wallet import capture_plan_fees, plan_install_actuals
 from .webhooks import deliver_pending_webhooks
@@ -1247,6 +1255,241 @@ async def snapshot_plan(
             source.status = "abandoned"
             source.abandoned_at = now
     return plan
+
+
+@dataclass
+class PlanExport:
+    """One export's outcome: the persisted draft plus the surfaced
+    claim outcome (the save's honesty pieces — the redirect params and
+    the fit surfaces render them)."""
+
+    plan: BuildPlan
+    owned_containers: dict[str, int]
+    dropped_homes: list[tuple[str, int, str]]
+
+
+async def export_plan_core(
+    db: AsyncSession,
+    *,
+    target_type_id: int,
+    units: int,
+    participants: list[int] | None,
+    chosen: dict[str, object | None],
+    defaults: dict,
+    me: int | None = None,
+    te: int | None = None,
+    decryptor: str | None = None,
+    conf: float | None = None,
+    material_sources: list[str] | None = None,
+    buffer_sources: list[str] | None = None,
+    assignment_mode: str = "throughput",
+    exclusions: dict[tuple[int, int], set[int]] | None = None,
+    window_hours: int = WINDOW_HOURS,
+    sourcing: dict[tuple[int, int], str] | None = None,
+    raw_moves: set[int] | None = None,
+    owned_containers: dict[str, int] | None = None,
+    market: HubRow | None = None,
+    market_default: HubRow | None = None,
+    buy_market: HubRow | None = None,
+    cost_basis: CostBasis | None = None,
+    name: str | None = None,
+    from_plan_id: int | None = None,
+) -> PlanExport | None:
+    """The export core both the single-target Render and the fit
+    batch (#277) ride, extracted from the route so the converge loop's
+    semantics stay single-sourced: claims guard → resolve →
+    converge-at-export (#378: deal → job-split re-resolve until the
+    bill matches the deal) → snapshot → one synchronous refresh → the
+    at-calculation reading. One transaction — the CALLER commits.
+    `units` is clamped by the caller; None returns when the target
+    fails to resolve (the caller redirects or records it). Every claim
+    refusal lands in `dropped_homes` with its reason — claimed by
+    another live plan, unlisted on the resolved chain — so a save
+    whose claim silently vanished can never happen (#316)."""
+    homes = dict(owned_containers or {})
+    exclusions = exclusions or {}
+    sourcing = sourcing or {}
+    raw_moves = raw_moves or set()
+    dropped_homes: list[tuple[str, int, str]] = []
+    claims = await container_claims(db, exclude_plan_id=from_plan_id)
+    dropped_homes.extend(
+        (kind, item_id, "owned")
+        for kind, item_id in homes.items()
+        if item_id in claims
+    )
+    homes = {kind: item_id for kind, item_id in homes.items() if item_id not in claims}
+
+    resolved = await chain_plan(
+        db,
+        target_type_id=target_type_id,
+        units=units,
+        participants=participants,
+        facilities=chosen,
+        me_override=me,
+        te_override=te,
+        material_sources=material_sources,
+        # #413's buffer stages here too — the export's FIRST resolve
+        # must measure exactly what the page rendered (the converge
+        # loop's re-resolve already did; a first-pass miss left the
+        # exclusivity unapplied on hand-built forms carrying a ref in
+        # both lists).
+        buffer_sources=buffer_sources,
+        decryptor=decryptor,
+        invention_confidence=conf,
+        # #212's exclusivity, extended to the BPC pool: another live
+        # plan's claimed containers hold nothing for this plan's pool.
+        claimed_container_ids=set(claims),
+    )
+    if resolved is None:
+        return None
+
+    # The converge-at-export loop (#378): the deal is a scheduling
+    # decision and the bill follows it. The economics walk (over the
+    # pass-one even-split chain) pins the threshold's denominator and
+    # the deltas' price basis; then deal → re-resolve with the dealt
+    # shapes as the bill's per-node job-split overrides → re-deal,
+    # until the deal repeats the shapes the chain already bills (the
+    # ±1-unit circularity settles in one extra pass in practice; the
+    # pass cap freezes the last deal's shapes as pinned — the bill and
+    # the deal always agree, the node run counts may trail by a run in
+    # the never-stable pathological case).
+    economics = await chain_plan_economics(
+        db,
+        resolved,
+        market,
+        basis=cost_basis or CostBasis(mode=BASIS_ASK),
+        buy_hub=buy_market,
+        sourcing=sourcing,
+    )
+    main_corporation_id = (
+        await db.execute(
+            select(Character.corporation_id).where(Character.is_main)
+        )
+    ).scalar_one_or_none()
+    shape_inputs = await build_shape_inputs(
+        db,
+        chain=resolved.chain,
+        facilities=chosen,
+        unit_prices=(economics.unit_prices if economics is not None else {}),
+        corporation_id=main_corporation_id,
+        participant_ids=[row.character_id for row in resolved.participants],
+    )
+    participant_ids = [row.character_id for row in resolved.participants]
+    allocation = None
+    for _ in range(CONVERGE_MAX_PASSES):
+        assignment_nodes = await chain_assignment_nodes(db, resolved.chain)
+        assignment_nodes = [
+            node
+            for node in assignment_nodes
+            if (node.type_id, node.phase) not in sourcing
+        ]
+        allocation = await suggest_allocation(
+            db,
+            nodes=assignment_nodes,
+            character_ids=participant_ids,
+            mode=assignment_mode,
+            corporation_id=main_corporation_id,
+            exclusions=exclusions,
+            shape_inputs=shape_inputs,
+            profit=(economics.profit if economics is not None else None),
+        )
+        dealt_shapes = allocation_shapes(allocation)
+        if billed_shapes_match(resolved.chain, dealt_shapes):
+            break
+        resolved = await chain_plan(
+            db,
+            target_type_id=target_type_id,
+            units=units,
+            participants=participants,
+            facilities=chosen,
+            me_override=me,
+            te_override=te,
+            material_sources=material_sources,
+            buffer_sources=buffer_sources,
+            decryptor=decryptor,
+            invention_confidence=conf,
+            claimed_container_ids=set(claims),
+            job_splits=job_split_overrides(resolved.chain.phases, dealt_shapes),
+        )
+        if resolved is None:
+            return None
+
+    if not name:
+        name = f"{resolved.chain.target_node.name} ×{units:,}"
+    # The second guard class (#316's surfaced save): a claim naming a
+    # container the resolved chain doesn't list reads as a visible
+    # drop, never the silent degradation the live run hit. The
+    # snapshot's own in-list guard becomes the no-op re-check.
+    listed_containers = {
+        source.container_item_id
+        for source in resolved.source_stock
+        if source.kind == "container"
+    }
+    dropped_homes.extend(
+        (kind, item_id, "unlisted")
+        for kind, item_id in homes.items()
+        if item_id not in listed_containers
+    )
+    homes = {
+        kind: item_id
+        for kind, item_id in homes.items()
+        if item_id in listed_containers
+    }
+    plan = await snapshot_plan(
+        db,
+        resolved=resolved,
+        facilities=chosen,
+        name=name,
+        source_query=state_qs(
+            target_type_id,
+            units,
+            participants,
+            chosen,
+            defaults,
+            me,
+            te,
+            material_sources=material_sources,
+            buffer_sources=buffer_sources,
+            market=market,
+            market_default=market_default,
+            buy_market=buy_market,
+            decryptor=decryptor,
+            conf=conf,
+            assignment_mode=assignment_mode,
+            exclusions=exclusions,
+            window_hours=window_hours,
+            owned_containers=homes,
+            sourcing=sourcing,
+            raw_moves=raw_moves,
+        ),
+        sources=material_sources,
+        buffer_sources=buffer_sources,
+        market=market,
+        buy_market=buy_market,
+        me_override=me,
+        te_override=te,
+        from_plan_id=from_plan_id,
+        assignment_mode=assignment_mode,
+        exclusions=exclusions,
+        window_hours=window_hours,
+        owned_containers=homes,
+        sourcing=sourcing,
+        allocation=allocation,
+        raw_moves=raw_moves,
+    )
+    # One synchronous refresh so the caller's landing renders
+    # materialized — availability re-measured, refreshed_at set (the
+    # claims pass stays the tick's: a plan created this second can
+    # correlate nothing the sync table doesn't already show, and the
+    # tick catches that).
+    await refresh_plan(db, plan)
+    # The at-calculation pin (the lifecycle variant's sell re-check
+    # basis): the same walk, the same live prices, the day-0
+    # availability the detail page's running estimate reads.
+    from .lifecycle import record_calculation_reading
+
+    await record_calculation_reading(db, plan=plan)
+    return PlanExport(plan=plan, owned_containers=homes, dropped_homes=dropped_homes)
 
 
 # --- The rendered plan's Market panel (M10) --------------------------------------

@@ -17,8 +17,7 @@ from markupsafe import Markup
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..analysis import chain_plan_economics
-from ..assignment import chain_assignment_nodes, mode_label, suggest_allocation
+from ..assignment import mode_label
 from ..charts import projection_sparkline
 from ..db import utc_now
 from ..deps import DbDep, EsiDep, is_authenticated
@@ -72,7 +71,6 @@ from ..invention_loop import (
 )
 from ..lifecycle import (
     market_drift,
-    record_calculation_reading,
     settled_verdicts,
     unread_notification_counts,
     unread_notifications,
@@ -106,9 +104,7 @@ from ..models import (
 from ..paging import pager_entries
 from ..planner import (
     SDE_ACTIVITY_KEYS,
-    chain_plan,
     facility_material_multiplier,
-    job_split_overrides,
     pinned_family_factors,
     pinned_rig_fits,
 )
@@ -129,9 +125,9 @@ from ..plans import (
     apply_sourcing_math,
     assets_synced_at,
     blueprint_roster_view,
-    container_claims,
     container_label,
     contract_backfill,
+    export_plan_core,
     gate_chip,
     gating_text,
     invention_facility_pin,
@@ -178,10 +174,8 @@ from ..plans import (
     refresh_job_claims,
     refresh_plan,
     remember_homes,
-    snapshot_plan,
     stage_text,
     stamp_build_complete,
-    state_qs,
     status_badge,
     stock_gap_meters,
     type_facility_routes,
@@ -201,12 +195,6 @@ from ..scheduler import (
     invalidate_plan_schedule,
     schedule_plan,
     store_derivation,
-)
-from ..shapes import (
-    CONVERGE_MAX_PASSES,
-    allocation_shapes,
-    billed_shapes_match,
-    build_shape_inputs,
 )
 from ..sync_now import spawn_sync
 from ..templates import templates
@@ -2628,192 +2616,44 @@ async def plans_export(request: Request, db: DbDep):
         request, raw_homes, present=bool(form.getlist("home"))
     )
     from_plan_id = _int_field(form, "from_plan")
-    claims = await container_claims(db, exclude_plan_id=from_plan_id)
-    dropped_homes = [
-        (kind, item_id, "owned")
-        for kind, item_id in owned_containers.items()
-        if item_id in claims
-    ]
-    owned_containers = {
-        kind: item_id
-        for kind, item_id in owned_containers.items()
-        if item_id not in claims
-    }
     _market_hubs, market_chosen, market_default = await market_state(db, form)
     buy_market_chosen = await buy_market_state(db, form, market_chosen)
 
-    resolved = await chain_plan(
+    # The export core (extracted with #277's fit batch so the converge
+    # loop stays single-sourced): claims guard → resolve → converge →
+    # snapshot → refresh → reading, one transaction the commit below
+    # lands.
+    result = await export_plan_core(
         db,
         target_type_id=target,
         units=qty,
         participants=participants,
-        facilities=chosen,
-        me_override=me,
-        te_override=te,
-        material_sources=material_sources,
-        # #413's buffer stages here too — the export's FIRST resolve
-        # must measure exactly what the page rendered (the converge
-        # loop's re-resolve already did; a first-pass miss left the
-        # exclusivity unapplied on hand-built forms carrying a ref in
-        # both lists).
-        buffer_sources=buffer_sources,
+        chosen=chosen,
+        defaults=defaults,
+        me=me,
+        te=te,
         decryptor=decryptor,
-        invention_confidence=conf,
-        # #212's exclusivity, extended to the BPC pool: another live
-            # plan's claimed containers hold nothing for this plan's pool.
-            claimed_container_ids=set(claims),
-    )
-    if resolved is None:
-        return RedirectResponse("/planner", status_code=303)
-
-    # The converge-at-export loop (#378): the deal is a scheduling
-    # decision and the bill follows it. The economics walk (over the
-    # pass-one even-split chain) pins the threshold's denominator and
-    # the deltas' price basis; then deal → re-resolve with the dealt
-    # shapes as the bill's per-node job-split overrides → re-deal,
-    # until the deal repeats the shapes the chain already bills (the
-    # ±1-unit circularity settles in one extra pass in practice; the
-    # pass cap freezes the last deal's shapes as pinned — the bill and
-    # the deal always agree, the node run counts may trail by a run in
-    # the never-stable pathological case).
-    economics = await chain_plan_economics(
-        db,
-        resolved,
-        market_chosen,
-        basis=parse_cost_basis(form),
-        buy_hub=buy_market_chosen,
-        sourcing=sourcing,
-    )
-    main_corporation_id = (
-        await db.execute(
-            select(Character.corporation_id).where(Character.is_main)
-        )
-    ).scalar_one_or_none()
-    shape_inputs = await build_shape_inputs(
-        db,
-        chain=resolved.chain,
-        facilities=chosen,
-        unit_prices=(economics.unit_prices if economics is not None else {}),
-        corporation_id=main_corporation_id,
-        participant_ids=[
-            row.character_id for row in resolved.participants
-        ],
-    )
-    participant_ids = [row.character_id for row in resolved.participants]
-    allocation = None
-    for _ in range(CONVERGE_MAX_PASSES):
-        assignment_nodes = await chain_assignment_nodes(db, resolved.chain)
-        assignment_nodes = [
-            node
-            for node in assignment_nodes
-            if (node.type_id, node.phase) not in sourcing
-        ]
-        allocation = await suggest_allocation(
-            db,
-            nodes=assignment_nodes,
-            character_ids=participant_ids,
-            mode=assignment_mode,
-            corporation_id=main_corporation_id,
-            exclusions=exclusions,
-            shape_inputs=shape_inputs,
-            profit=(economics.profit if economics is not None else None),
-        )
-        dealt_shapes = allocation_shapes(allocation)
-        if billed_shapes_match(resolved.chain, dealt_shapes):
-            break
-        resolved = await chain_plan(
-            db,
-            target_type_id=target,
-            units=qty,
-            participants=participants,
-            facilities=chosen,
-            me_override=me,
-            te_override=te,
-            material_sources=material_sources,
-            buffer_sources=buffer_sources,
-            decryptor=decryptor,
-            invention_confidence=conf,
-            # #212's exclusivity, extended to the BPC pool: another live
-            # plan's claimed containers hold nothing for this plan's pool.
-            claimed_container_ids=set(claims),
-            job_splits=job_split_overrides(resolved.chain.phases, dealt_shapes),
-        )
-        if resolved is None:
-            return RedirectResponse("/planner", status_code=303)
-
-    name = (form.get("name", "") or "").strip()
-    if not name:
-        name = f"{resolved.chain.target_node.name} ×{qty:,}"
-    # The second guard class (#316's surfaced save): a claim naming a
-    # container the resolved chain doesn't list reads as a visible
-    # drop, never the silent degradation the live run hit. The
-    # snapshot's own in-list guard becomes the no-op re-check.
-    listed_containers = {
-        source.container_item_id
-        for source in resolved.source_stock
-        if source.kind == "container"
-    }
-    dropped_homes += [
-        (kind, item_id, "unlisted")
-        for kind, item_id in owned_containers.items()
-        if item_id not in listed_containers
-    ]
-    owned_containers = {
-        kind: item_id
-        for kind, item_id in owned_containers.items()
-        if item_id in listed_containers
-    }
-    plan = await snapshot_plan(
-        db,
-        resolved=resolved,
-        facilities=chosen,
-        name=name,
-        source_query=state_qs(
-            target,
-            qty,
-            participants,
-            chosen,
-            defaults,
-            me,
-            te,
-            material_sources=material_sources,
-            buffer_sources=buffer_sources,
-            market=market_chosen,
-            market_default=market_default,
-            buy_market=buy_market_chosen,
-            decryptor=decryptor,
-            conf=conf,
-            assignment_mode=assignment_mode,
-            exclusions=exclusions,
-            window_hours=window_hours,
-            owned_containers=owned_containers,
-            sourcing=sourcing,
-            raw_moves=raw_moves,
-        ),
-        sources=material_sources,
+        conf=conf,
+        material_sources=material_sources,
         buffer_sources=buffer_sources,
-        market=market_chosen,
-        buy_market=buy_market_chosen,
-        me_override=me,
-        te_override=te,
-        from_plan_id=from_plan_id,
         assignment_mode=assignment_mode,
         exclusions=exclusions,
         window_hours=window_hours,
-        owned_containers=owned_containers,
         sourcing=sourcing,
-        allocation=allocation,
         raw_moves=raw_moves,
+        owned_containers=owned_containers,
+        market=market_chosen,
+        market_default=market_default,
+        buy_market=buy_market_chosen,
+        cost_basis=parse_cost_basis(form),
+        name=(form.get("name", "") or "").strip() or None,
+        from_plan_id=from_plan_id,
     )
-    # One synchronous refresh so the redirect lands materialized —
-    # availability re-measured, refreshed_at set (the claims pass stays
-    # the tick's: a plan created this second can correlate nothing the
-    # sync table doesn't already show, and the tick catches that).
-    await refresh_plan(db, plan)
-    # The at-calculation pin (the lifecycle variant's sell re-check
-    # basis): the same walk, the same live prices, the day-0
-    # availability the detail page's running estimate reads.
-    await record_calculation_reading(db, plan=plan)
+    if result is None:
+        return RedirectResponse("/planner", status_code=303)
+    plan = result.plan
+    owned_containers = result.owned_containers
+    dropped_homes = result.dropped_homes
     await db.commit()
     # The Re-run fork's supersede drops the source plan's cached
     # schedule with its status change (#329): a fresh export has no
