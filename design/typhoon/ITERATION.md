@@ -132,14 +132,12 @@ graduate to MILESTONES.md on sign-off):
   are deliberately NOT offered at entry (members are drafts; claims
   live on each member's detail page as today).
 - **The decomposition review's shape**: one row per distinct item
-  (7 gun lines = one target of 7), columns Target / Producer
-  (commodity-first sub-line) / Per fit / Count (a stepper — editable
-  overrides pre-filled at per-fit × N) / classification chip. The
-  hull row carries the **Build hull** chip (skip-ship, on by
-  default — deselect drops the hull entirely, no plan, no bill
-  line). Market-only rows group beneath with **Market** / **LP
-  store** chips and no steppers — flagged, excluded, still visible
-  for the completeness story.
+  (7 gun lines = one target of 7), columns Build (checkbox — the
+  skip control) / Target / Producer (commodity-first sub-line) /
+  Per fit / Count (a stepper — editable overrides pre-filled at
+  per-fit × N) / classification chip. Market-only rows group beneath
+  with **Market** / **LP store** chips and no steppers — flagged,
+  excluded, still visible for the completeness story.
 - **The fit page owns the merged view; member pages keep their own**:
   the fit page composes the group wave bar (one wave system for the
   sum — member-tagged jobs, shared slots and locks, each member's
@@ -148,8 +146,10 @@ graduate to MILESTONES.md on sign-off):
   scoped to the group: one stacked need per type, the per-member
   split beside the total, the **shared source** overlap badge,
   invention ceiling lines composed across the five invented
-  members), haul trips with mode chips, and the not-planned
-  market-only rows with the LP store's real offer costs. Member
+  members), haul trips with mode chips, and the **acquisition set**
+  (the not-built completion story: skipped buildables + market-only
+  rows, cheapest covering market per line, LP offer economics with
+  the market alt, market lines riding the trips by hub). Member
   detail pages are unchanged — no forked per-member read of the
   merged schedule, the slice column is the only place the two views
   meet.
@@ -159,16 +159,38 @@ graduate to MILESTONES.md on sign-off):
   the membership); plain plans interleave unchanged; per-plan row
   actions survive.
 
+Owner review round (same day, two calls — applied to the pages):
+
+- **The Build checkbox is the skip control** — on every buildable
+  row, the hull's included (a hoisted Build hull checkbox beside the
+  fit name; the chip is retired). Unchecked = skipped: untracked from
+  an inputs perspective (no member plan, no chain, no build-bill
+  lines), still counted in the fit's completion set with its count
+  intact. The standing case demos the state with the paste (cheap to
+  buy) and the RF round (the LP front not worth it) skipped —
+  9 members, 2 skipped.
+- **The acquisition set** (replacing the "not planned" section):
+  skipped buildables + market-only rows render together as the fit's
+  not-built completion set — each line with its count, acquire-via
+  chip, and **cheapest covering market** (the same hub walk the build
+  bill uses; the LP lines name their offer economics with the market
+  alt beside them). Market lines join the haul trips by hub (Trip
+  chips per row — the Jita set rides Trip 1, the webifiers' cheaper
+  Hek book stands as its own Trip 3); LP lines redeem at the offer
+  stations, never a market haul.
+
 ## Open
 
-Fit-plan pass, awaiting the owner's review (2026-12-30):
+Fit-plan pass, awaiting the owner's next review (updated 2026-12-30
+after the checkbox round):
 
 - **Entry placement** — mocked as a mode on `/planner`; a dedicated
   route is the alternative. The mockup's shape works either way.
 - **Per-row count overrides** — steppers on every buildable row;
   simpler alternatives (fit-count only, or overrides only on the
-  ship/ammo rows) trade flexibility for a shorter table.
-- **Build hull default** — on (the hull is a member); confirm.
+  ship/ammo rows) trade flexibility for a shorter table. (The count
+  steppers also serve the acquisition set's skipped rows — the
+  quantity is the buy quantity.)
 - **The fit page's economics** — deliberately omitted: per-member
   estimated sell/profit stay on each member's Market panel; the fit
   page's readouts are operational (bill, trips, waves, rollup). A
@@ -183,3 +205,7 @@ Fit-plan pass, awaiting the owner's review (2026-12-30):
   group (the no-FK pin); whether an explicit "disband group" action
   exists or groups retire when their last member finishes is
   unsettled. The plans-list mockup proposes no disband action.
+- **Skip reversibility** — the mockup's re-run story keeps the pinned
+  decomposition (a skipped item re-checks at re-run and the fan-out
+  adds its member); confirm re-run is the only path, or whether the
+  fit page offers an inline un-skip.

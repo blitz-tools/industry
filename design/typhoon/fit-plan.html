@@ -41,18 +41,18 @@
   <div class="page-header">
     <h1><img class="type-icon" style="width:32px;height:32px;" src="https://images.evetech.net/types/16242/icon?size=32" alt=""> Fit Plan — Thrasher — <span class="var">[NVY] Arty Thrasher</span> ×10 fits</h1>
     <div class="actions">
-      <span class="badge plan-state active">Active — 11 / 11 members</span>
+      <span class="badge plan-state active">Active — 9 / 9 members</span>
       <button class="icon-button" type="button" title="Re-run planner" aria-label="Re-run planner">⟳</button>
       <button class="icon-button" type="button" title="Export bill" aria-label="Export bill">⭳</button>
     </div>
   </div>
 
-  <p class="meta-line" style="margin: 0 0 1rem;">Day <span class="var">2.1</span> of the <span class="var">14.8 d</span> merged chain · assets synced <span class="var">12 min ago</span> · every member is an ordinary plan — <a href="planner-fit.html">planner-fit.html</a> is the entry that created them</p>
+  <p class="meta-line" style="margin: 0 0 1rem;">Day <span class="var">2.1</span> of the <span class="var">14.8 d</span> merged chain · assets synced <span class="var">12 min ago</span> · 9 member plans, 8 items in the acquisition set — <a href="planner-fit.html">planner-fit.html</a> is the entry that created them</p>
 
   <details class="phase-row" style="margin-bottom: 1rem;">
     <summary>
       <span class="phase-title">Fit origin — pasted EFT</span>
-      <span class="phase-count">17 distinct items · 6 market-only · 0 unresolved</span>
+      <span class="phase-count">17 distinct items · 11 buildable (9 planned · 2 skipped) · 6 market-only · 0 unresolved</span>
       <span class="summary-right"><span class="muted">pinned at export</span></span>
     </summary>
     <div class="phase-body">
@@ -75,12 +75,12 @@
       <p class="stat-label">Delivered — hulls and bulkheads</p>
     </div>
     <div class="stat">
-      <p class="stat-value"><span class="var">18.9M Ƶ</span></p>
-      <p class="stat-label">Stacked bill, 2 haul trips (12,400 m³)</p>
+      <p class="stat-value"><span class="var">55.1M Ƶ</span></p>
+      <p class="stat-label">Stacked bill, 3 haul trips (12,850 m³) — the acquisition set rides the same grouping</p>
     </div>
     <div class="stat">
-      <p class="stat-value" style="color: var(--muted);"><span class="var">6 rows</span></p>
-      <p class="stat-label">Market-only — flagged, not planned</p>
+      <p class="stat-value" style="color: var(--muted);"><span class="var">8 rows</span></p>
+      <p class="stat-label">Not built (2 skipped · 6 market-only) — the acquisition set</p>
     </div>
   </div>
 
@@ -92,7 +92,7 @@
     </div>
     <div class="wave-track">
       <div class="wave-seg done" style="width: 8.1%;" title="W1 — invention attempts (×5 members) + source-BPC copies + first buys install · day 0–1.2 · delivered"></div>
-      <div class="wave-seg current" style="width: 21.6%;" title="W2 — hulls + scripts + paste builds across members · day 1.2–3.6 · 23 jobs running">
+      <div class="wave-seg current" style="width: 21.6%;" title="W2 — hulls + scripts builds across members · day 1.2–3.6 · 23 jobs running">
         <div class="seg-fill" style="width: 42%;"></div>
       </div>
       <div class="wave-seg dead" style="width: 6.1%;" title="Dead 0.9 d — invention retry window (guns · DC · Gyro)"></div>
@@ -170,14 +170,6 @@
         <td class="muted"><a href="#">Open →</a></td>
       </tr>
       <tr>
-        <td><img class="type-icon" src="https://images.evetech.net/types/28668/icon?size=32" alt="">Nanite Repair Paste</td>
-        <td class="num qty">250</td>
-        <td><span class="stage-state ready">Ready to build</span></td>
-        <td><div class="meter-cell"><div class="meter"><div class="meter-fill" style="width: 0%"></div></div><span class="meter-pct">inputs on hand · W3</span></div></td>
-        <td class="muted">W3 · installs day 4.6</td>
-        <td class="muted"><a href="#">Open →</a></td>
-      </tr>
-      <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/31358/icon?size=32" alt="">Small Ancillary Current Router I</td>
         <td class="num qty">10</td>
         <td><span class="stage-state running">In progress</span></td>
@@ -225,14 +217,6 @@
         <td class="muted">W1 invention · dead zone · W4 builds</td>
         <td class="muted"><a href="#">Open →</a></td>
       </tr>
-      <tr>
-        <td><img class="type-icon" src="https://images.evetech.net/types/28336/icon?size=32" alt="">Republic Fleet Depleted Uranium S</td>
-        <td class="num qty">10,000</td>
-        <td><span class="stage-state missing">BPCs — LP front</span></td>
-        <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 0%"></div></div><span class="meter-pct">0% · LP-store BPC pending</span></div></td>
-        <td class="muted">gated — no BPC held · W4 builds</td>
-        <td class="muted"><a href="#">Open →</a></td>
-      </tr>
     </tbody>
   </table>
 
@@ -243,9 +227,9 @@
     Build, sell-down, job correlation). The fit page owns the merged
     view and never forks those surfaces — the "its slice" column reads
     the member's jobs inside the <b>group</b> schedule, so the two
-    reads never disagree about when work happens. The RF Depleted
-    Uranium member gates exactly the way a single-target LP-fronted
-    plan does today — the fit adds no new gate vocabulary.
+    reads never disagree about when work happens. A skipped item is
+    simply not here — it lives in the acquisition set below, with its
+    count and cheapest market instead of a chain.
   </div>
 
   <!-- Raw materials — the merged bill -->
@@ -266,8 +250,8 @@
     <tbody>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/34/icon?size=32" alt="">Tritanium</td>
-        <td class="num qty">3,420,000</td>
-        <td class="muted">hulls 1.10M · bulkheads 0.92M · routers 0.36M · paste 1.04M</td>
+        <td class="num qty">2,380,000</td>
+        <td class="muted">hulls 1.10M · bulkheads 0.92M · routers 0.36M</td>
         <td><div class="meter-cell"><div class="meter"><div class="meter-fill low" style="width: 41%"></div></div><span class="meter-pct">41%</span></div></td>
         <td class="muted">The Forge — Jita</td>
         <td class="muted">Mining / reprocessing / market</td>
@@ -337,20 +321,24 @@
   <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Haul trips</h2>
   <table class="asset-table">
     <tbody>
-      <tr class="group-row"><td colspan="5">Trip 1 — The Forge (Jita) → Amamake — 5 Times Nearly Winners · 29 lines · 18.2M Ƶ · 12,300 m³ · <span class="badge bpc">ask-walk</span></td></tr>
+      <tr class="group-row"><td colspan="5">Trip 1 — The Forge (Jita) → Amamake — 5 Times Nearly Winners · 33 lines · 55.1M Ƶ · 12,850 m³ · <span class="badge bpc">ask-walk</span></td></tr>
       <tr>
-        <td colspan="5" class="muted">Tritanium · Pyerite · Isogen · Particle Accelerator Unit · datacores (×2) · decryptor · 22 more lines — where-else alternatives render per line on the bill</td>
+        <td colspan="5" class="muted">Build bill: Tritanium · Pyerite · Isogen · Particle Accelerator Unit · datacores (×2) · decryptor · 22 more lines — Acquisition set: paste · 3 module types (where-else alternatives render per line on the bill)</td>
       </tr>
       <tr class="group-row"><td colspan="5">Trip 2 — Heimatar (Rens) → Amamake — 5 Times Nearly Winners · 5 lines · 0.7M Ƶ · 180 m³ · <span class="badge missing">buy orders</span></td></tr>
       <tr>
         <td colspan="5" class="muted">Armor Plates · 4 salvage lines — the short-line count decides the mode chip, same as any plan's bill</td>
       </tr>
+      <tr class="group-row"><td colspan="5">Trip 3 — Metropolis (Hek) → Amamake — 5 Times Nearly Winners · 1 line · 48.2M Ƶ · 100 m³ · <span class="badge bpc">ask-walk</span></td></tr>
+      <tr>
+        <td colspan="5" class="muted">Acquisition set: Fleeting Compact Stasis Webifier ×20 — the cheapest covering hub stands alone as its own trip; a costlier-but-closer hub is the where-else alternative</td>
+      </tr>
     </tbody>
   </table>
 
-  <!-- Not planned — market-only -->
-  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Not planned — market-only items</h2>
-  <p class="meta-line" style="margin: 0 0 0.75rem;">Flagged at decomposition, excluded from the export (the owner's call: the plan covers only what's built). The rows stay visible for the fit's completeness story — the fit is not complete without them.</p>
+  <!-- Not built — the acquisition set -->
+  <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Not built — the acquisition set</h2>
+  <p class="meta-line" style="margin: 0 0 0.75rem;">The items the fit still needs to be complete, tracked for buying and hauling rather than building — skipped buildables (the owner's choice at entry) plus the market-only rows (never buildable). Untracked from an inputs perspective: no chain, no build bill. Each line reads its cheapest covering market, and the market lines ride the same hub-trip grouping as the build bill.</p>
 
   <table class="asset-table">
     <thead>
@@ -358,48 +346,99 @@
         <th>Item</th>
         <th class="num">Count</th>
         <th>Acquire via</th>
-        <th>Cost</th>
+        <th>Cheapest market</th>
+        <th class="num">Est. total</th>
+        <th>Hauling</th>
       </tr>
     </thead>
     <tbody>
+      <tr class="group-row"><td colspan="6">Skipped — buildable, not built here</td></tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/28668/icon?size=32" alt="">Nanite Repair Paste <span class="badge missing">skipped</span></td>
+        <td class="num qty">250</td>
+        <td><span class="badge missing">Market</span></td>
+        <td class="muted">The Forge — Jita · 640 Ƶ/unit</td>
+        <td class="num qty">160k Ƶ</td>
+        <td class="muted"><span class="badge bpc">Trip 1</span></td>
+      </tr>
+      <tr>
+        <td><img class="type-icon" src="https://images.evetech.net/types/28336/icon?size=32" alt="">Republic Fleet Depleted Uranium S <span class="badge missing">skipped</span></td>
+        <td class="num qty">10,000</td>
+        <td><span class="badge bpc">LP store</span></td>
+        <td class="muted">LP store · 240 Ƶ/round (1,200 LP + 1.2M Ƶ per 5,000) · market alt 810 Ƶ/round</td>
+        <td class="num qty">2.4M Ƶ + 2,400 LP</td>
+        <td class="muted">redeemed at the offer stations — not a market haul</td>
+      </tr>
+      <tr class="group-row"><td colspan="6">Market-only — never buildable</td></tr>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/35658/icon?size=32" alt="">5MN Quad LiF Restrained Microwarpdrive</td>
         <td class="num qty">10</td>
         <td><span class="badge missing">Market</span></td>
-        <td class="muted">Illustrative until M15's price sync</td>
+        <td class="muted">The Forge — Jita · 1.62M Ƶ/unit</td>
+        <td class="num qty">16.2M Ƶ</td>
+        <td class="muted"><span class="badge bpc">Trip 1</span></td>
       </tr>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/4027/icon?size=32" alt="">Fleeting Compact Stasis Webifier</td>
         <td class="num qty">20</td>
         <td><span class="badge missing">Market</span></td>
-        <td class="muted">Illustrative until M15's price sync</td>
+        <td class="muted">Metropolis — Hek · 2.41M Ƶ/unit</td>
+        <td class="num qty">48.2M Ƶ</td>
+        <td class="muted"><span class="badge bpc">Trip 3</span></td>
       </tr>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/6159/icon?size=32" alt="">Alumel-Wired Enduring Sensor Booster</td>
         <td class="num qty">10</td>
         <td><span class="badge missing">Market</span></td>
-        <td class="muted">Illustrative until M15's price sync</td>
+        <td class="muted">The Forge — Jita · 2.18M Ƶ/unit</td>
+        <td class="num qty">21.8M Ƶ</td>
+        <td class="muted"><span class="badge bpc">Trip 1</span></td>
       </tr>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/5405/icon?size=32" alt="">Initiated Compact Warp Disruptor</td>
         <td class="num qty">10</td>
         <td><span class="badge missing">Market</span></td>
-        <td class="muted">Illustrative until M15's price sync</td>
+        <td class="muted">The Forge — Jita · 1.09M Ƶ/unit</td>
+        <td class="num qty">10.9M Ƶ</td>
+        <td class="muted"><span class="badge bpc">Trip 1</span></td>
       </tr>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/21898/icon?size=32" alt="">Republic Fleet EMP S</td>
         <td class="num qty">10,000</td>
         <td><span class="badge bpc">LP store</span></td>
-        <td class="muted">1,200 LP + 1.2M Ƶ per 5,000 rounds · 2 offers</td>
+        <td class="muted">LP store · 240 Ƶ/round (1,200 LP + 1.2M Ƶ per 5,000) · market alt 780 Ƶ/round</td>
+        <td class="num qty">2.4M Ƶ + 2,400 LP</td>
+        <td class="muted">redeemed at the offer stations — not a market haul</td>
       </tr>
       <tr>
         <td><img class="type-icon" src="https://images.evetech.net/types/21906/icon?size=32" alt="">Republic Fleet Fusion S</td>
         <td class="num qty">10,000</td>
         <td><span class="badge bpc">LP store</span></td>
-        <td class="muted">1,200 LP + 1.2M Ƶ per 5,000 rounds · 2 offers</td>
+        <td class="muted">LP store · 240 Ƶ/round (1,200 LP + 1.2M Ƶ per 5,000) · market alt 790 Ƶ/round</td>
+        <td class="num qty">2.4M Ƶ + 2,400 LP</td>
+        <td class="muted">redeemed at the offer stations — not a market haul</td>
+      </tr>
+      <tr class="group-row">
+        <td colspan="6">Acquisition set · market lines 97.3M Ƶ + LP lines 7.2M Ƶ + 7,200 LP — figures illustrative until M15's price sync; the LP offer costs are the synced catalog's real data</td>
       </tr>
     </tbody>
   </table>
+
+  <div class="anno">
+    <span class="anno-label">wireframe</span>
+    The acquisition set (the owner's 2026-12-30 review) is the fit's
+    completion story minus the builds: <b>skipped</b> buildables and
+    <b>market-only</b> rows, untracked from an inputs perspective (no
+    chain, no build bill — the Tritanium line above no longer carries
+    the paste's share) but never invisible. Every line reads its
+    cheapest covering market — the same hub walk the build bill uses
+    — and the market lines join the haul trips by hub (Trip chips);
+    the LP lines name their offer economics instead (the synced
+    catalog's real costs, with the market alt beside them so the
+    loyalty-vs-cash call stays a read, never a guess). A skipped item
+    can be un-skipped at re-run: the pinned decomposition keeps the
+    choice, and the group re-run fans out the changed membership.
+  </div>
 
   <!-- Plans list — group presentation -->
   <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Plans list — group presentation</h2>
