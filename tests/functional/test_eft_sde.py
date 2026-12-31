@@ -12,11 +12,20 @@ proof beside it.
 The classification split is pinned from the mirror the verification
 run read (2026-11-20 release): **Nanite Repair Paste and Republic
 Fleet Depleted Uranium S carry producing blueprints** — the paste's
-blueprint is a catalog product, the faction ammo's is the LP-store
-BPC path — while the RF EMP/Fusion siblings have no product row and
-stay market-only, alongside the meta modules. A changed split means
+blueprint is a catalog product, the faction ammo's the LP-store BPC
+path — while the RF EMP/Fusion siblings have no product row and stay
+market-only, alongside the meta modules. A changed split means
 the SDE moved and the read needs a look, not a silent re-pin — the
 dump-state canary discipline the catalog proof uses.
+
+The Republic Fleet direction (owner review, 2026-12-30): the
+BPC-from-an-LP-store path is buildable and already honored — but six
+of eight RF ammo variants (EMP, Fusion included) carry no blueprint
+type anywhere, and the synced LP-offer catalog sells the finished
+ammo directly (5,000-round lots; zero ammo-BPC offers). Their
+acquisition path therefore pins "LP store" on the market-only rows,
+the meta modules pin "Market" — the offer-catalog read is live data,
+so a store change moves the pins only through it.
 """
 
 import os
@@ -54,14 +63,16 @@ BUILDABLE = {
     "Small Transverse Bulkhead I": 2,
     "Tremor S": 1500,
 }
-MARKET_ONLY = {
-    "5MN Quad LiF Restrained Microwarpdrive": 1,
-    "Alumel-Wired Enduring Sensor Booster": 1,
-    "Fleeting Compact Stasis Webifier": 2,
-    "Initiated Compact Warp Disruptor": 1,
-    "Republic Fleet EMP S": 1000,
-    "Republic Fleet Fusion S": 1000,
-}
+# (name, per-fit quantity, acquisition path) — the LP-store pins come
+# from the synced offer catalog (21 TLF-store corporations each).
+MARKET_ONLY = [
+    ("5MN Quad LiF Restrained Microwarpdrive", 1, "Market"),
+    ("Alumel-Wired Enduring Sensor Booster", 1, "Market"),
+    ("Fleeting Compact Stasis Webifier", 2, "Market"),
+    ("Initiated Compact Warp Disruptor", 1, "Market"),
+    ("Republic Fleet EMP S", 1000, "LP store"),
+    ("Republic Fleet Fusion S", 1000, "LP store"),
+]
 
 
 @pytest_asyncio.fixture
@@ -84,7 +95,8 @@ async def db():
 async def test_standing_case_classification(db):
     """The [NVY] Arty Thrasher fit splits exactly as the mirror
     says: eleven buildable targets (ship first), six market-only
-    rows, and every exported name resolving — the parse's
+    rows — the RF ammo pair reading LP store, the meta modules
+    Market — and every exported name resolving: the parse's
     name-fidelity proof against live data."""
     dec = await decompose_fit(db, parse_eft(STANDING_FIT), fit_count=1)
     assert dec.ship is not None
@@ -92,7 +104,10 @@ async def test_standing_case_classification(db):
     assert dec.ship.is_ship
     assert dec.ship.blueprint_name == "Thrasher Blueprint"
     assert {t.name: t.per_fit_qty for t in dec.targets} == BUILDABLE
-    assert {t.name: t.per_fit_qty for t in dec.market_only} == MARKET_ONLY
+    assert all(t.acquire_via is None for t in dec.targets)
+    assert [
+        (t.name, t.per_fit_qty, t.acquire_via) for t in dec.market_only
+    ] == MARKET_ONLY
     assert dec.unknown == []
 
 

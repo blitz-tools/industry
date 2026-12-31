@@ -20,6 +20,7 @@ from app.eft import (
     decompose_fit,
     parse_eft,
 )
+from app.models import LpOffer
 from tests.sde_mirror import seed_blueprint_mirror
 
 # The issue's standing case, verbatim (the in-game export's dialect:
@@ -148,9 +149,9 @@ def test_parse_rejects_malformed_fits(bad):
 
 
 # The hermetic fit world rides the standard mirror world: a ship and
-# two buildable items with published producer blueprints, one
-# market-only module, one market-only commodity, and one name that
-# resolves nowhere.
+# two buildable items with published producer blueprints, two
+# market-only module/commodity rows (one of them LP-offered), and one
+# name that resolves nowhere.
 EXTRA_ROWS = {
     "sde_invTypes": [
         (11082, 102, "Thrasher", 278, 0.01, 1),
@@ -161,6 +162,9 @@ EXTRA_ROWS = {
         (3307, 104, "Quake S Blueprint", None, 0.01, 1),
         (447, 105, "Fleeting Compact Stasis Webifier", None, 5.0, 1),
         (11129, 106, "Nanite Repair Paste", None, 0.5, 1),
+        # Republic Fleet EMP S: market-only in the hermetic world AND
+        # LP-offered — the standing case's acquisition-path shape.
+        (21898, 104, "Republic Fleet EMP S", None, 0.0025, 1),
     ],
     "sde_industryActivityProducts": [
         (11083, 1, 11082, 1),  # Thrasher Blueprint builds the Thrasher
@@ -202,6 +206,7 @@ Fleeting Compact Stasis Webifier /offline
 Quake S x1500
 Quake S x500
 Nanite Repair Paste x25
+Republic Fleet EMP S x1000
 Not A Real Module x3
 """
 
@@ -209,6 +214,20 @@ Not A Real Module x3
 @pytest_asyncio.fixture
 async def db(db_session):
     await seed_blueprint_mirror(db_session, extra_rows=EXTRA_ROWS)
+    # The LP store sells the RF ammo directly — the acquisition path
+    # the market-only chip reads (M15's offer-catalog shape).
+    db_session.add(
+        LpOffer(
+            offer_id=1,
+            corporation_id=1000046,
+            type_id=21898,
+            quantity=5000,
+            lp_cost=1200,
+            ak_cost=0,
+            isk_cost=1_200_000,
+        )
+    )
+    await db_session.commit()
     return db_session
 
 
@@ -224,6 +243,7 @@ async def test_decompose_groups_counts_and_classifies(db):
     ]
     # The commodity-first sub-line: the derived producer blueprint.
     assert dec.targets[0].blueprint_name == "Thrasher Blueprint"
+    assert all(t.acquire_via is None for t in dec.targets)
     assert dec.ship is dec.targets[0]
     assert dec.ship.is_ship
 
@@ -232,9 +252,17 @@ async def test_decompose_groups_counts_and_classifies(db):
     assert [(t.name, t.per_fit_qty, t.count) for t in dec.market_only] == [
         ("Fleeting Compact Stasis Webifier", 1, 10),
         ("Nanite Repair Paste", 25, 250),
+        ("Republic Fleet EMP S", 1000, 10000),
     ]
     assert all(t.blueprint_name is None for t in dec.market_only)
     assert not any(t.is_ship for t in dec.market_only)
+    # The acquisition path: the offer catalog's LP store against the
+    # plain market read.
+    assert {t.name: t.acquire_via for t in dec.market_only} == {
+        "Republic Fleet EMP S": "LP store",
+        "Fleeting Compact Stasis Webifier": "Market",
+        "Nanite Repair Paste": "Market",
+    }
 
     # Unresolvable names flag, never drop.
     assert dec.unknown == ["Not A Real Module"]

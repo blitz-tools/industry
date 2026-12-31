@@ -4,14 +4,28 @@ classified target list the batch export creates member plans from.
 
 Scope of record (owner calls, 2026-12-30, on the issue): one fit × N
 count for V1; market-only fit items are flagged and excluded (they
-never become plans — meta modules, faction ammo, Nanite Repair
-Paste); skip-ship drops the hull entirely. The decomposition is the
-review surface's data: identical fit lines group into one target with
-a per-fit quantity, count = per-fit × N, and each row classifies
-buildable vs market-only through the catalog's own absence signal
-(`recipe_headers`: types with no producing activity-1/11 row key
-nothing — absence is the terminator signal, never an error — so a
-market-only chip is just that absence surfaced at entry time).
+never become plans); skip-ship drops the hull entirely. The
+decomposition is the review surface's data: identical fit lines group
+into one target with a per-fit quantity, count = per-fit × N, and each
+row classifies buildable vs market-only through the catalog's own
+absence signal (`recipe_headers`: types with no producing
+activity-1/11 row key nothing — absence is the terminator signal,
+never an error — so a market-only chip is just that absence surfaced
+at entry time).
+
+The Republic Fleet direction (owner review, 2026-12-30): the
+BPC-from-an-LP-store path is buildable and already honored — anything
+with an SDE recipe classifies buildable wherever its blueprint comes
+from (every RF module with an LP-store BPC, and the two RF ammo
+variants carrying SDE blueprints, build today). The data finding
+behind the direction: six of eight RF ammo variants — EMP, Fusion,
+Nuclear, Phased Plasma, Proton, Titanium Sabot — have NO blueprint
+type anywhere, and the synced LP-offer catalog sells the finished
+ammo directly (5,000-round lots, zero ammo-BPC offers) — so their
+honest read is an LP-store acquisition, not a plain market one.
+Market-only rows therefore carry their acquisition path: "LP store"
+when the synced offer catalog holds the type (the capability ladder's
+own LP branch — an offer with lp_cost ≥ 1), "Market" otherwise.
 
 The parse is the in-game "Copy to Clipboard" dialect (EFT format):
 `[Ship, Fit Name]` header — fit names may carry brackets and commas,
@@ -62,7 +76,10 @@ class FitTarget:
     """One grouped, classified fit item. `count` is per-fit quantity ×
     fit count — the member plan's units. `blueprint_name` is the
     derived producer (the planner's commodity-first sub-line); None on
-    market-only rows."""
+    market-only rows. `acquire_via` is the market-only row's
+    acquisition path — "LP store" when the synced offer catalog holds
+    the type, "Market" otherwise; None on buildable rows (the
+    blueprint's own origin is the plan-time gate's story)."""
 
     type_id: int
     name: str
@@ -70,6 +87,7 @@ class FitTarget:
     per_fit_qty: int
     count: int
     is_ship: bool = False
+    acquire_via: str | None = None
 
 
 @dataclass
@@ -167,6 +185,28 @@ async def _resolve_type_names(db: AsyncSession, names: list[str]) -> dict[str, i
     return resolved
 
 
+async def _lp_offered_types(db: AsyncSession, type_ids: list[int]) -> set[int]:
+    """Types the synced LP-offer catalog carries — the capability
+    ladder's own LP branch (an offer with lp_cost ≥ 1 is an LP-store
+    acquisition path). M15's snapshot: ESI's public loyalty route,
+    replaced wholesale per sync, so the read is always the live store
+    set."""
+    if not type_ids:
+        return set()
+    rows = (
+        await db.execute(
+            text(
+                """
+                SELECT DISTINCT type_id FROM lp_offers
+                WHERE type_id IN :type_ids AND lp_cost >= 1
+                """
+            ).bindparams(bindparam("type_ids", expanding=True)),
+            {"type_ids": list(type_ids)},
+        )
+    ).all()
+    return {row[0] for row in rows}
+
+
 async def decompose_fit(
     db: AsyncSession,
     fit: ParsedFit,
@@ -180,7 +220,9 @@ async def decompose_fit(
     the hull simply isn't a member. Market-only rows (resolved types
     with no producing blueprint) stay in the answer, flagged for the
     review surface, but never join `targets` — the batch export
-    creates member plans from `targets` alone."""
+    creates member plans from `targets` alone. Market-only rows carry
+    their acquisition path (`acquire_via`): the LP store where the
+    synced offer catalog holds the type, the market otherwise."""
     if fit_count < 1:
         raise ValueError("fit_count must be at least 1")
     names = {fit.ship_type_name}
@@ -207,6 +249,13 @@ async def decompose_fit(
         canonical.setdefault(type_id, item.type_name)
 
     headers = await recipe_headers(db, list(per_fit))
+    # Market-only rows carry their acquisition path (the Republic
+    # Fleet direction): the synced offer catalog names the types the
+    # LP stores sell directly — never a plain market read where
+    # loyalty is the real path.
+    lp_types = await _lp_offered_types(
+        db, [type_id for type_id in per_fit if type_id not in headers]
+    )
     ship_id = resolved.get(fit.ship_type_name)
 
     def build(type_id: int) -> FitTarget:
@@ -218,6 +267,9 @@ async def decompose_fit(
             per_fit_qty=per_fit[type_id],
             count=per_fit[type_id] * fit_count,
             is_ship=(type_id == ship_id),
+            acquire_via=(
+                None if header else ("LP store" if type_id in lp_types else "Market")
+            ),
         )
 
     targets: list[FitTarget] = []
