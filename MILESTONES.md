@@ -106,7 +106,13 @@ the merged bill (the #498 engine scoped to the group) and the
 group scheduler's waves-for-the-sum; the owner's scope calls (one
 fit × N, market-only flagged and excluded, skip-ship dropped
 entirely, design-first) live on the issue, and the campaign entity
-above is its backbone rather than a follow-on. **The buildability-read arc landed 2026-12-25 (PR #512,
+above is its backbone rather than a follow-on. **The design pass
+landed 2026-12-31** (PR #576 — `planner-fit.html` + `fit-plan.html`
+against the Typhoon reference set, the owner's two review calls —
+the per-item skip checkbox and the acquisition set — applied same
+day): the settled shapes are the decisions list's fit plan entry,
+and slices 3–5 build against them (slice 4's composition notes live
+on the issue). **The buildability-read arc landed 2026-12-25 (PR #512,
 approved same-day)**: the Opportunities screen's blueprint slice
 (`bp=owned|missing` URL-state chips, an active slice implying the
 near-miss rows), the now-vs-ideal Plan chips (the BPC run shortfall
@@ -908,6 +914,46 @@ Two consequences worth stating outright:
   sync panel / market manager, M10's analysis surfaces) rather than
   nesting under Industry — the markets mockup already carries a
   flat Markets link as its placeholder.
+- **The fit plan: one EFT fit, N member plans, one merged view**
+  (#277's design pass, approved 2026-12-31): the fit-import is a
+  **mode on the planner entry** — the paste box replaces the search
+  box, the decomposition review replaces the single target card, and
+  the plan inputs (participants, facilities, market) stay the same
+  form applied group-wide; per-member staging-home claims are
+  deliberately not offered at entry (members are drafts; claims live
+  on each member's detail page, the cross-plan exclusivity guard
+  unchanged). The decomposition review: one row per distinct item,
+  columns **Build** (checkbox — the per-item skip control, the
+  hull's hoisted beside the fit name) / Target / Producer
+  (commodity-first sub-line) / Per fit / **Count** (editable
+  steppers pre-filled at per-fit × N) / classification chip;
+  market-only rows group beneath with **Market** / **LP store**
+  chips — never buildable, never planned. **Skip semantics**
+  (unchecked): untracked from an inputs perspective (no member plan,
+  no chain, no build-bill lines) but still counted in the fit's
+  completion set — the item joins the fit page's **acquisition
+  set** with its count, acquire-via chip, and cheapest covering
+  market (the same hub walk the build bill uses; LP lines carry
+  their synced offer economics with the market alt beside them).
+  Market lines ride the haul trips by hub; LP lines redeem at the
+  offer stations, never a market haul. Skips reverse at re-run (the
+  pinned decomposition keeps the choice; the group re-run fans out
+  the changed membership) — no inline un-skip in V1. **The fit page
+  owns the merged view** — the group wave bar (one wave system for
+  the sum), the member rollup (each member's slice of the merged
+  waves), the stacked bill (one need per type, the per-member split
+  beside the total, the shared-source overlap flag), haul trips, and
+  the acquisition set; member detail pages keep their own surfaces
+  unchanged — no forked per-member read of the merged schedule.
+  **The plans list renders the group row**: members nested under
+  their fit with the rollup and the group bulk actions (Approve /
+  Activate / Complete all — #538's machinery scoped to the
+  membership); plain plans interleave; per-plan row actions survive.
+  The fit page's economics are deliberately omitted (per-member
+  Market panels keep theirs; the fit page stays operational: bill,
+  trips, waves, rollup). Reference set:
+  `design/typhoon/planner-fit.html` + `fit-plan.html`, the
+  [NVY] Arty Thrasher standing case. (#277, slices 3–5.)
 
 ---
 
