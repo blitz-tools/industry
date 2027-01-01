@@ -37,13 +37,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .industry import jump_distances, jump_distances_multi, type_names
 from .markets import AUTO_KIND, HubRow, hub_ask_prices, hub_label
-from .models import BuildPlanMaterial, HaulingPickup, UniverseLocation
+from .models import BuildPlan, BuildPlanMaterial, HaulingPickup, UniverseLocation
 from .plans import (
     MINERAL_IDS,
     MOVE_ACQUIRE,
     ORE_MINERALS_ORE,
     ore_panel_view,
     pinned_ore_view,
+    read_source_pin,
     resolve_pinned_market,
     unit_volumes,
 )
@@ -709,6 +710,32 @@ async def prune_pickups(db: AsyncSession, stack_types: set[int]) -> None:
         logger.warning("pickup prune failed", exc_info=True)
         with contextlib.suppress(Exception):
             await db.rollback()
+
+
+def source_overlap_types(
+    demands: Iterable[PlanDemand], plans_by_id: Mapping[int, BuildPlan]
+) -> dict[int, bool]:
+    """#498's overlap flag, shared by the cross-plan bill and the fit
+    page's group-scoped half: the types whose plans' pinned stock
+    sources collide — two plans counting the same source against the
+    same type may double-count availability. The stack is never
+    re-allocated; the flagged line says so. ``read_source_pin`` hands
+    back a LIST (or None, unpinned) — the intersection needs the set
+    form of both sides, the pinned pair included (the 2026-12-27 live
+    find: three pinned plans crashed on `list & list`)."""
+    needs_refs = [
+        (
+            set(demand.gaps),
+            set(read_source_pin(plans_by_id[demand.plan_id].sources_json)[0] or ()),
+        )
+        for demand in demands
+    ]
+    overlap_types: set[int] = set()
+    for i, (a_types, a_refs) in enumerate(needs_refs):
+        for b_types, b_refs in needs_refs[i + 1 :]:
+            if a_refs and a_refs & b_refs:
+                overlap_types |= a_types & b_types
+    return {type_id: True for type_id in overlap_types}
 
 
 async def combined_bill_view(

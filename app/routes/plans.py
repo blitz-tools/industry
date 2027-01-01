@@ -49,6 +49,7 @@ from ..hauling import (
     remember_anchor,
     remember_markets,
     route_view,
+    source_overlap_types,
     stack_demands,
 )
 from ..industry import (
@@ -893,31 +894,14 @@ async def hauling_page(request: Request, db: DbDep, tab: str = ""):
     )
     anchor_row = next((hub for hub in registered if hub.id == anchor_id), None)
     demands = await _hauling_demands(db, active_plans)
-    # #498's overlap flag: the types whose plans' pinned stock
-    # sources collide — two active plans counting the same source
-    # against the same type may double-count availability. The stack
-    # is never re-allocated; the line carries the flag. read_source_pin
-    # hands back a LIST (or None, unpinned) — the intersection needs
-    # the set form of both sides, the pinned pair included (the
-    # 2026-12-27 live find: three pinned plans crashed the page on
-    # `list & list`).
-    plans_by_id = {plan.id: plan for plan in active_plans}
-    needs_refs = [
-        (
-            set(demand.gaps),
-            set(
-                read_source_pin(plans_by_id[demand.plan_id].sources_json)[0]
-                or ()
-            ),
-        )
-        for demand in demands
-    ]
-    overlap_types: set[int] = set()
-    for i, (a_types, a_refs) in enumerate(needs_refs):
-        for b_types, b_refs in needs_refs[i + 1 :]:
-            if a_refs and a_refs & b_refs:
-                overlap_types |= a_types & b_types
-    overlaps = {type_id: True for type_id in overlap_types}
+    # #498's overlap flag: the types whose plans' pinned stock sources
+    # collide — two active plans counting the same source against the
+    # same type may double-count availability. The stack is never
+    # re-allocated; the line carries the flag (the shared helper the
+    # fit page's group-scoped half rides).
+    overlaps = source_overlap_types(
+        demands, {plan.id: plan for plan in active_plans}
+    )
     # #540's picked-up counts: the shopping state every bill read nets
     # against (the pickups, the anchored comparison, the route
     # manifest — one shaping pass), and the marking's own lifecycle
