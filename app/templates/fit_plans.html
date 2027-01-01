@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}soliton — fit plans{% endblock %}
+{% block content %}
+<h1>Fit plans</h1>
+
+<p class="meta-line" style="margin: 0.5rem 0 1.25rem;">
+  One group per pasted EFT fit — each member plan an ordinary plan with its own
+  lifecycle, waves, and tracking. <a href="/planner/fit">Import a fit →</a> to plan
+  a complete fit as one group.
+</p>
+
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Fit plan</th>
+      <th class="num">Members</th>
+      <th>Status</th>
+      <th></th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><img class="type-icon" src="{{ type_icon_url(row.group.ship_type_id, 32) if row.group.ship_type_id else '' }}" alt="">
+        {{ row.group.name }}</td>
+      <td class="num qty">{{ row.member_count }}</td>
+      <td>
+        {% for status, count in row.status_counts | dictsort %}
+        <span class="badge plan-state">{{ count }} {{ status }}</span>
+        {% endfor %}
+        {% if not row.status_counts %}<span class="muted">no members</span>{% endif %}
+      </td>
+      <td class="muted"><a href="/fits/{{ row.group.id }}">Open →</a></td>
+    </tr>
+    {% else %}
+    <tr>
+      <td colspan="4" class="muted">No fit plans yet — paste a fit at the
+        <a href="/planner/fit">fit-import entry</a> to create the first.</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

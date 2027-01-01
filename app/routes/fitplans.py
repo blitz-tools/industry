@@ -227,6 +227,59 @@ async def _lp_costs(db: DbDep, type_ids: list[int]) -> dict[int, LpOffer]:
     return best
 
 
+@router.get("/fits")
+async def fit_plans_page(request: Request, db: DbDep):
+    """The fit plans index — the nav's Fits: every group with its
+    member rollup, and the Import entry one click away. The plans list
+    remains the all-plans surface (its group rows are slice 3 part
+    three); this index is the fit groups' own browse home."""
+    if not is_authenticated(request):
+        return RedirectResponse("/", status_code=302)
+    groups = (
+        (
+            await db.execute(
+                select(FitPlan).order_by(FitPlan.id.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    members = (
+        (
+            await db.execute(
+                select(BuildPlan).where(BuildPlan.fit_plan_id.is_not(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_group: dict[int, list[BuildPlan]] = {}
+    for member in members:
+        by_group.setdefault(member.fit_plan_id, []).append(member)
+    rows = []
+    for group in groups:
+        plans = by_group.get(group.id, [])
+        counts: dict[str, int] = {}
+        for plan in plans:
+            counts[plan.status] = counts.get(plan.status, 0) + 1
+        rows.append(
+            {
+                "group": group,
+                "member_count": len(plans),
+                "status_counts": counts,
+            }
+        )
+    return templates.TemplateResponse(
+        request,
+        "fit_plans.html",
+        {
+            "authenticated": True,
+            "active": "fits",
+            "rows": rows,
+        },
+    )
+
+
 @router.get("/fits/{fit_plan_id}")
 async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
     """The fit page, part one: the pinned origin (the decomposition of
@@ -266,7 +319,7 @@ async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
         "fit.html",
         {
             "authenticated": True,
-            "active": "plans",
+            "active": "fits",
             "group": group,
             "pinned": pinned,
             "members": [
