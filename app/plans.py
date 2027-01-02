@@ -523,7 +523,10 @@ def node_home_map(
 
 
 async def container_claims(
-    db: AsyncSession, *, exclude_plan_id: int | None = None
+    db: AsyncSession,
+    *,
+    exclude_plan_id: int | None = None,
+    exclude_plan_ids: set[int] | None = None,
 ) -> dict[int, str]:
     """The live container claims: {container item id → plan name} over
     every working-status plan that owns containers — the per-facility
@@ -533,7 +536,10 @@ async def container_claims(
     complete/abandoned, so the container returns to the shared pool.
     `exclude_plan_id` keeps a plan's own claims visible to itself (the
     Re-run fork re-plans with its claims intact; the fork's save
-    auto-abandons the origin, releasing them)."""
+    auto-abandons the origin, releasing them). `exclude_plan_ids`
+    (#277's group scheduler) widens the same exclusion to a SET — the
+    fit page's union read excludes every member so the group's own
+    claims stay visible to the group."""
     query = (
         select(BuildPlan.id, BuildPlan.owned_containers_json, BuildPlan.name)
         .where(
@@ -542,8 +548,10 @@ async def container_claims(
         )
         .order_by(BuildPlan.id)
     )
-    if exclude_plan_id is not None:
-        query = query.where(BuildPlan.id != exclude_plan_id)
+    excluded = {exclude_plan_id} if exclude_plan_id is not None else set()
+    excluded |= exclude_plan_ids or set()
+    if excluded:
+        query = query.where(BuildPlan.id.not_in(excluded))
     claims: dict[int, str] = {}
     for _plan_id, blob, name in (await db.execute(query)).all():
         for item_id in json.loads(blob).values():
