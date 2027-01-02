@@ -40,7 +40,9 @@ from ..hauling import PlanDemand, combined_bill_view, pickup_map, source_overlap
 from ..markets import buy_market_state, hub_label, hub_rows, market_state
 from ..models import BuildPlan, Character, FitPlan, LpOffer, UniverseCorporation
 from ..plans import planner_state, status_badge
+from ..scheduler import schedule_fit_plan
 from ..templates import templates
+from ..wave_views import bar_surface
 from .plans import _hauling_demands
 
 router = APIRouter()
@@ -317,6 +319,40 @@ async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
         status_counts[member.status] = status_counts.get(member.status, 0) + 1
     acquisition = pinned["skipped"] + pinned["market_only"]
 
+    # The merged waves (#277 slice 4): ONE schedule for the sum of the
+    # working members — shared slots and locks, phase-serial over the
+    # union. The bar renders the modeled projection (day 0 = the
+    # group's first install); live anchoring rides a follow-on.
+    schedule = await schedule_fit_plan(db, group=group)
+    bar_view = bar_surface(
+        schedule, now_hours=0.0, phase_names={}, observation=None
+    )
+    waves = None
+    if bar_view is not None:
+        waves = {
+            **bar_view,
+            "progress_label": (
+                f"the sum of {len(members)} member plan"
+                f"{'s' if len(members) != 1 else ''}"
+            ),
+        }
+    # Each member's slice: its first install wave and its wave/job
+    # counts inside the merged schedule — the column that keeps the
+    # member's own page and the group's merged read saying the same
+    # thing about when its work happens.
+    member_waves: dict[int, set[int]] = {}
+    member_jobs: dict[int, int] = {}
+    for wave in schedule.waves:
+        for entry in wave.jobs:
+            if entry.plan_id is None:
+                continue
+            member_waves.setdefault(entry.plan_id, set()).add(wave.index)
+            member_jobs[entry.plan_id] = member_jobs.get(entry.plan_id, 0) + 1
+    member_slice = {
+        plan_id: {"first": min(ws), "waves": len(ws), "jobs": member_jobs[plan_id]}
+        for plan_id, ws in member_waves.items()
+    }
+
     # The bill half (#277 part two): #498's engine scoped to the
     # group — the approved+active members' stacked buy demand, one
     # sourced walk, the shared-source overlap flag, and the haul
@@ -428,5 +464,7 @@ async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
             "bill": bill,
             "trips": sorted(trips.values(), key=lambda t: -t["isk"]),
             "trip_by_type": trip_by_type,
+            "waves": waves,
+            "member_slice": member_slice,
         },
     )

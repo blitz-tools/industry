@@ -50,27 +50,49 @@
   {% endif %}
 </div>
 
+<!-- Wave progress — the merged timeline -->
+{% import "_waves.html" as wave_macros %}
+{{ wave_macros.bar(waves) }}
+{% if waves %}
+<p class="meta-line" style="margin: 0 0 0.75rem;">
+  One wave system for the sum — jobs from every member install against the shared
+  slot pool and the shared blueprint locks; each member's phases stay its own
+  dependency distances (a shallow member never waits on a deep one's chain).
+  The bar reads the modeled projection (day 0 = the group's first install);
+  live anchoring rides a follow-on.
+</p>
+{% endif %}
+
 <!-- Member plans -->
-<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Member plans</h2>
+<h2 style="margin: 1.75rem  0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Member plans</h2>
 <table class="asset-table">
   <thead>
     <tr>
       <th>Member plan</th>
       <th class="num">Units</th>
       <th>Status</th>
+      <th>Schedule — its slice of the merged waves</th>
       <th></th>
     </tr>
   </thead>
   <tbody>
     {% for member in members %}
+    {% set slice = member_slice.get(member.plan.id) %}
     <tr>
       <td><img class="type-icon" src="{{ type_icon_url(member.plan.target_type_id, 32) }}" alt="">{{ member.plan.name }}</td>
       <td class="num qty">{{ '{:,}'.format(member.plan.units) }}</td>
       <td><span class="badge {{ member.badge }}">{{ member.plan.status }}</span></td>
+      <td class="muted">
+        {% if slice %}
+        W{{ slice.first }}+ · {{ slice.jobs }} job{{ 's' if slice.jobs != 1 }} across {{ slice.waves }} wave{{ 's' if slice.waves != 1 }}
+        {% else %}
+        no installs — {% if member.plan.status == 'draft' %}draft{% else %}nothing scheduled{% endif %}
+        {% endif %}
+      </td>
       <td class="muted"><a href="/plans/{{ member.plan.id }}">Open →</a></td>
     </tr>
     {% else %}
-    <tr><td colspan="4" class="muted">No member plans — a fit with nothing buildable never creates a group.</td></tr>
+    <tr><td colspan="5" class="muted">No member plans — a fit with nothing buildable never creates a group.</td></tr>
     {% endfor %}
   </tbody>
 </table>

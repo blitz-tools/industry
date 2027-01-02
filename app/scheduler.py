@@ -143,6 +143,11 @@ class SchedJob:
     name: str | None = None
     job_lock: int | None = None
     lock_type_id: int | None = None
+    # The owning plan (#277's group scheduler): None on the pure
+    # core's own constructions; the member inputs tag every dealt job
+    # so the fit page's surfaces can read a member's slice of the
+    # merged schedule. The placement never keys on it.
+    plan_id: int | None = None
     # The phase whose start waits out this job (the copy track's
     # gate): None means `phase` itself. The invention-source copies
     # carry INVENTION_DEADLINE_PHASE as their queue ordering but gate
@@ -198,6 +203,9 @@ class InstallEntry:
     end_hours: float
     lock_type_id: int | None = None
     gate_phase: int | None = None
+    # The owning plan (#277's group scheduler) — carried from the
+    # SchedJob so the fit page's surfaces read a member's slice.
+    plan_id: int | None = None
     icon_type_id: int | None = None
     icon_kind: str = "icon"
     job_runs: int | None = None
@@ -373,6 +381,7 @@ def _place_copy_track(
                     runs_per_copy=job.runs_per_copy,
                     bpc_runs=job.bpc_runs,
                     pool_runs=job.pool_runs,
+                    plan_id=job.plan_id,
                 )
                 installed.append(entry)
                 placed.append(entry)
@@ -512,6 +521,7 @@ def schedule_waves(
                         runs_per_copy=job.runs_per_copy,
                         bpc_runs=job.bpc_runs,
                         pool_runs=job.pool_runs,
+                        plan_id=job.plan_id,
                     )
                     installed.append(entry)
                     placed.append(entry)
@@ -903,16 +913,28 @@ def _provisioned_jobs(
 
 
 async def _claimed_container_ids(
-    db: AsyncSession, exclude_plan_id: int | None
+    db: AsyncSession,
+    exclude_plan_id: int | None,
+    exclude_plan_ids: set[int] | None = None,
 ) -> set[int]:
     """#212's exclusivity, extended to the BPC pools (the owner's
     2026-12-20 live find): the containers other LIVE plans claim —
-    blueprints sitting in them read as not-this-plan's pool. Local
-    import: plans imports this module (the established cycle-break,
-    the _load_overlays pattern)."""
+    blueprints sitting in them read as not-this-plan's pool.
+    `exclude_plan_ids` (#277's group scheduler) widens the exclusion
+    to a set — the union read keeps the group's own claims visible to
+    the group. Local import: plans imports this module (the
+    established cycle-break, the _load_overlays pattern)."""
     from .plans import container_claims
 
-    return set((await container_claims(db, exclude_plan_id=exclude_plan_id)).keys())
+    return set(
+        (
+            await container_claims(
+                db,
+                exclude_plan_id=exclude_plan_id,
+                exclude_plan_ids=exclude_plan_ids,
+            )
+        ).keys()
+    )
 
 
 async def _original_counts(
@@ -922,11 +944,14 @@ async def _original_counts(
     character_ids: Sequence[int],
     *,
     exclude_plan_id: int | None = None,
+    exclude_plan_ids: set[int] | None = None,
 ) -> dict[int, int]:
     """Originals held per blueprint type (the copy sources — a BPC
     cannot copy), over the plan's corporation and participants (the
     suggest_allocation owner scope), minus another live plan's claimed
-    containers (#212's exclusivity)."""
+    containers (#212's exclusivity). `exclude_plan_ids` widens the
+    exclusion to a set — #277's group scheduler keeps the group's own
+    claims visible to the group."""
     if not blueprint_type_ids:
         return {}
     owners: list[tuple[str, int]] = []
@@ -937,7 +962,9 @@ async def _original_counts(
         (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
         for owner_type, owner_id in owners
     ]
-    claimed = await _claimed_container_ids(db, exclude_plan_id)
+    claimed = await _claimed_container_ids(
+        db, exclude_plan_id, exclude_plan_ids
+    )
     rows = (
         await db.execute(
             select(Blueprint.type_id, func.count())
@@ -990,12 +1017,14 @@ async def _bpc_pool_runs(
     character_ids: Sequence[int],
     *,
     exclude_plan_id: int | None = None,
+    exclude_plan_ids: set[int] | None = None,
 ) -> dict[int, int]:
     """Owned BPC RUNS per blueprint type (the invention sources'
     measured inventory — the Rage chain's 98-of-100 pool), over the
     plan's corporation and participants, minus another live plan's
     claimed containers (#212's exclusivity — the claim is the
-    allocation)."""
+    allocation). `exclude_plan_ids` widens the exclusion to a set
+    (#277's group scheduler)."""
 
     if not blueprint_type_ids:
         return {}
@@ -1007,7 +1036,9 @@ async def _bpc_pool_runs(
         (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
         for owner_type, owner_id in owners
     ]
-    claimed = await _claimed_container_ids(db, exclude_plan_id)
+    claimed = await _claimed_container_ids(
+        db, exclude_plan_id, exclude_plan_ids
+    )
     rows = (
         await db.execute(
             select(Blueprint.type_id, func.sum(Blueprint.runs))
@@ -1034,6 +1065,7 @@ async def _bpc_pool_capacities(
     character_ids: Sequence[int],
     *,
     exclude_plan_id: int | None = None,
+    exclude_plan_ids: set[int] | None = None,
 ) -> dict[int, tuple[int, ...]]:
     """The owned-BPC pool's SHAPES (rule 0's input, the manufacturing
     twin of `_bpc_pool_runs`): runs per owned copy per blueprint
@@ -1041,7 +1073,8 @@ async def _bpc_pool_capacities(
     exclusivity the invention sources' run-sum read uses, kept as the
     physical list so the pool-backed build jobs can size against the
     copies that actually exist (a 10-run demand meets a 10-run BPC,
-    never a sum of 1-run fragments)."""
+    never a sum of 1-run fragments). `exclude_plan_ids` widens the
+    exclusion to a set (#277's group scheduler)."""
 
     if not blueprint_type_ids:
         return {}
@@ -1053,7 +1086,9 @@ async def _bpc_pool_capacities(
         (Blueprint.owner_type == owner_type) & (Blueprint.owner_id == owner_id)
         for owner_type, owner_id in owners
     ]
-    claimed = await _claimed_container_ids(db, exclude_plan_id)
+    claimed = await _claimed_container_ids(
+        db, exclude_plan_id, exclude_plan_ids
+    )
     rows = (
         await db.execute(
             select(Blueprint.type_id, Blueprint.runs)
@@ -1277,6 +1312,7 @@ async def _invention_demands(
     ceilings: Mapping[int, Mapping[str, int]],
     consuming_phases: Mapping[int, int] | None = None,
     exclude_plan_id: int | None = None,
+    exclude_plan_ids: set[int] | None = None,
 ) -> tuple[
     list,
     dict[int, tuple[int | None, int | None]],
@@ -1309,10 +1345,12 @@ async def _invention_demands(
     pool = await _bpc_pool_runs(
         db, source_ids, corporation_id, participant_ids,
         exclude_plan_id=exclude_plan_id,
+        exclude_plan_ids=exclude_plan_ids,
     )
     bpos = await _original_counts(
         db, source_ids, corporation_id, participant_ids,
         exclude_plan_id=exclude_plan_id,
+        exclude_plan_ids=exclude_plan_ids,
     )
     names = await type_names(db, source_ids + sorted(overlays))
     slot_pool = sum(
@@ -1642,6 +1680,15 @@ async def schedule_chain(
 # computation. What-if reads (an explicit `window_hours`) bypass the
 # cache both ways: never served from it, never stored into it.
 _schedule_cache: dict[tuple[int, int], WaveSchedule] = {}
+
+# The group schedules' cache (#277's fit page): keyed (fit_plan_id,
+# generation) like the per-plan cache, the entry carrying its member
+# ids so a member's eager invalidation (any mutating route's
+# invalidate_plan_schedule) drops the group without knowing it — the
+# membership IS the reverse index.
+_fit_schedule_cache: dict[
+    tuple[int, int], tuple[tuple[int, ...], WaveSchedule]
+] = {}
 _schedule_generation = 0
 
 # The per-plan derivation cache (#540's round-trip fix, #329's pattern
@@ -1691,6 +1738,7 @@ def bump_schedule_generation() -> None:
     _schedule_generation += 1
     _schedule_cache.clear()
     _derivation_cache.clear()
+    _fit_schedule_cache.clear()
 
 
 def invalidate_plan_schedule(plan_id: int) -> None:
@@ -1698,10 +1746,16 @@ def invalidate_plan_schedule(plan_id: int) -> None:
     refresh, invention actions, abandon): the next render re-derives
     against the mutated plan, never the pre-mutation schedule — and
     never its cached derivations either (the hauling bill's demand
-    walk rides the same drop: a marking changes the bill)."""
+    walk rides the same drop: a marking changes the bill). A fit
+    member's drop takes its GROUP schedule too (#277): the cached
+    entry carries its member ids, so the mutation a route knows about
+    (its own plan) invalidates the merged schedule that read it."""
     _schedule_cache.pop((plan_id, _schedule_generation), None)
     for key in [key for key in _derivation_cache if key[1] == plan_id]:
         del _derivation_cache[key]
+    for key, (member_ids, _schedule) in list(_fit_schedule_cache.items()):
+        if plan_id in member_ids:
+            del _fit_schedule_cache[key]
 
 
 def reset_schedule_cache() -> None:
@@ -1712,6 +1766,7 @@ def reset_schedule_cache() -> None:
     _schedule_generation = 0
     _schedule_cache.clear()
     _derivation_cache.clear()
+    _fit_schedule_cache.clear()
 
 
 async def schedule_plan(
@@ -1756,15 +1811,182 @@ async def schedule_plan(
     return schedule
 
 
-async def _derive_plan_schedule(
+async def schedule_fit_plan(
     db: AsyncSession,
     *,
-    plan: BuildPlan,
-    effective_window: float,
+    group,
+    window_hours: float | None = None,
 ) -> WaveSchedule:
-    """schedule_plan's uncached body — the placement loop over the
-    plan's pinned rows and the synced world (two-pass when copyable
-    nodes provision)."""
+    """The fit page's merged waves (#277): ONE wave system for the sum
+    of the group's member plans — the union of every member's dealt
+    jobs, copy provisions, and invention programs placed against the
+    SHARED slot ceilings and blueprint locks, phase-serial over the
+    union's phase keys (each member's phases stay its own dependency
+    distances; coupling is bounded to same-phase-number waits — #284
+    the lever). The pool reads exclude every member at once, so the
+    members' shared source-BPC/BPO pools net once, never
+    double-claimed — the copy candidates of two members drawing one
+    original serialize through the lock like one plan's would.
+
+    Cached beside the per-plan cache, keyed (fit_plan_id, generation)
+    with the member ids carried in the entry — a member's eager
+    invalidation drops the group (invalidate_plan_schedule), and the
+    tick's bump clears wholesale. Working-status members only: a
+    finished member's jobs leave the calendar the way its own
+    schedule would read nothing. `window_hours` overrides for what-if
+    reads, bypassing the cache both ways."""
+
+    members = (
+        (
+            await db.execute(
+                select(BuildPlan)
+                .where(
+                    BuildPlan.fit_plan_id == group.id,
+                    BuildPlan.status.in_(("draft", "approved", "active")),
+                )
+                .order_by(BuildPlan.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    effective_window = (
+        window_hours
+        if window_hours is not None
+        else next(
+            (
+                member.window_hours
+                for member in members
+                if member.window_hours is not None
+            ),
+            WINDOW_HOURS,
+        )
+    )
+    if window_hours is None:
+        cached = _fit_schedule_cache.get((group.id, _schedule_generation))
+        if cached is not None:
+            return cached[1]
+    if not members:
+        return WaveSchedule(
+            phases=(),
+            waves=(),
+            installs=(),
+            unscheduled=(),
+            copies=(),
+            inventions=(),
+            end_hours=0.0,
+        )
+    assignments = (
+        (
+            await db.execute(
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id.in_([m.id for m in members])
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    by_plan: dict[int, list[BuildPlanAssignment]] = {}
+    for row in assignments:
+        by_plan.setdefault(row.plan_id, []).append(row)
+    character_ids = sorted({row.character_id for row in assignments})
+    levels, multipliers, ceilings = await _skill_and_slot_reads(db, character_ids)
+    member_ids = {member.id for member in members}
+    jobs: list[SchedJob] = []
+    copyable: list = []
+    inventions: list = []
+    pool_capacities: dict[int, tuple[int, ...]] = {}
+    for member in members:
+        inputs = await _member_schedule_inputs(
+            db,
+            member,
+            by_plan.get(member.id, ()),
+            levels=levels,
+            multipliers=multipliers,
+            ceilings=ceilings,
+            exclude_plan_ids=member_ids,
+        )
+        jobs.extend(inputs.jobs)
+        copyable.extend(inputs.copyable)
+        inventions.extend(inputs.inventions)
+        # The pool maps merge first-wins: the reads are identical for
+        # equal exclusion sets and owner scopes, so a shared source
+        # type reads once — the union never double-counts the pool.
+        for type_id, capacity in inputs.pool_capacities.items():
+            pool_capacities.setdefault(type_id, capacity)
+    schedule = _place_union(
+        jobs,
+        copyable,
+        tuple(inventions),
+        pool_capacities,
+        ceilings=ceilings,
+        effective_window=effective_window,
+    )
+    if window_hours is None:
+        _fit_schedule_cache[(group.id, _schedule_generation)] = (
+            tuple(sorted(member_ids)),
+            schedule,
+        )
+    return schedule
+
+
+async def _skill_and_slot_reads(
+    db: AsyncSession, character_ids: Sequence[int]
+) -> tuple[dict, dict, dict]:
+    """The synced-world reads both the per-plan and the group
+    placements share: active skill levels, the per-activity time
+    multipliers, and the slot ceilings (#277's group scheduler runs
+    one read over the union's participants — the shared pools are the
+    whole point of the sum)."""
+    levels = await active_skill_levels(db, character_ids) if character_ids else {}
+    keys = ("manufacturing", "reactions")
+    multipliers = {
+        character_id: {key: skill_time_multiplier(key, sheet) for key in keys}
+        for character_id, sheet in levels.items()
+    }
+    slots = await character_slots(db, character_ids) if character_ids else {}
+    ceilings = {
+        character_id: {pool: budget.available for pool, budget in budgets.items()}
+        for character_id, budgets in slots.items()
+    }
+    return levels, multipliers, ceilings
+
+
+@dataclass
+class _MemberScheduleInputs:
+    """One plan's schedule inputs, extracted from the placement loop
+    (#277's group scheduler shares the seam): the dealt jobs (tagged
+    with their plan), the copyable candidates (two-pass rule 0's
+    input), the invention-filled facts, and the plan's pool reads.
+    The group run unions these across members — the pool maps merge
+    first-wins (the reads are identical for equal exclusion sets and
+    owner scopes), the jobs and candidates concatenate, and the
+    two-pass placement runs once over the union."""
+
+    jobs: list[SchedJob]
+    copyable: list
+    inventions: tuple
+    pool_capacities: dict[int, tuple[int, ...]]
+    participant_ids: list[int]
+
+
+async def _member_schedule_inputs(
+    db: AsyncSession,
+    plan: BuildPlan,
+    assignments: Sequence[BuildPlanAssignment],
+    *,
+    levels: Mapping,
+    multipliers: Mapping,
+    ceilings: Mapping,
+    exclude_plan_ids: set[int],
+) -> _MemberScheduleInputs:
+    """The per-plan inputs: necessity-filtered nodes, the dealt jobs
+    at their per-run facility times, the copyable candidates with
+    their pool reads (the exclusion set keeps the owner's own claims
+    visible — the single-plan path passes {plan.id}, the group every
+    member), and the invention-source copies. Everything the final
+    placement needs, nothing it doesn't."""
 
     nodes = (
         (
@@ -1785,28 +2007,7 @@ async def _derive_plan_schedule(
     # The necessity walk is the same one the sourcing math owns.
     needed = necessary_nodes(nodes)
     nodes = [node for node in nodes if node.id in needed]
-    assignments = (
-        (
-            await db.execute(
-                select(BuildPlanAssignment).where(BuildPlanAssignment.plan_id == plan.id)
-            )
-        )
-        .scalars()
-        .all()
-    )
     by_node = {node.id: node for node in nodes}
-    character_ids = sorted({row.character_id for row in assignments})
-    levels = await active_skill_levels(db, character_ids) if character_ids else {}
-    keys = ("manufacturing", "reactions")
-    multipliers = {
-        character_id: {key: skill_time_multiplier(key, sheet) for key in keys}
-        for character_id, sheet in levels.items()
-    }
-    slots = await character_slots(db, character_ids) if character_ids else {}
-    ceilings = {
-        character_id: {pool: budget.available for pool, budget in budgets.items()}
-        for character_id, budgets in slots.items()
-    }
 
     # Per-run un-skilled facility time per node: the SDE duration at
     # the export's pinned facility, the node's pinned TE (#436: the
@@ -1877,6 +2078,7 @@ async def _derive_plan_schedule(
                     hours=runs_at * runs * multiplier / 3600.0,
                     name=node.name,
                     job_lock=lock,
+                    plan_id=plan.id,
                 )
             )
 
@@ -1906,23 +2108,21 @@ async def _derive_plan_schedule(
         and (headers.get(node.type_id).copy_duration_seconds or None)
         and dealt_by_node.get(node.id)
     ]
+    participant_ids = [row["character_id"] for row in json.loads(plan.participants_json)]
     if copy_candidates:
-        participant_ids = [
-            row["character_id"] for row in json.loads(plan.participants_json)
-        ]
         originals = await _original_counts(
             db,
             [node.blueprint_type_id for node in copy_candidates],
             plan.corporation_id,
             participant_ids,
-            exclude_plan_id=plan.id,
+            exclude_plan_ids=exclude_plan_ids,
         )
         pool_capacities = await _bpc_pool_capacities(
             db,
             sorted({node.blueprint_type_id for node in copy_candidates}),
             plan.corporation_id,
             participant_ids,
-            exclude_plan_id=plan.id,
+            exclude_plan_ids=exclude_plan_ids,
         )
         copy_structure = (facilities.get("copying") or {}).get(
             "structure_type"
@@ -1980,9 +2180,6 @@ async def _derive_plan_schedule(
     overlays = _load_overlays(plan.invention_json)
     inventions: tuple = ()
     if overlays:
-        participant_ids = [
-            row["character_id"] for row in json.loads(plan.participants_json)
-        ]
         # The invented BPCs' consuming phases (#420): the earliest
         # build phase drawing on each invented blueprint.
         consuming_phases: dict[int, int] = {}
@@ -1999,7 +2196,7 @@ async def _derive_plan_schedule(
             participant_ids=participant_ids,
             ceilings=ceilings,
             consuming_phases=consuming_phases,
-            exclude_plan_id=plan.id,
+            exclude_plan_ids=exclude_plan_ids,
         )
         copy_structure = (
             (facilities.get("copying") or {}).get("structure_type")
@@ -2018,39 +2215,105 @@ async def _derive_plan_schedule(
         jobs.extend(inv_jobs)
         inventions = tuple(filled)
 
-    if copyable:
-        pass_one = schedule_waves(
-            jobs, ceilings=ceilings, window_hours=effective_window
-        )
-        phase_starts = {
-            span.phase: span.start_hours for span in pass_one.phases
-        }
-        # Rule 0's netting order: the invention program draws the
-        # shared-source pool first (its demands already claimed it up
-        # to their attempt ceiling), the manufacturing candidates see
-        # the remainder.
-        netted_pools = _pool_netted_of_invention(pool_capacities, inventions)
-        provisions, provisioned = _provisioned_jobs(
-            copyable, phase_starts, netted_pools
-        )
-        copyable_keys = {(node.type_id, node.phase) for node in copyable}
-        jobs = [
-            job
-            for job in jobs
-            if (job.type_id, job.phase) not in copyable_keys
-        ] + provisioned
-        schedule = schedule_waves(
-            jobs,
-            ceilings=ceilings,
-            window_hours=effective_window,
-            copies=tuple(provisions),
-            inventions=inventions,
-        )
-    else:
-        schedule = schedule_waves(
+    return _MemberScheduleInputs(
+        jobs=jobs,
+        copyable=copyable,
+        inventions=inventions,
+        pool_capacities=pool_capacities,
+        participant_ids=participant_ids,
+    )
+
+
+def _place_union(
+    jobs: list[SchedJob],
+    copyable: list,
+    inventions: tuple,
+    pool_capacities: dict[int, tuple[int, ...]],
+    *,
+    ceilings: Mapping,
+    effective_window: float,
+) -> WaveSchedule:
+    """The two-pass placement the per-plan and group schedules share:
+    pass one over the full job set pins the phase starts the copy
+    provisions gate against, then the provisions replace their
+    candidates' dealt jobs and the final pass places everything —
+    copies, inventions, and builds — against the shared ceilings and
+    blueprint locks."""
+
+    if not copyable:
+        return schedule_waves(
             jobs,
             ceilings=ceilings,
             window_hours=effective_window,
             inventions=inventions,
         )
-    return schedule
+    pass_one = schedule_waves(
+        jobs, ceilings=ceilings, window_hours=effective_window
+    )
+    phase_starts = {
+        span.phase: span.start_hours for span in pass_one.phases
+    }
+    # Rule 0's netting order: the invention program draws the
+    # shared-source pool first (its demands already claimed it up
+    # to their attempt ceiling), the manufacturing candidates see
+    # the remainder.
+    netted_pools = _pool_netted_of_invention(pool_capacities, inventions)
+    provisions, provisioned = _provisioned_jobs(
+        copyable, phase_starts, netted_pools
+    )
+    copyable_keys = {(node.type_id, node.phase) for node in copyable}
+    jobs = [
+        job
+        for job in jobs
+        if (job.type_id, job.phase) not in copyable_keys
+    ] + provisioned
+    return schedule_waves(
+        jobs,
+        ceilings=ceilings,
+        window_hours=effective_window,
+        copies=tuple(provisions),
+        inventions=inventions,
+    )
+
+
+async def _derive_plan_schedule(
+    db: AsyncSession,
+    *,
+    plan: BuildPlan,
+    effective_window: float,
+) -> WaveSchedule:
+    """schedule_plan's uncached body — the placement loop over the
+    plan's pinned rows and the synced world (two-pass when copyable
+    nodes provision), composed from the member-inputs seam the group
+    scheduler shares."""
+
+    assignments = (
+        (
+            await db.execute(
+                select(BuildPlanAssignment).where(
+                    BuildPlanAssignment.plan_id == plan.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    character_ids = sorted({row.character_id for row in assignments})
+    levels, multipliers, ceilings = await _skill_and_slot_reads(db, character_ids)
+    inputs = await _member_schedule_inputs(
+        db,
+        plan,
+        assignments,
+        levels=levels,
+        multipliers=multipliers,
+        ceilings=ceilings,
+        exclude_plan_ids={plan.id},
+    )
+    return _place_union(
+        inputs.jobs,
+        inputs.copyable,
+        inputs.inventions,
+        inputs.pool_capacities,
+        ceilings=ceilings,
+        effective_window=effective_window,
+    )
