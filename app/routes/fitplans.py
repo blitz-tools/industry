@@ -36,10 +36,12 @@ from ..deps import DbDep, is_authenticated
 from ..eft import EftParseError, decompose_fit, parse_eft
 from ..facilities import ACTIVITIES, ACTIVITY_LABELS, STRUCTURE_TYPES
 from ..fitplans import apply_review_choices, export_fit_plan
-from ..markets import buy_market_state, hub_label, market_state
+from ..hauling import PlanDemand, combined_bill_view, pickup_map, source_overlap_types
+from ..markets import buy_market_state, hub_label, hub_rows, market_state
 from ..models import BuildPlan, Character, FitPlan, LpOffer, UniverseCorporation
 from ..plans import planner_state, status_badge
 from ..templates import templates
+from .plans import _hauling_demands
 
 router = APIRouter()
 
@@ -314,6 +316,100 @@ async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
     for member in members:
         status_counts[member.status] = status_counts.get(member.status, 0) + 1
     acquisition = pinned["skipped"] + pinned["market_only"]
+
+    # The bill half (#277 part two): #498's engine scoped to the
+    # group — the approved+active members' stacked buy demand, one
+    # sourced walk, the shared-source overlap flag, and the haul
+    # trips. Drafts join on approval (the cross-plan bill's rule —
+    # committed work only); the pickup markings read the same map the
+    # Pickups tab nets against, so the two surfaces agree.
+    billing_members = [
+        member for member in members if member.status in ("approved", "active")
+    ]
+    hubs = [row for row in await hub_rows(db) if row.enabled]
+    bill = None
+    if billing_members:
+        demands = await _hauling_demands(db, billing_members)
+        overlaps = source_overlap_types(
+            demands, {member.id: member for member in billing_members}
+        )
+        bill = await combined_bill_view(
+            db,
+            demands,
+            hubs,
+            overlaps=overlaps,
+            pickups=await pickup_map(db),
+        )
+    # The acquisition set's market reads: the walk over the not-built
+    # rows — market lines join the haul trips beside the members';
+    # LP lines price their market alt (the offer stays the primary
+    # cost, and they never haul — redeemed at the offer stations).
+    acq_rows = []
+    market_gaps: dict[int, int] = {}
+    lp_gaps: dict[int, int] = {}
+    for row in acquisition:
+        if row.get("acquire_via") == "LP store":
+            lp_gaps[row["type_id"]] = row["count"]
+        else:
+            market_gaps[row["type_id"]] = row["count"]
+
+    async def _walk(gaps: dict[int, int]):
+        if not hubs or not gaps:
+            return None
+        return await combined_bill_view(
+            db,
+            [
+                PlanDemand(
+                    plan_id=0,
+                    label="Acquisition set",
+                    gaps=dict(gaps),
+                )
+            ],
+            hubs,
+        )
+
+    market_bill = await _walk(market_gaps)
+    lp_bill = await _walk(lp_gaps)
+    by_type: dict[int, object] = {}
+    for source in (market_bill, lp_bill):
+        if source:
+            for line in source.lines + source.unlisted:
+                by_type[line.type_id] = line
+    for row in acquisition:
+        entry = {**row, "quote": by_type.get(row["type_id"])}
+        offer = lp_costs.get(row["type_id"])
+        if row.get("acquire_via") == "LP store" and offer is not None:
+            # Whole offers only — the LP store sells in lots; the
+            # estimate rounds up to the covering offer count.
+            offers = -(-row["count"] // offer.quantity)
+            entry["offer"] = offer
+            entry["offer_count"] = offers
+            entry["offer_isk"] = offer.isk_cost * offers
+            entry["offer_lp"] = offer.lp_cost * offers
+        acq_rows.append(entry)
+    # The trips merge: the member bill's plus the acquisition market
+    # rows', grouped by hub label (the acquisition's shares carry no
+    # plan link — the label names the set).
+    trips: dict[str, dict] = {}
+    for source in (bill, market_bill):
+        if source is None:
+            continue
+        for trip in source.trips:
+            entry = trips.setdefault(
+                trip.hub,
+                {"hub": trip.hub, "lines": 0, "isk": 0.0, "m3": 0.0, "short": 0},
+            )
+            entry["lines"] += len(trip.lines)
+            entry["isk"] += trip.isk
+            entry["m3"] += trip.m3
+            entry["short"] += trip.short_lines
+    # The acquisition row's Trip chip: the hub its market line rides.
+    trip_by_type: dict[int, str] = {}
+    if market_bill is not None:
+        for trip in market_bill.trips:
+            for line in trip.lines:
+                trip_by_type[line.type_id] = trip.hub
+
     return templates.TemplateResponse(
         request,
         "fit.html",
@@ -327,7 +423,10 @@ async def fit_plan_page(request: Request, db: DbDep, fit_plan_id: int):
                 for member in members
             ],
             "status_counts": status_counts,
-            "acquisition": acquisition,
+            "acquisition": acq_rows,
             "lp_costs": lp_costs,
+            "bill": bill,
+            "trips": sorted(trips.values(), key=lambda t: -t["isk"]),
+            "trip_by_type": trip_by_type,
         },
     )

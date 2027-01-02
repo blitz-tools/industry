@@ -35,6 +35,12 @@ EXTRA_ROWS = {
         (8084, 1, 8083, 1),
         (3307, 1, 3306, 100),
     ],
+    # Both the guns and the ammo consume Tritanium — the fit world's
+    # stacking case: two members sharing one material.
+    "sde_industryActivityMaterials": [
+        (8084, 1, 34, 100),
+        (3307, 1, 34, 50),
+    ],
     "sde_industryBlueprints": [
         (11083, 10),
         (8084, 30),

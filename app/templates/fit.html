@@ -42,6 +42,12 @@
     <p class="stat-value"><span class="var">{{ acquisition | length }}</span></p>
     <p class="stat-label">Acquisition set — not built ({{ pinned.skipped | length }} skipped · {{ pinned.market_only | length }} market-only)</p>
   </div>
+  {% if bill %}
+  <div class="stat">
+    <p class="stat-value"><span class="var">{{ format_isk_compact(bill.isk_total) }}</span></p>
+    <p class="stat-label">Walked buy bill · {{ format_m3(bill.m3_total) }} m³ across {{ trips | length }} trip{{ 's' if trips | length != 1 }}</p>
+  </div>
+  {% endif %}
 </div>
 
 <!-- Member plans -->
@@ -69,12 +75,106 @@
   </tbody>
 </table>
 
+<!-- Raw materials — the merged bill -->
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Raw materials — the merged bill</h2>
+<p class="meta-line" style="margin: 0 0 0.75rem;">
+  One stacked need per type across the approved and active members — #498's engine scoped to the
+  group, the per-member split beside the total. Drafts join on approval; pickup markings live on the
+  <a href="/plans/hauling">Pickups tab</a>, and this read nets against them the same way.
+</p>
+{% if bill %}
+<table class="asset-table">
+  <thead>
+    <tr>
+      <th>Material</th>
+      <th class="num">Need</th>
+      <th>Member split</th>
+      <th class="num">Unit</th>
+      <th class="num">Cost</th>
+      <th class="num">m³</th>
+      <th>Where else</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for line in bill.lines %}
+    <tr{% if line.remaining == 0 %} class="picked-up"{% endif %}>
+      <td>
+        <img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}
+        {% if line.short %}
+        <span class="badge missing" title="No enabled market's book covers the stacked need. Fill the shortfall at an alternate market (the where-else column) or a filed buy order.">short {{ '{:,}'.format(line.short_qty) }}</span>
+        {% endif %}
+        {% if line.source_overlap %}
+        <span class="badge warn" title="Shared source — two members count the same pinned stock source against this type, so a member's own gap may already be covered by the same on-hand units. The stack is never re-allocated; check the members' sources before hauling.">shared source</span>
+        {% endif %}
+      </td>
+      <td class="num" title="{% if line.picked %}The remaining share to pick up — {{ '{:,}'.format(line.picked) }} of {{ '{:,}'.format(line.need) }} already picked up.{% else %}The stacked need across every member's share.{% endif %}">{{ '{:,}'.format(line.remaining) }}</td>
+      <td>
+        {% for share in line.shares %}
+        <a class="chip-button" href="/plans/{{ share.plan_id }}" title="{{ share.label }} needs {{ '{:,}'.format(share.quantity) }} — the member's own stock-netted gap for this line.">{{ share.label }} · {{ '{:,}'.format(share.quantity) }}</a>
+        {% endfor %}
+      </td>
+      <td class="num">{{ format_isk(line.unit_price) if line.unit_price is not none else '—' }}</td>
+      <td class="num">{{ format_isk(line.cost) if line.cost is not none else '—' }}</td>
+      <td class="num">{{ format_m3(line.m3) if line.m3 is not none else '—' }}</td>
+      <td class="muted" style="font-size: 0.78rem;">{% for alt_hub, alt_price in line.alternatives %}<span>{{ alt_hub }} {{ format_isk_compact(alt_price) }}</span>{{ ' · ' if not loop.last }}{% else %}—{% endfor %}</td>
+    </tr>
+    {% endfor %}
+    {% if bill.unlisted %}
+    <tr class="group-row"><td colspan="7">No market lists these — the honest floor, never a guessed price</td></tr>
+    {% for line in bill.unlisted %}
+    <tr{% if line.remaining == 0 %} class="picked-up"{% endif %}>
+      <td><img class="type-icon" src="{{ type_icon_url(line.type_id, 32) }}" alt="">{{ line.name }}</td>
+      <td class="num">{{ '{:,}'.format(line.remaining) }}</td>
+      <td>
+        {% for share in line.shares %}
+        <a class="chip-button" href="/plans/{{ share.plan_id }}">{{ share.label }} · {{ '{:,}'.format(share.quantity) }}</a>
+        {% endfor %}
+      </td>
+      <td class="num">—</td>
+      <td class="num">—</td>
+      <td class="num">{{ format_m3(line.m3) if line.m3 is not none else '—' }}</td>
+      <td class="muted">unlisted</td>
+    </tr>
+    {% endfor %}
+    {% endif %}
+  </tbody>
+</table>
+{% else %}
+<p class="meta-line" style="margin: 0;">
+  {% if members and not status_counts.get('approved') and not status_counts.get('active') %}
+  Every member is a draft — approve one and its buy demand joins the bill. A real state, not an error.
+  {% else %}
+  No approved or active member carries a buy gap — nothing to haul.
+  {% endif %}
+</p>
+{% endif %}
+
+<!-- Haul trips -->
+{% if trips %}
+<h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Haul trips</h2>
+<table class="asset-table">
+  <tbody>
+    {% for trip in trips %}
+    <tr class="group-row">
+      <td>
+        {{ trip.hub }} — {{ trip.lines }} line{{ 's' if trip.lines != 1 }} ·
+        <b>{{ format_isk(trip.isk) }}</b> walked · {{ format_m3(trip.m3) }} m³
+        {% if trip.short %}· <span class="badge warn" title="Buy orders — the hub's ask side cannot cover the stacked need: file buy orders for the shortfall and shuttle the market alt.">buy-orders</span>
+        {% else %}· <span class="badge owned" title="Ask-walk — every line fills at this hub's ask side: bring the hauler, buy the walked orders outright.">ask-walk</span>{% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
 <!-- Not built — the acquisition set -->
 <h2 style="margin: 1.75rem 0 0.75rem; font-size: 1.05rem; color: var(--cyan);">Not built — the acquisition set</h2>
 <p class="meta-line" style="margin: 0 0 0.75rem;">
   The items the fit still needs to be complete, tracked for buying and hauling rather than
   building — skipped buildables plus the market-only rows. Untracked from an inputs perspective:
-  no chain, no build bill.
+  no chain, no build bill. Market lines ride the haul trips by hub; LP lines redeem at the offer
+  stations, never a market haul.
 </p>
 <table class="asset-table">
   <thead>
@@ -82,7 +182,9 @@
       <th>Item</th>
       <th class="num">Count</th>
       <th>Acquire via</th>
-      <th>Cost</th>
+      <th>Cheapest market</th>
+      <th class="num">Est. total</th>
+      <th>Hauling</th>
     </tr>
   </thead>
   <tbody>
@@ -93,16 +195,34 @@
       <td class="num qty">{{ '{:,}'.format(row.count) }}</td>
       <td>{% if row.acquire_via == 'LP store' %}<span class="badge bpc">LP store</span>{% else %}<span class="badge missing">Market</span>{% endif %}</td>
       <td class="muted">
-        {% set offer = lp_costs.get(row.type_id) %}
-        {% if offer %}
-        {{ '{:,}'.format(offer.lp_cost) }} LP + {{ format_isk(offer.isk_cost) }} per {{ '{:,}'.format(offer.quantity) }}
+        {% if row.acquire_via == 'LP store' %}
+          {% if row.offer %}
+          LP store · {{ format_isk(row.offer.isk_cost / row.offer.quantity) }}/unit ({{ '{:,}'.format(row.offer.lp_cost) }} LP + {{ format_isk(row.offer.isk_cost) }} per {{ '{:,}'.format(row.offer.quantity) }})
+          {% else %}LP store — no synced offer{% endif %}
+          {% if row.quote and row.quote.unit_price is not none %} · market alt {{ row.quote.hub }} {{ format_isk(row.quote.unit_price) }}/unit{% endif %}
+        {% elif row.quote and row.quote.hub %}
+          {{ row.quote.hub }} · {{ format_isk(row.quote.unit_price) }}/unit
         {% else %}
-        market — priced at the hub walk (the bill half)
+          no enabled market lists it
         {% endif %}
+      </td>
+      <td class="num">
+        {% if row.acquire_via == 'LP store' and row.offer %}
+          {{ format_isk(row.offer_isk) }} + {{ '{:,}'.format(row.offer_lp) }} LP
+        {% elif row.quote and row.quote.cost is not none %}
+          {{ format_isk(row.quote.cost) }}
+        {% else %}—{% endif %}
+      </td>
+      <td class="muted">
+        {% if row.acquire_via == 'LP store' %}
+        redeemed at the offer stations — not a market haul
+        {% elif trip_by_type.get(row.type_id) %}
+        <span class="badge bpc">Trip · {{ trip_by_type[row.type_id] }}</span>
+        {% else %}—{% endif %}
       </td>
     </tr>
     {% else %}
-    <tr><td colspan="4" class="muted">Everything buildable is planned — the acquisition set is empty.</td></tr>
+    <tr><td colspan="6" class="muted">Everything buildable is planned — the acquisition set is empty.</td></tr>
     {% endfor %}
   </tbody>
 </table>

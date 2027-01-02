@@ -9,9 +9,17 @@ acquisition set."""
 from urllib.parse import parse_qs, urlparse
 
 import respx
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 
-from app.models import BuildPlan, FitPlan, LpOffer
+from app.db import utc_now
+from app.models import (
+    BuildPlan,
+    FitPlan,
+    LpOffer,
+    MarketOrder,
+    SyncHub,
+    UniverseLocation,
+)
 from tests.conftest import token_response
 from tests.test_fitplans import EXTRA_ROWS, FIT_TEXT  # noqa: F401
 from tests.test_planner_plan import planner_db  # noqa: F401 (fixture)
@@ -21,6 +29,8 @@ SSO_TOKEN_URL = "https://sso.test/v2/oauth/token"
 THRASHER = 11082
 GUNS = 8083
 QUAKE = 3306
+TRITANIUM = 34
+WEBIFIER = 447
 
 
 async def _login(client):
@@ -255,3 +265,133 @@ async def test_fit_export_with_nothing_planned_bounces(client, planner_db):  # n
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/planner/fit"
+
+
+async def _seed_market(planner_db):  # noqa: F811
+    """One enabled structure market with a Tritanium book and a
+    webifier ask — the walk's fixture (the hauling suite's shape)."""
+    from datetime import timedelta
+
+    planner_db.add_all(
+        [
+            SyncHub(
+                kind="structure",
+                name="Test Market",
+                location_id=910003,
+                enabled=True,
+                is_seed=False,
+            ),
+            UniverseLocation(
+                location_id=910003,
+                kind="structure",
+                name="Test Market",
+                system_id=900003,
+            ),
+            MarketOrder(
+                order_id=101,
+                region_id=None,
+                type_id=TRITANIUM,
+                location_id=910003,
+                is_buy_order=False,
+                price=4.0,
+                volume_remain=50000,
+                volume_total=50000,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+            MarketOrder(
+                order_id=102,
+                region_id=None,
+                type_id=WEBIFIER,
+                location_id=910003,
+                is_buy_order=False,
+                price=2.5e6,
+                volume_remain=50,
+                volume_total=50,
+                min_volume=1,
+                range="region",
+                issued=utc_now() - timedelta(days=1),
+                duration=90,
+            ),
+        ]
+    )
+    await planner_db.commit()
+
+
+async def _export_group(client):
+    form = {
+        "fit": FIT_TEXT,
+        "fit_count": "10",
+        f"build_{THRASHER}": "on",
+        f"build_{GUNS}": "on",
+        f"build_{QUAKE}": "on",
+    }
+    response = await client.post(
+        "/planner/fit/export", data=form, follow_redirects=False
+    )
+    assert response.status_code == 303
+    return int(response.headers["location"].rsplit("/", 1)[1])
+
+
+@respx.mock
+async def test_fit_page_bill_drafts_note(client, planner_db):  # noqa: F811
+    """Fresh exports are drafts: the bill section reads its real state
+    (drafts join on approval), never invented work."""
+    await _fit_db(planner_db)
+    await _login(client)
+    group_id = await _export_group(client)
+    page = await client.get(f"/fits/{group_id}")
+    assert page.status_code == 200
+    assert "Every member is a draft" in page.text
+    assert "Raw materials — the merged bill" in page.text
+
+
+@respx.mock
+async def test_fit_page_bill_stacks_members_and_walks(client, planner_db):  # noqa: F811
+    """The merged bill: two members sharing Tritanium stack into ONE
+    line (100 + 200 = 600 — the scenario of record), the per-member
+    split rides beside the total, the walk prices it at the seeded
+    book, and the acquisition rows read their own quotes (the
+    webifier's market line, the LP round's offer + market alt)."""
+    await _fit_db(planner_db)
+    await _seed_market(planner_db)
+    await _login(client)
+    group_id = await _export_group(client)
+
+    # Approve the members — drafts join the bill on approval.
+    await planner_db.execute(
+        update(BuildPlan).values(status="approved").where(
+            BuildPlan.fit_plan_id == group_id
+        )
+    )
+    await planner_db.commit()
+
+    page = await client.get(f"/fits/{group_id}")
+    assert page.status_code == 200
+    body = page.text
+
+    # The stacked line: guns and Quake both consume Tritanium —
+    # 2,970 + 7,426 after the facility's ME math — one line with both
+    # member shares beside the total.
+    assert "10,396" in body
+    assert "2,970" in body
+    assert "7,426" in body
+    assert "280mm Howitzer Artillery II ×30" in body  # the share chip
+    assert "Quake S ×15,000" in body
+    # The walk's read: the seeded book's price at the hub.
+    assert "Test Market" in body
+    assert "41,584" in body  # 10,396 × 4.0 — the walked cost
+    # The trip row (members' bill + the acquisition market lines ride
+    # the same hub).
+    assert "Haul trips" in body
+    assert "ask-walk" in body
+    # The acquisition set's market read: the webifier's cheapest
+    # market with its walked total (10 × 2.5M) and its Trip chip.
+    assert "25,000,000.00" in body
+    assert "Trip · Test Market" in body
+    # The LP round: the offer economics with the market alt absent
+    # (no book lists it).
+    assert "1,200 LP" in body
+    assert "not a market haul" in body
